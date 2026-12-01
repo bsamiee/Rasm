@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -16,40 +17,101 @@ internal readonly record struct TextureKey(Type Kind, UInt128 Digest) {
     internal static TextureKey Pass(UInt128 digest) => new(typeof(Node), digest);
 }
 
-internal sealed record Retained(HashMap<TextureKey, IMTLTexture> Textures) {
-    internal static Retained Empty { get; } = new([]);
+internal sealed record CacheEntry(IMTLTexture Texture, int Holds, long Use);
 
-    internal Retained Kept(TextureKey key, IMTLTexture texture) => new(Textures.AddOrUpdate(key, texture));
+internal enum LeaseState {
+    Open,
+    Committed,
+    Released,
 }
 
-internal sealed record CacheEntry(IMTLTexture Texture, long Use);
-
 // --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class TextureLease(Textures textures) {
+    private HashMap<TextureKey, IMTLTexture> held = [];
+    private HashMap<TextureKey, IMTLTexture> made = [];
+    private LeaseState state;
+
+    // --- [TEXTURES]
+
+    internal Option<IMTLTexture> Constant(UInt128 digest) => Found(TextureKey.Pass(digest));
+
+    internal Option<IMTLTexture> Found(TextureKey key) => made.Find(key) || held.Find(key) || Taken(key);
+
+    internal IMTLTexture Made(TextureKey key, IMTLTexture texture) {
+        made = made.AddOrUpdate(key, texture);
+        return texture;
+    }
+
+    private Option<IMTLTexture> Taken(TextureKey key) =>
+        textures.Held(key).Map(texture => {
+            held = held.AddOrUpdate(key, texture);
+            return texture;
+        });
+
+    // --- [LIFECYCLE]
+
+    internal Unit Began() => ignore(Interlocked.CompareExchange(ref state, LeaseState.Committed, LeaseState.Open));
+
+    internal Unit Completed(bool succeeded) =>
+        Interlocked.Exchange(ref state, LeaseState.Released) is LeaseState.Released ? unit : textures.Released(toSeq(held.Keys), made, succeeded);
+
+    internal Unit Dropped() =>
+        Interlocked.CompareExchange(ref state, LeaseState.Released, LeaseState.Open) is LeaseState.Open ? textures.Released(toSeq(held.Keys), [], succeeded: false) : unit;
+}
 
 public sealed class Textures(IMTLDevice device) {
     private const int MaximumExtent = 16_384;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
-    private readonly Atom<HashMap<TextureKey, CacheEntry>> retained = Atom(HashMap<TextureKey, CacheEntry>());
+    private readonly Lock gate = new();
+    private readonly Dictionary<TextureKey, CacheEntry> entries = new();
     private long uses;
 
     // --- [CACHE]
 
-    internal Option<IMTLTexture> Constant(UInt128 digest) => Content(TextureKey.Pass(digest));
-
-    internal Option<IMTLTexture> Content(TextureKey key) => retained.Value.Find(key).Map(static entry => entry.Texture);
-
-    internal Unit Retain(Retained used) {
-        long use = Interlocked.Increment(ref uses);
-        long excess = (long)device.CurrentAllocatedSize - (long)device.RecommendedMaxWorkingSetSize;
-        return ignore(retained.Swap(held => Trimmed(toSeq(used.Textures.AsIterable()).Fold(held, (entries, texture) => entries.AddOrUpdate(texture.Key, new CacheEntry(texture.Value, use))), use, excess)));
+    internal Option<IMTLTexture> Held(TextureKey key) {
+        lock (gate) {
+            if (!entries.TryGetValue(key, out CacheEntry? entry))
+                return None;
+            if (entry.Holds is 0 && entry.Texture.SetPurgeableState(MTLPurgeableState.NonVolatile) is MTLPurgeableState.Empty) {
+                entries.Remove(key);
+                return None;
+            }
+            entries[key] = entry with { Holds = entry.Holds + 1 };
+            return Some(entry.Texture);
+        }
     }
 
-    private static HashMap<TextureKey, CacheEntry> Trimmed(HashMap<TextureKey, CacheEntry> entries, long use, long excess) =>
-        excess <= 0L ? entries
-            : toSeq(entries.AsIterable().AsEnumerable().Where(entry => entry.Value.Use < use).OrderBy(static entry => entry.Value.Use))
-                .Fold((Entries: entries, Excess: excess), static (state, entry) => state.Excess <= 0L ? state : (state.Entries.Remove(entry.Key), state.Excess - (long)entry.Value.Texture.AllocatedSize))
-                .Entries;
+    internal Unit Released(Seq<TextureKey> held, HashMap<TextureKey, IMTLTexture> made, bool succeeded) {
+        lock (gate) {
+            long use = ++uses;
+            foreach (TextureKey key in held)
+                Idled(key, entries[key] with { Holds = entries[key].Holds - 1, Use = use });
+            foreach ((TextureKey key, IMTLTexture texture) in made.AsIterable())
+                if (succeeded && !entries.ContainsKey(key))
+                    Idled(key, new CacheEntry(texture, 0, use));
+            Trimmed(use);
+        }
+        return unit;
+    }
+
+    private void Idled(TextureKey key, CacheEntry entry) {
+        if (entry.Holds is 0)
+            _ = entry.Texture.SetPurgeableState(MTLPurgeableState.Volatile);
+        entries[key] = entry;
+    }
+
+    private void Trimmed(long use) {
+        long excess = (long)device.CurrentAllocatedSize - (long)device.RecommendedMaxWorkingSetSize;
+        foreach ((TextureKey key, CacheEntry entry) in entries.Where(entry => entry.Value.Holds is 0 && entry.Value.Use < use).OrderBy(static entry => entry.Value.Use).ToArray()) {
+            if (excess <= 0L)
+                return;
+            excess -= (long)entry.Texture.AllocatedSize;
+            _ = entry.Texture.SetPurgeableState(MTLPurgeableState.Empty);
+            entries.Remove(key);
+        }
+    }
 
     // --- [ALLOCATION]
 

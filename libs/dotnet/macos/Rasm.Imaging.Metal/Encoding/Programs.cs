@@ -59,6 +59,8 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
 
     public Terms Matrix(Matrix4x4 value) => Written(value, 4 * sizeof(float));
 
+    internal Terms Iris(Iris iris) => Written(IrisTerms.Of(iris), sizeof(int));
+
     public Terms Texture(Table source) =>
         Aligned(sizeof(ulong)) switch { var at => at.Written(0UL, sizeof(ulong)) with { Bindings = at.Bindings.Add(new Binding(at.Bytes.Length, source)) } };
 
@@ -461,8 +463,6 @@ public static class Calls {
 
         private Terms Octaves(Octaves octaves) => terms.Scalar(octaves.Detail).Scalar(octaves.Roughness).Scalar(octaves.Lacunarity);
 
-        internal Terms Iris(Iris iris) =>
-            terms.Signed(iris.Blades).Scalar((float)iris.Rotation).Scalar((float)iris.Roundness).Scalar((float)iris.Obstruction).Scalar((float)iris.Squeeze).Scalar((float)iris.Circumradius);
 
         internal Terms Projected(Projection lens) =>
             lens.Switch(

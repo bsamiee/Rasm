@@ -63,17 +63,17 @@ public sealed class PassEncoder {
         select (MPSCommandBuffer)buffer;
 
     private IO<CommandSegments> Opened() =>
-        IO.lift(() => Optional(Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, Device.Name)).Map(static first => new CommandSegments(first)));
+        IO.lift(() => Optional(Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, Device.Name)).Map(first => new CommandSegments(first, new TextureLease(Textures))));
 
     private IO<MPSImage> Encoded(CommandSegments buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
-        from graph in IO.lift(() => new PassGraph(Contents))
-        from nodes in IO.lift(() => Plan.Of(graph, pass, Textures.Constant))
-        from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
-        let scope = new CommandScope(this, buffer, frame, recording, graph)
-        from root in scope.Encoded(nodes, output).MapFail(recording.Abandoned)
-        from joined in IO.lift(buffer.Joined().MapFail(recording.Abandoned))
-        from _ in IO.lift(() => scope.Finished(nodes))
-        select root;
+        (from graph in IO.lift(() => new PassGraph(Contents))
+         from nodes in IO.lift(() => Plan.Of(graph, pass, buffer.Lease.Constant))
+         from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
+         let scope = new CommandScope(this, buffer, frame, recording, graph)
+         from root in scope.Encoded(nodes, output).MapFail(recording.Abandoned)
+         from joined in IO.lift(buffer.Joined().MapFail(recording.Abandoned))
+         from _ in IO.lift(() => scope.Finished(nodes))
+         select root).MapFail(buffer.Abandoned);
 
     private static UInt128 Contents(ImageSource source) =>
         source.Switch(
@@ -105,11 +105,12 @@ public sealed class PassEncoder {
         from device in IO.lift(() => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
         from encoder in For(device)
         from buffer in encoder.Opened()
-        from root in encoder.Encoded(buffer, None, pass, new Output.ReadBack(), reporting)
-        from extent in IO.lift(PixelExtent.Validated((int)root.Width, (int)root.Height))
-        from shared in IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent)))
-        from texels in IO.lift(Committed(buffer, root, shared, extent))
-        select (extent, texels);
+        from read in (from root in encoder.Encoded(buffer, None, pass, new Output.ReadBack(), reporting)
+                      from extent in IO.lift(PixelExtent.Validated((int)root.Width, (int)root.Height))
+                      from shared in IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent)))
+                      from texels in IO.lift(Committed(buffer, root, shared, extent))
+                      select (Extent: extent, Texels: texels)).MapFail(buffer.Abandoned)
+        select read;
 
     private static unsafe Fin<ReadOnlyMemory<Vector4>> Committed(MPSCommandBuffer buffer, MPSImage root, IMTLBuffer shared, PixelExtent extent) {
         IMTLBlitCommandEncoder blit = buffer.BlitCommandEncoder;
@@ -119,7 +120,7 @@ public sealed class PassEncoder {
         buffer.WaitUntilCompleted();
         return buffer.Status is MTLCommandBufferStatus.Completed
             ? new ReadOnlyMemory<Vector4>(new ReadOnlySpan<Vector4>((void*)shared.Contents, extent.Width * extent.Height).ToArray())
-            : Fin.Fail<ReadOnlyMemory<Vector4>>(CommandSegments.Refused(buffer));
+            : CommandSegments.Refused(buffer);
     }
 
     private static PixelFrame Lattice(PixelExtent extent) =>
@@ -137,8 +138,15 @@ public sealed class PassEncoder {
     }
 }
 
-internal sealed class CommandSegments(IMTLCommandBuffer first) : MPSCommandBuffer(first) {
+internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease lease) : MPSCommandBuffer(first) {
     private readonly Atom<Seq<IMTLCommandBuffer>> committed = Atom(Seq<IMTLCommandBuffer>());
+
+    internal TextureLease Lease { get; } = lease;
+
+    public override void Commit() {
+        ignore(Lease.Began());
+        base.Commit();
+    }
 
     public override void CommitAndContinue() {
         IMTLCommandBuffer segment = RootCommandBuffer;
@@ -146,11 +154,21 @@ internal sealed class CommandSegments(IMTLCommandBuffer first) : MPSCommandBuffe
         base.CommitAndContinue();
     }
 
-    internal Fin<Unit> Joined() => committed.Value.TraverseM(segment => Completed(segment)).As().Map(static _ => unit);
+    internal Fin<Unit> Joined() {
+        Seq<IMTLCommandBuffer> segments = committed.Value;
+        segments.Iter(static segment => segment.WaitUntilCompleted());
+        return segments.Find(static segment => segment.Status is not MTLCommandBufferStatus.Completed).Match<Fin<Unit>>(Some: static failed => Refused(failed), None: static () => unit);
+    }
 
-    private static Fin<Unit> Completed(IMTLCommandBuffer segment) {
-        segment.WaitUntilCompleted();
-        return segment.Status is MTLCommandBufferStatus.Completed ? Fin.Succ(unit) : Fin.Fail<Unit>(Refused(segment));
+    internal Error Abandoned(Error error) {
+        ignore(Joined());
+        ignore(Lease.Dropped());
+        return error;
+    }
+
+    protected override void Dispose(bool disposing) {
+        ignore(Lease.Dropped());
+        base.Dispose(disposing);
     }
 
     internal static Fault<MetalReason> Refused(IMTLCommandBuffer buffer) =>
@@ -165,11 +183,11 @@ public sealed class CommandScope {
     private readonly Timings.Recording recording;
     private readonly PassGraph graph;
     private HashMap<UInt128, MPSImage> encoded = [];
+    private readonly TextureLease lease;
     private Seq<MPSTemporaryImage> held = [];
-    private Retained used = Retained.Empty;
 
-    internal CommandScope(PassEncoder encoder, MPSCommandBuffer buffer, Option<FrameTextures> frame, Timings.Recording recording, PassGraph graph) =>
-        (this.encoder, Buffer, this.frame, this.recording, this.graph) = (encoder, buffer, frame, recording, graph);
+    internal CommandScope(PassEncoder encoder, CommandSegments buffer, Option<FrameTextures> frame, Timings.Recording recording, PassGraph graph) =>
+        (this.encoder, Buffer, this.frame, this.recording, this.graph, lease) = (encoder, buffer, frame, recording, graph, buffer.Lease);
 
     public IMTLDevice Device => encoder.Device;
     public MPSCommandBuffer Buffer { get; }
@@ -195,8 +213,9 @@ public sealed class CommandScope {
             .Bind(static root => IO.lift(root.ToFin(Fault.Of(MetalReason.Missing, nameof(Plan)))));
 
     internal Unit Finished(Seq<Node> nodes) {
-        Retained retained = used;
-        return recording.Finished(Buffer, nodes, done => ignore(done.Status is MTLCommandBufferStatus.Completed ? encoder.Textures.Retain(retained) : unit));
+        TextureLease leased = lease;
+        Buffer.AddScheduledHandler(_ => leased.Began());
+        return recording.Finished(Buffer, nodes, done => leased.Completed(done.Status is MTLCommandBufferStatus.Completed));
     }
 
     private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output, Seq<MPSImage> inputs) =>
@@ -211,7 +230,7 @@ public sealed class CommandScope {
             frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
             guide: guide => Bound(frame.Bind(bound => bound.Guides.Find(guide.Role)).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
             data: data => Uploaded(data.Source).Bind(texture => Placed(new MPSImage(texture, 4), output)),
-            cached: cached => IO.lift(() => Kept(node.Digest, cached.Texture)).Bind(texture => Placed(new MPSImage(texture, 4), output)),
+            cached: cached => Placed(new MPSImage(cached.Texture, 4), output),
             program: program =>
                 from source in Image(program.Source)
                 from extent in Extent(source)
@@ -318,7 +337,7 @@ public sealed class CommandScope {
 
     private IO<MPSImage> Allocated(Node node, PixelExtent extent) =>
         node.Constant
-            ? Persisted(extent).Bind(image => IO.lift(() => Kept(node.Digest, image.Texture)).Map(_ => image))
+            ? Persisted(extent).Bind(image => IO.lift(() => lease.Made(TextureKey.Pass(node.Digest), image.Texture)).Map(_ => image))
             : Temporary(extent, node.Readers).Map(static image => (MPSImage)image);
 
     private IO<MPSImage> Persisted(PixelExtent extent) => IO.lift(() => encoder.Textures.Persistent(extent).Map(static texture => new MPSImage(texture, 4)));
@@ -345,16 +364,8 @@ public sealed class CommandScope {
 
     // --- [TEXTURES]
 
-    private IMTLTexture Kept(UInt128 digest, IMTLTexture texture) {
-        used = used.Kept(TextureKey.Pass(digest), texture);
-        return texture;
-    }
-
     private IO<IMTLTexture> Content(TextureKey key, IO<IMTLTexture> made) =>
-        encoder.Textures.Content(key).Match(Some: static texture => IO.pure(texture), None: () => made).Bind(texture => IO.lift(() => {
-            used = used.Kept(key, texture);
-            return texture;
-        }));
+        IO.lift(() => lease.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => lease.Made(key, texture))));
 
     private IO<IMTLTexture> Uploaded(ImageSource source) =>
         source.Switch<IO<IMTLTexture>>(
@@ -385,7 +396,7 @@ public sealed class CommandScope {
         select unit;
 
     private unsafe Fin<IMTLBuffer> Arguments(byte[] terms, Seq<(int Offset, MPSImage Image)> handles) {
-        byte[] bytes = new byte[int.Max(terms.Length, 4 * sizeof(uint))];
+        byte[] bytes = new byte[(int.Max(terms.Length, StepHeader.Span) + StepHeader.Span - 1) / StepHeader.Span * StepHeader.Span];
         terms.CopyTo(bytes, 0);
         foreach ((int offset, MPSImage image) in handles)
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(offset), image.Texture.GpuResourceId.Impl);
