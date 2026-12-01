@@ -2,7 +2,7 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
-import { run } from '@rasm/process';
+import { documents } from '@rasm/aftereffects/scripting/declarations.node';
 import { checks } from '@rasm/vite/checks';
 import { singleExecutable } from '@rasm/vite/single-executable';
 import { Array, Effect, FileSystem, Struct } from 'effect';
@@ -11,12 +11,10 @@ import type { Plugin, Rolldown, UserConfigFnPromise } from 'vite';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listFiles = (fs: FileSystem.FileSystem, root: string, kept: RegExp) =>
-    Effect.map(fs.readDirectory(root, { recursive: true }), (files) =>
-        Array.map(
-            files.filter((file) => kept.test(file)),
-            (file) => join(root, file),
-        ),
+const listFiles = (fs: FileSystem.FileSystem, root: string, pattern: string) =>
+    Effect.map(
+        fs.glob(pattern, { root }),
+        Array.map((file) => join(root, file)),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,22 +22,21 @@ const listFiles = (fs: FileSystem.FileSystem, root: string, kept: RegExp) =>
 export default Effect.fnUntraced(
     function* () {
         const directory = import.meta.dirname;
-        const [context, fs] = yield* Effect.all([Effect.context<Effect.Services<ReturnType<typeof run>>>(), FileSystem.FileSystem]);
+        const [context, fs] = yield* Effect.all([Effect.context<Effect.Services<typeof documents>>(), FileSystem.FileSystem]);
         const compiler = Effect.map(Effect.fromNullishOr(findPackageJSON(`@typescript/typescript-${process.platform}-${process.arch}`, import.meta.resolve('@typescript/native/package.json'))), (found) => join(dirname(found), 'lib'));
         const assets = Effect.gen(function* () {
-            const [vendors, root, pages] = yield* Effect.all([
+            const [vendors, root] = yield* Effect.all([
                 Effect.forEach([findPackageJSON('@types/photoshop', import.meta.url), findPackageJSON('@adobe/premierepro', import.meta.url), findPackageJSON('@adobe/cc-ext-uxp-types', import.meta.url), findPackageJSON('indesign-uxp-types', import.meta.url)], (found) => Effect.fromNullishOr(found)),
                 compiler,
-                Effect.map(Effect.fromNullishOr(findPackageJSON('uxp-after-effects', import.meta.url)), (found) => join(dirname(found), 'src', 'pages', 'after-effects-api')),
             ]);
-            const [declared, libraries, documented] = yield* Effect.all([Effect.forEach(vendors, (manifest) => listFiles(fs, dirname(manifest), /(?:\.d\.ts|package\.json)$/u)), listFiles(fs, root, /\.d\.ts$/u), listFiles(fs, pages, /\.md$/u)]);
-            const [read, { stdout }] = yield* Effect.all([
+            const [declared, libraries] = yield* Effect.all([Effect.forEach(vendors, (manifest) => listFiles(fs, dirname(manifest), '**/{*.d.ts,package.json}')), listFiles(fs, root, '**/*.d.ts')]);
+            const [read, rows] = yield* Effect.all([
                 Effect.forEach([...Array.map(Array.flatten(declared), (file) => [relative(directory, file), file] as const), ...Array.map(libraries, (file) => [join('typescript', relative(root, file)), file] as const)], ([fileName, file]) =>
                     fs.readFile(file).pipe(Effect.bindTo('source'), Effect.map(Struct.assign({ fileName }))),
                 ),
-                run(['mq', '--aggregate', '--parallel-threshold', String(documented.length), '--from-file', join(directory, 'aftereffects.mq'), '--output-format', 'jsonl', ...documented]),
+                documents,
             ]);
-            return [...read, { fileName: 'aftereffects.jsonl', source: stdout }];
+            return [...read, { fileName: 'aftereffects.jsonl', source: rows }];
         });
         const declarations = {
             name: 'declarations',

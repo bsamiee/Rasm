@@ -1,11 +1,12 @@
 {
     "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
-        "types": [
-            "node"
-        ]
+        "types": ["node"]
     },
-    "include": [
-        "**/*.node.ts"
+    "include": ["**/*.node.ts"],
+    "references": [
+        {
+            "path": "../../platform/dva"
+        }
     ]
 }

@@ -22,9 +22,6 @@
             "path": "../../../../../libs/typescript/network/rpc"
         },
         {
-            "path": "../../../../../libs/typescript/system/process"
-        },
-        {
             "path": "../../../../../libs/typescript/creative-cloud/applications/premierepro"
         },
         {

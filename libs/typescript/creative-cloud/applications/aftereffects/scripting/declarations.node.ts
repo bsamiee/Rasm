@@ -1,5 +1,7 @@
+import { findPackageJSON } from 'node:module';
 import { Declaration } from '@rasm/object-model/declaration';
-import { Array, Effect, Option, Record, Schema, Stream, String } from 'effect';
+import { run } from '@rasm/process';
+import { Array, Cause, Effect, FileSystem, Option, Path, Record, Schema, Stream, String } from 'effect';
 import { Ndjson } from 'effect/encoding';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,6 +19,14 @@ class DocumentationRow extends Schema.Opaque<DocumentationRow, { readonly brand:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const nonEmpty = (text: string | undefined) => Option.filter(Option.map(Option.fromUndefinedOr(text), String.trim), String.isNonEmpty);
+const documents = Effect.gen(function* () {
+    const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const manifest = yield* Effect.fromOption(Option.fromNullishOr(findPackageJSON('uxp-after-effects', import.meta.url)), () => new Cause.NoSuchElementError(`uxp-after-effects resolves from no folder above ${import.meta.dirname}`));
+    const pages = path.join(path.dirname(manifest), 'src', 'pages', 'after-effects-api');
+    const found = yield* files.glob('**/*.md', { root: pages });
+    const { stdout } = yield* run(['mq', '--aggregate', '--parallel-threshold', `${found.length}`, '--from-file', path.join(import.meta.dirname, 'declarations.mq'), '--output-format', 'jsonl', ...Array.map(found, (page) => path.join(pages, page))]);
+    return stdout;
+});
 const readMethod = (each: DocumentationRow['methods'][number]) =>
     Declaration.Method.make({
         name: each.name,
@@ -39,4 +49,4 @@ const readDocuments = <E>(rows: Stream.Stream<Uint8Array, E>) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { readDocuments };
+export { documents, readDocuments };

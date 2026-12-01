@@ -957,15 +957,24 @@ importers:
 
   libs/typescript/creative-cloud/applications/aftereffects:
     dependencies:
+      '@rasm/dva':
+        specifier: workspace:*
+        version: link:../../platform/dva
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../system/process
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../data/search
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../platform/uxp
+      uxp-after-effects:
+        specifier: 'catalog:'
+        version: https://codeload.github.com/AdobeDocs/uxp-after-effects/tar.gz/7d1cd01b4c69a9e02b77d48b3f919a6145a90841
     devDependencies:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
@@ -1050,6 +1059,9 @@ importers:
 
   libs/typescript/creative-cloud/applications/mediaencoder:
     dependencies:
+      '@rasm/dva':
+        specifier: workspace:*
+        version: link:../../platform/dva
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1106,6 +1118,9 @@ importers:
 
   libs/typescript/creative-cloud/applications/premierepro:
     dependencies:
+      '@rasm/dva':
+        specifier: workspace:*
+        version: link:../../platform/dva
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1122,6 +1137,22 @@ importers:
       '@adobe/premierepro':
         specifier: 'catalog:'
         version: 27.1.0-beta.23
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735)
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3)
+
+  libs/typescript/creative-cloud/platform/dva:
+    dependencies:
+      '@rasm/creative-cloud-installation':
+        specifier: workspace:*
+        version: link:../installation
+      '@rasm/darwin':
+        specifier: workspace:*
+        version: link:../../../macos/darwin
+    devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735)
@@ -2053,9 +2084,6 @@ importers:
       '@rasm/premierepro':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/creative-cloud/applications/premierepro
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/system/process
       '@rasm/rpc':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/rpc
@@ -2102,9 +2130,6 @@ importers:
       unplugin-macros:
         specifier: 'catalog:'
         version: 0.23.4(esbuild@0.28.2)(rolldown@1.3.4)(vite@8.4.0(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(vitest@5.1.2)
-      uxp-after-effects:
-        specifier: 'catalog:'
-        version: https://codeload.github.com/AdobeDocs/uxp-after-effects/tar.gz/7d1cd01b4c69a9e02b77d48b3f919a6145a90841
       vite:
         specifier: 'catalog:'
         version: 8.4.0(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)

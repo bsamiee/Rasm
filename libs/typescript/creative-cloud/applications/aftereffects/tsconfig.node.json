@@ -4,5 +4,5 @@
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
-    "references": [{ "path": "../../platform/object-model/tsconfig.lib.json" }]
+    "references": [{ "path": "../../platform/object-model/tsconfig.lib.json" }, { "path": "../../platform/dva" }, { "path": "../../../system/process" }]
 }

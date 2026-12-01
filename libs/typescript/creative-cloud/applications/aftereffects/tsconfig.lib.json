@@ -6,10 +6,16 @@
             "path": "../../platform/uxp/tsconfig.lib.json"
         },
         {
+            "path": "../../../data/search"
+        },
+        {
+            "path": "../../../system/process"
+        },
+        {
             "path": "../../platform/object-model/tsconfig.lib.json"
         },
         {
-            "path": "../../../data/search"
+            "path": "../../platform/dva"
         }
     ]
 }

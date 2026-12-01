@@ -103,4 +103,4 @@ Effect.gen(function* () {
         tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Layer.provideMerge(Installed.layer(Applications.fromInstallations), Applications.layer))), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
         ended,
     );
-}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, Darwin.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));

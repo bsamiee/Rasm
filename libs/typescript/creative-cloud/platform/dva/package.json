@@ -1,0 +1,49 @@
+{
+    "name": "@rasm/dva",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Facts Adobe's video applications share through their DVA frameworks, Premiere Pro, After Effects, and Media Encoder alike: the MCP server preferences each build writes as PremiereData XML, and the bearer token the keychain holds for it",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/creative-cloud/platform/dva"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./preferences.node": "./preferences.node.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./preferences.node": "./dist/preferences.node.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/creative-cloud-installation": "workspace:*",
+        "@rasm/darwin": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

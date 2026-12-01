@@ -28,7 +28,6 @@
         "@rasm/object-model": "workspace:*",
         "@rasm/photoshop": "workspace:*",
         "@rasm/premierepro": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*",
@@ -46,7 +45,6 @@
         "@typescript/native": "catalog:",
         "indesign-uxp-types": "catalog:",
         "unplugin-macros": "catalog:",
-        "uxp-after-effects": "catalog:",
         "vite": "catalog:"
     },
     "nx": {
