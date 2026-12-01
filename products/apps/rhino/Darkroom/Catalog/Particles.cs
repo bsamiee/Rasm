@@ -118,7 +118,7 @@ internal sealed record ParticleField(
               from lattice in KernelTables.Data(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)))
               from extent in PixelExtent.Validated(
                   int.CreateSaturating(lattices.Fold(0d, static (width, held) => width + ((double)held.Window.Z * held.Window.W))), ((context.Extent.Height - 1) / Band) + 1)
-              from order in SortOrder.Keyed.Validated(0, descending: true)
+              from order in SortOrder.Keyed.Validated(0, @descending: true)
               let motes = new PixelPass.Sorted(
                   new PixelPass.Kernel(
                       new PixelKernel<MoteField>(new MoteField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }) { Taps = lattices.Count },
@@ -167,16 +167,16 @@ internal sealed record ParticleField(
         (double nearest, double farthest) = (double.Pow(Depth, -low), double.Pow(Depth, -(low + span)));
         double support = (Aperture.Reach * (1d + (Cells.Softness / (2d * Aperture.Circumradius))) * ((Cells.Reach * nearest) + (Defocus.Share * double.Max(double.Abs(nearest - Focal), double.Abs(farthest - Focal)))))
             + (Turbulence.Share * double.Max(nearest, farthest));
-        ((double Shift, double Rest, double Low, double High) across, (double Shift, double Rest, double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
-        double left = double.Floor(((-context.Extent.Width / 2d / side) - support - across.Rest - across.High) / cell) - 1d;
-        double right = double.Floor(((context.Extent.Width / 2d / side) + support - across.Rest - across.Low) / cell);
+        ((double Shift, double Offset, double Low, double High) across, (double Shift, double Offset, double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
+        double left = double.Floor(((-context.Extent.Width / 2d / side) - support - across.Offset - across.High) / cell) - 1d;
+        double right = double.Floor(((context.Extent.Width / 2d / side) + support - across.Offset - across.Low) / cell);
         double lines = double.Ceiling(((Band / side) + down.High - down.Low + (2d * support)) / cell) + 2d;
         return (
             new Vector4((float)cell, (float)left, (float)(right - left + 1d), (float)lines),
-            new Vector4((float)across.Shift, (float)down.Shift, (float)across.Rest, (float)down.Rest),
-            new Vector4((float)(support + down.Rest + down.High), (float)low, (float)span, 0f));
+            new Vector4((float)across.Shift, (float)down.Shift, (float)across.Offset, (float)down.Offset),
+            new Vector4((float)(support + down.Offset + down.High), (float)low, (float)span, 0f));
 
-        (double Shift, double Rest, double Low, double High) Travel(double rate) =>
+        (double Shift, double Offset, double Low, double High) Travel(double rate) =>
             (rate * nearest * time, rate * nearest * shutter) switch {
                 var (travel, swept) => double.Floor(travel / cell) switch {
                     var shift => (double.Ieee754Remainder(shift, Period), travel - (shift * cell), double.Min(0d, -swept), double.Max(0d, -swept)),
