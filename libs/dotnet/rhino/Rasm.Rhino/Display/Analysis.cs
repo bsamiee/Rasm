@@ -33,9 +33,16 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
     // --- [LEGEND]
 
     public Option<UserInterfaceGrid> Legend(string heading, int rows, Func<double, string> label) =>
-        Tabulate().Map(color => ViewportControls.Grid(Some(heading), toSeq(Enumerable.Range(0, int.Max(rows, 2)))
-            .Map(row => Range.ParameterAt(1d - (row / (double)(int.Max(rows, 2) - 1))))
-            .Map(value => (label(value), (UserInterfaceControl)Swatch(color(value))))));
+        Tabulate().Map(color => {
+            UserInterfaceGrid grid = new(columnCount: 2);
+            grid.SetColumnAutoWidth(0);
+            grid.AddHeading(heading);
+            toSeq(Enumerable.Range(0, int.Max(rows, 2))).Map(row => Range.ParameterAt(1d - (row / (double)(int.Max(rows, 2) - 1)))).Iter(value => {
+                grid.AddLabel(label(value));
+                grid.AddChild(Swatch(color(value)));
+            });
+            return grid;
+        });
 
     private static UserInterfaceIcon Swatch(Color color) {
         UserInterfaceIcon swatch = new();
