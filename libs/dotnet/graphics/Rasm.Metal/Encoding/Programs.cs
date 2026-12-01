@@ -369,7 +369,7 @@ public static class Calls {
             .Called(Named(warped));
 
     private static Terms Mapped(Terms terms, CoordinateMap map) =>
-        map.Switch((Terms: terms, Map: new MapTerms { Kind = map.Code, Sampling = map.Sampling.Code, Across = map.Wrap.Across.Code, Down = map.Wrap.Down.Code }),
+        map.Switch((Terms: terms, Map: new MapTerms { Kind = map.Code, Sampling = map.Sampling.Code, Across = map.Wrap.Across.Code, Down = map.Wrap.Down.Code, Reach = map.Sampling.Reach }),
             stMap: static (state, st) => state.Terms.Record(Terms.Of(bind => new STMapMapTerms { Map = state.Map, Coordinates = bind(new Table.Pass(st.Coordinates)) })),
             offsets: static (state, offsets) => state.Terms.Record(Terms.Of(bind => new OffsetsMapTerms { Map = state.Map, Plane = bind(new Table.Pass(offsets.Plane)), Gain = offsets.Gain })),
             gradient: static (state, gradient) => state.Terms.Record(Terms.Of(bind => new GradientMapTerms {
@@ -378,8 +378,9 @@ public static class Calls {
             })),
             composed: static (state, composed) => Mapped(Mapped(state.Terms, composed.Second), composed.First),
             planar: static (state, planar) => state.Terms.Record(Terms.Of(new PlanarMapTerms { Map = state.Map, Homography = planar.Homography })),
-            reprojection: static (state, reprojection) => state.Terms.Record(Terms.Of(new ReprojectionMapTerms {
+            reprojection: static (state, reprojection) => state.Terms.Record(Terms.Of(bind => new ReprojectionMapTerms {
                 Map = state.Map, Output = reprojection.Output.Terms, Input = reprojection.Input.Terms, Turn = reprojection.Turn,
+                OutputWindow = Window(reprojection.Output, bind), InputWindow = Window(reprojection.Input, bind),
             })),
             displacement: static (state, displacement) => state.Terms.Record(
                 Terms.Of(new DisplacementMapTerms { Map = state.Map, Center = displacement.Center, Field = displacement.Field.Code }).Record(Displaced(displacement.Field))),
@@ -392,6 +393,15 @@ public static class Calls {
                 },
                 Time = shaken.Time, Motion = shaken.Motion, Placed = shaken.Placed,
             })));
+
+    private static TableTexture Window(Projection lens, Func<Table, TableTexture> bind) =>
+        lens is Projection.Fitted fitted
+            ? bind(new Table.Pass(new PixelPass.Filtered(
+                new PixelPass.Kernel(
+                    new PixelKernel<FittedEdges>(new FittedEdges { Lens = fitted.Distorted.Terms }), [],
+                    PixelExtent.Validated(int.Max(fitted.Extent.Width, fitted.Extent.Height) + 1, 4).ThrowIfFail()),
+                new ImageFilter.RowMinimum())))
+            : default;
 
     private static Terms Displaced(Displacement field) =>
         field.Switch(
@@ -432,9 +442,9 @@ public static class Calls {
                 frosted: static (held, frosted) => Terms.Of(new SurfaceFrostedTerms { Surface = held, Octaves = frosted.Octaves.Terms }),
                 tinyLens: static (held, _) => Terms.Of(held)).Called(Named(surface, surface.Glass)),
             glyphs: static _ => None,
-            stMap: static stMap => Mapped(Terms.Of(new STMapTerms { Width = (uint)stMap.Source.Width, Height = (uint)stMap.Source.Height }), stMap.Map).Called(Named(stMap)),
-            noise: static noise => Terms.Of(new NoiseTerms { Source = noise.Source.Terms(noise.Time), Frame = noise.Frame, Seed = noise.Seed.Terms })
-                .Called(Named(noise, noise.Source.Basis)));
+            stMap: static stMap => Terms.Of(new STMapTerms { Width = (uint)stMap.Source.Width, Height = (uint)stMap.Source.Height }).Record(Mapped(Terms.Empty, stMap.Map))
+                .Called(Named(stMap)),
+            noise: static noise => Terms.Of(new NoiseTerms { Source = noise.Source.Terms(noise.Time), Frame = noise.Frame, Seed = noise.Seed.Terms }).Called(Named(noise)));
 
     // --- [TABLES]
 
