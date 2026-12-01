@@ -55,10 +55,6 @@
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Metal">
-        <MetalCodes Include="Shaders/Codes.h" />
-    </ItemGroup>
-
     <ItemGroup Label="Package Files">
         <None Update="Shaders/*.h" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
