@@ -22,7 +22,7 @@ public static class Session {
 
     // --- [STATE]
 
-    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, Lazy<Fin<ILogger>> Logger, EnvIO Scope, JoinableTaskCollection Pending);
+    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, Lazy<Fin<ILogger>> Logger, EnvIO Scope, JoinableTaskCollection Pending, Fin<NativeSession> Native);
 
     private static readonly Atom<Option<JoinableTaskContext>> UiThread = Atom(Option<JoinableTaskContext>.None);
 
@@ -48,6 +48,8 @@ public static class Session {
 
     public static EnvIO Scope => Read(static bound => bound.Scope);
 
+    internal static Fin<NativeSession> Native => Read(static bound => bound.Native);
+
     private static T Read<T>(Func<Bound, T> read) =>
         State.Value.Map(read).IfNone(static () => throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session"));
 
@@ -67,6 +69,7 @@ public static class Session {
              IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
              IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
              IO.lift(bound.Scope.DisposeResources),
+             Sdk.Close(bound.Native),
              IO.lift(bound.Scope.DisposeNonResources),
              IO.lift(bound.Activities.Dispose))).Map(unit)).As()
          select unit).Uninterruptible();
@@ -78,13 +81,13 @@ public static class Session {
             var held => new Bound(
                 host, category.Assembly, held.Activities,
                 new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Scope), CancellationToken.None)),
-                held.Scope, threading.CreateCollection()),
+                held.Scope, threading.CreateCollection(), Sdk.Open(host)),
         })
         from bound in atomicIO(() => State.Swap(prior => prior | Some(fresh)))
         from taken in unless(bound.Exists(held => ReferenceEquals(held, fresh)), IO.lift(() => {
             fresh.Scope.Dispose();
             fresh.Activities.Dispose();
-        }) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
+        }) >> Sdk.Close(fresh.Native) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
         select unit;
 
     private static IO<ILogger> Composed(JoinableTaskContext threading, Either<Skin, PlugIn> host, Type category, ActivitySource activities) =>
