@@ -322,6 +322,15 @@ public static class Calls {
     public static Call Posterized(QuantizationScheme.Posterized posterized) =>
         Terms.Empty.Scalar(posterized.Levels.MaxCode).Scalar(posterized.Amount).Scalar(posterized.PreserveHue).Scalar(posterized.Cell).Thresholds(ThresholdMap.Bayer8).Called(Named(posterized));
 
+    public static Option<Call> Palette(QuantizationScheme.Palette palette) =>
+        palette.Strength is 0f
+            ? None
+            : palette.Method.Pattern.Match(
+                Left: thresholds => Some(thresholds).Filter(static map => map is not ThresholdMap.Rounding)
+                    .Map(map => Terms.Empty.Scalar(palette.Strength).Thresholds(map).Called(Named(palette, map))),
+                Right: diffusion => Some(Terms.Empty.Scalar(palette.Strength).Count((uint)diffusion.Weights.Width).Count((uint)diffusion.Weights.Height).Signed(diffusion.Offset)
+                    .Texture(Texels(diffusion.Weights)).Called(Named(palette, diffusion))));
+
     public static Call Jpeg(QuantizationScheme.Jpeg jpeg) =>
         Terms.Empty.Signed(jpeg.Codec.Quality).Count(jpeg.Codec.Color.Code).Signed(jpeg.Generations).Flag(jpeg.Coded.IsSome)
             .Count((uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0)).Count((uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0)).Called(Named(jpeg));

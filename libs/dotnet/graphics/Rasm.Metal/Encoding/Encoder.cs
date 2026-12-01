@@ -280,10 +280,10 @@ public sealed class CommandScope {
                 from _ in PerformanceShaders.Filters.Encode(this, filtered.Pass.Filter, source, destination)
                 select destination,
             measured: measured =>
-                from source in Image(measured.Pass.Input)
+                from source in Image(measured.Input)
                 from extent in Extent(source)
-                from destination in Destination(node, output, PerformanceShaders.Statistics.Extent(measured.Pass.Measurement, extent))
-                from _ in PerformanceShaders.Statistics.Encode(this, measured.Pass.Measurement, source, destination)
+                from destination in Destination(node, output, PerformanceShaders.Statistics.Extent(measured.Measurement, extent))
+                from _ in PerformanceShaders.Statistics.Encode(this, measured.Measurement, source, destination)
                 select destination,
             convolved: convolved =>
                 from source in Image(convolved.Pass.Input)
@@ -306,7 +306,7 @@ public sealed class CommandScope {
                 from source in Image(palettized.Input)
                 from extent in Extent(source)
                 from destination in Destination(node, output, extent)
-                from _ in CoreImage.Filters.Palettized(this, palettized.Palette, source, destination)
+                from _ in CoreImage.Filters.Palettized(this, palettized.Palette, palettized.Dither, source, destination)
                 select destination,
             glyphs: glyphs =>
                 from destination in Destination(node, output, glyphs.Extent)

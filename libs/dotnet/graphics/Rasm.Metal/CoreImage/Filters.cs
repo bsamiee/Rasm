@@ -25,12 +25,12 @@ internal static class Filters {
 
     // --- [PALETTES]
 
-    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, MPSImage input, MPSImage destination) =>
+    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<Call> dither, MPSImage input, MPSImage destination) =>
         (from extent in input.Colored
          from entries in palette.Source.Switch(
              reduced: reduced => Reduce(scope, input, extent, int.Min(reduced.Colors.IfNone(MaximumClusters), MaximumClusters)),
              mapped: mapped => scope.Image(mapped.Lights))
-         from written in Dithered(palette).Match(
+         from written in dither.Match(
              Some: call => scope.Dispatch(call, destination, [input, entries]),
              None: () => Nearest(scope, input, entries, destination))
          select written).Bracket();
@@ -48,15 +48,6 @@ internal static class Filters {
         from clustered in Cluster(scope, colors, extent, seeds, count, means)
         from occupied in scope.Execute(new OccupiedMeans(count), [means], [entries])
         select (MPSImage)entries;
-
-    private static Option<Call> Dithered(QuantizationScheme.Palette palette) =>
-        palette.Strength is 0f
-            ? None
-            : palette.Method.Pattern.Match(
-                Left: thresholds => Some(thresholds).Filter(static map => map is not ThresholdMap.Rounding)
-                    .Map(map => Terms.Empty.Scalar(palette.Strength).Thresholds(map).Called(Calls.Named(palette, map))),
-                Right: diffusion => Some(Terms.Empty.Scalar(palette.Strength).Count((uint)diffusion.Weights.Width).Count((uint)diffusion.Weights.Height).Signed(diffusion.Offset)
-                    .Texture(Calls.Texels(diffusion.Weights)).Called(Calls.Named(palette, diffusion))));
 
     private static IO<Unit> Nearest(CommandScope scope, MPSImage input, MPSImage entries, MPSImage destination) =>
         from image in IO.lift(() => Textured(input))

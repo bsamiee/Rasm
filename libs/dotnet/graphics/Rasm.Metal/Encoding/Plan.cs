@@ -9,7 +9,7 @@ namespace Rasm.Metal.Encoding;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record Work {
+internal abstract partial record Work {
     public sealed record Frame : Work;
     public sealed record Guide(GuideRole Role) : Work;
     public sealed record Data(ImageSource Source) : Work;
@@ -17,26 +17,26 @@ public abstract partial record Work {
     public sealed record Program(PixelPass Source, Seq<Call> Steps) : Work;
     public sealed record Library(Call Kernel, Seq<PixelPass> Textures, Option<PixelExtent> Extent) : Work;
     public sealed record Product(PixelPass.Kernel Pass) : Work;
-    public sealed record Filtered(PixelPass.Filtered Pass) : Work;
-    public sealed record Measured(PixelPass.Measured Pass) : Work;
+    public sealed record Filtered(PixelPass.Filtered Pass, Seq<PixelPass> Lights) : Work;
+    public sealed record Measured(PixelPass Input, Measurement Measurement) : Work;
     public sealed record Convolved(PixelPass.Convolved Pass) : Work;
     public sealed record Spectrum(PixelPass.Generated Pass) : Work;
     public sealed record Sorted(PixelPass.Sorted Pass) : Work;
-    public sealed record Palettized(PixelPass Input, QuantizationScheme.Palette Palette) : Work;
+    public sealed record Palettized(PixelPass Input, QuantizationScheme.Palette Palette, Option<Call> Dither) : Work;
     public sealed record Glyphs(ProceduralField.Glyphs Field, PixelExtent Extent) : Work;
     public sealed record Denoised(PixelPass.Denoised Pass) : Work;
 }
 
-public sealed record Node(UInt128 Digest, Work Work, Seq<int> Inputs, int Readers, bool Constant);
+internal sealed record Node(UInt128 Digest, Work Work, Seq<int> Inputs, int Readers, bool Constant);
 
-public sealed record Lowered(UInt128 Digest, Work Work, Seq<UInt128> Edges, bool Constant);
+internal sealed record Lowered(UInt128 Digest, Work Work, Seq<UInt128> Edges, bool Constant);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Plan {
+internal static class Plan {
     private sealed record Walk(Seq<UInt128> Order, HashMap<UInt128, Lowered> Nodes);
 
-    public static Seq<Node> Of(PassGraph graph, PixelPass root, Func<UInt128, Option<IMTLTexture>> cached) {
+    internal static Seq<Node> Of(PassGraph graph, PixelPass root, Func<UInt128, Option<IMTLTexture>> cached) {
         UInt128 top = graph.Digest(root);
         Walk walk = Reached(graph, new Walk([], []), top, cached);
         HashMap<UInt128, Seq<UInt128>> readers = walk.Order.Fold(HashMap<UInt128, Seq<UInt128>>(), (held, digest) =>
@@ -50,7 +50,7 @@ public static class Plan {
             entry.Item.Digest,
             entry.Item.Work,
             inputs[entry.Index],
-            counts.Find(entry.Index).IfNone(0) + (entry.Item.Digest == top ? 1 : 0),
+            counts.Find(entry.Index).IfNone(0),
             entry.Item.Constant)).Strict();
     }
 
@@ -67,24 +67,6 @@ public static class Plan {
 
     private static Walk Added(Walk walk, Lowered lowered) => new(walk.Order.Add(lowered.Digest), walk.Nodes.Add(lowered.Digest, lowered));
 
-    internal static Seq<PixelPass> Created(Work work) =>
-        work.Switch<Seq<PixelPass>>(
-            frame: static _ => [],
-            guide: static _ => [],
-            data: static _ => [],
-            cached: static _ => [],
-            program: static program => program.Steps.Bind(Sources),
-            library: static library => Sources(library.Kernel),
-            product: static _ => [],
-            filtered: static filtered => Calls.Lights(filtered.Pass.Filter),
-            measured: static _ => [],
-            convolved: static _ => [],
-            spectrum: static _ => [],
-            sorted: static _ => [],
-            palettized: static _ => [],
-            glyphs: static _ => [],
-            denoised: static _ => []);
-
     private static Seq<PixelPass> Sources(Call call) =>
         call.Terms.Bindings.Map(static binding => binding.Source.Switch<Option<PixelPass>>(
             pass: static held => held.Source,
@@ -98,15 +80,17 @@ public static class Plan {
         pass switch {
             PixelPass.Image image => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
             PixelPass.Point { Transform.Steps.IsEmpty: true } point => Resolved(point.Input),
+            PixelPass.Positional { Operation: PositionalOperation.Unpremultiply, Input: PixelPass.Positional { Operation: PositionalOperation.Premultiply } premultiplied } => Resolved(premultiplied.Input),
             PixelPass.Quantized { Scheme: QuantizationScheme.Jpeg { Encoding: not Transfer.Linear } jpeg } quantized => new PixelPass.Point(
                 new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
-            PixelPass.Measured { Input: not PixelPass.Positional { Operation: PositionalOperation.Unpremultiply } } measured => new PixelPass.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement)),
             _ => pass,
         };
 
     private static PixelPass Unpremultiplied(PixelPass pass) => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply());
 
     private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
+
+    private static Seq<Call> Straight(Seq<Call> steps) => Calls.Unpremultiply.Cons(steps).Add(Calls.Premultiply);
 
     // --- [FUSION]
 
@@ -126,7 +110,7 @@ public static class Plan {
         };
 
     private static Seq<Call> Joined(Seq<Call> inner, Seq<Call> outer) =>
-        ReferenceEquals(inner.Last.Case, Calls.Premultiply) && ReferenceEquals(outer.Head.Case, Calls.Unpremultiply) ? inner.Take(inner.Count - 1) + outer.Tail : inner + outer;
+        inner.Last == Calls.Premultiply && outer.Head == Calls.Unpremultiply ? inner.Take(inner.Count - 1) + outer.Tail : inner + outer;
 
     // --- [LOWERING]
 
@@ -136,22 +120,22 @@ public static class Plan {
             guide: static guide => new Work.Guide(guide.Role),
             image: static image => Lowering(Resolved(image)),
             data: static data => new Work.Data(data.Source),
-            point: static point => new Work.Program(Resolved(point.Input), Calls.Unpremultiply.Cons(point.Transform.Steps.Bind(step => Calls.Color(step, point.Input))).Add(Calls.Premultiply)),
-            positional: static positional => new Work.Program(Resolved(positional.Input), [Calls.Positional(positional.Operation)]),
-            filtered: static filtered => new Work.Filtered(filtered),
+            point: static point => new Work.Program(point.Input, Straight(point.Transform.Steps.Bind(step => Calls.Color(step, point.Input)))),
+            positional: static positional => new Work.Program(positional.Input, [Calls.Positional(positional.Operation)]),
+            filtered: static filtered => new Work.Filtered(filtered, Calls.Lights(filtered.Filter)),
             warped: static warped => new Work.Library(Calls.Warped(warped), [warped.Input], None),
             generated: static generated => Calls.Generated(generated.Field).Match<Work>(
                 Some: call => new Work.Library(call, [], Some(generated.Extent)),
                 None: () => generated.Field is ProceduralField.Glyphs glyphs ? new Work.Glyphs(glyphs, generated.Extent) : new Work.Spectrum(generated)),
             convolved: static convolved => new Work.Convolved(convolved),
             composited: static composited => new Work.Library(Calls.Composited(composited), [composited.Backdrop, composited.Layer], None),
-            measured: static measured => new Work.Measured(measured),
+            measured: static measured => new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement)),
             quantized: static quantized => quantized.Scheme.Switch<PixelPass.Quantized, Work>(quantized,
                 uniform: static (owner, uniform) => uniform.Method.Pattern.Match<Work>(
-                    Left: _ => new Work.Program(Resolved(owner.Input), [Calls.Unpremultiply, Calls.Uniform(uniform), Calls.Premultiply]),
+                    Left: _ => new Work.Program(owner.Input, Straight([Calls.Uniform(uniform)])),
                     Right: _ => new Work.Library(Calls.Uniform(uniform), [owner.Input], None)),
-                posterized: static (owner, posterized) => new Work.Program(Resolved(owner.Input), [Calls.Unpremultiply, Calls.Posterized(posterized), Calls.Premultiply]),
-                palette: static (owner, palette) => new Work.Palettized(owner.Input, palette),
+                posterized: static (owner, posterized) => new Work.Program(owner.Input, Straight([Calls.Posterized(posterized)])),
+                palette: static (owner, palette) => new Work.Palettized(owner.Input, palette, Calls.Palette(palette)),
                 jpeg: static (owner, jpeg) => new Work.Library(Calls.Jpeg(jpeg), [owner.Input], None)),
             sorted: static sorted => new Work.Sorted(sorted),
             denoised: static denoised => new Work.Denoised(denoised),
