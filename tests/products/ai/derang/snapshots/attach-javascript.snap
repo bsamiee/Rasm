@@ -22,7 +22,8 @@ expression: transcript
     "failed": false,
     "answer": [
       "session: 1",
-      "state: running - resume {\"action\":\"wait\",\"session\":1}"
+      "state: running - resume {\"action\":\"wait\",\"session\":1}",
+      "child 1: Remote Process [0]"
     ]
   },
   {
