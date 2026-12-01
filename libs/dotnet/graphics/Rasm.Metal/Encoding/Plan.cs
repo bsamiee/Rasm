@@ -81,22 +81,35 @@ internal static class Plan {
     internal static bool Constant(Work work, Seq<bool> inputs) => work is not (Work.Frame or Work.Guide) && inputs.ForAll(identity);
 
     internal static PixelPass Resolved(PixelPass pass) =>
-        pass switch {
-            PixelPass.Image image => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
-            PixelPass.Point { Transform.Steps.IsEmpty: true } point => Resolved(point.Input),
-            PixelPass.Positional { Operation: PositionalOperation.Unpremultiply } straight when Resolved(straight.Input) is PixelPass.Positional { Operation: PositionalOperation.Premultiply } premultiplied =>
-                Resolved(premultiplied.Input),
-            PixelPass.Sorted { Order: SortOrder.Spans { Direction.Transposed: true } spans } sorted => spans.Pass(sorted.Input),
-            PixelPass.Quantized { Scheme: QuantizationScheme.Jpeg { Encoding: not Transfer.Linear } jpeg } quantized => new PixelPass.Point(
-                new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
-            PixelPass.Measured { Measurement: Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } chromaticity } } measured => new PixelPass.Measured(
-                new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } })),
-            _ => pass,
-        };
+        pass.Switch<PixelPass>(
+            frame: static frame => frame,
+            guide: static guide => guide,
+            image: static image => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
+            data: static data => data,
+            point: static point => point.Transform.Steps.IsEmpty ? Resolved(point.Input) : point,
+            positional: static positional =>
+                positional.Operation is PositionalOperation.Unpremultiply && Resolved(positional.Input) is PixelPass.Positional { Operation: PositionalOperation.Premultiply } premultiplied
+                    ? Resolved(premultiplied.Input)
+                    : positional,
+            filtered: static filtered => filtered,
+            warped: static warped => warped,
+            generated: static generated => generated,
+            convolved: static convolved => convolved,
+            composited: static composited => composited,
+            measured: static measured => measured.Measurement is Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } chromaticity }
+                ? new PixelPass.Measured(
+                    new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } }))
+                : measured,
+            quantized: static quantized => quantized.Scheme is QuantizationScheme.Jpeg { Encoding: not Transfer.Linear } jpeg
+                ? new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode)
+                : quantized,
+            sorted: static sorted => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? spans.Pass(sorted.Input) : sorted,
+            denoised: static denoised => denoised,
+            kernel: static kernel => kernel);
 
     private static Seq<Call> Straight(Seq<Call> steps) => Calls.Unpremultiply.Cons(steps).Add(Calls.Premultiply);
 
-    private static PixelPass Unpremultiplied(PixelPass pass) => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply());
+    private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply());
 
     private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
 

@@ -66,14 +66,15 @@ internal static unsafe class Denoise {
     // --- [EXECUTION]
 
     internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination) =>
-        pass.Filter.Switch(
-            beauty: beauty =>
+        pass.Filter.Switch((Scope: scope, Quality: pass.Quality, Color: color, Destination: destination),
+            beauty: static (state, beauty) =>
                 from unguided in IO.lift(Fault.Unless(beauty.Guides.IsNone, ImagingReason.Unsupported, nameof(DenoiseGuides.Albedo)))
-                from filtered in Filtered(scope, new OidnFilter([.. "RT\0"u8], [.. "color\0"u8], [([.. "hdr\0"u8], true)]), pass.Quality, color, destination)
+                from filtered in Filtered(state.Scope, new OidnFilter([.. "RT\0"u8], [.. "color\0"u8], [([.. "hdr\0"u8], true)]), state.Quality, state.Color, state.Destination)
                 select filtered,
-            lightmap: lightmap => Filtered(scope, new OidnFilter([.. "RTLightmap\0"u8], [.. "color\0"u8], [([.. "directional\0"u8], lightmap.Directional)]), pass.Quality, color, destination),
-            albedo: albedo => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, Calls.Named(albedo))),
-            normal: _ => Filtered(scope, new OidnFilter([.. "RT\0"u8], [.. "normal\0"u8], []), pass.Quality, color, destination));
+            lightmap: static (state, lightmap) =>
+                Filtered(state.Scope, new OidnFilter([.. "RTLightmap\0"u8], [.. "color\0"u8], [([.. "directional\0"u8], lightmap.Directional)]), state.Quality, state.Color, state.Destination),
+            albedo: static (_, albedo) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, Calls.Named(albedo))),
+            normal: static (state, _) => Filtered(state.Scope, new OidnFilter([.. "RT\0"u8], [.. "normal\0"u8], []), state.Quality, state.Color, state.Destination));
 
     private static IO<Unit> Filtered(CommandScope scope, OidnFilter filter, DenoiseQuality quality, MPSImage source, MPSImage destination) =>
         from extent in source.Colored

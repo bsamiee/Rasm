@@ -436,11 +436,13 @@ internal static class Filters {
         MPSImage held = prior.Match(Some: static image => (MPSImage)image, None: () => depth);
         return
             from marked in target.Scratch
-            from drawn in marks.Switch(
-                identity: ids => target.Scope.Dispatch(Terms.Of(new OutlinesIdentityTerms { First = first }).Called(Calls.Named(outlines, ids)), marked, [guide, depth, held]),
-                silhouette: silhouette => Silhouette(target, outlines, silhouette, first, guide, depth, held, marked),
-                crease: crease => target.Scope.Dispatch(
-                    Terms.Of(new OutlinesCreaseTerms { First = first, Cosine = (float)double.Cos(crease.Angle) }).Called(Calls.Named(outlines, crease)), marked, [guide, depth, held]))
+            from drawn in marks.Switch((Target: target, Outlines: outlines, First: first, Guide: guide, Depth: depth, Held: held, Marked: marked),
+                identity: static (state, ids) => state.Target.Scope.Dispatch(
+                    Terms.Of(new OutlinesIdentityTerms { First = state.First }).Called(Calls.Named(state.Outlines, ids)), state.Marked, [state.Guide, state.Depth, state.Held]),
+                silhouette: static (state, silhouette) => Silhouette(state.Target, state.Outlines, silhouette, state.First, state.Guide, state.Depth, state.Held, state.Marked),
+                crease: static (state, crease) => state.Target.Scope.Dispatch(
+                    Terms.Of(new OutlinesCreaseTerms { First = state.First, Cosine = (float)double.Cos(crease.Angle) }).Called(Calls.Named(state.Outlines, crease)), state.Marked,
+                    [state.Guide, state.Depth, state.Held]))
             from freed in IO.lift(() => prior.Iter(static image => image.Free()))
             select Some(marked);
     }

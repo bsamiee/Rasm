@@ -108,13 +108,24 @@ internal static class Fourier {
     // --- [SPECTRA]
 
     internal static IO<Unit> Generated(CommandScope scope, PixelPass.Generated pass, MPSImage destination) =>
-        pass.Field switch {
-            ProceduralField.Spectral spectral => Speckled(scope, spectral, pass.Extent, destination),
-            ProceduralField.Spread { Function: PointSpread.Veiling veiling } spread => Blocked(
-                scope, pass.Extent, destination, block => Terms.Of(new SpreadVeilingTerms { DegreesPerPixel = (float)veiling.DegreesPerPixel, Block = block }).Called(Calls.Named(spread, veiling)), []),
-            ProceduralField.Spread { Function: PointSpread.Diffraction diffraction } => Diffracted(scope, diffraction, pass.Extent, destination),
-            _ => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, Calls.Named(pass.Field))),
-        };
+        pass.Field.Switch((Scope: scope, pass.Extent, Destination: destination),
+            normals: static (_, normals) => Unsupported(normals),
+            tiled: static (_, tiled) => Unsupported(tiled),
+            spectral: static (state, spectral) => Speckled(state.Scope, spectral, state.Extent, state.Destination),
+            distance: static (_, distance) => Unsupported(distance),
+            focus: static (_, focus) => Unsupported(focus),
+            spread: static (state, spread) => spread.Function.Switch((state.Scope, state.Extent, state.Destination, Spread: spread),
+                veiling: static (held, veiling) => Blocked(
+                    held.Scope, held.Extent, held.Destination,
+                    block => Terms.Of(new SpreadVeilingTerms { DegreesPerPixel = (float)veiling.DegreesPerPixel, Block = block }).Called(Calls.Named(held.Spread, veiling)), []),
+                diffraction: static (held, diffraction) => Diffracted(held.Scope, diffraction, held.Extent, held.Destination),
+                bokeh: static (held, _) => Unsupported(held.Spread)),
+            surface: static (_, surface) => Unsupported(surface),
+            glyphs: static (_, glyphs) => Unsupported(glyphs),
+            noise: static (_, noise) => Unsupported(noise),
+            stMap: static (_, stMap) => Unsupported(stMap));
+
+    private static IO<Unit> Unsupported(ProceduralField field) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, Calls.Named(field)));
 
     private static IO<Unit> Speckled(CommandScope scope, ProceduralField.Spectral spectral, PixelExtent extent, MPSImage destination) =>
         (from grid in IO.lift(PixelExtent.Validated(Length(int.Max(2, extent.Width)), Length(int.Max(2, extent.Height))))

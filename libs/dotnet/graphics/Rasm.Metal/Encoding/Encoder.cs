@@ -303,71 +303,71 @@ internal sealed class CommandScope {
         select placed;
 
     private IO<MPSImage> Encoded(Node node, Option<Output> output) =>
-        node.Work.Switch(
-            frame: _ => Bound(frame.Map(static bound => bound.Read), nameof(Work.Frame), output),
-            guide: guide => Bound(frame.Bind(bound => bound.Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None), guide.Role, output),
-            data: data => Uploaded(node.Digest, data.Source).Bind(texture => Placed(texture, output)),
-            cached: cached => Placed(cached.Texture, output),
-            program: program =>
-                from source in Image(program.Source)
+        node.Work.Switch((Scope: this, Node: node, Output: output),
+            frame: static (state, _) => state.Scope.Bound(state.Scope.frame.Map(static bound => bound.Read), nameof(Work.Frame), state.Output),
+            guide: static (state, guide) => state.Scope.Bound(state.Scope.frame.Bind(bound => bound.Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None), guide.Role, state.Output),
+            data: static (state, data) => state.Scope.Uploaded(state.Node.Digest, data.Source).Bind(texture => state.Scope.Placed(texture, state.Output)),
+            cached: static (state, cached) => state.Scope.Placed(cached.Texture, state.Output),
+            program: static (state, program) =>
+                from source in state.Scope.Image(program.Source)
                 from extent in Extent(source)
-                from destination in Destination(node, output, extent)
-                from pipeline in Encoder.Programs.Run(program.Steps.Map(static step => step.Function))
-                from _ in Dispatched(
-                    Some(node.Digest), pipeline, program.Steps.Fold(Terms.Empty, static (terms, step) => terms.Record(step.Terms)).Called(string.Join(' ', program.Steps.Map(static step => step.Function))),
+                from destination in state.Scope.Destination(state.Node, state.Output, extent)
+                from pipeline in state.Scope.Encoder.Programs.Run(program.Steps.Map(static step => step.Function))
+                from _ in state.Scope.Dispatched(
+                    Some(state.Node.Digest), pipeline, program.Steps.Fold(Terms.Empty, static (terms, step) => terms.Record(step.Terms)).Called(string.Join(' ', program.Steps.Map(static step => step.Function))),
                     destination, [source])
                 select destination,
-            kernel: kernel =>
-                from textures in kernel.Textures.TraverseM(pass => Image(pass)).As()
+            kernel: static (state, kernel) =>
+                from textures in kernel.Textures.TraverseM(pass => state.Scope.Image(pass)).As()
                 from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
-                from destination in Destination(node, output, extent)
-                from pipeline in Encoder.Programs.Kernel(kernel.Call.Library, kernel.Call.Function)
-                from _ in Dispatched(Some(node.Digest), pipeline, kernel.Call, destination, textures)
+                from destination in state.Scope.Destination(state.Node, state.Output, extent)
+                from pipeline in state.Scope.Encoder.Programs.Kernel(kernel.Call.Library, kernel.Call.Function)
+                from _ in state.Scope.Dispatched(Some(state.Node.Digest), pipeline, kernel.Call, destination, textures)
                 select destination,
-            filtered: filtered =>
-                from source in Image(filtered.Pass.Input)
+            filtered: static (state, filtered) =>
+                from source in state.Scope.Image(filtered.Pass.Input)
                 from extent in Extent(source)
-                from destination in Destination(node, output, PerformanceShaders.Filters.Extent(filtered.Pass.Filter, extent))
-                from _ in PerformanceShaders.Filters.Encode(this, filtered.Pass.Filter, source, destination)
+                from destination in state.Scope.Destination(state.Node, state.Output, PerformanceShaders.Filters.Extent(filtered.Pass.Filter, extent))
+                from _ in PerformanceShaders.Filters.Encode(state.Scope, filtered.Pass.Filter, source, destination)
                 select destination,
-            measured: measured =>
-                from source in Image(measured.Input)
+            measured: static (state, measured) =>
+                from source in state.Scope.Image(measured.Input)
                 from extent in Extent(source)
-                from destination in Destination(node, output, PerformanceShaders.Statistics.Extent(measured.Measurement, extent))
-                from _ in PerformanceShaders.Statistics.Encode(this, measured.Measurement, source, destination)
+                from destination in state.Scope.Destination(state.Node, state.Output, PerformanceShaders.Statistics.Extent(measured.Measurement, extent))
+                from _ in PerformanceShaders.Statistics.Encode(state.Scope, measured.Measurement, source, destination)
                 select destination,
-            convolved: convolved =>
-                from source in Image(convolved.Pass.Input)
-                from spread in Image(convolved.Pass.Spread)
+            convolved: static (state, convolved) =>
+                from source in state.Scope.Image(convolved.Pass.Input)
+                from spread in state.Scope.Image(convolved.Pass.Spread)
                 from extent in Extent(source)
-                from destination in Destination(node, output, extent)
-                from _ in Graph.Fourier.Convolved(this, source, spread, convolved.Pass, destination)
+                from destination in state.Scope.Destination(state.Node, state.Output, extent)
+                from _ in Graph.Fourier.Convolved(state.Scope, source, spread, convolved.Pass, destination)
                 select destination,
-            spectrum: spectrum =>
-                from destination in Destination(node, output, Graph.Fourier.Layout(spectrum.Pass.Extent))
-                from _ in Graph.Fourier.Generated(this, spectrum.Pass, destination)
+            spectrum: static (state, spectrum) =>
+                from destination in state.Scope.Destination(state.Node, state.Output, Graph.Fourier.Layout(spectrum.Pass.Extent))
+                from _ in Graph.Fourier.Generated(state.Scope, spectrum.Pass, destination)
                 select destination,
-            sorted: sorted =>
-                from source in Image(sorted.Pass.Input)
+            sorted: static (state, sorted) =>
+                from source in state.Scope.Image(sorted.Pass.Input)
                 from extent in Extent(source)
-                from destination in Destination(node, output, extent)
-                from _ in Graph.Sorting.Sorted(this, sorted.Pass.Order, source, destination)
+                from destination in state.Scope.Destination(state.Node, state.Output, extent)
+                from _ in Graph.Sorting.Sorted(state.Scope, sorted.Pass.Order, source, destination)
                 select destination,
-            palettized: palettized =>
-                from source in Image(palettized.Input)
+            palettized: static (state, palettized) =>
+                from source in state.Scope.Image(palettized.Input)
                 from extent in Extent(source)
-                from destination in Destination(node, output, extent)
-                from _ in CoreImage.Filters.Palettized(this, palettized.Palette, palettized.Dither, source, destination)
+                from destination in state.Scope.Destination(state.Node, state.Output, extent)
+                from _ in CoreImage.Filters.Palettized(state.Scope, palettized.Palette, palettized.Dither, source, destination)
                 select destination,
-            glyphs: glyphs =>
-                from destination in Destination(node, output, glyphs.Extent)
-                from _ in CoreImage.Filters.Glyphs(this, glyphs.Field, destination)
+            glyphs: static (state, glyphs) =>
+                from destination in state.Scope.Destination(state.Node, state.Output, glyphs.Extent)
+                from _ in CoreImage.Filters.Glyphs(state.Scope, glyphs.Field, destination)
                 select destination,
-            denoised: denoised =>
-                from source in Image(denoised.Pass.Input)
+            denoised: static (state, denoised) =>
+                from source in state.Scope.Image(denoised.Pass.Input)
                 from extent in Extent(source)
-                from destination in Destination(node, output, extent)
-                from _ in Denoising.Denoise.Denoised(this, denoised.Pass, source, destination)
+                from destination in state.Scope.Destination(state.Node, state.Output, extent)
+                from _ in Denoising.Denoise.Denoised(state.Scope, denoised.Pass, source, destination)
                 select destination);
 
     private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
@@ -436,22 +436,22 @@ internal sealed class CommandScope {
         IO.lift(() => lease.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => lease.Made(key, texture))));
 
     private IO<IMTLTexture> Uploaded(UInt128 digest, ImageSource source) =>
-        Content(TextureKey.Pass(digest), source.Switch(
-            frame: held => IO.lift(() => Encoder.Textures.Uploaded(held.Data)),
-            file: file => Decoded(file).Bind(decoded => IO.lift(Encoder.Textures.Uploaded(decoded)))));
+        Content(TextureKey.Pass(digest), source.Switch(Encoder.Textures,
+            frame: static (textures, held) => IO.lift(() => textures.Uploaded(held.Data)),
+            file: static (textures, file) => Decoded(file).Bind(decoded => IO.lift(textures.Uploaded(decoded)))));
 
-    private IO<PixelFrame> Decoded(ImageSource.File file) =>
+    private static IO<PixelFrame> Decoded(ImageSource.File file) =>
         ImageFile.Read(file.Path, file.Layer)
         | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => ImageIO.Decoding.Decoded(file));
 
     private IO<Seq<(int Offset, MPSImage Image)>> Handles(Seq<Binding> bindings) => bindings.TraverseM(binding => Handle(binding.Source).Map(image => (binding.Offset, image))).As();
 
     private IO<MPSImage> Handle(Table source) =>
-        source.Switch(
-            pass: held => Image(held.Source),
-            texels: texels => Content(new TextureKey(typeof(Table.Texels), Textures.Digest(texels)), IO.lift(() => Encoder.Textures.Uploaded(texels))).Bind(static texture => texture.Wrap()),
-            lattice: lattice => Content(new TextureKey(typeof(Table.Lattice), Textures.Digest(lattice)), IO.lift(() => Encoder.Textures.Uploaded(lattice))).Bind(static texture => texture.Wrap()),
-            curve: curve => Content(new TextureKey(typeof(Table.Curve), Textures.Digest(curve)), IO.lift(() => Encoder.Textures.Uploaded(curve))).Bind(static texture => texture.Wrap()));
+        source.Switch(this,
+            pass: static (scope, held) => scope.Image(held.Source),
+            texels: static (scope, texels) => scope.Content(new TextureKey(typeof(Table.Texels), Textures.Digest(texels)), IO.lift(() => scope.Encoder.Textures.Uploaded(texels))).Bind(static texture => texture.Wrap()),
+            lattice: static (scope, lattice) => scope.Content(new TextureKey(typeof(Table.Lattice), Textures.Digest(lattice)), IO.lift(() => scope.Encoder.Textures.Uploaded(lattice))).Bind(static texture => texture.Wrap()),
+            curve: static (scope, curve) => scope.Content(new TextureKey(typeof(Table.Curve), Textures.Digest(curve)), IO.lift(() => scope.Encoder.Textures.Uploaded(curve))).Bind(static texture => texture.Wrap()));
 
     // --- [ENCODING]
 
