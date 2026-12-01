@@ -306,6 +306,9 @@ catalogs:
     acorn:
       specifier: 8.19.0
       version: 8.19.0
+    acorn-loose:
+      specifier: 8.5.2
+      version: 8.5.2
     acorn-walk:
       specifier: 8.3.5
       version: 8.3.5
@@ -1152,6 +1155,9 @@ importers:
       acorn:
         specifier: 'catalog:'
         version: 8.19.0
+      acorn-loose:
+        specifier: 'catalog:'
+        version: 8.5.2
       acorn-walk:
         specifier: 'catalog:'
         version: 8.3.5
@@ -7888,6 +7894,10 @@ packages:
     peerDependencies:
       acorn: ^6.0.0 || ^7.0.0 || ^8.0.0
 
+  acorn-loose@8.5.2:
+    resolution: {integrity: sha512-PPvV6g8UGMGgjrMu+n/f9E/tCSkNQ2Y97eFvuVdJfG11+xdIeDcLyNdC8SHcrHbRqkfwLASdplyR6B6sKM1U4A==}
+    engines: {node: '>=0.4.0'}
+
   acorn-walk@8.3.5:
     resolution: {integrity: sha512-HEHNfbars9v4pgpW6SO1KSPkfoS0xVOM/9UzkJltjlsHZmJasxg8aXkuZa7SMf8vKGIBhpUsPluQSqhJFCqebw==}
     engines: {node: '>=0.4.0'}
@@ -14162,6 +14172,10 @@ snapshots:
       event-target-shim: 5.0.1
 
   acorn-jsx@5.3.2(acorn@8.19.0):
+    dependencies:
+      acorn: 8.19.0
+
+  acorn-loose@8.5.2:
     dependencies:
       acorn: 8.19.0
 

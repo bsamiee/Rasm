@@ -51,6 +51,7 @@
         "@swc/wasm": "catalog:",
         "@vscode/debugadapter": "catalog:",
         "acorn": "catalog:",
+        "acorn-loose": "catalog:",
         "acorn-walk": "catalog:",
         "fast-xml-parser": "catalog:"
     },
