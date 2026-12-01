@@ -34,7 +34,6 @@ constexpr double chord_tolerance = 0.25;
 constexpr double label_clearance = 16.0;
 constexpr double rank_emergence = 0.5;
 constexpr double turn_limit = 0.5;
-constexpr wchar_t increment_sign = L'Δ';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -679,30 +678,27 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
 
 // --- [TEXT]
 
-auto separator_of(std::optional<const CRhinoDoc&> document) -> wchar_t { return document ? document->m_dimstyle_table.CurrentDimStyle().DecimalSeparator() : ON_DimStyle::Default.DecimalSeparator(); }
-
-auto decimal_of(double value, int digits, wchar_t separator) -> ON_wString {
+auto number_of(double value, int digits, std::optional<const CRhinoDoc&> document) -> ON_wString {
     ON_wString text;
+    if (digits < 0) {
+        RhinoFormatNumber(value, text);
+        return text;
+    }
+    const wchar_t separator = document ? document->m_dimstyle_table.CurrentDimStyle().DecimalSeparator() : ON_DimStyle::Default.DecimalSeparator();
     ON_TextContent::FormatLength(value, ON_DimStyle::LengthDisplay::ModelUnits, 0.0, digits, ON_DimStyle::suppress_zero::None, false, separator, text);
-    return text;
-}
-
-auto plain_of(double value) -> ON_wString {
-    ON_wString text;
-    RhinoFormatNumber(value, text);
     return text;
 }
 
 auto length_of(const RasmRhinoFormat& shown, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
     if (!document) {
-        return shown.digits >= 0 ? decimal_of(value, shown.digits, separator_of(document)) : plain_of(value);
+        return number_of(value, shown.digits, std::nullopt);
     }
     ON_3dmUnitsAndTolerances units = document->Properties().ModelUnitsAndTolerances();
     if (shown.digits >= 0) {
         units.SetDistanceDisplayPrecision(shown.digits);
     }
     if (shown.dimension > 1) {
-        ON_wString text = decimal_of(value, units.DistanceDisplayPrecision(), separator_of(document));
+        ON_wString text = number_of(value, units.DistanceDisplayPrecision(), document);
         text += static_cast<wchar_t>(ON_UnicodeCodePoint::ON_Space);
         text += RhinoLocalizedUnitSystemName(false, false, true, units.m_unit_system);
         text += static_cast<wchar_t>(shown.dimension == 2 ? ON_UnicodeCodePoint::ON_Superscript2 : ON_UnicodeCodePoint::ON_Superscript3);
@@ -773,10 +769,7 @@ auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document)
     const std::span<const std::uint32_t> listed = changed.empty() ? std::span<const std::uint32_t>{held}.first(std::min<std::size_t>(held.size(), 1U)) : std::span<const std::uint32_t>{changed};
     ON_wString text;
     for (const auto [index, component] : std::views::zip(std::views::indices(listed.size()), listed)) {
-        if (index == 0U) {
-            text += increment_sign;
-        }
-        text += index == 0U ? L" " : L", ";
+        text += index == 0U ? L"Δ " : L", ";
         text += moved(component) > 0.0 ? L"+" : L"";
         text += format(list, list.rows.formats[list.rows.components[component].format], moved(component), document);
     }
@@ -848,12 +841,13 @@ auto format(const List& list, const RasmRhinoFormat& format, double value, std::
         case RasmRhinoFormatKindAngle:
             return angle_of(format, value, document);
         case RasmRhinoFormatKindNumber:
-            return format.digits >= 0 ? decimal_of(value * format.factor, format.digits, separator_of(document)) : plain_of(value * format.factor);
+            return number_of(value * format.factor, format.digits, document);
         case RasmRhinoFormatKindSplit:
             return split_of(list, format, value);
         case RasmRhinoFormatKindItem:
             return item_of(list, format, value);
         }
+        __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
     }();
     text += text_of(list.rows, format.suffix);
     return text;
@@ -871,6 +865,7 @@ auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
             case RasmRhinoReadingKindDisplacement:
                 return displacement_of(list, document);
             }
+            __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
         }();
     }
     return text;
