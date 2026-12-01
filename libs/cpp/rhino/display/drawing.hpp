@@ -301,7 +301,6 @@ struct Look {
     ON_Color ink;
     ON_Color halo;
     double width;
-    double halo_width;
     double scale;
     double opacity;
     double extent;
@@ -309,6 +308,7 @@ struct Look {
     double corner;
     double font_size;
     double dpi;
+    float halo_width;
     float dash_on;
     float dash_off;
 };

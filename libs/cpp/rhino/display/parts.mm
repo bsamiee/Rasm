@@ -335,7 +335,6 @@ auto resolved_of(const List& list, Evaluation& evaluation, std::uint32_t part, c
         .ink = paint(surface.ink),
         .halo = paint(surface.halo),
         .width = scalar(surface.width),
-        .halo_width = surface.halo_width,
         .scale = scalar(surface.scale),
         .opacity = scalar(surface.opacity),
         .extent = scalar(surface.extent),
@@ -343,6 +342,7 @@ auto resolved_of(const List& list, Evaluation& evaluation, std::uint32_t part, c
         .corner = scalar(surface.corner),
         .font_size = scalar(surface.font_size),
         .dpi = evaluation.dpi,
+        .halo_width = surface.halo_width,
         .dash_on = surface.dash_on,
         .dash_off = surface.dash_off,
     };
@@ -358,7 +358,6 @@ auto blended(const Look& from, const Look& to, double time) -> Look {
         .ink = mixed(from.ink, to.ink, time),
         .halo = mixed(from.halo, to.halo, time),
         .width = number(from.width, to.width),
-        .halo_width = number(from.halo_width, to.halo_width),
         .scale = number(from.scale, to.scale),
         .opacity = number(from.opacity, to.opacity),
         .extent = number(from.extent, to.extent),
@@ -366,6 +365,7 @@ auto blended(const Look& from, const Look& to, double time) -> Look {
         .corner = number(from.corner, to.corner),
         .font_size = number(from.font_size, to.font_size),
         .dpi = to.dpi,
+        .halo_width = length(from.halo_width, to.halo_width),
         .dash_on = length(from.dash_on, to.dash_on),
         .dash_off = length(from.dash_off, to.dash_off),
     };
@@ -497,7 +497,7 @@ auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::op
 auto cell_device_of(const List& list, const Evaluation& evaluation, const CRhinoViewport& viewport, const RasmRhinoPart& part, std::optional<ON_4iRect> cell) -> std::optional<ON_Xform> {
     ON_4iRect port{0, 0, 0, 0};
     return cell && viewport.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) ? device_of(projection_of(list, part, port, *cell), prefix_of(part, *cell, evaluation.dpi))
-                                                                                                   : std::nullopt;
+                                                                                                 : std::nullopt;
 }
 
 // --- [PLACEMENTS]
@@ -1131,7 +1131,7 @@ auto same(const Look& left, const Look& right) -> bool {
                           std::bit_cast<std::uint32_t>(look.stroke),
                           std::bit_cast<std::uint32_t>(look.halo),
                           std::bit_cast<std::uint64_t>(look.width),
-                          std::bit_cast<std::uint64_t>(look.halo_width),
+                          std::bit_cast<std::uint32_t>(look.halo_width),
                           std::bit_cast<std::uint64_t>(look.opacity),
                           std::bit_cast<std::uint64_t>(look.extent),
                           std::bit_cast<std::uint64_t>(look.inner)};
@@ -1217,7 +1217,7 @@ auto draw_part(List& list,
         draw_primitives(list, state, evaluation, pipeline, index, placed, look_with(list, evaluation, index, part.style, RasmRhinoStyleStateFocused, now), Source::Current, batch);
     }
     if (primary && cell) {
-        enlist(list, evaluation, pipeline, index, placed, *device, look, 0.0, true);
+        enlist(list, evaluation, pipeline, index, placed, *device, look, 0.0, Verdict::Accepted);
     }
     draw_primitives(list, state, evaluation, pipeline, index, placed, look, Source::Current, batch);
     if (cell) {
@@ -1280,7 +1280,7 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
         if (const std::optional<Run>& run = evaluation.readouts[index]; run && device) {
             static_cast<void>(label(pipeline,
                                     *run,
-                                    readout_candidate(list, evaluation, index, *run, *device, *selection.port, 0.0, true),
+                                    readout_candidate(list, evaluation, index, *run, *device, *selection.port, 0.0, Verdict::Accepted),
                                     look_with(list, evaluation, index, part.readout_style, readout_state(list, index, evaluation.placements[index].state), now),
                                     list.interaction.focused == index));
         }
@@ -1434,11 +1434,10 @@ auto frame_at(const List& list, Evaluation& evaluation, std::uint32_t part, cons
 auto mapped_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double value, Source source) -> double {
     const std::span<const RasmRhinoScalar> spans = slice(list.rows.scalars, motion.spans);
     const RasmRhinoComponent& component = list.rows.components[motion.components.first + index];
-    return spans.size() >= (2U * index) + 2U
-               ? std::lerp(scalar_of(list, evaluation, part, spans[2U * index], source),
-                           scalar_of(list, evaluation, part, spans[(2U * index) + 1U], source),
-                           fraction_of(ON_Interval{component.range.t0, component.range.t1}, has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic), value))
-               : value;
+    return spans.size() >= (2U * index) + 2U ? std::lerp(scalar_of(list, evaluation, part, spans[2U * index], source),
+                                                         scalar_of(list, evaluation, part, spans[(2U * index) + 1U], source),
+                                                         fraction_of(ON_Interval{component.range.t0, component.range.t1}, has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic), value))
+                                             : value;
 }
 
 auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform {
