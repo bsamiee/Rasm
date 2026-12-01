@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -50,6 +49,8 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
 
     public Terms Flag(bool value) => Count(value ? 1u : 0u);
 
+    public Terms Double(double value) => Written(value, sizeof(double));
+
     public Terms Pair(Vector2 value) => Written(value, 2 * sizeof(float));
 
     public Terms Vector(Vector3 value) => Written(new Vector4(value, 0f), 4 * sizeof(float));
@@ -71,6 +72,9 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
         };
 
     public Terms Record(Func<Terms, Terms> body) => Record(body(Empty));
+
+    internal Terms Values<T>(ReadOnlySpan<T> values) where T : unmanaged =>
+        Count((uint)values.Length) switch { var counted => counted with { Bytes = counted.Bytes.AddRange(MemoryMarshal.AsBytes(values)) } };
 
     public Call Called(string function) => new(function, Aligned(4 * sizeof(float)));
 
@@ -177,11 +181,9 @@ public static class Calls {
 
     // --- [ALPHA]
 
-    private const string PremultiplyFunction = "premultiply";
-
     internal static Call Unpremultiply { get; } = Positional(new PositionalOperation.Unpremultiply());
 
-    internal static Call Premultiply { get; } = Terms.Empty.Called(PremultiplyFunction);
+    internal static Call Premultiply { get; } = Positional(new PositionalOperation.Premultiply());
 
     // --- [COLOR]
 
@@ -263,6 +265,7 @@ public static class Calls {
             channels: static channels => Terms.Empty.Texture(channels.Source.Map(static source => (Table)new Table.Pass(source))).Signed(channels.Map[0]).Signed(channels.Map[1]).Signed(channels.Map[2]).Signed(channels.Map[3])
                 .Called(Named(channels)),
             unpremultiply: static unpremultiply => Terms.Empty.Called(Named(unpremultiply)),
+            premultiply: static premultiply => Terms.Empty.Called(Named(premultiply)),
             edgeSource: static edge => edge.Source.Switch(Terms.Empty,
                 color: static (terms, _) => terms,
                 hue: static (terms, _) => terms,
@@ -284,7 +287,7 @@ public static class Calls {
             .Texture(Texels(diffused.Kernel.Weights)).Called(Named(diffused));
 
     public static Call Jpeg(QuantizationScheme.Jpeg jpeg) =>
-        Terms.Empty.Signed(jpeg.Codec.Quality).Count(Ordinal(JpegColor.Items, jpeg.Codec.Color)).Signed(jpeg.Generations).Flag(jpeg.Coded.IsSome)
+        Terms.Empty.Signed(jpeg.Codec.Quality).Count(KernelCodes.Ordinal(JpegColor.Items, jpeg.Codec.Color)).Signed(jpeg.Generations).Flag(jpeg.Coded.IsSome)
             .Count((uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0)).Count((uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0)).Called(Named(jpeg));
 
     // --- [COMPOSITING]
@@ -294,7 +297,7 @@ public static class Calls {
                 Terms.Empty.Count(composited.Compositing.Mode.BlendModeKey).Scalar(composited.Compositing.Opacity).Count((uint)composited.Compositing.Alpha)
                     .Count((uint)composited.Compositing.Masks.Count),
                 static (terms, mask) => terms.Record(content => mask.Key.Switch(
-                    content.Count(Ordinal(MaskOperation.Items, mask.Operation)).Flag(mask.Inverted).Count(Code<MaskKey>(mask.Key)).Texture(mask.Matte.Map(static matte => (Table)new Table.Pass(matte))),
+                    content.Count(KernelCodes.Ordinal(MaskOperation.Items, mask.Operation)).Flag(mask.Inverted).Count(KernelCodes.Code<MaskKey>(mask.Key)).Texture(mask.Matte.Map(static matte => (Table)new Table.Pass(matte))),
                     alpha: static (keyed, _) => keyed,
                     lightness: static (keyed, lightness) => keyed.Vector(lightness.Working.Luminance),
                     luminance: static (keyed, luminance) => keyed.Vector(luminance.Working.Luminance).Pair(new Vector2(luminance.Levels.Low, luminance.Levels.High)),
@@ -374,10 +377,10 @@ public static class Calls {
 
     private static Table Zones(Seq<ToneZone> zones) =>
         Rows(zones.Bind(static zone => Seq(zone.Red, zone.Green, zone.Blue, zone.Master)).Map(static curve => curve.Switch(
-            kept: static kept => Seq(new Vector4(Code<ZoneCurve>(kept), 0f, 0f, 0f), Vector4.Zero) + Knots(None),
-            forward: static forward => Seq(new Vector4(Code<ZoneCurve>(forward), 0f, 0f, 0f), Vector4.Zero) + Knots(Some(forward.Knots)),
-            inverse: static inverse => Seq(new Vector4(Code<ZoneCurve>(inverse), inverse.Anchor, inverse.Gain, 0f), Vector4.Zero) + Knots(Some(inverse.Knots)),
-            tailed: static tailed => Seq(new Vector4(Code<ZoneCurve>(tailed), tailed.Below.Anchor, tailed.Below.Gain, 0f), new Vector4(tailed.Start, tailed.Quadratic, tailed.Linear, tailed.Constant))
+            kept: static kept => Seq(new Vector4(KernelCodes.Code<ZoneCurve>(kept), 0f, 0f, 0f), Vector4.Zero) + Knots(None),
+            forward: static forward => Seq(new Vector4(KernelCodes.Code<ZoneCurve>(forward), 0f, 0f, 0f), Vector4.Zero) + Knots(Some(forward.Knots)),
+            inverse: static inverse => Seq(new Vector4(KernelCodes.Code<ZoneCurve>(inverse), inverse.Anchor, inverse.Gain, 0f), Vector4.Zero) + Knots(Some(inverse.Knots)),
+            tailed: static tailed => Seq(new Vector4(KernelCodes.Code<ZoneCurve>(tailed), tailed.Below.Anchor, tailed.Below.Gain, 0f), new Vector4(tailed.Start, tailed.Quadratic, tailed.Linear, tailed.Constant))
                 + Knots(Some(tailed.Below.Knots)))));
 
     private static Table Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
@@ -399,16 +402,6 @@ public static class Calls {
 
     internal static string Named(object value, object variant) => $"{Named(value)}_{Named(variant)}";
 
-    internal static uint Ordinal<T>(IReadOnlyList<T> items, T item) where T : class => (uint)items.Index().First(entry => ReferenceEquals(entry.Item, item)).Index;
-
-    internal static uint Code<TUnion>(TUnion value) where TUnion : class => Cases<TUnion>.Codes[value.GetType()];
-
-    private static class Cases<TUnion> {
-        internal static readonly FrozenDictionary<Type, uint> Codes =
-            typeof(TUnion).GetNestedTypes().Where(static nested => nested.IsAssignableTo(typeof(TUnion))).OrderBy(static nested => nested.MetadataToken).Index()
-                .ToFrozenDictionary(static entry => entry.Item, static entry => (uint)entry.Index);
-    }
-
     // --- [WRITERS]
 
     extension(Terms terms) {
@@ -419,7 +412,7 @@ public static class Calls {
             terms.Scalar(curve.Base).Vector(curve.LogSideSlope).Vector(curve.LogSideOffset).Vector(curve.LinSideSlope).Vector(curve.LinSideOffset).Flag(curve.Camera.IsSome)
                 .Vector(curve.Camera.Map(static camera => camera.LinSideBreak).IfNone(Vector3.Zero)).Vector(curve.Camera.Map(static camera => camera.LinearSlope).IfNone(Vector3.Zero));
 
-        private Terms Transferred(Transfer function) =>
+        internal Terms Transferred(Transfer function) =>
             function.Switch(terms,
                 linear: static (written, _) => written,
                 gamma: static (written, gamma) => written.Scalar(gamma.Exponent).Scalar(gamma.Offset),
@@ -427,16 +420,16 @@ public static class Calls {
                 hlg: static (written, hlg) => written.Scalar((float)hlg.Range.WhiteLuminance).Scalar((float)hlg.Range.MaxLuminance).Vector(Gamut.Rec2020.Luminance),
                 acesCc: static (written, _) => written,
                 log: static (written, log) => log.Lower.Match(
-                    Some: lower => lower.Switch(written.Curve(log.Curve).Flag(true).Count(Code<LowerSegment>(lower)),
+                    Some: lower => lower.Switch(written.Curve(log.Curve).Flag(true).Count(KernelCodes.Code<LowerSegment>(lower)),
                         logarithmic: static (segment, logarithmic) => segment.Scalar(logarithmic.Joint).Curve(logarithmic.Curve),
                         power: static (segment, power) => segment.Scalar(power.Joint).Scalar(power.Scale).Scalar(power.Shift).Scalar(power.Exponent)),
                     None: () => written.Curve(log.Curve).Flag(false)));
 
-        private Terms Styled(GradingStyle style) => style.Encoding.Match(Some: curve => terms.Scalar(style.SaturationScale).Flag(true).Curve(curve), None: () => terms.Scalar(style.SaturationScale).Flag(false));
+        internal Terms Styled(GradingStyle style) => style.Encoding.Match(Some: curve => terms.Scalar(style.SaturationScale).Flag(true).Curve(curve), None: () => terms.Scalar(style.SaturationScale).Flag(false));
 
         private Terms Wheel(GradingRgbm wheel) => terms.Vector(new Vector4(wheel.Red, wheel.Green, wheel.Blue, wheel.Master));
 
-        private Terms Level(ToneLevel level, PixelPass input) =>
+        private Terms Level(WhiteLevel level, PixelPass input) =>
             level.Switch(terms,
                 @fixed: static (written, held) => written.Scalar(held.Value).Flag(false).Texture(None),
                 measured: (written, measured) => written.Scalar(0f).Flag(true).Texture(Statistic(input, measured.Statistic, measured.Working)));
@@ -461,20 +454,20 @@ public static class Calls {
                 .Flag(stock.BlackPoint.IsSome).Scalar(stock.BlackPoint.IfNone(0f)).Vector(stock.PostFilter).Vector(stock.Weights).Scalar(stock.MidtoneSaturation)
                 .Pair(stock.MidtoneWindow);
 
-        private Terms Seeded(HashSeed seed) => terms.Signed(seed.Seed).Count(seed.Period).Count(seed.Stream);
+        internal Terms Seeded(HashSeed seed) => terms.Signed(seed.Seed).Count(seed.Period).Count(seed.Stream);
 
-        private Terms Seeded(Option<HashSeed> seed) =>
+        internal Terms Seeded(Option<HashSeed> seed) =>
             seed.Match(Some: held => terms.Flag(true).Seeded(held), None: () => terms.Flag(false).Signed(0).Count(0u).Count(0u));
 
         private Terms Octaves(Octaves octaves) => terms.Scalar(octaves.Detail).Scalar(octaves.Roughness).Scalar(octaves.Lacunarity);
 
-        private Terms Iris(Iris iris) =>
+        internal Terms Iris(Iris iris) =>
             terms.Signed(iris.Blades).Scalar((float)iris.Rotation).Scalar((float)iris.Roundness).Scalar((float)iris.Obstruction).Scalar((float)iris.Squeeze).Scalar((float)iris.Circumradius);
 
-        private Terms Projected(Projection lens) =>
+        internal Terms Projected(Projection lens) =>
             lens.Switch(
-                terms.Count(Code<Projection>(lens)).Flag(lens.Upright).Count((uint)lens.Extent.Width).Count((uint)lens.Extent.Height).Count(Ordinal(WrapMode.Items, lens.Wrap.Across))
-                    .Count(Ordinal(WrapMode.Items, lens.Wrap.Down)),
+                terms.Count(KernelCodes.Code<Projection>(lens)).Flag(lens.Upright).Count((uint)lens.Extent.Width).Count((uint)lens.Extent.Height).Count(KernelCodes.Ordinal(WrapMode.Items, lens.Wrap.Across))
+                    .Count(KernelCodes.Ordinal(WrapMode.Items, lens.Wrap.Down)),
                 rectilinear: static (written, rectilinear) => written.Lens(Some(rectilinear.Window), rectilinear.Distortion, 0f, 0f, Vector2.Zero, 1f),
                 fitted: static (written, fitted) => written.Lens(Some(fitted.Distorted.Window), fitted.Distorted.Distortion, 0f, 0f, Vector2.Zero, fitted.Alpha),
                 orthographic: static (written, orthographic) => written.Lens(Some(orthographic.Window), None, 0f, 0f, Vector2.Zero, 1f),
@@ -492,7 +485,7 @@ public static class Calls {
                 .Scalar(distortion.Map(static lens => (float)lens.K3).IfNone(0f)).Scalar(distortion.Map(static lens => (float)lens.Fold).IfNone(0f)).Scalar(sweep).Scalar(ratio).Pair(panini)
                 .Scalar(alpha);
 
-        private Terms Camera(Camera camera) =>
+        internal Terms Camera(Camera camera) =>
             camera.Focus.Match(
                 Some: focus => terms.Matrix(camera.ViewToWorld).Projected(camera.Lens).Flag(true).Scalar((float)focus.FocalLength.Meters.ToDouble())
                     .Scalar((float)focus.FocusDistance.Meters.ToDouble()).Scalar((float)focus.FNumber),
@@ -500,15 +493,15 @@ public static class Calls {
 
         private Terms Noise(NoiseSource source) =>
             source.Basis.Switch(
-                terms.Scalar(source.ScaleX).Scalar(source.ScaleY).Scalar(source.DriftX).Scalar(source.DriftY).Scalar(source.Evolution).Count(Code<NoiseBasis>(source.Basis)),
-                perlin: static (written, perlin) => written.Signed(perlin.Dimensions.Key).Octaves(perlin.Octaves).Scalar(perlin.Distortion).Count(Ordinal(Fractal.Items, perlin.Fractal))
+                terms.Scalar(source.ScaleX).Scalar(source.ScaleY).Scalar(source.DriftX).Scalar(source.DriftY).Scalar(source.Evolution).Count(KernelCodes.Code<NoiseBasis>(source.Basis)),
+                perlin: static (written, perlin) => written.Signed(perlin.Dimensions.Key).Octaves(perlin.Octaves).Scalar(perlin.Distortion).Count(KernelCodes.Ordinal(Fractal.Items, perlin.Fractal))
                     .Scalar(perlin.Offset).Scalar(perlin.Gain),
-                voronoi: static (written, voronoi) => written.Signed(voronoi.Noise.Dimensions.Key).Octaves(voronoi.Noise.Octaves).Count(Ordinal(VoronoiFeature.Items, voronoi.Noise.Feature))
+                voronoi: static (written, voronoi) => written.Signed(voronoi.Noise.Dimensions.Key).Octaves(voronoi.Noise.Octaves).Count(KernelCodes.Ordinal(VoronoiFeature.Items, voronoi.Noise.Feature))
                     .Scalar(voronoi.Noise.Exponent).Scalar(voronoi.Noise.Randomness).Scalar(voronoi.Noise.Smoothness),
                 gabor: static (written, gabor) => written.Signed(gabor.Dimensions.Key).Scalar(gabor.Frequency).Scalar(gabor.Anisotropy).Scalar((float)gabor.Orientation.Radians.ToDouble()),
                 magic: static (written, magic) => written.Signed(magic.Noise.Depth).Scalar(magic.Noise.Distortion),
-                wave: static (written, wave) => written.Signed(wave.Dimensions.Key).Octaves(wave.Octaves).Scalar(wave.Distortion).Count(Ordinal(WaveForm.Items, wave.Form))
-                    .Count(Ordinal(WaveProfile.Items, wave.Profile)).Scalar((float)wave.Phase.Radians.ToDouble()).Scalar(wave.DetailScale),
+                wave: static (written, wave) => written.Signed(wave.Dimensions.Key).Octaves(wave.Octaves).Scalar(wave.Distortion).Count(KernelCodes.Ordinal(WaveForm.Items, wave.Form))
+                    .Count(KernelCodes.Ordinal(WaveProfile.Items, wave.Profile)).Scalar((float)wave.Phase.Radians.ToDouble()).Scalar(wave.DetailScale),
                 white: static (written, white) => written.Signed(white.Dimensions.Key));
 
         private Terms Thresholds(ThresholdMap thresholds) =>
@@ -543,13 +536,13 @@ public static class Calls {
                     .Pair(shaken.Shake.Amplitude).Scalar(shaken.Shake.Rotation).Scalar(shaken.Shake.Zoom).Octaves(shaken.Shake.Octaves).Seeded(shaken.Shake.Seed).Scalar(shaken.Share)));
 
         private Terms Header(CoordinateMap map) =>
-            terms.Count(Code<CoordinateMap>(map)).Count(Ordinal(Sampling.Items, map.Sampling)).Count(Ordinal(WrapMode.Items, map.Wrap.Across)).Count(Ordinal(WrapMode.Items, map.Wrap.Down));
+            terms.Count(KernelCodes.Code<CoordinateMap>(map)).Count(KernelCodes.Ordinal(Sampling.Items, map.Sampling)).Count(KernelCodes.Ordinal(WrapMode.Items, map.Wrap.Across)).Count(KernelCodes.Ordinal(WrapMode.Items, map.Wrap.Down));
 
         private Terms Displaced(Displacement field) =>
-            field.Switch(terms.Count(Code<Displacement>(field)),
+            field.Switch(terms.Count(KernelCodes.Code<Displacement>(field)),
                 twirl: static (written, twirl) => written.Scalar(twirl.Angle).Scalar(twirl.Radius).Scalar(twirl.Falloff).Signed(twirl.Arms).Scalar(twirl.ArmOffset),
                 bulge: static (written, bulge) => written.Scalar(bulge.Amount).Pair(bulge.Axes).Scalar(bulge.Radius),
-                wave: static (written, wave) => written.Count(Ordinal(WaveProfile.Items, wave.Profile)).Signed(wave.Count).Pair(new Vector2(wave.Wavelength.Low, wave.Wavelength.High))
+                wave: static (written, wave) => written.Count(KernelCodes.Ordinal(WaveProfile.Items, wave.Profile)).Signed(wave.Count).Pair(new Vector2(wave.Wavelength.Low, wave.Wavelength.High))
                     .Pair(new Vector2(wave.Amplitude.Low, wave.Amplitude.High)).Pair(wave.Amount).Scalar(wave.Direction).Scalar(wave.Spread).Scalar(wave.Shift).Flag(wave.Rings.IsSome)
                     .Scalar(wave.Rings.Map(static ring => (float)ring.Turn.Radians.ToDouble()).IfNone(0f)).Scalar(wave.Rings.Map(static ring => (float)ring.Radius).IfNone(0f))
                     .Seeded(wave.Seed),
@@ -580,9 +573,9 @@ public static class Calls {
             intersection: static (frame, intersection) => (Postfix(intersection.First, frame) + Postfix(intersection.Second, frame)).Add(Operator(intersection, intersection.Smoothing, -1)),
             morph: static (frame, morph) => (Postfix(morph.First, frame) + Postfix(morph.Second, frame)).Add(Operator(morph, morph.Progress, -1)));
 
-    private static Instruction Leaf(DistanceField node, Matrix3x2 frame, Vector4 first, Vector4 second) => new(Code<DistanceField>(node), frame, first, second, 1);
+    private static Instruction Leaf(DistanceField node, Matrix3x2 frame, Vector4 first, Vector4 second) => new(KernelCodes.Code<DistanceField>(node), frame, first, second, 1);
 
-    private static Instruction Operator(DistanceField node, float value, int change) => new(Code<DistanceField>(node), Matrix3x2.Identity, new Vector4(value, 0f, 0f, 0f), Vector4.Zero, change);
+    private static Instruction Operator(DistanceField node, float value, int change) => new(KernelCodes.Code<DistanceField>(node), Matrix3x2.Identity, new Vector4(value, 0f, 0f, 0f), Vector4.Zero, change);
 
     private static Table Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new Table.Pass(new PixelPass.Measured(input, new Measurement.Luminance(statistic, working)));
 }

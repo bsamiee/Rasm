@@ -28,50 +28,47 @@ public abstract partial record Work {
     public sealed record Denoised(PixelPass.Denoised Pass) : Work;
 }
 
-public sealed record Node(PixelPass Pass, Work Work, Seq<int> Inputs, int Readers, bool Constant);
+public sealed record Node(UInt128 Digest, Work Work, Seq<int> Inputs, int Readers, bool Constant);
+
+public sealed record Lowered(UInt128 Digest, Work Work, Seq<UInt128> Edges, bool Constant);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Plan {
-    private sealed record Lowered(Work Work, Seq<PixelPass> Edges, bool Constant);
+    private sealed record Walk(Seq<UInt128> Order, HashMap<UInt128, Lowered> Nodes);
 
-    private sealed record Walk(Seq<PixelPass> Order, HashMap<PixelPass, Lowered> Lowered);
-
-    public static Seq<Node> Of(PixelPass root, Func<PixelPass, Option<IMTLTexture>> cached) {
-        PixelPass top = Resolved(root);
-        Walk walk = Visited(new Walk([], []), top, cached);
-        HashMap<PixelPass, int> readers = walk.Order.Bind(pass => walk.Lowered[pass].Edges).Add(top)
-            .Fold(HashMap<PixelPass, int>(), static (counts, pass) => counts.AddOrUpdate(pass, static count => count + 1, 1));
-        Func<PixelPass, bool> absorbed = pass => Absorbed(walk, readers, pass);
-        Seq<(PixelPass Pass, Lowered Lowered)> kept = walk.Order.Filter(pass => !absorbed(pass)).Map(pass => (pass, Merged(walk, absorbed, pass)));
-        FrozenDictionary<PixelPass, int> index = kept.Index().ToFrozenDictionary(static entry => entry.Item.Pass, static entry => entry.Index);
-        Seq<Seq<int>> inputs = kept.Map(entry => entry.Lowered.Edges.Map(edge => index[edge]));
-        return kept.Zip(inputs).Map(entry => new Node(
-            entry.First.Pass,
-            entry.First.Lowered.Work,
-            entry.Second,
-            inputs.Fold(entry.First.Pass == top ? 1 : 0, (count, read) => read.Exists(at => at == index[entry.First.Pass]) ? count + 1 : count),
-            entry.First.Lowered.Constant));
+    public static Seq<Node> Of(PassGraph graph, PixelPass root, Func<UInt128, Option<IMTLTexture>> cached) {
+        UInt128 top = graph.Digest(root);
+        Walk walk = Reached(graph, new Walk([], []), top, cached);
+        HashMap<UInt128, Seq<UInt128>> readers = walk.Order.Fold(HashMap<UInt128, Seq<UInt128>>(), (held, digest) =>
+            walk.Nodes[digest].Edges.Fold(held, (state, edge) => state.AddOrUpdate(edge, found => found.Add(digest), Seq(digest))));
+        Func<UInt128, bool> absorbed = digest => Absorbed(graph, walk, readers, digest);
+        Seq<Lowered> kept = walk.Order.Filter(digest => !absorbed(digest)).Map(digest => Merged(graph, walk, absorbed, digest)).Strict();
+        FrozenDictionary<UInt128, int> index = kept.Index().ToFrozenDictionary(static entry => entry.Item.Digest, static entry => entry.Index);
+        Seq<Seq<int>> inputs = kept.Map(entry => entry.Edges.Map(edge => index[edge]).Strict()).Strict();
+        HashMap<int, int> counts = inputs.Fold(HashMap<int, int>(), static (held, edges) => edges.Fold(held, static (state, at) => state.AddOrUpdate(at, static count => count + 1, 1)));
+        return toSeq(kept.Index()).Map(entry => new Node(
+            entry.Item.Digest,
+            entry.Item.Work,
+            inputs[entry.Index],
+            counts.Find(entry.Index).IfNone(0) + (entry.Item.Digest == top ? 1 : 0),
+            entry.Item.Constant)).Strict();
     }
 
     // --- [WALK]
 
-    private static Walk Visited(Walk walk, PixelPass pass, Func<PixelPass, Option<IMTLTexture>> cached) =>
-        walk.Lowered.ContainsKey(pass)
+    private static Walk Reached(PassGraph graph, Walk walk, UInt128 digest, Func<UInt128, Option<IMTLTexture>> cached) =>
+        walk.Nodes.ContainsKey(digest)
             ? walk
-            : cached(pass).Match(
-                Some: texture => new Walk(walk.Order.Add(pass), walk.Lowered.Add(pass, new Lowered(new Work.Cached(texture), [], Constant: true))),
-                None: () => Lowering(pass) switch {
-                    var work => Edges(pass, work) switch {
-                        var edges => edges.Fold(walk, (visited, edge) => Visited(visited, edge, cached)) switch {
-                            var visited => new Walk(visited.Order.Add(pass), visited.Lowered.Add(pass, new Lowered(work, edges, Constant(work, edges.Map(edge => visited.Lowered[edge].Constant))))),
-                        },
-                    },
+            : cached(digest).Match(
+                Some: texture => Added(walk, new Lowered(digest, new Work.Cached(texture), [], Constant: true)),
+                None: () => graph.Found(digest) switch {
+                    var lowered => Added(lowered.Edges.Fold(walk, (visited, edge) => Reached(graph, visited, edge, cached)), lowered),
                 });
 
-    private static Seq<PixelPass> Edges(PixelPass pass, Work work) => (pass.Inputs + Created(work)).Map(Resolved).Distinct();
+    private static Walk Added(Walk walk, Lowered lowered) => new(walk.Order.Add(lowered.Digest), walk.Nodes.Add(lowered.Digest, lowered));
 
-    private static Seq<PixelPass> Created(Work work) =>
+    internal static Seq<PixelPass> Created(Work work) =>
         work.Switch<Seq<PixelPass>>(
             frame: static _ => [],
             guide: static _ => [],
@@ -97,44 +94,44 @@ public static class Plan {
             lattice: static _ => None,
             curve: static _ => None)).Somes();
 
-    private static bool Constant(Work work, Seq<bool> inputs) => work is not (Work.Frame or Work.Guide or Work.Image { Source: ImageSource.File } or Work.Data { Source: ImageSource.File }) && inputs.ForAll(identity);
+    internal static bool Constant(Work work, Seq<bool> inputs) => work is not (Work.Frame or Work.Guide) && inputs.ForAll(identity);
 
     internal static PixelPass Resolved(PixelPass pass) =>
         pass switch {
             PixelPass.Point { Transform.Steps.IsEmpty: true } point => Resolved(point.Input),
             PixelPass.Quantized { Scheme: QuantizationScheme.Jpeg { Encoding: not Transfer.Linear } jpeg } quantized => new PixelPass.Point(
                 new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
-            PixelPass.Measured { Input: not PixelPass.Positional { Operation: PositionalOperation.Unpremultiply } } measured => new PixelPass.Measured(Straight(measured.Input), Compared(measured.Measurement)),
+            PixelPass.Measured { Input: not PixelPass.Positional { Operation: PositionalOperation.Unpremultiply } } measured => new PixelPass.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement)),
             _ => pass,
         };
 
-    private static PixelPass Straight(PixelPass pass) => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply());
+    private static PixelPass Unpremultiplied(PixelPass pass) => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply());
 
-    private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Straight(comparison.Reference)) : measurement;
+    private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
 
     // --- [FUSION]
 
-    private static bool Absorbed(Walk walk, HashMap<PixelPass, int> readers, PixelPass pass) =>
-        walk.Lowered[pass] is { Work: Work.Program } inner
-        && readers.Find(pass) == Some(1)
-        && walk.Order.Exists(reader => walk.Lowered[reader] is { Work: Work.Program outer } lowered
-            && outer.Source == pass
-            && lowered.Constant == inner.Constant
-            && !outer.Steps.Bind(Sources).Exists(source => Resolved(source) == pass));
+    private static bool Absorbed(PassGraph graph, Walk walk, HashMap<UInt128, Seq<UInt128>> readers, UInt128 digest) =>
+        walk.Nodes[digest] is { Work: Work.Program } inner
+        && readers.Find(digest).Case is Seq<UInt128> { Count: 1 } single
+        && walk.Nodes[single[0]] is { Work: Work.Program outer } lowered
+        && graph.Digest(outer.Source) == digest
+        && lowered.Constant == inner.Constant
+        && !outer.Steps.Bind(Sources).Exists(source => graph.Digest(source) == digest);
 
-    private static Lowered Merged(Walk walk, Func<PixelPass, bool> absorbed, PixelPass pass) =>
-        walk.Lowered[pass] switch {
-            { Work: Work.Program outer } lowered when absorbed(outer.Source) && Merged(walk, absorbed, outer.Source) is { Work: Work.Program inner } prefix =>
-                lowered with { Work = new Work.Program(inner.Source, Joined(inner.Steps, outer.Steps)), Edges = (prefix.Edges + lowered.Edges.Filter(edge => edge != outer.Source)).Distinct() },
+    private static Lowered Merged(PassGraph graph, Walk walk, Func<UInt128, bool> absorbed, UInt128 digest) =>
+        walk.Nodes[digest] switch {
+            { Work: Work.Program outer } lowered when absorbed(graph.Digest(outer.Source)) && Merged(graph, walk, absorbed, graph.Digest(outer.Source)) is { Work: Work.Program inner } prefix =>
+                lowered with { Work = new Work.Program(inner.Source, Joined(inner.Steps, outer.Steps)), Edges = (prefix.Edges + lowered.Edges.Filter(edge => edge != prefix.Digest)).Distinct() },
             var lowered => lowered,
         };
 
     private static Seq<Call> Joined(Seq<Call> inner, Seq<Call> outer) =>
-        inner.Last == Some(Calls.Premultiply) && outer.Head == Some(Calls.Unpremultiply) ? inner.Take(inner.Count - 1) + outer.Tail : inner + outer;
+        ReferenceEquals(inner.Last.Case, Calls.Premultiply) && ReferenceEquals(outer.Head.Case, Calls.Unpremultiply) ? inner.Take(inner.Count - 1) + outer.Tail : inner + outer;
 
     // --- [LOWERING]
 
-    private static Work Lowering(PixelPass pass) =>
+    internal static Work Lowering(PixelPass pass) =>
         pass.Switch<Work>(
             frame: static _ => new Work.Frame(),
             guide: static guide => new Work.Guide(guide.Role),

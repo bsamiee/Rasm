@@ -1,5 +1,6 @@
 using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -11,10 +12,10 @@ namespace Rasm.Imaging.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Retained(HashMap<PixelPass, IMTLTexture> Passes, HashMap<(Type Kind, UInt128 Digest), IMTLTexture> Contents) {
+internal sealed record Retained(HashMap<UInt128, IMTLTexture> Passes, HashMap<(Type Kind, UInt128 Digest), IMTLTexture> Contents) {
     internal static Retained Empty { get; } = new([], []);
 
-    internal Retained Kept(PixelPass pass, IMTLTexture texture) => this with { Passes = Passes.AddOrUpdate(pass, texture) };
+    internal Retained Kept(UInt128 pass, IMTLTexture texture) => this with { Passes = Passes.AddOrUpdate(pass, texture) };
 
     internal Retained Kept((Type Kind, UInt128 Digest) key, IMTLTexture texture) => this with { Contents = Contents.AddOrUpdate(key, texture) };
 }
@@ -22,20 +23,23 @@ internal sealed record Retained(HashMap<PixelPass, IMTLTexture> Passes, HashMap<
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Textures(IMTLDevice device) {
-    private const int MaximumWidth = 16_384;
+    private const int MaximumExtent = 16_384;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
     private readonly Atom<Retained> retained = Atom(Retained.Empty);
 
     // --- [CACHE]
 
-    internal Option<IMTLTexture> Constant(PixelPass pass) => retained.Value.Passes.Find(pass);
+    internal Option<IMTLTexture> Constant(UInt128 digest) => retained.Value.Passes.Find(digest);
 
     internal Option<IMTLTexture> Content((Type Kind, UInt128 Digest) key) => retained.Value.Contents.Find(key);
 
     internal Unit Retain(Retained used) => ignore(retained.Swap(_ => (ulong)device.CurrentAllocatedSize > device.RecommendedMaxWorkingSetSize ? Retained.Empty : used));
 
     // --- [ALLOCATION]
+
+    internal static Fin<PixelExtent> Bounded(PixelExtent extent) =>
+        Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
 
     internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers) {
         MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(
@@ -47,9 +51,9 @@ public sealed class Textures(IMTLDevice device) {
     internal Fin<IMTLTexture> Persistent(PixelExtent extent) => Created(extent.Width, extent.Height, MTLStorageMode.Private);
 
     private Fin<IMTLTexture> Created(int width, int height, MTLStorageMode storage) =>
-        Optional(device.CreateTexture(new MTLTextureDescriptor {
-            TextureType = MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)width, Height = (nuint)height, Usage = Usage, StorageMode = storage,
-        })).ToFin(Fault.Of(MetalReason.Refused, (width, height)));
+        PixelExtent.Validated(width, height).Bind(Bounded).Bind(extent => Optional(device.CreateTexture(new MTLTextureDescriptor {
+            TextureType = MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)extent.Width, Height = (nuint)extent.Height, Usage = Usage, StorageMode = storage,
+        })).ToFin(Fault.Of(MetalReason.Refused, (width, height))));
 
     // --- [UPLOADS]
 
@@ -76,7 +80,7 @@ public sealed class Textures(IMTLDevice device) {
     }
 
     internal Fin<IMTLTexture> Uploaded(Table.Curve table) {
-        (int width, int height) = (int.Min(table.Values.Length, MaximumWidth), (table.Values.Length + MaximumWidth - 1) / MaximumWidth);
+        (int width, int height) = (int.Min(table.Values.Length, MaximumExtent), (table.Values.Length + MaximumExtent - 1) / MaximumExtent);
         using SpanOwner<Vector4> entries = SpanOwner<Vector4>.Allocate(width * height, AllocationMode.Clear);
         Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(entries.Span).AsSpan2D(width * height, 4);
         for (int channel = 0; channel < 3; channel++)
@@ -96,18 +100,23 @@ public sealed class Textures(IMTLDevice device) {
     // --- [DIGESTS]
 
     internal static UInt128 Digest(PixelFrame frame) =>
-        Hashed(static (digest, frame) => digest.Integer(frame.Size.Width).Integer(frame.Size.Height).Bytes(MemoryMarshal.AsBytes(frame.Block)), frame);
+        Memoized(frame, static frame => Hashed(static (digest, held) => digest.Integer(held.Size.Width).Integer(held.Size.Height).Bytes(MemoryMarshal.AsBytes(held.Block)), frame));
 
     internal static UInt128 Digest(ImageSource.File file, DateTime written) =>
         Hashed(static (digest, held) => digest.Text(held.File.Path).Text(held.File.Layer.IfNone(string.Empty)).Integer(held.Written.Ticks), (File: file, Written: written));
 
     internal static UInt128 Digest(Table.Texels table) => Hashed(static (digest, table) => digest.Integer(table.Width).Bytes(MemoryMarshal.AsBytes(table.Values.AsSpan())), table);
 
-    internal static UInt128 Digest(Table.Lattice table) => Hashed(static (digest, table) => digest.Integer(table.Values.Size).Bytes(MemoryMarshal.AsBytes(table.Values.Data)), table);
+    internal static UInt128 Digest(Table.Lattice table) =>
+        Memoized(table.Values, static values => Hashed(static (digest, held) => digest.Integer(held.Size).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)), values));
 
     internal static UInt128 Digest(Table.Curve table) =>
-        Hashed(static (digest, table) => digest.Integer(table.Values.Length).Flag(table.Values.HalfDomain).Bytes(MemoryMarshal.AsBytes(table.Values.Channel(0)))
-            .Bytes(MemoryMarshal.AsBytes(table.Values.Channel(1))).Bytes(MemoryMarshal.AsBytes(table.Values.Channel(2))), table);
+        Memoized(table.Values, static values => Hashed(static (digest, held) => digest.Integer(held.Length).Flag(held.HalfDomain).Floats(held.DomainMinimum).Floats(held.DomainMaximum)
+            .Bytes(MemoryMarshal.AsBytes(held.Channel(0))).Bytes(MemoryMarshal.AsBytes(held.Channel(1))).Bytes(MemoryMarshal.AsBytes(held.Channel(2))), values));
+
+    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> Memo = new();
+
+    private static UInt128 Memoized<T>(T value, Func<T, UInt128> digest) where T : class => Memo.GetValue(value, held => new StrongBox<UInt128>(digest((T)held))).Value;
 
     private static UInt128 Hashed<T>(Func<XxHash128, T, XxHash128> fields, T value) => fields(new XxHash128(), value).GetCurrentHashAsUInt128();
 }
@@ -137,6 +146,8 @@ internal static class Canonical {
             digest.Integer(value.Length).Append(value);
             return digest;
         }
+
+        internal XxHash128 Floats(Vector3 value) => digest.Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<Vector3>(in value)));
 
         internal XxHash128 Text(string value) => digest.Bytes(System.Text.Encoding.UTF8.GetBytes(value));
     }

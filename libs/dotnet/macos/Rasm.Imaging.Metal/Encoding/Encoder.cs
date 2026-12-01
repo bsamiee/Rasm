@@ -30,6 +30,7 @@ public sealed partial class MetalReason : IFaultReason {
     public static readonly MetalReason Missing = new("not available");
     public static readonly MetalReason Refused = new("refused by Metal");
     public static readonly MetalReason Mismatch = new("mismatched extent");
+    public static readonly MetalReason Oversize = new("past the device's texture limit");
     public static readonly MetalReason Failed = new("failed on the GPU");
 
     public string Message { get; }
@@ -62,12 +63,18 @@ public sealed class PassEncoder {
         select buffer;
 
     private IO<MPSImage> Encoded(MPSCommandBuffer buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
-        from nodes in IO.lift(() => Plan.Of(pass, Textures.Constant))
+        from graph in IO.lift(() => new PassGraph(Contents))
+        from nodes in IO.lift(() => Plan.Of(graph, pass, Textures.Constant))
         from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
-        let scope = new CommandScope(this, buffer, frame, recording)
+        let scope = new CommandScope(this, buffer, frame, recording, graph)
         from root in scope.Encoded(nodes, output)
         from _ in IO.lift(() => scope.Finished(nodes))
         select root;
+
+    private static UInt128 Contents(ImageSource source) =>
+        source.Switch(
+            frame: static held => Textures.Digest(held.Data),
+            file: static file => Textures.Digest(file, File.GetLastWriteTimeUtc(file.Path)));
 
     // --- [READ_BACKS]
 
@@ -136,21 +143,22 @@ public sealed class CommandScope {
     private readonly PassEncoder encoder;
     private readonly Option<FrameTextures> frame;
     private readonly Timings.Recording recording;
-    private HashMap<PixelPass, MPSImage> encoded = [];
+    private readonly PassGraph graph;
+    private HashMap<UInt128, MPSImage> encoded = [];
     private Seq<MPSTemporaryImage> held = [];
     private Retained used = Retained.Empty;
 
-    internal CommandScope(PassEncoder encoder, MPSCommandBuffer buffer, Option<FrameTextures> frame, Timings.Recording recording) =>
-        (this.encoder, Buffer, this.frame, this.recording) = (encoder, buffer, frame, recording);
+    internal CommandScope(PassEncoder encoder, MPSCommandBuffer buffer, Option<FrameTextures> frame, Timings.Recording recording, PassGraph graph) =>
+        (this.encoder, Buffer, this.frame, this.recording, this.graph) = (encoder, buffer, frame, recording, graph);
 
     public IMTLDevice Device => encoder.Device;
     public MPSCommandBuffer Buffer { get; }
 
     // --- [IMAGES]
 
-    public IO<MPSImage> Image(PixelPass pass) => IO.lift(() => encoded.Find(Plan.Resolved(pass)).ToFin(Fault.Of(MetalReason.Missing, pass)));
+    public IO<MPSImage> Image(PixelPass pass) => IO.lift(() => encoded.Find(graph.Digest(pass)).ToFin(Fault.Of(MetalReason.Missing, Calls.Named(pass))));
 
-    public MPSTemporaryImage Temporary(PixelExtent extent, int readers) => Textures.Temporary(Buffer, extent, readers);
+    public IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers) => IO.lift(Textures.Bounded(extent)).Map(bounded => Textures.Temporary(Buffer, bounded, readers));
 
     public IO<Unit> Dispatch(Call call, MPSImage destination, Seq<MPSImage> inputs) =>
         from pipeline in encoder.Programs.Kernel(typeof(Programs).Assembly, call.Function)
@@ -163,7 +171,7 @@ public sealed class CommandScope {
     internal IO<MPSImage> Encoded(Seq<Node> nodes, Output output) =>
         toSeq(nodes.Index()).Fold(
             IO.pure(Option<MPSImage>.None),
-            (prior, entry) => prior.Bind(_ => Encoded(entry.Item, entry.Index, entry.Index == nodes.Count - 1 ? Some(output) : None, entry.Item.Inputs.Map(input => encoded[nodes[input].Pass])).Map(static image => Some(image))))
+            (prior, entry) => prior.Bind(_ => Encoded(entry.Item, entry.Index, entry.Index == nodes.Count - 1 ? Some(output) : None, entry.Item.Inputs.Map(input => encoded[nodes[input].Digest])).Map(static image => Some(image))))
             .Bind(static root => IO.lift(root.ToFin(Fault.Of(MetalReason.Missing, nameof(Plan)))));
 
     internal Unit Finished(Seq<Node> nodes) =>
@@ -173,16 +181,16 @@ public sealed class CommandScope {
         from counts in IO.lift(() => Pin(inputs))
         from image in Encoded(node, stage, output)
         from _ in IO.lift(() => Release(counts))
-        from placed in IO.lift(() => Recorded(node.Pass, image, stage))
+        from placed in IO.lift(() => Recorded(node.Digest, image, stage))
         select placed;
 
     private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output) =>
         node.Work.Switch<IO<MPSImage>>(
-            frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), node.Pass, output),
+            frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
             guide: guide => Bound(frame.Bind(bound => bound.Guides.Find(guide.Role)).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
             image: image => Uploaded(image.Source, typeof(PixelPass.Image), encoder.Textures.Associated).Bind(texture => Placed(new MPSImage(texture, 4), output)),
             data: data => Uploaded(data.Source, typeof(PixelPass.Data), encoder.Textures.Uploaded).Bind(texture => Placed(new MPSImage(texture, 4), output)),
-            cached: cached => IO.lift(() => Kept(node.Pass, cached.Texture)).Bind(texture => Placed(new MPSImage(texture, 4), output)),
+            cached: cached => IO.lift(() => Kept(node.Digest, cached.Texture)).Bind(texture => Placed(new MPSImage(texture, 4), output)),
             program: program =>
                 from source in Image(program.Source)
                 from extent in Extent(source)
@@ -252,8 +260,8 @@ public sealed class CommandScope {
                 from _ in Denoising.Denoise.Denoised(this, denoised.Pass, source, destination)
                 select destination);
 
-    private MPSImage Recorded(PixelPass pass, MPSImage image, int stage) {
-        encoded = encoded.AddOrUpdate(pass, image);
+    private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
+        encoded = encoded.AddOrUpdate(digest, image);
         recording.Staged(Buffer, stage);
         return image;
     }
@@ -289,8 +297,8 @@ public sealed class CommandScope {
 
     private IO<MPSImage> Allocated(Node node, PixelExtent extent) =>
         node.Constant
-            ? Persisted(extent).Bind(image => IO.lift(() => Kept(node.Pass, image.Texture)).Map(_ => image))
-            : IO.lift(() => (MPSImage)Textures.Temporary(Buffer, extent, node.Readers));
+            ? Persisted(extent).Bind(image => IO.lift(() => Kept(node.Digest, image.Texture)).Map(_ => image))
+            : Temporary(extent, node.Readers).Map(static image => (MPSImage)image);
 
     private IO<MPSImage> Persisted(PixelExtent extent) => IO.lift(encoder.Textures.Persistent(extent).Map(static texture => new MPSImage(texture, 4)));
 
@@ -316,8 +324,8 @@ public sealed class CommandScope {
 
     // --- [TEXTURES]
 
-    private IMTLTexture Kept(PixelPass pass, IMTLTexture texture) {
-        used = used.Kept(pass, texture);
+    private IMTLTexture Kept(UInt128 digest, IMTLTexture texture) {
+        used = used.Kept(digest, texture);
         return texture;
     }
 
