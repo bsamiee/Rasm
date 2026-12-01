@@ -1,0 +1,9 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true,
+    "title": "Serve",
+    "description": "Serves what the project's build wrote to the running hosts that load it, through the development server its host row names, until the run ends"
+}

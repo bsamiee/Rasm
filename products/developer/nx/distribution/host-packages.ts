@@ -72,6 +72,7 @@ interface Host {
         readonly pack?: (folder: Found, file: string, words: readonly string[]) => Step;
     };
     readonly install?: { readonly command: string; readonly help?: string; readonly platforms?: readonly string[]; readonly unpacked?: true; readonly run: (found: Found, words: readonly string[]) => Step };
+    readonly serve?: { readonly command: string; readonly run: (found: Found) => Step };
     readonly publish?: { readonly store: string; readonly command: string; readonly credential: string; readonly held: (found: Found, store: string, token: string) => Stored<boolean>; readonly push: (found: Found, store: string, token: string, words: readonly string[]) => Stored<Option.Option<string>> };
 }
 
@@ -411,6 +412,10 @@ const HOSTS: readonly Host[] = [
                 yield* installed([[plugin, target], ...listed]);
                 yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { discard: true });
             }, Effect.scoped),
+        },
+        serve: {
+            command: 'a UXP developer-tools broker on 127.0.0.1:14001 that loads the build into each running host its manifest names, reloads it on each rebuild, and lists each session at /json/list',
+            run: ({ at }) => Effect.flatMap(Effect.tryPromise({ try: () => import('@rasm/uxp/serve'), catch: (cause) => new Cause.UnknownError(cause, '@rasm/uxp/serve does not load') }), ({ serve }) => serve(at)),
         },
     },
     {
