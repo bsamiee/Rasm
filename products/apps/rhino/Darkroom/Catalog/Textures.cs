@@ -1,20 +1,15 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using MathNet.Numerics;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Metal;
 using Rasm.Metal.Encoding;
 using UnitsNet;
 
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct NoiseLayer(
-    Matrix4x4 Frame, NoiseTerms Noise, NoiseTerms Warp, Vector4 Vortex, Vector2 Envelope, float WarpGain, float Extinction, int Arms, uint Swirled, uint Enveloped, uint Incandescent, uint Absorbing,
-    HashSeed Seed);
 
 internal sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
     public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
@@ -28,7 +23,7 @@ internal sealed record NoiseTexture(
     NoiseSource Noise, FieldPlacement Placement, float Warp, NoiseBasis WarpBasis, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<NoiseTexture> {
     private const uint Stream = 12u;
 
-    private static readonly Octaves VoronoiOctaves = new(1f, 0.5f, 2f);
+    private static readonly Octaves VoronoiOctaves = Octaves.Create(1f, 0.5f, 2f);
     private static readonly Polynomial Smoother = new(0d, 0d, 0d, 10d, -15d, 6d);
 
     public Option<VortexField> VortexShape { get; init; }
@@ -38,7 +33,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Default { get; } = new(
         NoiseSource.Default with { ScaleX = ShortSideLength.Create(1f / 5f), ScaleY = ShortSideLength.Create(1f / 5f) }, FieldPlacement.Default, 0f,
-        NoiseBasis.Wave.Default with { Octaves = new(2f, 0.186957f, 2f), Distortion = 14.9f, Phase = Angle.FromRadians(-3d), DetailScale = 1.3f },
+        NoiseBasis.Wave.Default with { Octaves = Octaves.Create(2f, 0.186957f, 2f), Distortion = 14.9f, Phase = Angle.FromRadians(-3d), DetailScale = 1.3f },
         Presets.Grayscale, GeneratedLayer.Default, 0, Timing.Default);
 
     public static NoiseTexture TurbulentNoise { get; } = Default with { Noise = Default.Noise with { Evolution = 0.3f } };
@@ -78,7 +73,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Flow { get; } = (Cover: (Low: 0.37f, High: 0.87f), Tint: (Low: 0.62f, High: 1.1f)) switch {
         var (cover, tint) => Default with {
-            Noise = NoiseSource.Default with { Basis = NoiseBasis.Perlin.Default with { Octaves = new(2.48f, 0f, 12.4f), Distortion = 7.25f }, Evolution = 0.15f },
+            Noise = NoiseSource.Default with { Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(2.48f, 0f, 12.4f), Distortion = 7.25f }, Evolution = 0.15f },
             Warp = 0.0566f,
             Colors = Presets.Sampled(n => new Vector4(Vector3.Lerp(new(0.305f, 0.129f, 1f), new(1f, 0.059f, 0.298f), (float)Smoother.Evaluate(Presets.Map(n, tint))), Presets.Map(n, cover)), 0.37f, 0.62f, 0.87f, 1f),
             Layer = GeneratedLayer.Added,
@@ -87,7 +82,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Vortex { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Default with { Octaves = new(4f, 0.2f, 3f), Distortion = 0.5f },
+            Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(4f, 0.2f, 3f), Distortion = 0.5f },
             ScaleX = ShortSideLength.Create(1f / 6f),
             ScaleY = ShortSideLength.Create(1f / 6f),
             Evolution = 0.3f,
@@ -98,7 +93,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Fire { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Default with { Octaves = new(4f, 0.5f, 2f), Distortion = 1f },
+            Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(4f, 0.5f, 2f), Distortion = 1f },
             ScaleX = ShortSideLength.Create(0.5f / 0.7f),
             ScaleY = ShortSideLength.Create(1f / 0.7f),
             DriftY = 5f,
@@ -112,7 +107,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Smoke { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Default with { Octaves = new(5f, 0.55f, 2f), Distortion = 0.5f },
+            Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(5f, 0.55f, 2f), Distortion = 0.5f },
             ScaleX = ShortSideLength.Create(0.2f * ReferenceFrame.GreaterSide),
             ScaleY = ShortSideLength.Create(1.5f * 0.2f * ReferenceFrame.GreaterSide),
             DriftY = 0.05f * ReferenceFrame.GreaterSide,
@@ -124,7 +119,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Mist { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Default with { Octaves = new(3f, 0.45f, 2f) },
+            Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(3f, 0.45f, 2f) },
             ScaleX = ShortSideLength.Create(0.5f * ReferenceFrame.GreaterSide),
             ScaleY = ShortSideLength.Create(0.5f * 0.5f * ReferenceFrame.GreaterSide),
             DriftX = 0.02f * ReferenceFrame.GreaterSide,
@@ -145,15 +140,27 @@ internal sealed record NoiseTexture(
         let glow = state.Incandescence.Map(emission => emission.Glow(context.Working))
         from table in RampLight.Table([.. colors.Samples, .. glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], context)
         let time = (float)state.Timing.At(context).TotalSeconds
-        let noise = NoiseTerms.Of(state.Noise, time)
-        let warp = NoiseTerms.Of(state.Noise with { Basis = state.WarpBasis }, time)
         let vortex = state.VortexShape.IfNone(VortexField.Default)
         let envelope = state.Envelope.IfNone(FieldEnvelope.Default)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<NoiseLayer>(new NoiseLayer(
-                new Matrix4x4(state.Placement.Frame(context.Extent)), noise, warp, new Vector4((float)vortex.Twist.Radians, vortex.Radius, vortex.Tunnel, vortex.Spin * time),
-                new Vector2(envelope.Width, envelope.Height), 2f * state.Warp, state.Extinction.IfNone(0f), vortex.Arms, Convert.ToUInt32(state.VortexShape.IsSome), Convert.ToUInt32(state.Envelope.IsSome),
-                Convert.ToUInt32(glow.IsSome), Convert.ToUInt32(state.Extinction.IsSome), new HashSeed(state.Seed, 0u, Stream))),
+            new PixelKernel<NoiseLayer>(new NoiseLayer {
+                Noise = state.Noise.Terms(time),
+                WarpBasis = (state.Noise with { Basis = state.WarpBasis }).Terms(time),
+                Frame = state.Placement.Frame(context.Extent),
+                Seed = new HashSeed(state.Seed, 0u, Stream).Terms,
+                Colors = (uint)colors.Samples.Length,
+                Warp = state.Warp,
+                HasVortexShape = state.VortexShape.IsSome.Flag,
+                Arms = vortex.Arms,
+                Twist = (float)vortex.Twist.Radians,
+                Radius = vortex.Radius,
+                Tunnel = vortex.Tunnel,
+                Turns = vortex.Spin * time,
+                HasEnvelope = state.Envelope.IsSome.Flag,
+                Envelope = new Vector2(envelope.Width, envelope.Height),
+                HasExtinction = state.Extinction.IsSome.Flag,
+                Extinction = state.Extinction.IfNone(0f),
+            }),
             [table], context.Extent)));
 
     private static NoiseBasis.Voronoi Cellular(Octaves octaves, VoronoiFeature feature, float exponent, float randomness, float smoothness) =>
