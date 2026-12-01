@@ -21,7 +21,6 @@
 #include "rhino/display/drawing.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
-#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::display {
 
@@ -379,39 +378,23 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
     }
 }
 
-auto curves_of(const List& list, std::uint32_t primitive) -> std::vector<std::reference_wrapper<const ON_Curve>> {
-    const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    switch (row.kind) {
-    case RasmRhinoPrimitiveKindGeometry:
-        return present(ON_Curve::Cast(list.rows.geometries[row.data.geometry.geometry].get()), Refusal::Mismatched)
-            .transform([](const ON_Curve& curve) { return std::vector{std::cref(curve)}; })
-            .value_or(std::vector<std::reference_wrapper<const ON_Curve>>{});
-    case RasmRhinoPrimitiveKindPoint:
-    case RasmRhinoPrimitiveKindSector:
-    case RasmRhinoPrimitiveKindPath:
-    case RasmRhinoPrimitiveKindRuler:
-    case RasmRhinoPrimitiveKindShape:
-    case RasmRhinoPrimitiveKindLabel:
-    case RasmRhinoPrimitiveKindImage:
-    case RasmRhinoPrimitiveKindObject:
-        return list.built[primitive].strokes | std::views::transform([](const Stroke& stroke) { return std::cref(*stroke.curve); }) | std::ranges::to<std::vector>();
-    }
-}
-
 auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline, Marks& marks) -> void {
     const double on = static_cast<double>(look.dash_on) * view.dpi;
     const double off = static_cast<double>(look.dash_off) * view.dpi;
+    if (!(on > 0.0)) {
+        return;
+    }
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.revision);
     sha1.AccumulateUnsigned64(list.built[primitive].digest);
     accumulate(sha1, evaluation, view);
     sha1.AccumulateDouble(on);
     sha1.AccumulateDouble(off);
-    if (const std::uint64_t digest = digest_of(sha1); on > 0.0 && digest != marks.dashed) {
+    if (const std::uint64_t digest = digest_of(sha1); digest != marks.dashed) {
         marks.dashes.clear();
         marks.dashed = digest;
-        for (const ON_Curve& curve : curves_of(list, primitive)) {
-            dash(view, pipeline, curve, on, off, marks.dashes);
+        for (const Stroke& stroke : list.built[primitive].strokes) {
+            dash(view, pipeline, *stroke.curve, on, off, marks.dashes);
         }
     }
 }
