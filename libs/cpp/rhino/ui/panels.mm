@@ -100,7 +100,7 @@ public:
             const auto cells = display::indices_of(RasmRhinoRange{.first = 0U, .count = static_cast<std::uint32_t>(list->rows.cells.size())})
                                | std::views::filter([&](std::uint32_t cell) { return list->rows.cells[cell].panel == slot.panel; }) | std::ranges::to<std::vector>();
             for (const auto run : cells | std::views::chunk_by([&](std::uint32_t left, std::uint32_t right) { return list->rows.cells[left].row == list->rows.cells[right].row; })) {
-                std::vector<Child> children;
+                std::vector<ui::Child> children;
                 for (const std::uint32_t cell : run) {
                     const RasmRhinoCellKind kind = list->rows.cells[cell].kind;
                     children.push_back(reuse(prior, overlay, slot.list, cell, kind));
@@ -113,7 +113,8 @@ public:
                 } else {
                     AddChild(field);
                 }
-                rows_.push_back(Row{.list = slot.list, .shown = list->rows.cells[run.front()].shown, .controls = children | std::views::transform(&Child::control) | std::ranges::to<std::vector>()});
+                rows_.push_back(
+                    Row{.list = slot.list, .shown = list->rows.cells[run.front()].shown, .controls = children | std::views::transform(&ui::Child::control) | std::ranges::to<std::vector>()});
                 if (field != nullptr && children.size() > 2U) {
                     rows_.back().controls.push_back(field);
                 }
@@ -173,12 +174,12 @@ public:
     }
 
 private:
-    static auto reuse(std::vector<Built>& prior, const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> Child {
+    static auto reuse(std::vector<Built>& prior, const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> ui::Child {
         const auto found = std::ranges::find_if(prior, [&](const Built& built) { return rhino::same(built.list, list) && built.cell == cell && built.kind == kind; });
         return found != prior.end() ? found->child : cell_of(overlay, list, cell);
     }
 
-    auto nest(std::span<const Child> children) -> std::shared_ptr<CRhinoUserInterfaceControl> {
+    auto nest(std::span<const ui::Child> children) -> std::shared_ptr<CRhinoUserInterfaceControl> {
         const std::shared_ptr<CRhinoUserInterfaceGrid> nested = std::make_shared<CRhinoUserInterfaceGrid>(static_cast<int>(children.size() - 1U));
         for (const auto [column, child] : std::views::zip(std::views::iota(0), children | std::views::drop(1))) {
             nested->SetColumnFlexibleWidth(column, 1.0);
