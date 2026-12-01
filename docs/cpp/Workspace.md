@@ -133,11 +133,14 @@ Generation reads one LLVM and keeps its inputs:
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
-- `NativeSession.Open` passes the product's plug-in id and the generated `RASM_RHINO_ABI` to `rasm_rhino_open`, and `Session` closes the session through `rasm_rhino_close`
+- `NativeSession.Open` passes the product's plug-in id and the generated `RASM_RHINO_ABI` to `rasm_rhino_open`
+- `NativeSession` is a `SafeHandle` that `Session` disposes on Rhino's UI thread, and no finalizer calls `rasm_rhino_close`
+- `NativeSession.Invoke` references the handle during its call, so the close follows the last call in progress and later calls answer `Missing`
 - `ToFin` maps each status onto the `RhinoReason` of the same name in one exhaustive switch
 - `.config/.globalconfig` silences CS8524, as analyzers RASM3002 and RASM3004 refuse a catch-all arm
 - `Native.Call`, `Native.Find`, and `Native.Acquire` run each native call on Rhino's UI thread through `.OnUiThread()`, so face code tests no thread
 - `Native.Acquire` holds each engine as a scoped resource whose release calls the removal entry, taking `Missing` as an engine Rhino destroyed
+- `NativeHandle` passes its handle to its issuing session alone, as handle generations start at 1 in each session
 - `Native.Register` passes a handler through one `GCHandle<object>`, disposed on every outcome but `Done`, a throw included
 - `Native.Dispatch` tests `Target is TContext` and runs the handler in one `Session.Run` answering `Declined` on failure, and `Native.Released` disposes the handle in one of its own
 - Analyzer RASM2204 requires one `Session.Run` per `[UnmanagedCallersOnly]` body, as an exception leaving one aborts Rhino
