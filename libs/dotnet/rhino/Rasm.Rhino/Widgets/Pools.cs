@@ -172,11 +172,11 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     // --- [TABLES]
 
-    private static readonly Seq<(ModifierKey Modifier, NSEventModifierMask Mask)> Modifiers = [
-        (ModifierKey.MacCommand, NSEventModifierMask.CommandKeyMask),
-        (ModifierKey.Shift, NSEventModifierMask.ShiftKeyMask),
-        (ModifierKey.Alt, NSEventModifierMask.AlternateKeyMask),
-        (ModifierKey.MacControl, NSEventModifierMask.ControlKeyMask),
+    private static readonly Seq<(ModifierKey Modifier, uint Mask)> Modifiers = [
+        (ModifierKey.MacCommand, (uint)NSEventModifierMask.CommandKeyMask),
+        (ModifierKey.Shift, (uint)NSEventModifierMask.ShiftKeyMask),
+        (ModifierKey.Alt, (uint)NSEventModifierMask.AlternateKeyMask),
+        (ModifierKey.MacControl, (uint)NSEventModifierMask.ControlKeyMask),
     ];
 
     private static readonly Seq<(Func<DragPermits, bool> Holds, RasmRhinoDragFlagBits Flag)> Permissions = [
@@ -195,7 +195,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         (static held => held.Snaps, RasmRhinoRulerFlagBits.Snaps),
     ];
 
-    private static uint Masked(ModifierKey modifier) => Modifiers.Fold(0u, (mask, row) => modifier.HasFlag(row.Modifier) ? mask | (uint)row.Mask : mask);
+    private static uint Masked(ModifierKey modifier) => Modifiers.Fold(0u, (mask, row) => modifier.HasFlag(row.Modifier) ? mask | row.Mask : mask);
 
     // --- [LOWERING]
 
