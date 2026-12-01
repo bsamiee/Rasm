@@ -142,9 +142,9 @@
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="ReadFaceHeaders" BeforeTargets="ListBindingInputs">
-        <GetFileHash Files="@(BindingHeader)" Algorithm="SHA256">
-            <Output TaskParameter="Items" ItemName="_HashedFaceHeader" />
-        </GetFileHash>
+        <Exec Command="cmake -P &quot;$(RepositoryRoot)$(_NativeMember)digest.cmake&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_FaceDigest" />
+        </Exec>
         <ReadLinesFromFile File="%(BindingHeader.Identity)">
             <Output TaskParameter="Lines" ItemName="_FaceLine" />
         </ReadLinesFromFile>
@@ -152,10 +152,7 @@
             <_FaceMask Include="$([System.Text.RegularExpressions.Regex]::Match('%(_FaceLine.Identity)', '(?&lt;=^typedef uint32_t )RasmRhino\w+(?=Flags\b)'))" />
             <BindingRemap Include="@(_FaceMask->'%(Identity)FlagBits')" Declaration="%(_FaceMask.Identity)Flags" Attribute="System.Flags" />
         </ItemGroup>
-        <PropertyGroup>
-            <_FaceDigest>@(_HashedFaceHeader->Metadata('FileHash')->Substring(0, 16)->'0x%(Identity)UL', ' ^ ')</_FaceDigest>
-        </PropertyGroup>
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong FaceDigest = $(_FaceDigest)%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong FaceDigest = 0x$(_FaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" />
             <FileWrites Include="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" />
