@@ -63,7 +63,7 @@ steps {
   }
   ["editorconfig-checker"] = (Builtins.editorconfig_checker) {
     glob =
-      "**/*.{csproj,fsproj,vbproj,props,targets,slnx,pkl,plist,entitlements,globalconfig,xcconfig}"
+      "**/*.{csproj,fsproj,vbproj,props,targets,slnx,pkl,plist,entitlements,globalconfig,modulemap,xcconfig}"
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
     check { command { argv = checker + List("{{files}}") } }
     fix { command { argv = checker + List("-fix", "{{files}}") } }
