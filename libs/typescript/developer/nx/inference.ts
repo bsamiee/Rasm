@@ -39,7 +39,7 @@ import {
     workspaceDataDirectory,
 } from '@nx/devkit/internal';
 import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
@@ -230,7 +230,7 @@ const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: str
     const fs = yield* FileSystem.FileSystem;
     const read = (file: string) =>
         fs.readFileString(join(workspaceRoot, root, file)).pipe(
-            Effect.flatMap(Schema.decodeEffect(Overrides)),
+            Effect.flatMap((text) => Effect.mapError(Schema.decodeEffect(Overrides)(text), (cause) => new Cause.UnknownError(cause, `${posix.join(root, file)} states targets Nx cannot read`))),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Overrides.make({}))),
         );
     const [manifest, project] = yield* Effect.all([read('package.json'), read('project.json')], { concurrency: 'unbounded' });
@@ -346,4 +346,38 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, executors, extended, inferring, inferringFiles, inside, joined, line, linking, LISTED, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, resolveProviders, Root, Stated, tagged, templated, type Verbs, within };
+export {
+    above,
+    aggregated,
+    type Anchor,
+    anchored,
+    below,
+    caching,
+    contains,
+    EXECUTORS,
+    executors,
+    extended,
+    inferring,
+    inferringFiles,
+    inside,
+    joined,
+    line,
+    linking,
+    LISTED,
+    manifested,
+    Named,
+    namedInput,
+    child,
+    parsed,
+    type Pass,
+    PLATFORM,
+    projected,
+    required,
+    resolveProviders,
+    Root,
+    Stated,
+    tagged,
+    templated,
+    type Verbs,
+    within,
+};

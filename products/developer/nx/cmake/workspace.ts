@@ -265,7 +265,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     const overlays = Map.groupBy(
         yield* Effect.forEach(
             inputs.filter((file) => REGISTRIES.has(posix.basename(file))),
-            (file) => Effect.map(Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Registry)), resolveOverlays(file)),
+            (file) => fs.readFileString(join(workspaceRoot, file)).pipe(Effect.flatMap(Schema.decodeEffect(Registry)), Effect.mapBoth({ onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not read as vcpkg manifest or configuration`), onSuccess: resolveOverlays(file) })),
             { concurrency: 'unbounded' },
         ),
         ({ folder }) => folder,
