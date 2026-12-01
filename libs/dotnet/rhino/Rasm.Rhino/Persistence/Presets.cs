@@ -1,3 +1,4 @@
+using MathNet.Numerics;
 using Rasm.Rhino.Document.Files;
 using Rhino.PlugIns;
 using Rhino.UI;
@@ -14,16 +15,17 @@ public sealed partial class PresetName {
     public static Fin<PresetName> Validated(string value) => TryCreate(value, out PresetName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        (value, validationError) = value.TrimOrNullify() is { } trimmed && !trimmed.AsSpan().ContainsAny(NamePart.Reserved)
-            ? (trimmed, default(Fault<RhinoReason>?))
-            : (value, Fault.Of(RhinoReason.Unqualified, value));
+        (validationError, value) = value.TrimOrNullify() is { } trimmed && !trimmed.AsSpan().ContainsAny(NamePart.Reserved)
+            ? (default(Fault<RhinoReason>?), trimmed)
+            : (Fault.Of(RhinoReason.Unqualified, value), value);
 }
 
 public sealed record Preset(PresetName Name, Fin<ValueSet> Values) {
     public Option<FileInfo> File { get; internal init; }
 
-    public static Preset Of(PresetName name, Seq<ValueSet> parts) =>
-        new(name, new ValueSet(toHashMap(parts.Bind(static part => toSeq(part.Entries.AsIterable())))));
+    internal Fin<FileInfo> Saved => File.ToFin(Fault.Of(RhinoReason.Missing, Name));
+
+    public static Preset Of(PresetName name, Seq<ValueSet> parts) => new(name, ValueSet.Of(parts));
 }
 
 public sealed record PresetShelf(Seq<Preset> Stock, Map<PresetName, Preset> User) {
@@ -70,30 +72,27 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
         from current in CurrentIn(shelf)
         let listed = shelf.Listed
         let at = current.Map(held => listed.TakeWhile(preset => preset != held).Count).IfNone(steps > 0 ? -1 : 0)
-        from diff in (listed.IsEmpty ? Option<Preset>.None : listed.At((((at + steps) % listed.Count) + listed.Count) % listed.Count))
+        from diff in Some(listed).Filter(static rows => !rows.IsEmpty).Bind(rows => rows.At(Euclid.Modulus(at + steps, rows.Count)))
             .Match(Some: Apply, None: static () => IO.pure(ValueDiff.Empty))
         select diff;
 
     public IO<Preset> Save(PresetName name) => Added(name, Shown);
 
     public IO<Preset> Replace(Preset preset) =>
-        from file in IO.lift(preset.File.ToFin(Fault.Of(RhinoReason.Missing, preset.Name)))
+        from file in IO.lift(preset.Saved)
         from values in Shown
         from written in Written(file, values, overwrite: true)
         select preset with { Values = values };
 
     public IO<Preset> Rename(Preset preset, PresetName to) =>
         from shelf in Shelf
-        from file in IO.lift(preset.File.ToFin(Fault.Of(RhinoReason.Missing, preset.Name)))
-        from free in IO.lift(shelf.Find(to).ForAll(other => other.File.Exists(held => string.Equals(held.FullName, file.FullName, StringComparison.Ordinal))) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Taken, to))
+        from file in IO.lift(preset.Saved)
+        from free in IO.lift(Free(shelf.Find(to).Filter(other => other.File.ForAll(held => !string.Equals(held.FullName, file.FullName, StringComparison.Ordinal))), to))
         let target = Named(to)
         from moved in IO.lift(() => File.Move(file.FullName, target.FullName))
         select preset with { Name = to, File = Some(target) };
 
-    public static IO<Unit> Delete(Preset preset) =>
-        from file in IO.lift(preset.File.ToFin(Fault.Of(RhinoReason.Missing, preset.Name)))
-        from deleted in IO.lift(file.Delete)
-        select deleted;
+    public static IO<Unit> Delete(Preset preset) => IO.lift(preset.Saved).Bind(static file => IO.lift(file.Delete));
 
     public IO<Preset> Import(FileInfo source) =>
         IO.lift(PresetName.Validated(Path.GetFileNameWithoutExtension(source.Name))).Bind(name => Added(name, IO.lift(() => Read(source))));
@@ -103,11 +102,13 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
 
     private IO<Preset> Added(PresetName name, IO<ValueSet> read) =>
         from shelf in Shelf
-        from free in IO.lift(shelf.Find(name).IsNone ? Fin.Succ(unit) : Fault.Of(RhinoReason.Taken, name))
+        from free in IO.lift(Free(shelf.Find(name), name))
         from values in read
         let file = Named(name)
         from written in Written(file, values, overwrite: false)
         select new Preset(name, values) { File = Some(file) };
+
+    private static Fin<Unit> Free(Option<Preset> held, PresetName name) => Fault.Unless(held.IsNone, RhinoReason.Taken, name);
 
     // --- [FILES]
 
@@ -118,14 +119,13 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
     private FileInfo Named(PresetName name) => new(Path.Combine(Folder.FullName, name + Extension));
 
     private static IO<Map<PresetName, Preset>> Listed(DirectoryInfo folder) =>
-        IO.lift(() => toSeq(folder.EnumerateFiles($"*{Extension}")).Strict())
+        from files in IO.lift(() => toSeq(folder.EnumerateFiles($"*{Extension}")).Strict())
             .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FileInfo>()))
-            .Map(static files => files
-                .Map(static file => PresetName.Validated(Path.GetFileNameWithoutExtension(file.Name)).ToOption()
-                    .Map(name => (Name: name, Preset: new Preset(name, Read(file)) { File = Some(file) })))
-                .Somes().Strict())
-            .Bind(static rows => IO.lift(Conversions.Unique(rows, static row => row.Name)))
-            .Map(static rows => toMap(rows));
+        from rows in IO.lift(() => Conversions.Unique(
+            files.Choose(static file => PresetName.Validated(Path.GetFileNameWithoutExtension(file.Name)).ToOption()
+                .Map(name => (Name: name, Preset: new Preset(name, Read(file)) { File = Some(file) }))).Strict(),
+            static row => row.Name))
+        select toMap(rows);
 
     private static Fin<ValueSet> Read(FileInfo file) =>
         Try.lift(() => File.ReadAllText(file.FullName)).Run()

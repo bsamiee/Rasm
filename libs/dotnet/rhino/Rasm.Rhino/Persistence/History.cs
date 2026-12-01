@@ -1,9 +1,6 @@
-using System.Globalization;
-using System.Numerics;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.PlugIns;
 using Rhino;
-using Rhino.Collections;
 using Rhino.FileIO;
 
 namespace Rasm.Rhino.Persistence;
@@ -14,98 +11,45 @@ public sealed record HistoryLimits(int Capacity, Duration Window) {
     public static HistoryLimits Default { get; } = new(10, Duration.FromSeconds(5));
 }
 
-public sealed record HistoryEntry(BigInteger Serial, ValueDiff Diff, Instant At);
+public sealed record HistoryEntry(long Serial, ValueDiff Diff, Instant At);
 
-public sealed record ValueHistory {
+public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undone) {
 
-    // --- [STATE]
-
-    private ValueHistory(Seq<HistoryEntry> done, Seq<HistoryEntry> undone, BigInteger next) => (Done, Undone, Next) = (done, undone, next);
+    // --- [ARCHIVES]
 
     public const uint TypeCode = 0x4849_5354u;
-    public static ValueHistory Empty { get; } = new([], [], BigInteger.Zero);
-    public static DictionaryCodec<HashMap<Guid, ValueHistory>> Codec { get; } = new("ValueHistory", 1, Encoded, Histories);
-    public Seq<HistoryEntry> Done { get; }
-    public Seq<HistoryEntry> Undone { get; }
-    private BigInteger Next { get; }
+
+    public static DictionaryCodec<HashMap<Guid, ValueHistory>> Codec { get; } = ArchivableDictionaries.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 2);
 
     // --- [TRANSITIONS]
 
+    public static ValueHistory Empty { get; } = new([], []);
+
+    internal ValueHistory Swapped => new(Undone, Done);
+
+    private long Next => (Done + Undone).Fold(0L, static (next, entry) => Math.Max(next, entry.Serial + 1L));
+
     public ValueHistory Committed(ValueDiff diff, Instant at, HistoryLimits limits) =>
         diff.Changes.IsEmpty ? this : Done.Head
-            .Filter(head => Undone.IsEmpty && toHashSet(head.Diff.Changes.Keys) == toHashSet(diff.Changes.Keys)
-                && at >= head.At && at - head.At < limits.Window)
+            .Filter(head => Undone.IsEmpty && head.Diff.Changes.EqualsKeys(diff.Changes) && at >= head.At && at - head.At < limits.Window)
             .Match(
-                Some: head => new ValueHistory(
-                    (head.Diff.Then(diff) switch {
-                        { Changes.IsEmpty: true } => Done.Tail,
-                        var merged => new HistoryEntry(head.Serial, merged, at).Cons(Done.Tail),
-                    }).Take(limits.Capacity), Undone, Next),
-                None: () => new ValueHistory(new HistoryEntry(Next, diff, at).Cons(Done).Take(limits.Capacity), [], Next + BigInteger.One));
+                Some: head => Seq(head with { Diff = head.Diff.Then(diff), At = at }).Filter(static entry => !entry.Diff.Changes.IsEmpty) + Done.Tail,
+                None: () => new HistoryEntry(Next, diff, at).Cons(Done)) switch {
+                    var done => new ValueHistory(done.Take(limits.Capacity), []),
+                };
 
-    public ValueHistory Undo(BigInteger serial) =>
-        Done.Head.Filter(entry => entry.Serial == serial).Match(Some: entry => new ValueHistory(Done.Tail, entry.Cons(Undone), Next), None: () => this);
+    public ValueHistory Undo(long serial) =>
+        Done.Head.Filter(entry => entry.Serial == serial).Match(Some: entry => new ValueHistory(Done.Tail, entry.Cons(Undone)), None: () => this);
 
-    public ValueHistory Redo(BigInteger serial) => Swapped.Undo(serial).Swapped;
-
-    internal ValueHistory Swapped => new(Undone, Done, Next);
+    public ValueHistory Redo(long serial) => Swapped.Undo(serial).Swapped;
 
     public ValueHistory Followed(ValueDiff taken) =>
         (Undone.Head.Filter(entry => entry.Diff == taken).Map(entry => Redo(entry.Serial))
             | Done.Head.Filter(entry => entry.Diff == taken.Inverse()).Map(entry => Undo(entry.Serial))).IfNone(this);
 
-    public Option<ValueSet> Toward(BigInteger serial) =>
+    public Option<ValueSet> Toward(long serial) =>
         Done.Find(entry => entry.Serial == serial)
             .Map(_ => Done.TakeWhile(entry => entry.Serial >= serial).Fold(ValueDiff.Empty, static (later, entry) => entry.Diff.Then(later)).Inverse().After());
-
-    // --- [ARCHIVES]
-
-    private const string DoneKey = "Done";
-    private const string UndoneKey = "Undone";
-    private const string BeforeKey = "Before";
-    private const string AfterKey = "After";
-    private const string AtKey = "At";
-
-    private static Fin<ArchivableDictionary> Encoded(HashMap<Guid, ValueHistory> histories) =>
-        ArchivableDictionaries.Nested(toSeq(histories.AsIterable()).Map(static pair => (pair.Key.ToString("D", CultureInfo.InvariantCulture),
-            ArchivableDictionaries.Nested(Seq((DoneKey, Encoded(pair.Value.Done)), (UndoneKey, Encoded(pair.Value.Undone)))))));
-
-    private static Fin<ArchivableDictionary> Encoded(Seq<HistoryEntry> entries) =>
-        ArchivableDictionaries.Nested(entries.Map(static entry => (entry.Serial.ToString(CultureInfo.InvariantCulture), Encoded(entry))));
-
-    private static Fin<ArchivableDictionary> Encoded(HistoryEntry entry) =>
-        from target in ArchivableDictionaries.Nested(Seq((BeforeKey, ValueSet.Codec.ToDictionary(entry.Diff.Inverse().After())), (AfterKey, ValueSet.Codec.ToDictionary(entry.Diff.After()))))
-        from at in ArchivableDictionaries.Set(target, AtKey, entry.At.ToUnixTimeTicks())
-        select target;
-
-    private static Fin<HashMap<Guid, ValueHistory>> Histories(ArchivableDictionary source) =>
-        from rows in ArchivableDictionaries.Children(source)
-        from pairs in Products.Each(rows, static (row, index) =>
-            (Guid.TryParseExact(row.Key, "D", out Guid id) ? Fin.Succ(id) : Fault.Of(RhinoReason.Unreadable, row.Key, index), History(row.Value))
-                .Apply(static (id, history) => history.Map(held => (id, held))).As())
-        select toHashMap(pairs.Somes());
-
-    private static Fin<Option<ValueHistory>> History(ArchivableDictionary source) =>
-        (ArchivableDictionaries.Required<ArchivableDictionary>(source, DoneKey).Bind(Entries),
-         ArchivableDictionaries.Required<ArchivableDictionary>(source, UndoneKey).Bind(Entries))
-            .Apply(static (done, undone) => (done, undone).Apply(static (finished, reverted) => new ValueHistory(
-                toSeq(finished.OrderByDescending(static entry => entry.Serial)), toSeq(reverted.OrderBy(static entry => entry.Serial)),
-                finished.Concat(in reverted).Fold(BigInteger.Zero, static (next, entry) => BigInteger.Max(next, entry.Serial + BigInteger.One)))).As())
-            .As();
-
-    private static Fin<Option<Seq<HistoryEntry>>> Entries(ArchivableDictionary source) =>
-        from rows in ArchivableDictionaries.Children(source)
-        from entries in Products.Each(rows, static (row, index) =>
-            (BigInteger.TryParse(row.Key, NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger serial) ? Fin.Succ(serial) : Fault.Of(RhinoReason.Unreadable, row.Key, index),
-             ArchivableDictionaries.Required<long>(row.Value, AtKey),
-             Nested(row.Value, BeforeKey),
-             Nested(row.Value, AfterKey))
-                .Apply(static (serial, at, before, after) =>
-                    (before, after).Apply((held, next) => new HistoryEntry(serial, held.Diff(next), Instant.FromUnixTimeTicks(at))).As()).As())
-        select entries.Traverse(static entry => entry).As();
-
-    private static Fin<Option<ValueSet>> Nested(ArchivableDictionary source, string key) =>
-        ArchivableDictionaries.Required<ArchivableDictionary>(source, key).Bind(ValueSet.Codec.FromDictionary).Map(static stored => stored.Present);
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -130,10 +74,10 @@ public sealed record HistoryFrame(HistoryLimits Limits, TimeProvider Clock)
     // --- [ARCHIVES]
 
     private static IO<HashMap<Guid, ValueHistory>> Histories(RhinoDoc doc, FileWriteOptions options) =>
-        options.WriteAsTemplate ? IO.pure(HashMap<Guid, ValueHistory>()) : HistoryScope.Of(doc).Map(static registry => registry.Value);
+        options.WriteAsTemplate ? IO.pure(HashMap<Guid, ValueHistory>()) : HistoryScope.Of(doc).Bind(static registry => registry.ValueIO);
 
     private static IO<Unit> Restored(RhinoDoc doc, HashMap<Guid, ValueHistory> histories) =>
-        HistoryScope.Of(doc).Bind(registry => registry.SwapIO(held => held.AddOrUpdateRange(histories.AsIterable()))).Map(unit);
+        HistoryScope.Of(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -142,7 +86,10 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     // --- [READS]
 
-    public IO<ValueHistory> History => Scope.Histories.Map(histories => histories.Value.Find(Id).IfNone(ValueHistory.Empty));
+    public IO<ValueHistory> History =>
+        from histories in Scope.Histories
+        from held in histories.ValueIO
+        select held.Find(Id).IfNone(ValueHistory.Empty);
 
     // --- [WRITES]
 
@@ -159,16 +106,18 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
         select unit;
 
     private IO<ValueDiff> Written(ValueSet target, HashSet<EntryKey> locks) =>
-        Scope.Switch((Binding: this, Target: target, Locks: locks),
-            applicationScope: static (state, _) => state.Binding.Group.Apply(state.Target, state.Locks),
+        Scope.Switch(
+            (Binding: this, Applied: Group.Apply(target, locks)),
+            applicationScope: static (state, _) => state.Applied,
             documentScope: static (state, scope) =>
                 Commits.Commit(scope.Doc, state.Binding.Caption, scope.Redraw,
-                        from diff in state.Binding.Group.Apply(state.Target, state.Locks)
-                        let recording = scope.Doc.UndoRecordingIsActive
+                        from diff in state.Applied
+                        from recording in IO.lift(() => scope.Doc.UndoRecordingIsActive)
                         from registered in when(recording && !diff.Changes.IsEmpty,
                             Commits.Register(scope.Doc, state.Binding.Caption,
                                 state.Binding.Updated(history => history.Followed(diff.Inverse())), state.Binding.Updated(history => history.Followed(diff)))).As()
-                        select diff).Map(static committed => committed.Value));
+                        select diff)
+                    .Map(static committed => committed.Value));
 
     private IO<Unit> Updated(Func<ValueHistory, ValueHistory> step) =>
         from histories in Scope.Histories
@@ -182,21 +131,22 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
     public IO<ValueDiff> Redo => Stepped(static history => history.Swapped, identity);
 
     private IO<ValueDiff> Stepped(Func<ValueHistory, ValueHistory> view, Func<ValueDiff, ValueDiff> target) =>
-        (from history in OptionT.lift(History.Map(view))
-         from entry in history.Done.Head
-         from diff in Written(target(entry.Diff).After(), [])
-         from moved in Updated(held => view(view(held).Undo(entry.Serial)))
-         select diff).IfNone(ValueDiff.Empty).As();
+        Taken(history => view(history).Done.Head, entry =>
+            from diff in Written(target(entry.Diff).After(), [])
+            from moved in Updated(held => view(view(held).Undo(entry.Serial)))
+            select diff);
 
-    public IO<ValueDiff> Restore(BigInteger serial) =>
+    public IO<ValueDiff> Restore(long serial) =>
         from history in History
         from target in IO.lift(Conversions.Required(history.Toward(serial)))
         from diff in Commit(target, [])
         select diff;
 
     public IO<ValueDiff> Revert(EntryKey key) =>
-        (from history in OptionT.lift(History)
-         from entry in history.Done.Find(candidate => candidate.Diff.Changes.ContainsKey(key))
-         from diff in Commit(entry.Diff.Inverse().After().Scoped(Some(IterableNE.singleton(key))), [])
-         select diff).IfNone(ValueDiff.Empty).As();
+        Taken(
+            history => history.Done.Find(entry => entry.Diff.Changes.ContainsKey(key)),
+            entry => Commit(entry.Diff.Inverse().After().Scoped(Some(IterableNE.singleton(key))), []));
+
+    private IO<ValueDiff> Taken(Func<ValueHistory, Option<HistoryEntry>> entry, Func<HistoryEntry, IO<ValueDiff>> step) =>
+        History.Bind(history => entry(history).Match(Some: step, None: static () => IO.pure(ValueDiff.Empty)));
 }

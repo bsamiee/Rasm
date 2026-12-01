@@ -47,6 +47,13 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
             return encoded;
         });
 
+    internal Fin<Option<ArchivableDictionary>> ToDictionary(StoredRecord<T> record) =>
+        record.Switch(
+            this,
+            decoded: static (codec, decoded) => codec.ToDictionary(decoded.Value).Map(Some),
+            absent: static (_, _) => Option<ArchivableDictionary>.None,
+            newer: static (_, newer) => Some(newer.Raw));
+
     public Fin<StoredRecord<T>> FromDictionary(ArchivableDictionary stored) =>
         stored.Version == Version ? Decode(stored).Map(Hold)
             : stored.Version > Version ? new StoredRecord<T>.Newer(stored)
@@ -171,18 +178,10 @@ public static class ArchivableDictionaries {
         from value in found.ToFin(Fault.Of(RhinoReason.Missing, key))
         select value;
 
-    public static Fin<Seq<(string Key, ArchivableDictionary Value)>> Children(ArchivableDictionary source) =>
-        Products.Each(Conversions.Rows(source), static (row, _) => Conversions.Cast<ArchivableDictionary>(row.Value, row.Key).Map(value => (row.Key, value)));
-
     public static Fin<Unit> Set<T>(ArchivableDictionary target, string key, T value) where T : notnull =>
         Setter<T>.Set.Match(
             Some: set => Fault.Unless(set(target, key, value), RhinoReason.Declined, key),
             None: () => Fault.Of(RhinoReason.Mismatched, key));
-
-    public static Fin<ArchivableDictionary> Nested(Seq<(string Key, Fin<ArchivableDictionary> Value)> rows) =>
-        from target in Fin.Succ(new ArchivableDictionary())
-        from stored in rows.Traverse(row => row.Value.Bind(child => Set(target, row.Key, child))).As()
-        select target;
 
     private static class Setter<T> {
         public static readonly Option<Func<ArchivableDictionary, string, T, bool>> Set =

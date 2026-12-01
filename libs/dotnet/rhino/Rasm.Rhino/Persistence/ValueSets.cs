@@ -19,36 +19,37 @@ public sealed record EntryKey(string Owner, Seq<string> Path) {
 
 [JsonConverter(typeof(ValueSetConverter))]
 public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
+
+    // --- [STATES]
+
     public static ValueSet Empty { get; } = new(HashMap<EntryKey, string>());
 
-    public static DictionaryCodec<ValueSet> Codec { get; } = ArchivableDictionaries.Json<ValueSet>(nameof(ValueSet), 3);
+    public static ValueSet Of(Seq<ValueSet> parts) => new(parts.Fold(Empty.Entries, static (held, part) => held + part.Entries));
 
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default) =>
-        new(toHashMap(Paths(record, prefix).AsIterable().Map(entry => (new EntryKey(owner, entry.Key), entry.Value))));
-
-    public static HashMap<Seq<string>, string> Paths<T>(T record, Seq<string> prefix = default) =>
-        toHashMap(Leaves(JsonSerializer.SerializeToNode(record, ArchivableDictionaries.Options), prefix));
+        Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, ArchivableDictionaries.Options));
 
     public Fin<T> Recalled<T>(string owner, T current, Seq<string> prefix = default) =>
-        toSeq(Enumerable.OrderBy(Entries.AsIterable()
-                .Filter(entry => string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal) && entry.Key.Path.Take(prefix.Count).Equals(prefix))
-                .Map(entry => (Path: entry.Key.Path.Skip(prefix.Count), entry.Value)),
-            static entry => EntryKey.Name(entry.Path), StringComparer.Ordinal)) switch {
-                { IsEmpty: true } => current,
-                var rows => ArchivableDictionaries.Decoded(owner, () => Merged(JsonSerializer.SerializeToNode(current, ArchivableDictionaries.Options), Grown(rows, Parsed, Branch))
-                    .Deserialize<T>(ArchivableDictionaries.Options)),
-            };
+        Under(owner.Cons(prefix)) switch {
+            { IsEmpty: true } => current,
+            var rows => ArchivableDictionaries.Decoded(owner, () =>
+                Merged(JsonSerializer.SerializeToNode(current, ArchivableDictionaries.Options), Grown(rows)).Deserialize<T>(ArchivableDictionaries.Options)),
+        };
+
+    // --- [TEXT]
 
     public string Text() => JsonSerializer.Serialize(this, ValueSetContext.Default.ValueSet);
 
     public static Fin<ValueSet> Read(string text) =>
         ArchivableDictionaries.Decoded(nameof(ValueSet), () => JsonSerializer.Deserialize(text, ValueSetContext.Default.ValueSet));
 
+    // --- [SETS]
+
     public ValueSet Scoped(Option<IterableNE<EntryKey>> keys) =>
         keys.Match(Some: held => new ValueSet(Entries.Intersect(held)), None: () => this);
 
     public ValueSet Over(ValueSet current, HashSet<EntryKey> locks) =>
-        new(current.Entries.AddOrUpdateRange(Entries.Except(locks).AsIterable()));
+        new(Entries.Except(locks) + current.Entries);
 
     public ValueDiff Diff(ValueSet after) =>
         new(Entries.Union<string, Change<string>>(after.Entries,
@@ -57,36 +58,43 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
                 static (_, held, recalled) => ValueDiff.Between<string>(held, recalled))
             .Filter(static change => change.HasChanged));
 
-    internal Seq<(string Name, TNode Node)> Tree<TNode>(Func<string, TNode> leaf, Func<Seq<(string Name, TNode Node)>, TNode> branch) =>
-        toSeq(Enumerable.OrderBy(Entries.AsIterable(), static entry => entry.Key.Owner, StringComparer.Ordinal).ThenBy(static entry => EntryKey.Name(entry.Key.Path), StringComparer.Ordinal).GroupBy(static entry => entry.Key.Owner, StringComparer.Ordinal))
-            .Map(owner => (owner.Key, Grown(toSeq(owner).Map(static entry => (entry.Key.Path, entry.Value)), leaf, branch)));
+    // --- [TREES]
 
-    internal static Seq<(Seq<string> Path, string Text)> Leaves(JsonNode? node, Seq<string> path) =>
+    internal JsonObject Tree => Branch(Under([]));
+
+    internal static ValueSet Keyed(Seq<string> path, JsonNode? node) =>
+        new(toHashMap(Leaves(node, path).Map(static leaf => (new EntryKey(leaf.Path[0], leaf.Path.Tail), leaf.Text))));
+
+    private Seq<(Seq<string> Path, string Text)> Under(Seq<string> path) =>
+        toSeq(Entries.AsIterable())
+            .Map(static entry => (Path: entry.Key.Owner.Cons(entry.Key.Path), Text: entry.Value))
+            .Filter(row => row.Path.Take(path.Count) == path)
+            .Map(row => (row.Path.Skip(path.Count), row.Text))
+            .Strict();
+
+    private static Seq<(Seq<string> Path, string Text)> Leaves(JsonNode? node, Seq<string> path) =>
         node is JsonObject branch
             ? toSeq(branch).Bind(child => Leaves(child.Value, path.Add(child.Key)))
             : Seq((path, node?.ToJsonString() ?? "null"));
 
-    internal static readonly Func<string, JsonNode?> Parsed = static text => JsonNode.Parse(text);
+    private static JsonNode? Grown(Seq<(Seq<string> Path, string Text)> rows) =>
+        rows.Find(static row => row.Path.IsEmpty).Match(
+            Some: static row => JsonNode.Parse(row.Text),
+            None: () => Branch(rows));
 
-    internal static JsonObject Branch(Seq<(string Name, JsonNode? Node)> children) =>
-        children.Fold(new JsonObject(), static (branch, child) => {
-            branch[child.Name] = child.Node;
-            return branch;
-        });
+    private static JsonObject Branch(Seq<(Seq<string> Path, string Text)> rows) =>
+        new(rows.GroupBy(static row => row.Path[0], StringComparer.Ordinal)
+            .OrderBy(static group => group.Key, StringComparer.Ordinal)
+            .Select(static group => System.Collections.Generic.KeyValuePair.Create(group.Key, Grown(toSeq(group).Map(static row => (row.Path.Tail, row.Text))))));
 
     private static JsonNode? Merged(JsonNode? held, JsonNode? stored) =>
         (held, stored) is (JsonObject kept, JsonObject read) && read.Where(static entry => entry.Key.StartsWith('$')).All(entry => JsonNode.DeepEquals(kept[entry.Key], entry.Value))
-            ? Branch(toSeq(kept.Select(static entry => entry.Key).Union(read.Select(static entry => entry.Key), StringComparer.Ordinal))
-                .Map(key => (key, read.TryGetPropertyValue(key, out JsonNode? stored) ? Merged(kept[key]?.DeepClone(), stored?.DeepClone()) : kept[key]?.DeepClone())))
-            : stored;
-
-    private static TNode Grown<TNode>(Seq<(Seq<string> Path, string Text)> rows, Func<string, TNode> leaf, Func<Seq<(string Name, TNode Node)>, TNode> branch) =>
-        rows.Find(static row => row.Path.IsEmpty).Match(
-            Some: row => leaf(row.Text),
-            None: () => branch(toSeq(rows.GroupBy(static row => row.Path[0], StringComparer.Ordinal))
-                .Map(group => (group.Key, Grown(toSeq(group).Map(static row => (row.Path.Tail, row.Text)), leaf, branch)))));
+            ? new JsonObject(kept.Select(static entry => entry.Key).Union(read.Select(static entry => entry.Key), StringComparer.Ordinal)
+                .Select(key => System.Collections.Generic.KeyValuePair.Create(key, read.ContainsKey(key) ? Merged(kept[key], read[key]) : kept[key]?.DeepClone())))
+            : stored?.DeepClone();
 }
 
+[JsonConverter(typeof(ValueDiffConverter))]
 public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
     public static ValueDiff Empty { get; } = new(HashMap<EntryKey, Change<string>>());
 
@@ -99,7 +107,7 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
         new(Changes.Union(later.Changes, static (_, earlier, next) => Between(Before(earlier), next.ToOption())).Filter(static change => change.HasChanged));
 
     public static ValueDiff Together(Seq<ValueDiff> diffs) =>
-        new(diffs.Fold(HashMap<EntryKey, Change<string>>(), static (earlier, later) => earlier.Union(later.Changes)));
+        new(diffs.Fold(Empty.Changes, static (earlier, later) => earlier + later.Changes));
 
     internal static Change<T> Between<T>(Option<T> before, Option<T> after) =>
         (before.Case, after.Case) switch {
@@ -119,66 +127,54 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed record ValueBinding(
-    string Owner, HashMap<Seq<string>, string> Defaults, IO<HashMap<Seq<string>, string>> Capture, Func<HashMap<Seq<string>, string>, IO<IO<ValueDiff>>> Prepare) {
-    public Seq<Seq<string>> Paths() => toSeq(Defaults.Keys);
-
-    public ValueBinding Prefixed(Seq<string> prefix) =>
-        new(Owner,
-            toHashMap(Defaults.AsIterable().Map(entry => (prefix + entry.Key, entry.Value))),
-            Capture.Map(entries => toHashMap(entries.AsIterable().Map(entry => (prefix + entry.Key, entry.Value)))),
-            entries => Prepare(toHashMap(entries.AsIterable()
-                .Filter(entry => entry.Key.Take(prefix.Count).Equals(prefix))
-                .Map(entry => (entry.Key.Skip(prefix.Count), entry.Value))))
-                .Map(write => write.Map(diff => new ValueDiff(toHashMap(diff.Changes.AsIterable().Map(entry =>
-                    (new EntryKey(entry.Key.Owner, prefix + entry.Key.Path), entry.Value)))))));
-
+public sealed record ValueBinding(ValueSet Defaults, IO<ValueSet> Capture, Func<ValueSet, IO<IO<ValueDiff>>> Prepare) {
     public static ValueBinding Of<TValue>(string owner, TValue @default, Preference<TValue> preference) where TValue : notnull =>
-        new(owner, ValueSet.Paths(@default),
-            preference.Read.Map(static held => ValueSet.Paths(held)),
-            entries =>
+        new(ValueSet.Fields(owner, @default),
+            preference.Read.Map(held => ValueSet.Fields(owner, held)),
+            incoming =>
                 from held in preference.Read
-                from next in IO.lift(new ValueSet(toHashMap(entries.AsIterable().Map(entry => (new EntryKey(owner, entry.Key), entry.Value)))).Recalled(owner, held))
+                from next in IO.lift(() => incoming.Recalled(owner, held))
                 select preference.Write(next).Map(_ => ValueSet.Fields(owner, held).Diff(ValueSet.Fields(owner, next))));
 }
 
 public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
-    public Seq<EntryKey> Keys() =>
-        from binding in Bindings
-        from path in binding.Paths()
-        select new EntryKey(binding.Owner, path);
+    public Seq<EntryKey> Keys() => Bindings.Bind(static binding => toSeq(binding.Defaults.Entries.Keys));
 
-    public ValueSet Defaults =>
-        new(toHashMap(from binding in Bindings
-                      from entry in binding.Defaults.AsIterable()
-                      select (new EntryKey(binding.Owner, entry.Key), entry.Value)));
+    public ValueSet Defaults => ValueSet.Of(Bindings.Map(static binding => binding.Defaults));
 
-    public IO<ValueSet> Capture =>
-        Products.Each(Bindings.Map(static binding => binding.Capture.Map(entries => toSeq(entries.AsIterable()).Map(entry => (new EntryKey(binding.Owner, entry.Key), entry.Value)))))
-            .Map(static parts => new ValueSet(toHashMap(parts.Flatten())));
+    public IO<ValueSet> Capture => Products.Each(Bindings.Map(static binding => binding.Capture)).Map(ValueSet.Of);
 
     public IO<ValueDiff> Apply(ValueSet incoming, HashSet<EntryKey> locks) =>
-        from entries in IO.pure(incoming.Entries.Except(locks))
-        from prepared in Products.Each(Bindings
-            .Map(binding => (Binding: binding, Entries: toHashMap(binding.Paths()
-                .Choose(path => entries.Find(new EntryKey(binding.Owner, path)).Map(text => (path, text))))))
-            .Filter(static held => !held.Entries.IsEmpty)
-            .Map(static held => held.Binding.Prepare(held.Entries)))
+        from prepared in Prepared(incoming, locks)
         from written in Products.Each(prepared)
         select ValueDiff.Together(written);
+
+    internal IO<Seq<IO<ValueDiff>>> Prepared(ValueSet incoming, HashSet<EntryKey> locks) =>
+        incoming.Entries.Except(locks) switch {
+            var unlocked => Products.Each(Bindings
+                .Map(binding => (binding.Prepare, Values: new ValueSet(unlocked.Intersect(binding.Defaults.Entries.Keys))))
+                .Filter(static row => !row.Values.Entries.IsEmpty)
+                .Map(static row => row.Prepare(row.Values))),
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ValueSetConverter : JsonConverter<ValueSet> {
     public override ValueSet Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        new(toHashMap(
-            from owner in toSeq(JsonSerializer.Deserialize(ref reader, ValueSetContext.Default.JsonObject))
-            from leaf in ValueSet.Leaves(owner.Value, [])
-            select (new EntryKey(owner.Key, leaf.Path), leaf.Text)));
+        ValueSet.Keyed([], JsonSerializer.Deserialize(ref reader, ValueSetContext.Default.JsonObject));
 
-    public override void Write(Utf8JsonWriter writer, ValueSet value, JsonSerializerOptions options) =>
-        JsonSerializer.Serialize(writer, ValueSet.Branch(value.Tree(ValueSet.Parsed, ValueSet.Branch)), ValueSetContext.Default.JsonObject);
+    public override void Write(Utf8JsonWriter writer, ValueSet value, JsonSerializerOptions options) => value.Tree.WriteTo(writer, options);
+}
+
+public sealed class ValueDiffConverter : JsonConverter<ValueDiff> {
+    public override ValueDiff Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        JsonSerializer.Deserialize<ValueSet[]>(ref reader, options) is [var before, var after]
+            ? before.Diff(after)
+            : throw new JsonException($"{nameof(ValueDiff)} holds no values before and after");
+
+    public override void Write(Utf8JsonWriter writer, ValueDiff value, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, new[] { value.Inverse().After(), value.After() }, options);
 }
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Strict, WriteIndented = true)]

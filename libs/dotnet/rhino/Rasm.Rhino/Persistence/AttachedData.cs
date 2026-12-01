@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Rhino.Collections;
 using Rhino.DocObjects.Custom;
 using Rhino.FileIO;
@@ -8,52 +9,50 @@ namespace Rasm.Rhino.Persistence;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public abstract class DefinedUserData<TState> : UserData where TState : notnull {
+
+    // --- [STATE]
+
     private readonly uint typeCode;
     private readonly DictionaryCodec<TState> codec;
     private readonly Option<Func<TState, Transform, TState>> transformed;
+    private StoredRecord<TState> stored = new StoredRecord<TState>.Absent();
 
     protected DefinedUserData(uint typeCode, DictionaryCodec<TState> codec, Option<Func<TState, Transform, TState>> transformed) =>
         (this.typeCode, this.codec, this.transformed) = (typeCode, codec, transformed);
 
-    public Option<TState> State { get; private set; }
+    public Option<TState> State => stored.Present;
 
-    internal Option<ArchivableDictionary> Newer { get; private set; }
+    internal IO<Unit> Assign(TState state) =>
+        stored is StoredRecord<TState>.Newer newer
+            ? IO.fail<Unit>(codec.Refusal(newer.Raw))
+            : IO.lift(() => { stored = new StoredRecord<TState>.Decoded(state); });
+
+    // --- [CALLBACKS]
 
     public sealed override string Description => GetType().Name;
 
-    public sealed override bool ShouldWrite => State.IsSome || Newer.IsSome;
-
-    internal IO<Unit> Assign(TState state) =>
-        Newer.Match(Some: raw => IO.fail<Unit>(codec.Refusal(raw)), None: () => IO.lift(() => { State = Some(state); }));
+    public sealed override bool ShouldWrite => stored is not StoredRecord<TState>.Absent;
 
     protected sealed override bool Write(BinaryArchiveWriter archive) =>
         Session.Run(
-            (Newer.Map(raw => AttachedData.Write(archive, typeCode, raw)) | State.Map(held => AttachedData.Write(archive, typeCode, codec, held)))
-                .Map(static written => written.Map(static _ => true))
-                .IfNone(IO.pure(value: false)),
+            from dictionary in IO.lift(codec.ToDictionary(stored))
+            from written in dictionary.Traverse(held => AttachedData.Write(archive, typeCode, held)).As()
+            select written.IsSome,
             failed: false);
 
     protected sealed override bool Read(BinaryArchiveReader archive) =>
         Session.Run(
             from read in AttachedData.Read(archive, typeCode, codec)
-            from stored in IO.lift(() => {
-                (State, Newer) = read.Switch(
-                    decoded: static decoded => (Some(decoded.Value), Option<ArchivableDictionary>.None),
-                    absent: static _ => (Option<TState>.None, Option<ArchivableDictionary>.None),
-                    newer: static newer => (Option<TState>.None, Some(newer.Raw)));
-            })
+            from held in IO.lift(() => stored = read)
             select true,
             failed: false);
 
     protected sealed override void OnTransform(Transform transform) {
         base.OnTransform(transform);
-        State = (transformed, State).Apply((move, held) => move(held, transform)).As() || State;
+        transformed.Iter(move => State.Iter(state => stored = new StoredRecord<TState>.Decoded(move(state, transform))));
     }
 
-    protected sealed override void OnDuplicate(UserData source) {
-        DefinedUserData<TState> held = (DefinedUserData<TState>)source;
-        (State, Newer) = (held.State, held.Newer);
-    }
+    protected sealed override void OnDuplicate(UserData source) => stored = ((DefinedUserData<TState>)source).stored;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -93,10 +92,11 @@ public static class AttachedData {
     public static IO<Unit> Set<TData, TState>(CommonObject target, TState state)
         where TData : DefinedUserData<TState>, new()
         where TState : notnull =>
+        from identified in IO.lift(Fault.Unless(Attribute.IsDefined(typeof(TData), typeof(GuidAttribute)), RhinoReason.Unqualified, typeof(TData)))
         from found in Find<TData>(target)
         from stored in found.Match(
             Some: held => held.Assign(state),
-            None: Attached<TData, TState>(target, state))
+            None: () => Products.Transfer(static () => new TData(), data => data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).Uninterruptible())
         select stored;
 
     public static IO<Unit> Remove<TData>(CommonObject target) where TData : UserData =>
@@ -111,9 +111,4 @@ public static class AttachedData {
         IO.lift(() => UserData.MoveUserDataFrom(source)).Bind(id =>
             IO.lift(() => UserData.MoveUserDataTo(destination, id, append))
                 .Catch(error => IO.lift(() => UserData.MoveUserDataTo(source, id, append: true)) >> IO.fail<Unit>(error))).Uninterruptible();
-
-    private static IO<Unit> Attached<TData, TState>(CommonObject target, TState state)
-        where TData : DefinedUserData<TState>, new()
-        where TState : notnull =>
-        Products.Transfer(static () => new TData(), data => data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).Uninterruptible();
 }
