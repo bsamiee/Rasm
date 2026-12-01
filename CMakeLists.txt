@@ -1,8 +1,12 @@
 cmake_minimum_required(VERSION 4.5)
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
 if(NOT CMAKE_DISABLE_FIND_PACKAGE_Catch2)
     list(APPEND VCPKG_MANIFEST_FEATURES tests)
 endif()
+
+# --- [PROJECT] --------------------------------------------------------------------------
 
 project(rasm LANGUAGES CXX)
 
