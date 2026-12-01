@@ -35,7 +35,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Help Links">
-        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)/blob/main/$([MSBuild]::MakeRelative('$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'global.json'))/', '$(MSBuildProjectDirectory)/AnalyzerReleases.Unshipped.md').Replace('\', '/'))" />
+        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)/blob/main/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(MSBuildProjectDirectory)/AnalyzerReleases.Unshipped.md').Replace('\', '/'))" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">

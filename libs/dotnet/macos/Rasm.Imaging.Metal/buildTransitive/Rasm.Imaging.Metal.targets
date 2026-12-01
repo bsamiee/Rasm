@@ -56,7 +56,7 @@
         <WriteLinesToFile File="$(IntermediateOutputPath)metal.inputs" Lines="@(MetalSource->'%(FullPath)');@(MetalHeader->'%(FullPath)'->Distinct());$(SupportedOSPlatformVersion);@(_MetalVersionLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="CompileMetal" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource);@(MetalHeader);$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);$(XCODE_XCCONFIG_FILE)" Outputs="$(_MetalLibrary)">
+    <Target Name="CompileMetal" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource);@(MetalHeader);$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);$(XcodeConfigFile)" Outputs="$(_MetalLibrary)">
         <Exec Command="xcrun -sdk macosx metal -std=metal4.1 -mmacosx-version-min=$(SupportedOSPlatformVersion) -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise -Werror -I &quot;$(_MetalShaders)&quot; @(MetalSource->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
     </Target>
 </Project>

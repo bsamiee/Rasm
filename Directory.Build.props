@@ -1,8 +1,9 @@
 <Project>
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Artifacts Output">
-        <ArtifactsPath>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '.artifacts', 'dotnet'))</ArtifactsPath>
+    <PropertyGroup Label="Repository">
+        <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>
+        <ArtifactsPath>$([MSBuild]::NormalizePath('$(RepositoryRoot)', '.artifacts', 'dotnet'))</ArtifactsPath>
     </PropertyGroup>
 
     <PropertyGroup Label="Package Metadata">
@@ -36,7 +37,8 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Deployment">
-        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory).config/xcode.xcconfig')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
+        <XcodeConfigFile>$(RepositoryRoot).config/xcode.xcconfig</XcodeConfigFile>
+        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">
@@ -84,11 +86,11 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Source Control">
-        <SourceRoot Include="$(MSBuildThisFileDirectory)" />
+        <SourceRoot Include="$(RepositoryRoot)" />
     </ItemGroup>
 
     <ItemGroup Label="Diagnostics">
-        <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory).config/.globalconfig" />
+        <GlobalAnalyzerConfigFiles Include="$(RepositoryRoot).config/.globalconfig" />
     </ItemGroup>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
