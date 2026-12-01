@@ -128,7 +128,7 @@ const aim = Wire.Step.match({
 const locate = ({ element, containers }: Parameters<typeof Address.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const place = (at: number | Sample, windows: readonly number[]) => ({ at, windows });
 const ends = (outcome: Delivered) => Result.isFailure(outcome) || outcome.success.proof === 'exit';
-const remedies = (application: string): Record.ReadonlyRecord<string, Call> => {
+const remedies = (application: string): Partial<Record.ReadonlyRecord<typeof ApplicationFailure.Reason.Type, Call>> => {
     const open = Target.open(application);
     return {
         ...Struct.Record(['notOpen', 'absent', 'undelivered'], new Call({ tool: 'inspect', given: {} })),
@@ -275,7 +275,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address;
     return Result.match(outcome, {
         onFailure: (failure) => {
             const known = Option.liftPredicate(failure, Schema.is(ApplicationFailure));
-            const call = Option.flatMap(known, ({ reason }) => Record.get(offered, reason));
+            const call = Option.flatMap(known, ({ reason }) => Option.fromUndefinedOr(offered[reason]));
             return new Row({ head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [failure.message], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) });
         },
         onSuccess: ({ proof, evidence, resolved, surface, route, presentation, popUps, scrolled, restored }) => {
@@ -345,10 +345,8 @@ const Act = {
             Option.getOrElse(() => before),
         );
         const changes = after.pipe(Result.map(Option.map((held) => Outline.changes(before, held, touched))));
-        yield* maps.prove(
-            live,
-            ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((held) => ({ ...held, outcome })))),
-        );
+        const proofs = ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((held) => ({ ...held, outcome }))));
+        yield* maps.use(live, ({ prove }) => prove(proofs));
         yield* awaitRunning;
         const subject = yield* Outline.subject(row.name, { instance: live.instance, state }, { troubled: unanswered || ran.some(({ outcome }) => Result.isFailure(outcome)), keyed: ran.some(({ step }) => step._tag === 'key' || (step._tag === 'press' && Predicate.isString(step.to))) });
         const clipboard = yield* Effect.forEach(Option.toArray(Array.findLast(acted, ({ pasteboard }) => Option.fromUndefinedOr(pasteboard))), (taken) =>

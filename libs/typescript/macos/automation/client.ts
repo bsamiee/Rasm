@@ -82,7 +82,7 @@ const AutomationRpcs = RpcGroup.make(
             samples: Schema.Array(Schema.URLFromString),
             logs: Schema.Array(Schema.Struct({ file: Schema.String, text: Schema.String })),
             unified: Act.LogEntry.pipe(Schema.Array, ApplicationFailure.read),
-            unreadable: Schema.Array(ApplicationFailure.Stated),
+            unreadable: Schema.Array(ApplicationFailure.Module),
         }),
         error: ApplicationFailure.Thrown,
     }),

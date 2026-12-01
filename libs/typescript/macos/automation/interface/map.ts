@@ -288,11 +288,8 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
     static readonly Store = Context.Service<
         InterfaceMap,
         {
-            readonly recall: (instance: Watched) => Effect.Effect<InterfaceMap, Effect.Error<ReturnType<typeof InterfaceMap.open>>>;
-            readonly learn: (instance: Watched, described: InterfaceDescription) => Effect.Effect<InterfaceDescription, Effect.Error<ReturnType<typeof InterfaceMap.open>>>;
+            readonly use: <A, E>(instance: Watched, use: (opened: Effect.Success<ReturnType<typeof InterfaceMap.open>>) => Effect.Effect<A, E>) => Effect.Effect<A, E | Effect.Error<ReturnType<typeof InterfaceMap.open>>>;
             readonly read: (bundle: string) => Effect.Effect<Readonly<Record<string, InterfaceMap>>, Effect.Error<ReturnType<typeof InterfaceMap.open>>>;
-            readonly prove: (instance: Watched, proofs: readonly Parameters<InterfaceMap['prove']>[0][]) => Effect.Effect<void, Effect.Error<ReturnType<typeof InterfaceMap.open>>>;
-            readonly sight: (instance: Watched, pointer: (typeof Element.Model.Type)['pointer']) => Effect.Effect<void, Effect.Error<ReturnType<typeof InterfaceMap.open>>>;
         }
     >('@rasm/macos-automation/interface/map/Store');
     static readonly read = Effect.fn('InterfaceMap.read')(function* (bundle: string, language: string) {
@@ -380,8 +377,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
                     Effect.forkScoped,
                 );
                 return {
-                    recall: (instance) => using(instance, Struct.get('present')),
-                    learn: (instance, described) => using(instance, ({ learn }) => learn(described)),
+                    use: using,
                     read: Effect.fnUntraced(
                         function* (bundle: string) {
                             const rows = yield* Relation.select(applications, { bundle: [bundle] });
@@ -390,8 +386,6 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
                         Effect.scoped,
                         Effect.provideContext(stored),
                     ),
-                    prove: (instance, proofs) => using(instance, ({ prove }) => prove(proofs)),
-                    sight: (instance, pointer) => using(instance, ({ sight }) => sight(pointer)),
                 };
             }),
         ).pipe(Layer.provide(Catalog.layer(InterfaceMap.catalog, sqliteNodeEngine({ filename: join(folder, 'map.sqlite') }))));

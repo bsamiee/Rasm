@@ -359,7 +359,7 @@ const lastOf = (instance: Instance['instance']) =>
     );
 const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof Element.Scope.Type) {
     const [server, maps, handle, source] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Handle, Source]);
-    const [map, last, client] = yield* Effect.all([maps.recall(live), lastOf(live.instance), source(row)], { concurrency: 'unbounded' });
+    const [map, last, client] = yield* Effect.all([maps.use(live, Struct.get('present')), lastOf(live.instance), source(row)], { concurrency: 'unbounded' });
     const whole = scope._tag === 'application';
     const within = Option.flatMap(Option.liftPredicate(scope, Element.Scope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(last, (held) => route(held, ref)));
     const linked = Option.filter(client, () => whole || Option.isSome(within));
@@ -370,9 +370,16 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
     const described = yield* Effect.transposeOption(Option.map(linked, (from) => from.describe(Option.match(within, { onNone: () => ({}), onSome: (at) => ({ within: at }) }))));
     const { model, routes } = yield* Option.match(described, {
         onNone: () => Effect.succeed({ model: accessible, routes: {} }),
-        onSome: (hosted) => Effect.flatMap(maps.learn(live, hosted), (learned) => InterfaceDescription.compose(accessible, learned, (locators) => server.intern({ instance: live.instance, locators }))),
+        onSome: (hosted) =>
+            Effect.flatMap(
+                maps.use(live, ({ learn }) => learn(hosted)),
+                (learned) => InterfaceDescription.compose(accessible, learned, (locators) => server.intern({ instance: live.instance, locators })),
+            ),
     });
-    yield* Effect.when(maps.sight(live, model.pointer), Effect.succeed(whole));
+    yield* Effect.when(
+        maps.use(live, ({ sight }) => sight(model.pointer)),
+        Effect.succeed(whole),
+    );
     const menus = Array.drop(models, 1).flatMap(Struct.get('elements'));
     const stated = { ...model, elements: Array.unionWith(model.elements, menus, (left, right) => left.ref === right.ref) };
     const merge = (state: Option.Option<Address>) =>

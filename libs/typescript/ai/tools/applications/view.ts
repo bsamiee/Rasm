@@ -5,7 +5,6 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
-import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { Count, setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
@@ -62,7 +61,7 @@ const Viewed = Context.Reference<Record.ReadonlyRecord<string, Pick<typeof Captu
     { defaultValue: Record.empty },
 );
 const Render = Context.Reference<(row: Entry, id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/application-tools/view/Render', {
-    defaultValue: () => (row, id) => ApplicationFailure.of('unrendered', `object ${id}`, [row.name]),
+    defaultValue: () => (row, id) => new Cause.NoSuchElementError(`object ${id}: no renderer in ${row.name}`),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -98,7 +97,7 @@ const point = (viewed: (typeof Viewed)['Service'], { instance, state, window }: 
     return ([x, y]: readonly [x: number, y: number], to: 'pixel' | 'corner' = 'pixel') =>
         Result.flatMap(current, ({ named, frame: [[left, top], [across, down]], width, height, windows: shown }) => {
             const within = x >= 0 && y >= 0 && width > 0 && height > 0 && (to === 'corner' ? x <= width && y <= height : x < width && y < height);
-            return within ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(ApplicationFailure.of('unplaced', `${x},${y}`, [named, Address.formatFact('region')({ _tag: 'size', value: Tuple.make(width, height) })]));
+            return within ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(new Cause.IllegalArgumentError(`point ${x},${y}: outside ${named}, ${Address.formatFact('region')({ _tag: 'size', value: Tuple.make(width, height) })}`));
         });
 };
 const frames = ({ instance, state, before = state }: Pick<Instance, 'instance' | 'state'> & { readonly before?: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[], crop: readonly string[] = []) => {
@@ -181,7 +180,7 @@ const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeo
         const numbers = windows(each.state).flatMap((shown) => (shown.document === id ? [shown.number] : []));
         return Array.isReadonlyArrayNonEmpty(numbers) ? Result.succeed({ each, numbers }) : Result.failVoid;
     });
-    yield* Effect.when(ApplicationFailure.of('notShown', `document ${id}`), Effect.succeed(Array.isReadonlyArrayEmpty(showing)));
+    yield* Effect.when(new Cause.NoSuchElementError(`document ${id}: shown in no window`), Effect.succeed(Array.isReadonlyArrayEmpty(showing)));
     yield* Target.hold(showing.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
     const drawn = yield* Effect.forEach(showing, ({ each, numbers }) => Effect.map(capture(each, { _tag: 'windows', numbers }, mode), Array.prepend({ line: new Row({ head: [each.name ?? each.identifier] }) })), { concurrency: 'unbounded' });
     return drawn.flat();

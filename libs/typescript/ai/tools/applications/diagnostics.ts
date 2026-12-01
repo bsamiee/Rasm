@@ -91,7 +91,7 @@ const Diagnostics = {
         });
         const lines = [
             ...reports.map((report) => new Row({ head: [report.kind, DateTime.formatIso(report.date)], value: Format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
-            ...Report.of({ samples: samples.map(Format.path), unreadable: unreadable.map(({ message }) => message) }).rows,
+            ...Report.of({ samples: samples.map(Format.path), unreadable }).rows,
             ...Record.collect(
                 Array.groupBy(recorded, ({ file }) => file),
                 (file, run) => new Row({ head: ['log'], value: Format.path(file), rows: coalesce(run) }),

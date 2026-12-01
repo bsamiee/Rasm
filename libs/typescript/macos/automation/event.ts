@@ -10,7 +10,7 @@ const container = { container: Element.Ref, ...Struct.pick(Element.cases.contain
 const control = { control: Element.Ref, kind: Element.cases.control.fields.kind };
 const answer = Schema.Struct({ ref: Element.Ref, label: Schema.optionalKey(Schema.String) });
 const Change = Schema.TaggedUnion({
-    started: { identifier: Schema.optionalKey(Schema.String), name: Schema.optionalKey(Schema.String), url: Schema.optionalKey(Schema.URLFromString) },
+    started: { identifier: Schema.optionalKey(Instance.fields.identifier), name: Instance.fields.name, url: Schema.optionalKey(Instance.fields.url) },
     opened: container,
     closed: { ...container, front: Schema.optionalKey(Schema.String) },
     asking: { ...container, answers: Schema.Array(answer), secure: Schema.optionalKey(answer), presentation: Schema.optionalKey(Instance.Presentation), ...Struct.pick(Element.cases.container.fields, ['text', 'default', 'cancel', 'close']) },
