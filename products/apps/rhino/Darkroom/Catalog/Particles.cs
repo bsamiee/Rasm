@@ -130,7 +130,7 @@ internal sealed record ParticleField(
     private ParticleTerms Terms(PassContext context) =>
         new() {
             Wind = Basis.Terms,
-            Glint = (NoiseBasis.Perlin.Plain with { Dimensions = NoiseDimensions.Four }).Terms,
+            Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Terms,
             Cells = Cells.Terms,
             Iris = Aperture.Terms,
             Seed = new HashSeed(Seed, 0u, Stream).Terms,

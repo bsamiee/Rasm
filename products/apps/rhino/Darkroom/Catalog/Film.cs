@@ -58,8 +58,8 @@ internal sealed record FilmDamage(
                 HairLength = length,
                 HairCurl = HairCurl,
                 HairDrift = clock * HairRate,
-                StrandOctaves = NoiseBasis.Perlin.Default.Octaves.Terms,
-                SiteOctaves = NoiseBasis.Perlin.Plain.Octaves.Terms,
+                StrandOctaves = NoiseBasis.Perlin.Default.Noise.Octaves.Terms,
+                SiteOctaves = NoiseBasis.Perlin.Plain.Noise.Octaves.Terms,
                 SiteExponent = sites.Exponent,
                 SiteRandomness = sites.Randomness,
             }),
@@ -67,7 +67,7 @@ internal sealed record FilmDamage(
     }
 
     private Fin<CoordinateMap> Weave(float clock) =>
-        PoseShake.Validated(WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Octaves, new HashSeed(Seed, 0u, 22u)).Map(CoordinateMap (shake) =>
+        PoseShake.Validated(WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, new HashSeed(Seed, 0u, 22u)).Map(CoordinateMap (shake) =>
             new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)));
 }
 
@@ -80,7 +80,7 @@ internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Tim
                 new PixelKernel<FlickerGain>(new FlickerGain {
                     Depth = state.Depth,
                     Position = (float)state.Timing.At(context).TotalSeconds * state.Rate,
-                    Octaves = NoiseBasis.Perlin.Default.Octaves.Terms,
+                    Octaves = NoiseBasis.Perlin.Default.Noise.Octaves.Terms,
                     Seed = new HashSeed(state.Seed, 0u, 7u).Terms,
                 }),
                 [input], context.Extent));

@@ -104,7 +104,7 @@ internal sealed record Mosaic(MosaicCell Cell, ShortSideLength Size, float Expon
         Timing.Default with { Pace = 0f }, Hold.MinValue);
 
     public Fin<NoiseBasis> Sites =>
-        VoronoiNoise.TryCreate(NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Octaves, VoronoiFeature.F1, Exponent, Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
+        VoronoiNoise.TryCreate(NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, Exponent, Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
             ? new NoiseBasis.Voronoi(sites)
             : fault;
 

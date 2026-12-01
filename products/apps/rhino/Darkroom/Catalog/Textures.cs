@@ -41,7 +41,7 @@ internal sealed record NoiseTexture(
     public static NoiseTexture BlockNoise { get; } = Default with { Noise = Default.Noise with { Basis = NoiseBasis.White.Default } };
 
     public static NoiseTexture Diamonds { get; } = Default with {
-        Noise = Default.Noise with { Basis = Cellular(NoiseBasis.Perlin.Plain.Octaves, VoronoiFeature.F2, 2f, 0f, 0f) },
+        Noise = Default.Noise with { Basis = Cellular(NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F2, 2f, 0f, 0f) },
     };
 
     public static NoiseTexture VoronoiNoise { get; } = TurbulentNoise with { Noise = TurbulentNoise.Noise with { Basis = Cellular(VoronoiOctaves, VoronoiFeature.F1, 2f, 1f, 0f) } };
@@ -51,7 +51,7 @@ internal sealed record NoiseTexture(
     };
 
     public static NoiseTexture VoronoiCells { get; } = Default with {
-        Noise = Default.Noise with { Basis = Cellular(NoiseBasis.Perlin.Plain.Octaves, VoronoiFeature.DistanceToEdge, 2f, 1f, 0f), DriftY = -0.6f },
+        Noise = Default.Noise with { Basis = Cellular(NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.DistanceToEdge, 2f, 1f, 0f), DriftY = -0.6f },
     };
 
     public static NoiseTexture Waves { get; } = Default with {
@@ -73,7 +73,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Flow { get; } = (Cover: (Low: 0.37f, High: 0.87f), Tint: (Low: 0.62f, High: 1.1f)) switch {
         var (cover, tint) => Default with {
-            Noise = NoiseSource.Default with { Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(2.48f, 0f, 12.4f), Distortion = 7.25f }, Evolution = 0.15f },
+            Noise = NoiseSource.Default with { Basis = Perlin(Octaves.Create(2.48f, 0f, 12.4f), 7.25f), Evolution = 0.15f },
             Warp = 0.0566f,
             Colors = Presets.Sampled(n => new Vector4(Vector3.Lerp(new(0.305f, 0.129f, 1f), new(1f, 0.059f, 0.298f), (float)Smoother.Evaluate(Presets.Map(n, tint))), Presets.Map(n, cover)), 0.37f, 0.62f, 0.87f, 1f),
             Layer = GeneratedLayer.Added,
@@ -82,7 +82,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Vortex { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(4f, 0.2f, 3f), Distortion = 0.5f },
+            Basis = Perlin(Octaves.Create(4f, 0.2f, 3f), 0.5f),
             ScaleX = ShortSideLength.Create(1f / 6f),
             ScaleY = ShortSideLength.Create(1f / 6f),
             Evolution = 0.3f,
@@ -93,7 +93,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Fire { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(4f, 0.5f, 2f), Distortion = 1f },
+            Basis = Perlin(Octaves.Create(4f, 0.5f, 2f), 1f),
             ScaleX = ShortSideLength.Create(0.5f / 0.7f),
             ScaleY = ShortSideLength.Create(1f / 0.7f),
             DriftY = 5f,
@@ -107,7 +107,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Smoke { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(5f, 0.55f, 2f), Distortion = 0.5f },
+            Basis = Perlin(Octaves.Create(5f, 0.55f, 2f), 0.5f),
             ScaleX = ShortSideLength.Create(0.2f * ReferenceFrame.GreaterSide),
             ScaleY = ShortSideLength.Create(1.5f * 0.2f * ReferenceFrame.GreaterSide),
             DriftY = 0.05f * ReferenceFrame.GreaterSide,
@@ -119,7 +119,7 @@ internal sealed record NoiseTexture(
 
     public static NoiseTexture Mist { get; } = Default with {
         Noise = NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(3f, 0.45f, 2f) },
+            Basis = Perlin(Octaves.Create(3f, 0.45f, 2f), 0f),
             ScaleX = ShortSideLength.Create(0.5f * ReferenceFrame.GreaterSide),
             ScaleY = ShortSideLength.Create(0.5f * 0.5f * ReferenceFrame.GreaterSide),
             DriftX = 0.02f * ReferenceFrame.GreaterSide,
@@ -162,6 +162,8 @@ internal sealed record NoiseTexture(
                 Extinction = state.Extinction.IfNone(0f),
             }),
             [table], context.Extent)));
+
+    private static NoiseBasis.Perlin Perlin(Octaves octaves, float distortion) => new(PerlinNoise.Create(NoiseDimensions.Three, octaves, distortion, Fractal.Fbm, 0f, 1f));
 
     private static NoiseBasis.Voronoi Cellular(Octaves octaves, VoronoiFeature feature, float exponent, float randomness, float smoothness) =>
         new(Rasm.Imaging.Procedural.VoronoiNoise.Create(NoiseDimensions.Three, octaves, feature, exponent, randomness, smoothness));

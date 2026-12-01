@@ -230,7 +230,7 @@ internal sealed record Kaleidoscope(int Mirrors, Angle Rotation, Vector2 Center,
 }
 
 internal sealed record Shake(Vector2 Amplitude, Angle Rotation, float Zoom, float Rate, Octaves Octaves, int Seed, Timing Timing, Hold Hold) {
-    public static Shake Default { get; } = new(Vector2.Zero, Angle.Zero, 1f, 5f, NoiseBasis.Perlin.Default.Octaves, 0, Timing.Default, Hold.MinValue);
+    public static Shake Default { get; } = new(Vector2.Zero, Angle.Zero, 1f, 5f, NoiseBasis.Perlin.Default.Noise.Octaves, 0, Timing.Default, Hold.MinValue);
 
     public bool Still => (Amplitude, Rotation, Zoom) == (Default.Amplitude, Default.Rotation, Default.Zoom);
 }

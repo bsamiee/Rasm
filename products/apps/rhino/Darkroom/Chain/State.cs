@@ -97,6 +97,8 @@ internal static class EffectRow {
 internal static class StoredStates {
     private const string Discriminator = "$type";
 
+    private static readonly Seq<string> Wrapped = Seq(nameof(NoiseBasis.Voronoi), nameof(NoiseBasis.Perlin)).Map(Text);
+
     private static readonly FrozenDictionary<(Type State, string Field), Func<string, Option<string>>> Retyped = new Dictionary<(Type State, string Field), Func<string, Option<string>>> {
         [(typeof(SceneExposure), "Meter")] = static _ => None,
         [(typeof(Denoise), nameof(Denoise.Quality))] = Renamed([
@@ -128,7 +130,7 @@ internal static class StoredStates {
     private static EntryKey Placed(EntryKey key, HashMap<EntryKey, string> leaves) =>
         toSeq(Range(0, key.Path.Count))
             .Find(depth => key.Path[depth] is not (Discriminator or nameof(NoiseBasis.Voronoi.Noise))
-                && leaves.Find(new EntryKey(key.Owner, key.Path.Take(depth).Add(Discriminator))).Exists(static type => string.Equals(type, Text(nameof(NoiseBasis.Voronoi)), StringComparison.Ordinal)))
+                && leaves.Find(new EntryKey(key.Owner, key.Path.Take(depth).Add(Discriminator))).Exists(static type => Wrapped.Exists(wrapped => string.Equals(type, wrapped, StringComparison.Ordinal))))
             .Map(depth => key with { Path = key.Path.Take(depth) + nameof(NoiseBasis.Voronoi.Noise).Cons(key.Path.Skip(depth)) })
             .IfNone(key);
 

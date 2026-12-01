@@ -54,13 +54,8 @@ internal sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, 
 }
 
 internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
-    private static readonly NoiseSourceTerms Gate = (NoiseBasis.Perlin.Default with {
-        Dimensions = NoiseDimensions.Four,
-        Octaves = Octaves.Create(15f, 0.9f, 2f),
-        Distortion = 1.9f,
-        Fractal = Fractal.RidgedMultifractal,
-        Gain = 74.5f,
-    }).Terms;
+    private static readonly NoiseSourceTerms Gate =
+        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f)).Terms;
 
     public Option<Unicolour> Fill { get; init; }
     public Option<ShortSideLength> OutlineWidth { get; init; }

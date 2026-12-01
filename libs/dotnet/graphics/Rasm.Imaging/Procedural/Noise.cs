@@ -98,6 +98,39 @@ public sealed partial class VoronoiNoise {
     }
 }
 
+[ComplexValueObject]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class PerlinNoise {
+    public NoiseDimensions Dimensions { get; }
+    public Octaves Octaves { get; }
+    public float Distortion { get; }
+    public Fractal Fractal { get; }
+    public float Offset { get; }
+    public float Gain { get; }
+
+    static partial void ValidateFactoryArguments(
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref Fractal fractal, ref float offset, ref float gain) {
+        double peak = dimensions.Map(one: 0.25d * 8d, two: 0.6616d * 3d, three: 0.982d * 2d, four: 0.8344d * 3d);
+        validationError = float.IsFinite(offset) && float.IsFinite(gain) && double.Abs(distortion) * peak <= float.MaxValue && Bound(peak, octaves, fractal, offset) <= float.MaxValue
+            ? null
+            : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, fractal, offset, gain));
+    }
+
+    private static double Bound(double peak, Octaves octaves, Fractal fractal, float offset) {
+        double reach = peak + double.Abs(offset);
+        Seq<(int Octave, double Weight, double Amplitude)> folds = toSeq(Range(0, (int)float.Ceiling(octaves.Detail) + 1))
+            .Map(octave => (octave, double.Min(1d, octaves.Detail - octave + 1d), double.Pow(octaves.Roughness, octave)));
+        return fractal.Map(
+            fbm: folds.Fold(0d, static (sum, fold) => sum + fold.Amplitude) * peak,
+            multifractal: Product(1d),
+            heteroTerrain: Product(0d),
+            hybridMultifractal: folds.Fold(0d, static (sum, fold) => sum + (fold.Weight * fold.Amplitude)) * reach,
+            ridgedMultifractal: folds.Filter(static fold => fold.Weight >= 1d).Fold(0d, static (sum, fold) => sum + fold.Amplitude) * reach * reach);
+
+        double Product(double lead) => folds.Fold(1d, (product, fold) => product * ((fold.Octave is 0 ? lead : 1d) + (fold.Weight * fold.Amplitude * reach)));
+    }
+}
+
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
 [JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
@@ -106,13 +139,15 @@ public sealed partial class VoronoiNoise {
 [JsonDerivedType(typeof(Wave), nameof(Wave))]
 [JsonDerivedType(typeof(White), nameof(White))]
 public abstract partial record NoiseBasis {
-    public sealed record Perlin(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, Fractal Fractal, float Offset, float Gain) : NoiseBasis {
-        public static Perlin Default { get; } = new(NoiseDimensions.Three, Octaves.Create(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f);
-        public static Perlin Plain { get; } = Default with { Octaves = Octaves.Create(0f, Default.Octaves.Roughness, Default.Octaves.Lacunarity) };
+    public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
+        public static Perlin Default { get; } = new(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f));
+        public static Perlin Plain { get; } = Default.Noise switch {
+            var noise => new(PerlinNoise.Create(noise.Dimensions, Octaves.Create(0f, noise.Octaves.Roughness, noise.Octaves.Lacunarity), noise.Distortion, noise.Fractal, noise.Offset, noise.Gain)),
+        };
     }
 
     public sealed record Voronoi(VoronoiNoise Noise) : NoiseBasis {
-        public static Voronoi Default { get; } = new(VoronoiNoise.Create(NoiseDimensions.Three, Perlin.Default.Octaves, VoronoiFeature.F1, 2f, 1f, 0f));
+        public static Voronoi Default { get; } = new(VoronoiNoise.Create(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, VoronoiFeature.F1, 2f, 1f, 0f));
     }
 
     public sealed record Gabor(NoiseDimensions Dimensions, float Frequency, float Anisotropy, Angle Orientation) : NoiseBasis;
@@ -120,7 +155,7 @@ public abstract partial record NoiseBasis {
     public sealed record Magic(MagicNoise Noise) : NoiseBasis;
 
     public sealed record Wave(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, WaveForm Form, WaveProfile Profile, Angle Phase, float DetailScale) : NoiseBasis {
-        public static Wave Default { get; } = new(NoiseDimensions.Three, Perlin.Default.Octaves, 0f, WaveForm.Bands, WaveProfile.Sine, Angle.Zero, 1f);
+        public static Wave Default { get; } = new(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, 0f, WaveForm.Bands, WaveProfile.Sine, Angle.Zero, 1f);
     }
 
     public sealed record White(NoiseDimensions Dimensions) : NoiseBasis {

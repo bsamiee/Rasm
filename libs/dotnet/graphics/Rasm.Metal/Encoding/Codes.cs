@@ -177,12 +177,12 @@ public static class Codes {
             basis.Switch(
                 new NoiseSourceTerms { ScaleX = 1f, ScaleY = 1f, Basis = basis.Code },
                 perlin: static (terms, perlin) => terms with {
-                    Octaves = perlin.Octaves.Terms,
-                    Distortion = perlin.Distortion,
-                    First = perlin.Offset,
-                    Second = perlin.Gain,
-                    Dimensions = perlin.Dimensions.Key,
-                    Variant = (uint)perlin.Fractal.Code,
+                    Octaves = perlin.Noise.Octaves.Terms,
+                    Distortion = perlin.Noise.Distortion,
+                    First = perlin.Noise.Offset,
+                    Second = perlin.Noise.Gain,
+                    Dimensions = perlin.Noise.Dimensions.Key,
+                    Variant = (uint)perlin.Noise.Fractal.Code,
                 },
                 voronoi: static (terms, voronoi) => terms with {
                     Octaves = voronoi.Noise.Octaves.Terms,

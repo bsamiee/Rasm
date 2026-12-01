@@ -22,7 +22,7 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
     public Option<ShortSideLength> Diffusion { get; init; }
 
     public static Fog Default { get; } = new(
-        NoiseSource.Default with { Basis = NoiseBasis.Perlin.Default with { Dimensions = NoiseDimensions.Four, Octaves = Octaves.Create(4f, 0.2f, 2f) } }, 0f, Length.Zero, 1f,
+        NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(4f, 0.2f, 2f), 0f, Fractal.Fbm, 0f, 1f)) }, 0f, Length.Zero, 1f,
         [new(new Unicolour(ColourSpace.Rgb, 0.85098d, 0.85098d, 0.85098d), 0f)], GeneratedLayer.Default, 0, Timing.Default) { Attenuation = Length.FromFeet(100) };
 
     public static Fog Haze { get; } = Default with {
@@ -77,7 +77,7 @@ internal sealed record Starfield(
     public static Starfield Default { get; } = new(
         FieldPlacement.Default, new NoiseBasis.Voronoi(VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(2.56f, 0.165441f, 2.6f), VoronoiFeature.F1, 0.4f, 1f, 1f)),
         ShortSideLength.Create(0.1f), ShortSideLength.Create(0.1f), Presets.Grayscale, 0f, 0f, 0f,
-        NoiseSource.Default with { Basis = NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(6f, 0.56f, 2f), Distortion = 0.1f } },
+        NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.56f, 2f), 0.1f, Fractal.Fbm, 0f, 1f)) },
         0.5f, Presets.Grayscale, 0f, GeneratedLayer.Added, 0, Timing.Default);
 
     public static Fin<Option<PixelPass>> Pass(Starfield state, PixelPass input, PassContext context) =>
@@ -88,7 +88,7 @@ internal sealed record Starfield(
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<StarfieldLayer>(new StarfieldLayer {
                 Stars = state.Stars.Terms,
-                Glint = (NoiseBasis.Perlin.Plain with { Dimensions = NoiseDimensions.Four }).Terms,
+                Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Terms,
                 Nebula = state.Nebula.Terms(time),
                 Frame = state.Placement.Frame(context.Extent),
                 Seed = new HashSeed(state.Seed, 0u, Stream).Terms,
