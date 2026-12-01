@@ -71,33 +71,12 @@ Adobe's Cube LUT specification bounds `LUT_3D_SIZE` to 2 through 256 and require
 Dependent steps chain through `std::expected` members, a failed step skips each later one, and each step returns what its successor reads:
 
 ```cpp rhino
-#include <cstdint>
 #include <expected>
 #include <functional>
 
-extern "C" {
-
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
-}
+#include "scripting/handles.hpp"
 
 namespace rasm::rhino {
-
-enum class Refusal : std::uint8_t {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
-};
 
 inline auto object_of(unsigned int document, const ON_UUID& id) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
     const CRhinoObject* const object = CRhinoObject::FromId(document, id);
@@ -320,6 +299,8 @@ struct std::formatter<rasm::imaging::Fault> {
 Entry points decode their input once, run their workflow, and translate its outcome to their caller's vocabulary in one place, as imperative code at a system boundary. Processes print each failure and return an exit status:
 
 ```cpp
+#include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -327,13 +308,18 @@ Entry points decode their input once, run their workflow, and translate its outc
 #include <exception>
 #include <expected>
 #include <format>
+#include <memory>
 #include <print>
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace rasm::imaging {
+
+namespace {
 
 enum class Refusal : std::uint8_t {
     Malformed,
@@ -345,15 +331,61 @@ struct Fault {
     Refusal refusal;
 };
 
-auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>>;
+struct Partition {
+    std::vector<float> values;
+    std::vector<Fault> faults;
+};
+
+constexpr auto label(Refusal refusal) noexcept -> std::string_view {
+    switch (refusal) {
+    case Refusal::Malformed:
+        return "malformed number";
+    case Refusal::Range:
+        return "outside the finite range";
+    }
+    std::unreachable();
+}
+
+auto parse_sample(std::string_view line) noexcept -> std::expected<float, Refusal> {
+    float value{};
+    const auto [end, code] = std::from_chars(std::to_address(line.begin()), std::to_address(line.end()), value);
+    return code == std::errc::result_out_of_range || (code == std::errc{} && !std::isfinite(value)) ? std::unexpected{Refusal::Range}
+           : code != std::errc{} || end != std::to_address(line.end())                              ? std::unexpected{Refusal::Malformed}
+                                                                                                    : std::expected<float, Refusal>{value};
+}
+
+auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>> {
+    auto [values, faults] = std::ranges::fold_left(std::views::zip(std::views::indices(lines.size()), lines), Partition{}, [](Partition partition, const auto& entry) {
+        const auto& [index, line] = entry;
+        const auto sample = parse_sample(line);
+        if (sample) {
+            partition.values.push_back(*sample);
+        } else {
+            partition.faults.push_back(Fault{.index = index, .refusal = sample.error()});
+        }
+        return partition;
+    });
+    return faults.empty() ? std::expected<std::vector<float>, std::vector<Fault>>{std::move(values)} : std::unexpected{std::move(faults)};
+}
 
 }
+
+}
+
+template <>
+struct std::formatter<rasm::imaging::Refusal> : std::formatter<std::string_view> {
+    auto format(rasm::imaging::Refusal refusal, std::format_context& context) const -> std::format_context::iterator {
+        return std::formatter<std::string_view>::format(rasm::imaging::label(refusal), context);
+    }
+};
 
 template <>
 struct std::formatter<rasm::imaging::Fault> {
     static constexpr auto parse(std::format_parse_context& context) -> std::format_parse_context::iterator { return context.begin(); }
 
-    static auto format(const rasm::imaging::Fault& fault, std::format_context& context) -> std::format_context::iterator;
+    static auto format(const rasm::imaging::Fault& fault, std::format_context& context) -> std::format_context::iterator {
+        return std::format_to(context.out(), "sample {}: {}", fault.index, fault.refusal);
+    }
 };
 
 auto main(int count, char** values) -> int try {
@@ -378,60 +410,41 @@ auto main(int count, char** values) -> int try {
 `argv` arrives as a pointer and a count, so one `unsafe_buffer_usage` region holds the `std::span` built from them. Failures print to `stderr` through `std::println`, and the status comes from `EXIT_SUCCESS` and `EXIT_FAILURE`. Standard members `main` reaches throw (`std::ranges::to` or a sized `std::vector` allocating, `std::println` on a short write, a thread pool's constructor), and an exception leaving `main` calls `std::terminate`, so every `main` is a function `try` block catching `std::exception` and returning `EXIT_FAILURE`.
 
 - Entry points test an outcome once and read its value through `*` or `->` after that test, where a step inside a workflow binds
+- Processes define their workflow, refusal, and fault in an anonymous namespace, which `std::formatter` specializations name through `rasm::imaging`
 
-C faces return their package's status enumeration, and each refusal enumerator takes the value of its status enumerator:
+C face entries return their workflow's outcome through `status_of` of `scripting/handles.hpp`, whose `Refusal` gives each enumerator the value of its status enumerator:
 
 ```cpp rhino
-#include <concepts>
+#include <bit>
 #include <cstdint>
 #include <expected>
-#include <memory>
-#include <type_traits>
-#include <utility>
 
-extern "C" {
-
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
-}
+#include "render/render.h"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
 
 namespace rasm::rhino {
 
-enum class Refusal : std::uint8_t {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
-};
+namespace {
 
-constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
-
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value>
-auto status_of(const std::expected<Value, Refusal>& result, Value& out) noexcept -> RasmRhinoStatus {
-    return status_of(result.transform([&out](const Value& value) noexcept { out = value; }));
+auto render_session_document(const ON_UUID& render_session) -> std::expected<std::uint32_t, Refusal> {
+    const IRhRdkRenderSession* const found = ::RhRdkFindRenderSession(render_session);
+    const unsigned int document = found == nullptr ? 0U : found->RhinoDocSerialNumber();
+    return document != 0U ? std::expected<std::uint32_t, Refusal>{document} : std::unexpected{Refusal::Missing};
 }
 
-template <typename Owned, typename Out>
-    requires std::assignable_from<Out&, Owned*>
-auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> RasmRhinoStatus {
-    return status_of(std::move(result).transform([&out](std::unique_ptr<Owned> owned) noexcept { out = owned.release(); }));
 }
 
+}
+
+RasmRhinoStatus rasm_rhino_render_session_document(RasmRhinoUuid render_session, uint32_t* _Nonnull document) noexcept {
+    return rasm::rhino::status_of(rasm::rhino::render_session_document(std::bit_cast<ON_UUID>(render_session)), *document);
 }
 ```
 
+`RhRdkFindRenderSession` answers null for an id no render session holds, and `RhRdkPlugIn.h` has callers keep the id in place of its pointer, so `render_session_document` reads the document serial at the call and refuses `Missing` for a missing session or a serial of 0, which `rhinoSdkDoc.h` states never identifies a document. The entry writes that serial through `status_of`, which lowers each outcome shape onto the status:
 - Conversion is one `static_cast`, and `Done` exists in the status alone, as no refusal means success
 - Out parameters are references an entry binds through its `_Nonnull` pointer, written on success alone, so a refusal leaves that storage as it was
-- Owned results release their `std::unique_ptr` into the out parameter, so the caller owns the object from `Done` on
+- Owned results take the overload releasing their `std::unique_ptr` into the out parameter, so the caller owns the object from `Done` on
 - Values convert to their C aggregate through `transform` before `status_of`, and no text crosses, as the managed side adds a subject to the reason it maps each status to
 - Use `references/c-abi.md` for the face these entries export
