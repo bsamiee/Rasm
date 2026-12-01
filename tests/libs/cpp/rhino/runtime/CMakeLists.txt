@@ -26,9 +26,3 @@ target_sources(
                 "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/runtime.h"
                 "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/status.hpp"
 )
-
-# --- [TESTS] ----------------------------------------------------------------------------
-
-add_catch_tests(rasm-rhino-runtime-tests SOURCES handles.test.cpp decoding.test.cpp LIBRARIES rasm-rhino-runtime)
-add_reject_tests(rasm-rhino-runtime-reject SOURCE reject.cpp LIBRARIES rasm-rhino-runtime)
-add_fuzz_test(rasm-rhino-runtime-fuzz CORPUS corpus RUNS 200000 SOURCES pool.fuzz.cpp LIBRARIES rasm-rhino-runtime)

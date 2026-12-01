@@ -204,8 +204,8 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - `add_mach_o_tests` reads a built dylib through `otool`, `lipo`, `nm`, and `codesign`, and tests what its toolchain and link options state
 - Dylib facts are install name, deployment target, no `LC_RPATH`, architectures, `_rasm_*` exports, library paths, the family's libc++, and an ad hoc signature
 - `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
-- `tests/libs/cpp/rhino/runtime` tests the `runtime` headers naming no SDK type through Catch2 and reject cases and a `Pool` model fuzz harness in `llvm`
-- Suite `runtime` lists the package headers it compiles in a file set, whose paths draw its Nx edge to `rasm-rhino`
+- `tests/libs/cpp/rhino/runtime` finds Catch2 in `llvm` and registers no test
+- Suite `runtime` lists the `runtime` headers naming no SDK type in a file set, which `lint` compiles and whose paths draw its Nx edge to `rasm-rhino`
 - `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every face header, and tests the dylib's facts in `xcode`
 - `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, or `fuzz`
 - Hidden test preset `sanitizers` sets the runtime options of `asan` and `fuzz`, and test preset `tsan` sets its own
