@@ -16,7 +16,7 @@ disable_tools = [
     "dotnet:dotnet-trace",
     "dotnet:ilspycmd",
     "github:Link-/gh-token",
-    "github:Samsung/netcoredbg",
+    "github:viewizard/dncdbg",
     "github:llvm/llvm-project",
     "http:rustc-source",
 ]

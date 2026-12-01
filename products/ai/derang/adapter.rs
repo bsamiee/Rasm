@@ -25,7 +25,7 @@ pub(crate) enum Language {
     Javascript,
     #[schemars(description = "Python through debugpy")]
     Python,
-    #[schemars(description = "C# and every CoreCLR program through netcoredbg")]
+    #[schemars(description = "C# and every CoreCLR program through DNCDbg")]
     Dotnet,
     #[schemars(description = "C, C++, and Objective-C through the LLVM lldb-dap of the project")]
     Cpp,
@@ -267,7 +267,7 @@ impl Adapter {
             }
             (Language::Dotnet, _) => json!({
                 "type": "coreclr", "request": "launch", "program": program, "args": launch.args, "cwd": cwd, "env": environment,
-                "stopAtEntry": launch.stop_on_entry, "justMyCode": true, "console": "internalConsole",
+                "stopAtEntry": launch.stop_on_entry, "justMyCode": true, "console": "internalConsole", "sourceFileMap": { "/_": root },
             }),
             (Language::Cpp | Language::Swift, _) => json!({
                 "type": "lldb-dap", "request": "launch", "program": program, "args": launch.args, "cwd": cwd, "env": environment, "stopOnEntry": launch.stop_on_entry, "sourceMap": [[".", root]],
@@ -292,7 +292,7 @@ impl Adapter {
                 json!({ "type": "pwa-node", "request": "attach", "processId": pid.map(|pid| pid.to_string()), "pauseForSourceMap": true, "continueOnAttach": resumes }),
             (Language::Python, _, Some(address), _) => json!({ "type": "debugpy", "request": "attach", "connect": { "host": address.ip().to_string(), "port": address.port() }, "justMyCode": false }),
             (Language::Python, pid, None, _) => json!({ "type": "debugpy", "request": "attach", "processId": pid, "justMyCode": false }),
-            (Language::Dotnet, pid, _, _) => json!({ "type": "coreclr", "request": "attach", "processId": pid }),
+            (Language::Dotnet, pid, _, _) => json!({ "type": "coreclr", "request": "attach", "processId": pid, "sourceFileMap": { "/_": root } }),
             (Language::Cpp | Language::Swift, pid, _, _) => json!({ "type": "lldb-dap", "request": "attach", "pid": pid, "stopOnEntry": attach.stop_on_entry, "sourceMap": [[".", root]] }),
             (Language::Rust, pid, _, _) => json!({ "type": "lldb", "request": "attach", "pid": pid, "stopOnEntry": attach.stop_on_entry, "sourceLanguages": ["rust"], "relativePathBase": root }),
         };
@@ -340,7 +340,7 @@ fn python_adapter() -> Vec<String> { vec!["-m".to_owned(), "debugpy.adapter".to_
 
 async fn native(language: Language, environment: &Environment) -> Result<(Option<Utf8PathBuf>, Vec<String>, Transport), DerangError> {
     match language {
-        Language::Dotnet => Ok((Some(environment.find("netcoredbg")?), vec!["--interpreter=vscode".to_owned()], Transport::Stdio)),
+        Language::Dotnet => Ok((Some(environment.find("dncdbg")?), Vec::new(), Transport::Stdio)),
         Language::Cpp => Ok((Some(environment.find("lldb-dap")?), Vec::new(), Transport::Stdio)),
         Language::Rust => {
             let adapter = environment.find("codelldb")?;
