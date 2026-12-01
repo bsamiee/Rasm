@@ -31,7 +31,7 @@ package enum KeyForm: String, CaseIterable, Codable, Sendable {
     }
 }
 
-enum Ordinal: String, CaseIterable, Sendable {
+package enum Ordinal: String, CaseIterable, Sendable {
     case first
     case middle
     case last
@@ -64,6 +64,12 @@ enum Ordinal: String, CaseIterable, Sendable {
             case .next: FourCharCode(kAENext)
             case .previous: FourCharCode(kAEPrevious)
         }
+    }
+
+    var key: NSAppleEventDescriptor? { NSAppleEventDescriptor(descriptorType: type, data: NSAppleEventDescriptor(enumCode: code).data) }
+
+    package func specifier(_ desired: DescType, in container: NSAppleEventDescriptor = .null()) -> NSAppleEventDescriptor? {
+        key.flatMap { key in NSAppleEventDescriptor.specifier(desired, form: form, key: key, in: container) }
     }
 }
 
@@ -169,6 +175,15 @@ extension AppleEventValue: Codable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSAppleEventDescriptor {
+    static func specifier(_ desired: DescType, form: KeyForm, key: NSAppleEventDescriptor, in container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
+        let fields: KeyValuePairs<Int, NSAppleEventDescriptor> = [
+            keyAEDesiredClass: NSAppleEventDescriptor(typeCode: desired), keyAEContainer: container, keyAEKeyForm: NSAppleEventDescriptor(enumCode: form.code), keyAEKeyData: key,
+        ]
+        return fields.reduce(into: Self.record()) { record, field in record.setDescriptor(field.value, forKeyword: AEKeyword(field.key)) }.coerce(toDescriptorType: DescType(typeObjectSpecifier))
+    }
+}
 
 extension AppleEventValue {
     init(_ descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) {
@@ -321,10 +336,7 @@ extension AppleEventValue {
                                 named: \.rawValue,
                             )
                             .aggregated { miss in AppleEventFailure(subject: text, reason: .unmatched(miss)) }
-                            .flatMap { ordinal in
-                                NSAppleEventDescriptor(descriptorType: ordinal.type, data: NSAppleEventDescriptor(enumCode: ordinal.code).data).map(Result.success)
-                                    ?? .failure(unencodable("the ordinal \(text)"))
-                            }
+                            .flatMap { ordinal in ordinal.key.map(Result.success) ?? .failure(unencodable("the ordinal \(text)")) }
                         case (.index, .number(let value)):
                             Int32(exactly: value).map { offset in .success(NSAppleEventDescriptor(int32: offset)) }
                                 ?? .failure(unencodable("the index \(value), as an index is a whole number of 32 bits"))
@@ -332,12 +344,7 @@ extension AppleEventValue {
                             makeDescriptor(seld, as: ["integer"])
                     }
                 let (desiredClass, data, container) = try AggregateError.combine(desired, key, makeDescriptor(from)).get()
-                let fields: KeyValuePairs<Int, NSAppleEventDescriptor> = [
-                    keyAEDesiredClass: NSAppleEventDescriptor(typeCode: desiredClass), keyAEContainer: container, keyAEKeyForm: NSAppleEventDescriptor(enumCode: form.code),
-                    keyAEKeyData: data,
-                ]
-                let record = fields.reduce(into: NSAppleEventDescriptor.record()) { record, field in record.setDescriptor(field.value, forKeyword: AEKeyword(field.key)) }
-                guard let specifier = record.coerce(toDescriptorType: DescType(typeObjectSpecifier)) else { throw unencodable("the object specifier of \(want)") }
+                guard let specifier = NSAppleEventDescriptor.specifier(desiredClass, form: form, key: data, in: container) else { throw unencodable("the object specifier of \(want)") }
                 return specifier
             case .opaque(let type, let data, _):
                 guard let descriptor = NSAppleEventDescriptor(descriptorType: type, data: data) else { throw unencodable("the \(data.count)-byte value of descriptor type \(type.sdef)") }

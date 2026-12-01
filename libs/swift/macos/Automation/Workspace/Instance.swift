@@ -47,27 +47,54 @@ extension InstanceObserver {
         clock: some Clock<Duration> & Sendable = ContinuousClock(),
     ) async throws(ApplicationFailure) -> InstanceState {
         let subject = "Quit of \(instance.application.name)"
-        let saving: OSType? =
+        let saves = { (eventClass: AEEventClass, eventID: AEEventID) -> Bool in
             dictionary?.commands.contains { (command: ScriptingDictionary.Command) -> Bool in
-                command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEQuitApplication)
-                    && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
-            } == true ? mode.saveOptions : nil
+                command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
+            } == true
+        }
+        let (quitting, closing): (OSType?, OSType?) =
+            switch (mode, saves(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication)), saves(AEEventClass(kAECoreSuite), AEEventID(kAEClose))) {
+                case (.forcing, _, _), (.asking, false, _), (_, false, false): (nil, nil)
+                case (_, true, _): (mode.saveOptions, nil)
+                case (.saving, false, true), (.discarding, false, true): (nil, mode.saveOptions)
+            }
         let (readiness, ready) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let refusals = readiness.prefix(1).compactMap { [instance] () async -> ApplicationFailure? in
+            let event = { (eventClass: AEEventClass, eventID: AEEventID, parameters: [AEKeyword: NSAppleEventDescriptor]) -> NSAppleEventDescriptor in
+                let target = NSAppleEventDescriptor(processIdentifier: instance.process.pid)
+                let built = NSAppleEventDescriptor(
+                    eventClass: eventClass,
+                    eventID: eventID,
+                    targetDescriptor: target,
+                    returnID: AEReturnID(kAutoGenerateReturnID),
+                    transactionID: AETransactionID(kAnyTransactionID),
+                )
+                for (keyword, value) in parameters { built.setParam(value, forKeyword: keyword) }
+                return built
+            }
             let signal: Int32
             if mode == .forcing {
                 signal = SIGKILL
             } else {
-                let event = NSAppleEventDescriptor(
-                    eventClass: AEEventClass(kCoreEventClass),
-                    eventID: AEEventID(kAEQuitApplication),
-                    targetDescriptor: NSAppleEventDescriptor(processIdentifier: instance.process.pid),
-                    returnID: AEReturnID(kAutoGenerateReturnID),
-                    transactionID: AETransactionID(kAnyTransactionID),
-                )
-                if let saving { event.setParam(NSAppleEventDescriptor(enumCode: saving), forKeyword: keyAESaveOptions) }
                 do throws(AppleEventFailure) {
-                    try await NSAppleEventDescriptor.send(event, within: deadline) { _ in }
+                    if let closing, let every = Ordinal.every.specifier(DescType(cDocument)) {
+                        let closed = event(
+                            AEEventClass(kAECoreSuite),
+                            AEEventID(kAEClose),
+                            [AEKeyword(keyDirectObject): every, AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: closing)],
+                        )
+                        do throws(AppleEventFailure) {
+                            try await NSAppleEventDescriptor.send(closed, within: deadline) { _ in }
+                        } catch {
+                            guard case .replied(let status, _, _) = error.reason, status.code == OSStatus(errAENoSuchObject) else { throw error }
+                        }
+                    }
+                    let quit = event(
+                        AEEventClass(kCoreEventClass),
+                        AEEventID(kAEQuitApplication),
+                        quitting.map { saving in [AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: saving)] } ?? [:],
+                    )
+                    try await NSAppleEventDescriptor.send(quit, within: deadline) { _ in }
                     return nil
                 } catch  where instance.process.hasExited {
                     return nil
