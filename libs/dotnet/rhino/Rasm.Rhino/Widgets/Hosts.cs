@@ -208,13 +208,13 @@ internal sealed unsafe class WidgetPeer<T>(
 
     internal ShownWidget Widget => new(Native.Call<BoundingBox>(this, (session, bounds) => NativeMethods.rasm_rhino_display_list_bounds_read(session, handle, bounds))) { Handle = handle };
 
-    private IO<Accepted> Current => IO.lift(() => shown.ToFin(Fault.Of(RhinoReason.Missing, binding)));
+    private IO<Accepted> Current => IO.lift(() => shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))));
 
     // --- [LIFECYCLE]
 
     internal IO<ShownWidget> Added(T initial) =>
         from fresh in Lowering(initial, held: false, refusal: None).Catch(error => IO.lift(Dispose).Bind(_ => IO.fail<Declarations<T>>(error))).As()
-        from list in Native.Register(binding, this, (session, context, list) => Registered(session, context, list, initial, fresh))
+        from list in Native.Register(typeof(T), this, (session, context, list) => Registered(session, context, list, initial, fresh))
         select Widget;
 
     internal IO<RasmRhinoHandle> Attached => Products.Replace(attached, attach(Widget)).Scoped(scope);
@@ -246,7 +246,7 @@ internal sealed unsafe class WidgetPeer<T>(
             RasmRhinoDisplayEventKind.Dropped => Dropped(ValuesOf(raised), raised.replacement),
             RasmRhinoDisplayEventKind.Ran => Committed(at => at.Declared.Ran(raised.edit, new EditArgument(TextOf(raised), Conversions.Present(raised.@object.id), raised.point))),
             RasmRhinoDisplayEventKind.Canceled => Canceled,
-            RasmRhinoDisplayEventKind.Transformed => Committed(at => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, binding)).Bind(transform => transform(at.State, raised.xform)))),
+            RasmRhinoDisplayEventKind.Transformed => Committed(at => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WidgetBinding<T>.Transformed))).Bind(transform => transform(at.State, raised.xform)))),
             RasmRhinoDisplayEventKind.Removed => ended.Map(static _ => RasmRhinoStatus.Done),
             RasmRhinoDisplayEventKind.Detached => Detached.Map(static _ => RasmRhinoStatus.Done),
         };

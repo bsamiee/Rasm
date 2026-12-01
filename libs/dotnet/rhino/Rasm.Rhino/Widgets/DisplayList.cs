@@ -229,7 +229,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     private uint Index(Part part) {
         if (lowering.Indices.TryGetValue(part, out uint at))
             return at;
-        lowering.Faults.Add(Fault.Of(RhinoReason.Missing, part));
+        lowering.Faults.Add(Fault.Of(RhinoReason.Missing, typeof(Part)));
         return 0u;
     }
 
