@@ -395,7 +395,8 @@ required-environments = [
 
 # --- [BUILDS]
 
-extra-build-dependencies = { pyroscope-io = ["cmake"] } # `pyroscope-io` build.rs runs cmake its sdist leaves undeclared
+extra-build-dependencies = { pyroscope-io = ["cmake"] }                                                                                                     # `pyroscope-io` build.rs runs cmake its sdist leaves undeclared
+extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" }, pyroscope-io = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" } } # libc++ 23 drops headers these sdists name types from unincluded, and its switch keeping them reaches `<langinfo.h>`, whose `ERA` macro breaks `pyicu`
 
 [tool.uv.workspace]
 members = ["libs/python/*/*", "products/cli/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/support/python", "tests/tools/refurb", "tools/refurb"] # Folders of support and tools hold other languages beside their Python member
