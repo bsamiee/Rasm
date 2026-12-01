@@ -1,9 +1,10 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Chain;
+using MathNet.Numerics.Interpolation;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Pixels;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;
@@ -11,52 +12,61 @@ namespace Darkroom.Catalog;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record RampStop(Unicolour Color, float Position) {
+    private static readonly CubicSpline Ease = CubicSpline.InterpolateHermiteSorted([0d, 1d], [0d, 1d], [0d, 0d]);
+
     public bool Eased { get; init; }
 
-    public static Unicolour At(Seq<RampStop> ramp, float position) =>
-        (ramp.Filter(stop => stop.Position <= position).Last.IfNone(ramp[0]), ramp.Find(stop => stop.Position >= position).IfNone(ramp[^1])) switch {
-            var (low, high) when high.Position > low.Position => ((position - low.Position) / (high.Position - low.Position)) switch {
-                var progress => low.Color.Mix(high.Color, ColourSpace.RgbLinear, high.Eased ? DistanceField.SmoothStep(0f, 1f, progress) : progress),
-            },
-            var (low, _) => low.Color,
-        };
+    public static Option<Unicolour> At(Seq<RampStop> ramp, float position) =>
+        from low in ramp.Filter(stop => stop.Position <= position).Last | ramp.Head
+        from high in ramp.Find(stop => stop.Position >= position) | ramp.Last
+        select high.Position > low.Position
+            ? ((position - low.Position) / (high.Position - low.Position)) switch {
+                var progress => low.Color.Mix(high.Color, ColourSpace.RgbLinear, high.Eased ? Ease.Interpolate(progress) : progress),
+            }
+            : low.Color;
 }
 
 internal sealed record Blackbody(double Cool, double Hot) {
     public static Blackbody Default { get; } = new(800d, 2000d);
 
     public ColorRamp Glow(Gamut gamut) =>
-        RampLight.Sampled(position => new Wacton.Unicolour.Temperature(double.Lerp(Cool, Hot, position)).Emission(gamut).RgbLinear switch {
+        ColorRamp.Sampled(RampSampling.Endpoint, RampLight.Samples, position => new Wacton.Unicolour.Temperature(double.Lerp(Cool, Hot, position)).Emission(gamut).RgbLinear switch {
             var rgb => new Vector4((float)rgb.R, (float)rgb.G, (float)rgb.B, 1f),
-        });
+        }).ThrowIfFail();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class RampLight {
-    private const int Intervals = 256;
+    public const int Samples = 257;
 
-    public static ColorRamp Of(Seq<RampStop> ramp, PassContext context) =>
-        ColorRamp.From(Lights(toSeq(Range(0, Intervals + 1)).Map(at => RampStop.At(ramp, at / (float)Intervals)), context)).ThrowIfFail();
+    public static Fin<ColorRamp> Of(Seq<RampStop> ramp, Gamut working) => Sampled(ramp, RampSampling.Endpoint, Samples, working);
 
-    public static ColorRamp Sampled(Func<float, Vector4> light) => ColorRamp.Sampled(Intervals, light).ThrowIfFail();
+    public static Fin<ColorRamp> Integral(Seq<RampStop> ramp, Gamut working) => Sampled(ramp, RampSampling.Midpoint, 4096, working);
 
-    public static RampIntegral Integral(Seq<RampStop> ramp, Option<WaveProfile> profile, PassContext context) {
-        const int bins = 4096;
-        return RampIntegral.From(Lights(toSeq(Range(0, bins)).Map(bin =>
-            RampStop.At(ramp, profile.Match(Some: wave => wave.Level((bin + 0.5f) / bins), None: () => (bin + 0.5f) / bins))), context)).ThrowIfFail();
-    }
-
-    public static ImmutableArray<Vector4> Lights(Seq<Unicolour> colors, PassContext context) {
-        Vector4[] lights = [.. colors.Map(color => color.ConvertToConfiguration(context.Working.Configuration) switch {
+    public static ImmutableArray<Vector4> Lights(Seq<Unicolour> colors, Gamut working) =>
+        [.. colors.Map(color => color.ConvertToConfiguration(working.Configuration) switch {
             var held => new Vector4((float)held.RgbLinear.R, (float)held.RgbLinear.G, (float)held.RgbLinear.B, (float)held.Alpha.A),
         })];
-        if (context.Formed)
-            context.Signal.Apply(lights, inverted: false);
-        return ImmutableCollectionsMarshal.AsImmutableArray(lights);
-    }
 
-    public static Vector4 Light(Unicolour color, PassContext context) => Lights([color], context)[0];
+    public static SignalLight Light(Unicolour color, PassContext context) => new(Lights([color], context.Working)[0], context.Signal.Encode);
+
+    public static Fin<PixelPass> Table(ImmutableArray<Vector4> lights, PassContext context) =>
+        Texels(lights).Map(PixelPass (texels) => new PixelPass.Data(texels) switch {
+            var straight => new PixelPass.Positional(
+                new PixelPass.Point(straight.Opaque, context.Signal.Encode),
+                new PositionalOperation.Channels(straight, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha)),
+        });
+
+    public static Fin<PixelPass> Associated(ImmutableArray<Vector4> lights, PassContext context) =>
+        Texels(lights).Map(PixelPass (texels) => new PixelPass.Point(new PixelPass.Image(texels), context.Signal.Encode));
+
+    private static Fin<ImageSource> Texels(ImmutableArray<Vector4> lights) =>
+        PixelExtent.Validated(lights.Length, 1).Map(ImageSource (extent) =>
+            new ImageSource.Frame(new PixelFrame(default, extent, extent, block => MemoryMarshal.Cast<Vector4, float>(lights.AsSpan()).CopyTo(block))));
+
+    private static Fin<ColorRamp> Sampled(Seq<RampStop> ramp, RampSampling sampling, int samples, Gamut working) =>
+        sampling.Positions(samples).Bind(positions => ColorRamp.From(sampling, Lights(positions.Choose(position => RampStop.At(ramp, position)), working)));
 }
 
 internal static class Presets {

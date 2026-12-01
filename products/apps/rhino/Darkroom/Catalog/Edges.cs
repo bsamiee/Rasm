@@ -1,4 +1,3 @@
-using System.Numerics;
 using Darkroom.Chain;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
@@ -12,12 +11,12 @@ namespace Darkroom.Catalog;
 
 [SmartEnum<string>]
 internal sealed partial class EdgeChannel {
-    public static readonly EdgeChannel Luma = new("luma", static gamut => EdgeSource.Luma(gamut.Luminance));
-    public static readonly EdgeChannel Color = new("color", static _ => EdgeSource.Color);
-    public static readonly EdgeChannel Hue = new("hue", static _ => EdgeSource.Hue);
-    public static readonly EdgeChannel Saturation = new("saturation", static _ => EdgeSource.Saturation);
-    public static readonly EdgeChannel Value = new("value", static _ => EdgeSource.Value);
-    public static readonly EdgeChannel Alpha = new("alpha", static _ => EdgeSource.Alpha);
+    public static readonly EdgeChannel Luma = new("luma", static gamut => new EdgeSource.Luma(gamut));
+    public static readonly EdgeChannel Color = new("color", static _ => new EdgeSource.Color());
+    public static readonly EdgeChannel Hue = new("hue", static _ => new EdgeSource.Hue());
+    public static readonly EdgeChannel Saturation = new("saturation", static _ => new EdgeSource.Saturation());
+    public static readonly EdgeChannel Value = new("value", static _ => new EdgeSource.Value());
+    public static readonly EdgeChannel Alpha = new("alpha", static _ => new EdgeSource.Alpha());
 
     [UseDelegateFromConstructor]
     public partial EdgeSource Plane(Gamut gamut);
@@ -25,12 +24,12 @@ internal sealed partial class EdgeChannel {
 
 [SmartEnum<string>]
 internal sealed partial class EdgeRendering {
-    public static readonly EdgeRendering Magnitude = new("magnitude", static (_, _, frame, edges, _) => Contours.Magnitudes(frame, edges));
-    public static readonly EdgeRendering Lines = new("lines", static (state, context, frame, edges, progress) => state.Stroked(context, frame, edges, state.Line, 0f, progress));
-    public static readonly EdgeRendering LinesOnFill = new("lines-on-fill", static (state, context, frame, edges, progress) => state.Stroked(context, frame, edges, state.Fill, 1f, progress));
+    public static readonly EdgeRendering Magnitude = new("magnitude", static (_, _, input, edges) => Contours.Magnitudes(input, edges));
+    public static readonly EdgeRendering Lines = new("lines", static (state, context, input, edges) => state.Stroked(context, input, edges, state.Line, 0f));
+    public static readonly EdgeRendering LinesOnFill = new("lines-on-fill", static (state, context, input, edges) => state.Stroked(context, input, edges, state.Fill, 1f));
 
     [UseDelegateFromConstructor]
-    public partial Fin<Unit> Render(EdgeDetect state, PassContext context, PixelFrame frame, PixelPlane edges, Option<IProgress<int>> progress);
+    public partial PixelPass Render(EdgeDetect state, PassContext context, PixelPass input, PixelPass edges);
 }
 
 [SmartEnum<string>]
@@ -47,14 +46,14 @@ internal sealed partial class LineClass {
 
 [SmartEnum<string>]
 internal sealed partial class OutlineSource {
-    public static readonly OutlineSource Silhouette = new("silhouette", GuideChannel.Depth, static outline => outline.Silhouette,
-        static (state, context) => context.Camera.Map(camera => ContourMarks.Silhouette(camera.Lens, state.Step)));
-    public static readonly OutlineSource Crease = new("crease", GuideChannel.Normal, static outline => outline.Crease,
-        static (state, _) => Some(ContourMarks.Crease(state.CreaseAngle.Radians.ToDouble())));
-    public static readonly OutlineSource Object = new("object", GuideChannel.ObjectId, static outline => outline.Object, static (_, _) => Some(ContourMarks.Identity));
-    public static readonly OutlineSource Material = new("material", GuideChannel.MaterialId, static outline => outline.Material, static (_, _) => Some(ContourMarks.Identity));
+    public static readonly OutlineSource Silhouette = new("silhouette", GuideRole.Depth, static outline => outline.Silhouette,
+        static (state, context) => context.Camera.Map(ContourMarks (camera) => new ContourMarks.Silhouette(camera.Lens, state.Step)));
+    public static readonly OutlineSource Crease = new("crease", GuideRole.Normal, static outline => outline.Crease,
+        static (state, _) => Some<ContourMarks>(new ContourMarks.Crease(state.CreaseAngle.Radians.ToDouble())));
+    public static readonly OutlineSource Object = new("object", GuideRole.ObjectId, static outline => outline.Object, static (_, _) => Some<ContourMarks>(new ContourMarks.Identity()));
+    public static readonly OutlineSource Material = new("material", GuideRole.MaterialId, static outline => outline.Material, static (_, _) => Some<ContourMarks>(new ContourMarks.Identity()));
 
-    public GuideChannel Channel { get; }
+    public GuideRole Role { get; }
 
     [UseDelegateFromConstructor]
     public partial Option<LineClass> Route(GeometryOutline state);
@@ -74,13 +73,12 @@ internal sealed record EdgeDetect(
     public Option<ShortSideLength> Softening { get; init; }
     public Option<ShortSideLength> Width { get; init; }
 
-    public static Fin<Option<PixelPass>> Pass(EdgeDetect state, PassContext context) =>
+    public static Fin<Option<PixelPass>> Pass(EdgeDetect state, PixelPass input, PassContext context) =>
         state.Rendering == EdgeRendering.Lines && state.Width.IsNone ? None
-            : Some<PixelPass>(new PixelPass.Frame((frame, progress) => state.Operator.Detected(frame, state.Source.Plane(context.Working),
-                state.Softening.Pixels(context.Extent), edges => state.Rendering.Render(state, context, frame, edges, progress))));
+            : Some(state.Rendering.Render(state, context, input, state.Operator.Detected(input, state.Source.Plane(context.Working), state.Softening.Pixels(context.Extent))));
 
-    public Fin<Unit> Stroked(PassContext context, PixelFrame frame, PixelPlane edges, Unicolour ground, float floor, Option<IProgress<int>> progress) =>
-        Contours.Lines(frame, edges, Threshold, (float)Width.Pixels(context.Extent), RampLight.Light(Line, context).AsVector3(), RampLight.Light(ground, context).AsVector3(), floor, Mode, progress);
+    public PixelPass Stroked(PassContext context, PixelPass input, PixelPass edges, Unicolour ground, float floor) =>
+        Contours.Lines(input, edges, Threshold, (float)Width.Pixels(context.Extent), RampLight.Light(Line, context), RampLight.Light(ground, context), floor, Mode);
 }
 
 internal sealed record ContourStroke(ShortSideLength Width, Unicolour Color) {
@@ -107,26 +105,27 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
 
     public Option<Unicolour> Paper { get; init; }
 
-    public static Seq<GuideChannel> Channels(GeometryOutline state) =>
-        GuideChannel.Depth.Cons(toSeq(OutlineSource.Items).Filter(source => source.Route(state).IsSome).Map(static source => source.Channel)).Distinct();
+    public static Seq<GuideRole> Guides(GeometryOutline state) =>
+        GuideRole.Depth.Cons(toSeq(OutlineSource.Items).Filter(source => source.Route(state).IsSome).Map(static source => source.Role)).Distinct();
 
-    public static Fin<Option<PixelPass>> Pass(GeometryOutline state, PassContext context) =>
-        from depth in context.Guides.Find(GuideChannel.Depth)
-        let routes = toSeq(OutlineSource.Items).Choose(source => source.Route(state).Map(line => (Source: source, Line: line)))
-        where !routes.IsEmpty || state.Paper.IsSome
-        let taper = RampLight.Of(state.TaperRamp, context)
-        let lined = routes.ToLookup(static route => route.Line)
-        select (PixelPass)new PixelPass.Frame((frame, progress) =>
+    public static Fin<Option<PixelPass>> Pass(GeometryOutline state, PixelPass input, PassContext context) =>
+        (from depth in context.Guide(GuideRole.Depth)
+         let sources = toSeq(OutlineSource.Items).Choose(source =>
+             from line in source.Route(state)
+             from guide in context.Guide(source.Role)
+             from marks in source.Marks(state, context)
+             select (Line: line, Mark: (marks, guide)))
+         where !sources.IsEmpty || state.Paper.IsSome
+         select (Depth: depth, Sources: sources))
+        .Traverse(drawn =>
+            from taper in state.TaperNear.Traverse(near =>
+                from ramp in RampLight.Of(state.TaperRamp, context.Working)
+                from table in RampLight.Table(ramp.Samples, context)
+                select (near.Meters.ToDouble(), table)).As()
             from lines in toSeq(LineClass.Items).Traverse(line => line.Stroke(state) switch {
-                var stroke => Contours.Width(stroke.Width.Pixels(context.Extent), stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera,
-                        state.TaperNear.Map(near => (near.Meters.ToDouble(), (Func<float, float>)(at => taper.Sample(at) switch { var scale => float.Max(scale.X, float.Max(scale.Y, scale.Z)) }))))
+                var stroke => ContourWidth.Of(stroke.Width.Pixels(context.Extent), stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
                     .Map(width => new ContourLine(
-                        toSeq(lined[line]).Choose(route =>
-                            from guide in context.Guides.Find(route.Source.Channel)
-                            from marks in route.Source.Marks(state, context)
-                            select (marks, guide)),
-                        line.Alignment(state), width, RampLight.Light(stroke.Color, context).AsVector3())),
+                        drawn.Sources.Filter(source => source.Line == line).Map(static source => source.Mark), line.Alignment(state), width, RampLight.Light(stroke.Color, context))),
             }).As()
-            from drawn in Contours.Outlined(frame, depth, lines, state.Paper.Map(paper => RampLight.Light(paper, context)), state.Mode, progress)
-            select drawn);
+            select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.Outlines(drawn.Depth, lines.Filter(static line => !line.Sources.IsEmpty), state.Paper.Map(paper => RampLight.Light(paper, context)), state.Mode))).As();
 }

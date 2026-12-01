@@ -15,9 +15,9 @@ namespace Darkroom.Catalog;
 [SmartEnum<string>]
 internal sealed partial class AgXLook {
     public static readonly AgXLook Punchy = new("punchy", [
-        .. (GradingTone.Neutral(GradingStyle.Log) with { Shadows = new GradingRgbmsw(0.2f, 0.2f, 0.2f, 0.35f, 0.4f, 0.3f) }).Graded(GradingStyle.Log).ToSeq(),
-        new LutTable.Cdl(CdlStyle.FwdNoClamp, Vector3.One, Vector3.Zero, new Vector3(1.0912f), 1f).Apply]);
-    public static readonly AgXLook Greyscale = new("greyscale", [LutSpace.Filmic.Back.Apply, ViewTransform.AgXGreyscale.Apply, LutSpace.Filmic.Into.Apply]);
+        .. (GradingTone.Neutral(GradingStyle.Log) with { Shadows = new GradingRgbmsw(0.2f, 0.2f, 0.2f, 0.35f, 0.4f, 0.3f) }).Graded(GradingStyle.Log).ThrowIfFail().ToSeq(),
+        new ColorTransform.Cdl(CdlStyle.FwdNoClamp, Vector3.One, Vector3.Zero, new Vector3(1.0912f), 1f)]);
+    public static readonly AgXLook Greyscale = new("greyscale", [LutSpace.Filmic.Back, ViewTransform.AgXGreyscale, LutSpace.Filmic.Into]);
     public static readonly AgXLook VeryHighContrast = new("very-high-contrast", Contrasted(1.57f, 0.9f));
     public static readonly AgXLook HighContrast = new("high-contrast", Contrasted(1.4f, 0.95f));
     public static readonly AgXLook MediumHighContrast = new("medium-high-contrast", Contrasted(1.2f, 1f));
@@ -26,10 +26,10 @@ internal sealed partial class AgXLook {
     public static readonly AgXLook LowContrast = new("low-contrast", Contrasted(0.8f, 1.1f));
     public static readonly AgXLook VeryLowContrast = new("very-low-contrast", Contrasted(0.7f, 1.15f));
 
-    public Seq<Action<Span<Vector4>>> Steps { get; }
+    public Seq<ColorTransform> Steps { get; }
 
-    private static Seq<Action<Span<Vector4>>> Contrasted(float contrast, float saturation) =>
-        [new LutTable.Cdl(CdlStyle.FwdNoClamp, new Vector3(contrast), new Vector3(0.4f * (1f - contrast)), Vector3.One, saturation).Apply];
+    private static Seq<ColorTransform> Contrasted(float contrast, float saturation) =>
+        [new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new Vector3(contrast), new Vector3(0.4f * (1f - contrast)), Vector3.One, saturation)];
 }
 
 [SmartEnum<string>]
@@ -59,7 +59,7 @@ internal sealed partial class AgXBase {
 
     public ColorEncoding Signal { get; }
 
-    public LutTable Table => new LutTable.Cube(FormationTables.Lattice(resource), LutInterpolation.Tetrahedral);
+    public ColorTransform Table => new ColorTransform.Cube(FormationTables.Lattice(resource), LutInterpolation.Tetrahedral);
 }
 
 [SmartEnum<string>]
@@ -77,14 +77,11 @@ internal sealed partial class Display {
     public AgXBase AgX { get; }
 }
 
-internal sealed record SceneExposure(float Stops, Metering Meter) : IPixelStage<SceneExposure> {
-    public static SceneExposure Default { get; } = new(0f, Metering.Default);
+internal sealed record SceneExposure(float Stops) : IPixelStage<SceneExposure> {
+    public static SceneExposure Default { get; } = new(0f);
 
-    public Fin<SceneExposure> Metered(PixelFrame frame, Gamut working) =>
-        Meter.Metered(frame, working).Map(metered => this with { Stops = metered });
-
-    public static Fin<Option<PixelPass>> Pass(SceneExposure state, PassContext context) =>
-        state.Stops is 0f ? None : Some<PixelPass>(new PixelPass.Point(new LutTable.Affine(Matrix4x4.CreateScale(float.Exp2(state.Stops))).Apply));
+    public static Fin<Option<PixelPass>> Pass(SceneExposure state, PixelPass input, PassContext context) =>
+        state.Stops is 0f ? None : Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(state.Stops)))));
 
     public static PassContext Continued(SceneExposure state, float mix, PassContext context) =>
         context with { Exposure = context.Exposure + double.Log2(double.Lerp(1d, double.Exp2(state.Stops), mix)) };
@@ -93,8 +90,7 @@ internal sealed record SceneExposure(float Stops, Metering Meter) : IPixelStage<
 internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gamut> Basis, Vector3 Inset, Vector3 Rotation) {
     public static CurveControls Default { get; } = new(1f, 0f, None, Vector3.Zero, Vector3.Zero);
 
-    public ViewTransform Applied(PassContext context, Func<float, float> curve) =>
-        ViewTransform.Curve(Basis.IfNone(context.Working), curve, PreserveHue, Purity, Inset, Rotation);
+    public ViewTransform Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -114,113 +110,101 @@ internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gam
 [JsonDerivedType(typeof(Hable), nameof(Hable))]
 [JsonDerivedType(typeof(PbrNeutral), nameof(PbrNeutral))]
 internal abstract partial record ToneMapping {
-    public abstract Fin<PixelPass> Formed(PassContext context, Display display);
+    public abstract Fin<ViewTransform> Transform(PassContext context, Display display);
 
-    private static Fin<PixelPass> Pointed(PassContext context, Display display, Fin<ViewTransform> view) =>
-        view.Map(formed => (PixelPass)new PixelPass.Point(formed.Formed(new ColorEncoding(context.Working, context.Signal), display.Device.Encoding)));
-
-    private static Fin<PixelPass> Framed(PassContext context, Display display, Func<PixelFrame, Fin<ViewTransform>> view) =>
-        new PixelPass.Frame((frame, progress) => Pointed(context, display, view(frame)).Bind(pass => pass.Run(frame, progress)));
-
-    private static Fin<PixelPass> Whitened(PassContext context, Display display, Option<float> stops, Func<float, ViewTransform> formed) =>
-        stops.Match(
-            Some: chosen => Pointed(context, display, formed(float.Exp2(chosen))),
-            None: () => Framed(context, display, frame => LuminanceSamples.Gather(frame, context.Working).Map(samples => formed((float)samples.FrameWhite))));
+    private static ToneLevel Whitened(Option<float> stops, Gamut working) =>
+        stops.Match<ToneLevel>(Some: chosen => new ToneLevel.Fixed(float.Exp2(chosen)), None: () => new ToneLevel.Measured(FrameStatistic.White, working));
 
     public sealed record AgXView(Option<AgXLook> Look) : ToneMapping {
         public static AgXView Default { get; } = new(None);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Pointed(context, display, ViewTransform.AgX(FormationTables.AgXLog, Look.ToSeq().Bind(static look => look.Steps), display.AgX.Table, display.AgX.Signal));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
+            ViewTransform.AgX(FormationTables.AgXLog, Look.ToSeq().Bind(static look => look.Steps), display.AgX.Table, display.AgX.Signal);
     }
 
     public sealed record AgXFalseColor(Option<AgXLook> Look) : ToneMapping {
         public static AgXFalseColor Default { get; } = new(None);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Pointed(context, display, ViewTransform.FalseColor(FormationTables.AgXLog, Look.ToSeq().Bind(static look => look.Steps), AgXBase.Rec2020.Table, FormationTables.Curve("AgX_False_Color.spi1d")));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
+            ViewTransform.FalseColor(FormationTables.AgXLog, Look.ToSeq().Bind(static look => look.Steps), AgXBase.Rec2020.Table, FormationTables.Curve("AgX_False_Color.spi1d"));
     }
 
     public sealed record AcesOutput : ToneMapping {
         public static AcesOutput Default { get; } = new();
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) => Pointed(context, display, ViewTransform.Aces(display.Device));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.Aces(display.Device);
     }
 
     public sealed record FilmicView(FilmicLook Look) : ToneMapping {
         public static FilmicView Default { get; } = new(FilmicLook.MediumContrast);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Pointed(context, display, ViewTransform.Filmic(FormationTables.Lattice("filmic_desat_33.cube"), Look.Curve));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.Filmic(FormationTables.Lattice("filmic_desat_33.cube"), Look.Curve);
     }
 
     public sealed record FilmPrint(FilmStock Stock) : ToneMapping {
         public static FilmPrint Default { get; } = new(FilmStock.Default);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Pointed(context, display, context.Derivations.Derived(Stock, static stock => stock.Developed()));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) => Stock.Developed();
     }
 
     public sealed record TonyMcMapface : ToneMapping {
         public static TonyMcMapface Default { get; } = new();
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Pointed(context, display, ViewTransform.Lattice(LutSpace.Rational(Gamut.StandardRgb), FormationTables.Table(("tony_mc_mapface.dds", LutFormat.DirectDrawSurface)), new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
+            ViewTransform.Lattice(LutSpace.Rational(Gamut.StandardRgb), FormationTables.Table(("tony_mc_mapface.dds", LutFormat.DirectDrawSurface)), new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
     }
 
     public sealed record Sigmoid(float Contrast, float Skew, float Black, CurveControls Controls) : ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, CurveControls.Default);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Pointed(context, display, Controls.Applied(context, ToneCurve.Sigmoid(Contrast, Skew, Black, display.Device.Peak)));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
+            Controls.Applied(context.Working, ToneCurve.Sigmoid(Contrast, Skew, Black, display.Device.Peak));
     }
 
     public sealed record HablePiecewise(float ToeStrength, float ToeLength, float ShoulderAngle, float Gamma, float ShoulderStrength, float ShoulderLength, CurveControls Controls) : ToneMapping {
         public static HablePiecewise Default { get; } = new(0.5f, 0.5f, 1f, 1f, 2f, 0.5f, CurveControls.Default);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Pointed(context, display, Controls.Applied(context, ToneCurve.Piecewise(ToeStrength, ToeLength, ShoulderAngle, Gamma, ShoulderStrength, ShoulderLength)));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
+            Controls.Applied(context.Working, ToneCurve.Piecewise(ToeStrength, ToeLength, ShoulderAngle, Gamma, ShoulderStrength, ShoulderLength));
     }
 
     public sealed record Logarithmic(float Bias, Option<float> White, CurveControls Controls) : ToneMapping {
         public static Logarithmic Default { get; } = new(0.85f, None, CurveControls.Default);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Whitened(context, display, White, white => Controls.Applied(context, ToneCurve.Drago(Bias, white, display.Device.Peak)));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
+            Controls.Applied(context.Working, ToneCurve.Drago(Bias, Whitened(White, context.Working), display.Device.Peak));
     }
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float LightAdaptation, float ChromaticAdaptation) : ToneMapping {
         public static Photoreceptor Default { get; } = new(0f, None, 0f, 0f);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Framed(context, display, frame => ViewTransform.Photoreceptor(context.Working, frame, Intensity, Contrast, LightAdaptation, ChromaticAdaptation));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
+            ViewTransform.Photoreceptor(context.Working, Intensity, Contrast, LightAdaptation, ChromaticAdaptation);
     }
 
     public sealed record Reinhard : ToneMapping {
         public static Reinhard Default { get; } = new();
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Pointed(context, display, ViewTransform.Curve(context.Working, ToneCurve.Operator(ToneMapOperator.Reinhard, new ToneMapParameters())));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.Curve(context.Working, new ToneCurveShape.Reinhard());
     }
 
     public sealed record ReinhardExtended(Option<float> White) : ToneMapping {
         public static ReinhardExtended Default { get; } = new(None);
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Whitened(context, display, White, white => ViewTransform.Curve(context.Working, ToneCurve.Operator(ToneMapOperator.ReinhardExtended, new ToneMapParameters(whitePoint: white))));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.Curve(context.Working, new ToneCurveShape.ReinhardExtended(Whitened(White, context.Working)));
     }
 
     public sealed record Hable(float A, float B, float C, float D, float E, float F, Option<float> White) : ToneMapping {
         public static Hable Default { get; } = new(0.15f, 0.5f, 0.1f, 0.2f, 0.02f, 0.3f, float.Log2(11.2f));
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) =>
-            Whitened(context, display, White, white => ViewTransform.Curve(context.Working, ToneCurve.Operator(ToneMapOperator.Hable, new ToneMapParameters(a: A, b: B, c: C, d: D, e: E, f: F, w: white))));
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
+            ViewTransform.Curve(context.Working, new ToneCurveShape.Hable(A, B, C, D, E, F, Whitened(White, context.Working)));
     }
 
     public sealed record PbrNeutral : ToneMapping {
         public static PbrNeutral Default { get; } = new();
 
-        public override Fin<PixelPass> Formed(PassContext context, Display display) => Pointed(context, display, ViewTransform.PbrNeutral);
+        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.PbrNeutral;
     }
 }
 
@@ -233,7 +217,9 @@ internal sealed record ImageFormation(ToneMapping View, Display Device) : IPixel
         + Seq(Viewed($"{nameof(ToneMapping.FilmPrint)} {nameof(FilmStock.Nostalgia)}", new ToneMapping.FilmPrint(FilmStock.Nostalgia)),
             Viewed($"{nameof(ToneMapping.FilmPrint)} {nameof(FilmStock.Silver)}", new ToneMapping.FilmPrint(FilmStock.Silver)));
 
-    public static Fin<Option<PixelPass>> Pass(ImageFormation state, PassContext context) => state.View.Formed(context, state.Device).Map(static pass => Some(pass));
+    public static Fin<Option<PixelPass>> Pass(ImageFormation state, PixelPass input, PassContext context) =>
+        state.View.Transform(context, state.Device)
+            .Map(view => Some<PixelPass>(new PixelPass.Point(input, view.Formed(new ColorEncoding(context.Working, context.Signal), state.Device.Device.Encoding))));
 
     public static PassContext Continued(ImageFormation state, float mix, PassContext context) =>
         context with { Display = state.Device.Device, Working = state.Device.Device.Encoding.Gamut, Signal = state.Device.Device.Encoding.Transfer };
@@ -244,7 +230,7 @@ internal sealed record ImageFormation(ToneMapping View, Display Device) : IPixel
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class FormationTables {
-    public static Func<(string Resource, LutFormat Format), LutTable> Table { get; } = memoUnsafe(static ((string Resource, LutFormat Format) source) =>
+    public static Func<(string Resource, LutFormat Format), ColorTransform> Table { get; } = memoUnsafe(static ((string Resource, LutFormat Format) source) =>
         Embedded(source.Resource).Bind(stream => {
             using Stream owned = stream;
             using MemoryStream bytes = new();

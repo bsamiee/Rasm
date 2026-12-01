@@ -16,16 +16,9 @@ internal static class Kinds {
 
     // --- [ROWS]
 
-    private static EffectRow<LutTable.Cdl> ColorDecisionList { get; } = new LutTable.Cdl(CdlStyle.FwdNoClamp, Vector3.One, Vector3.Zero, Vector3.One, 1f) switch {
-        var neutral => new(neutral, (state, context) => state == neutral ? None
-            : Some<PixelPass>(new PixelPass.Point(FormationTables.AgXLog.Around(new ColorEncoding(context.Working, context.Signal), state).Apply))) {
-            Name = nameof(ColorDecisionList), StatePath = ["Correction"],
-        },
-    };
-
     private static EffectRow<Wacton.Unicolour.Temperature> WhiteBalance { get; } = new Unicolour(Configuration.Default, Configuration.Default.Xyz.WhitePoint.Chromaticity).Temperature switch {
-        var neutral => new(neutral, (state, context) => EqualityComparer<Wacton.Unicolour.Temperature>.Default.Equals(state, neutral) ? None
-            : Some<PixelPass>(new PixelPass.Point(new LutTable.Affine(context.Working.Adapting(state.WhitePoint)).Apply))) {
+        var neutral => new(neutral, (state, input, context) => EqualityComparer<Wacton.Unicolour.Temperature>.Default.Equals(state, neutral) ? None
+            : Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Affine(context.Working.Adapting(state.WhitePoint))))) {
             Name = nameof(WhiteBalance), StatePath = ["White"],
             Looks = StandardObserver.Illuminants.Map(static illuminant =>
                 new Unicolour(Configuration.Default, illuminant.GetWhitePoint(Observer.Degree2).Chromaticity).Temperature switch {
@@ -34,40 +27,54 @@ internal static class Kinds {
         },
     };
 
-    private static EffectRow<HueRange> HueIsolation { get; } = HueRange.Open switch {
-        var open => new(open, (state, context) => state == open ? None : Some<PixelPass>(new PixelPass.Point(state.Isolated(GradingStyle.Linear, context.Working)))) {
-            Name = nameof(HueIsolation), StatePath = ["Range"],
+    private static EffectRow<float> VeilingGlare { get; } = new(0.5f,
+        static (state, input, context) => Glare.Spread(input, 0f, 0f,
+            light => new PointSpread.Veiling(double.Lerp(180d, 10d, double.Cbrt(state)) / int.Max(context.Extent.Width, context.Extent.Height)).Convolved(light, context.Extent, WrapMode.Black),
+            BlendingMode.Normal, 1f, [])) {
+        Name = nameof(VeilingGlare), StatePath = ["Size"],
+    };
+
+    private static EffectRow<GradingWheels> ColorWheels { get; } = new GradingRgbm(1f, 1f, 1f, 1f) switch {
+        var neutral => new(new GradingWheels(neutral, neutral, neutral, neutral, 0.333f, 0.55f, 0.45f),
+            static (state, input, context) => state.Graded(context.Working).Map(PixelPass (wheels) => new PixelPass.Point(input, wheels))) {
+            Name = nameof(ColorWheels),
+        },
+    };
+
+    private static EffectRow<ColorTransform.Cdl> ColorDecisionList { get; } = new ColorTransform.Cdl(CdlStyle.FwdNoClamp, Vector3.One, Vector3.Zero, Vector3.One, 1f) switch {
+        var neutral => new(neutral, (state, input, context) => state == neutral ? None
+            : Some<PixelPass>(new PixelPass.Point(input, FormationTables.AgXLog.Around(new ColorEncoding(context.Working, context.Signal), state)))) {
+            Name = nameof(ColorDecisionList), StatePath = ["Correction"],
         },
     };
 
     private static EffectRow<GradingTone> ToneZones { get; } = new(GradingTone.Neutral(GradingStyle.Linear),
-        static (state, _) => state.Graded(GradingStyle.Linear).Map(static graded => (PixelPass)new PixelPass.Point(graded))) {
+        static (state, input, _) => state.Graded(GradingStyle.Linear).Map(graded => graded.Map(PixelPass (zones) => new PixelPass.Point(input, zones)))) {
         Name = nameof(ToneZones), StatePath = ["Zones"],
     };
 
     private static EffectRow<GradingHueCurve> HueCurveGrade { get; } = new(GradingHueCurve.Neutral(GradingStyle.Linear),
-        static (state, context) => state.Graded(GradingStyle.Linear, context.Working).Map(static graded => (PixelPass)new PixelPass.Point(graded))) {
+        static (state, input, context) => state.Graded(GradingStyle.Linear, context.Working).Map(PixelPass (curves) => new PixelPass.Point(input, curves))) {
         Name = nameof(HueCurveGrade), StatePath = ["Curves"],
+    };
+
+    private static EffectRow<HueRange> HueIsolation { get; } = HueRange.Open switch {
+        var open => new(open, (state, input, context) => state == open ? None : Some<PixelPass>(new PixelPass.Point(input, state.Isolated(GradingStyle.Linear, context.Working)))) {
+            Name = nameof(HueIsolation), StatePath = ["Range"],
+        },
     };
 
     private static EffectRow<Seq<RampStop>> GradientMapping { get; } = new(
         [new(new Unicolour(ColourSpace.RgbLinear, 0d, 0d, 0d), 0f), new(new Unicolour(ColourSpace.RgbLinear, 1d, 1d, 1d), 1f)],
-        static (state, context) => Some<PixelPass>(new PixelPass.Point(RampLight.Of(state, context).Graded(context.Working)))) {
+        static (state, input, context) => RampLight.Of(state, context.Working)
+            .Map(ramp => Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Ramp(ramp, context.Working, context.Signal.Encode))))) {
         Name = nameof(GradientMapping), StatePath = ["Ramp"],
     };
 
     private static EffectRow<float> Sharpen { get; } = 0f switch {
-        var amount => new(amount, (state, context) => state == amount ? None
-            : Some<PixelPass>(new PixelPass.Frame((frame, progress) => LocalContrast.Sharpened(frame, state, context.Exposure, context.Working, progress)))) {
+        var amount => new(amount, (state, input, context) => state == amount ? None : Some(LocalContrast.Sharpened(input, state, context.Exposure, context.Working))) {
             Name = nameof(Sharpen), StatePath = ["Sharpness"],
         },
-    };
-
-    private static EffectRow<float> VeilingGlare { get; } = new(0.5f,
-        static (state, context) => Some<PixelPass>(new PixelPass.Frame((frame, progress) => context.Derivations.Derived((Size: state, context.Extent, Window: frame.Size),
-            static key => PointSpread.Veiling(key.Window, double.Lerp(180d, 10d, double.Cbrt(key.Size)) / int.Max(key.Extent.Width, key.Extent.Height))).Bind(
-            spread => frame.Spread(0f, 0f, light => spread.Convolve(light, WrapMode.Black), BlendingMode.Normal, 1f, [], progress))))) {
-        Name = nameof(VeilingGlare), StatePath = ["Size"],
     };
 
     // --- [REGISTRATION]
@@ -108,7 +115,7 @@ internal static class Kinds {
         EffectKind.Of(new Guid(0x106fb69d, 0x480f, 0x430a, 0x95, 0xf0, 0xcc, 0x9e, 0xe4, 0xbe, 0xa1, 0x76), PostEffectType.Early, EffectRow.Of<CornerPin>()),
         EffectKind.Of(new Guid(0x4c2a5565, 0x2369, 0x462c, 0x91, 0xcf, 0x2b, 0x52, 0xce, 0x56, 0x50, 0x40), PostEffectType.Early, EffectRow.Of<CameraShake>()),
         EffectKind.Of(new Guid(0x570b0a76, 0xa94d, 0x4749, 0xb0, 0xa7, 0xb9, 0xec, 0x2e, 0x1f, 0xc3, 0x6f), PostEffectType.Early, EffectRow.Of<ChannelMixer>()),
-        EffectKind.Of(new Guid(0x556b0475, 0x308d, 0x4a3d, 0xb3, 0x66, 0xf5, 0x41, 0xd6, 0x66, 0x6a, 0x00), PostEffectType.Early, EffectRow.Of<ColorWheels>()),
+        EffectKind.Of(new Guid(0x556b0475, 0x308d, 0x4a3d, 0xb3, 0x66, 0xf5, 0x41, 0xd6, 0x66, 0x6a, 0x00), PostEffectType.Early, ColorWheels),
         EffectKind.Of(new Guid(0x8e3a41fa, 0x43cb, 0x4d27, 0xa4, 0x88, 0x92, 0x2a, 0x22, 0x6a, 0x0e, 0x8a), PostEffectType.Early, ColorDecisionList),
         EffectKind.Of(new Guid(0xc75e00ae, 0x77a6, 0x4a7f, 0x95, 0x56, 0xa2, 0xaa, 0x0d, 0x59, 0xa8, 0x83), PostEffectType.Early, EffectRow.Of<ContrastGrade>()),
         EffectKind.Of(new Guid(0x485d8eb9, 0x7e34, 0x4c31, 0x99, 0xc7, 0x8c, 0x4a, 0xee, 0x27, 0x14, 0xdd), PostEffectType.Early, EffectRow.Of<Levels>()),

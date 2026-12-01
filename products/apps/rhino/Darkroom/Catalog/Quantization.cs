@@ -12,8 +12,8 @@ namespace Darkroom.Catalog;
 internal sealed record OutputDither(Dither Method, float Amount) : IPixelStage<OutputDither> {
     public static OutputDither Default { get; } = new(Dither.WhiteNoise, 1f);
 
-    public static Fin<Option<PixelPass>> Pass(OutputDither state, PassContext context) =>
-        context.Depth.Bind(static depth => depth.Levels).Map(levels => state.Method.Pass(levels, state.Amount));
+    public static Fin<Option<PixelPass>> Pass(OutputDither state, PixelPass input, PassContext context) =>
+        context.Depth.Bind(static depth => depth.Levels).Map(PixelPass (levels) => new PixelPass.Quantized(input, state.Method.Quantized(levels, state.Amount)));
 }
 
 [SmartEnum<string>]
@@ -45,9 +45,14 @@ internal abstract partial record LutInput {
 }
 
 internal sealed record LutLook(Option<string> Lut, LutInput Input) : IPixelStage<LutLook> {
+    private static readonly Func<(string Path, DateTime Written), Fin<ColorTransform>> Tables =
+        memoUnsafe(static ((string Path, DateTime Written) source) => LutFormat.Read(source.Path).RunSafe());
+
     public static LutLook Default { get; } = new(None, LutInput.Encoded.Default);
 
-    public static Fin<Option<PixelPass>> Pass(LutLook state, PassContext context) =>
-        state.Lut.Traverse(path => context.Derivations.Derived(path, static held => LutFormat.Read(held).RunSafe())
-            .Map(table => (PixelPass)new PixelPass.Point(state.Input.Space.Around(new ColorEncoding(context.Working, context.Signal), table).Apply))).As();
+    public static Fin<Option<PixelPass>> Pass(LutLook state, PixelPass input, PassContext context) =>
+        state.Lut.Traverse(path =>
+            from written in Try.lift(() => File.GetLastWriteTimeUtc(path)).Run()
+            from table in Tables((path, written))
+            select (PixelPass)new PixelPass.Point(input, state.Input.Space.Around(new ColorEncoding(context.Working, context.Signal), table))).As();
 }
