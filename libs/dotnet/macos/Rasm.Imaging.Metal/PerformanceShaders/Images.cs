@@ -1,0 +1,74 @@
+using System.Drawing;
+using Metal;
+using MetalPerformanceShaders;
+using Rasm.Imaging.Metal.Encoding;
+using Rasm.Imaging.Pixels;
+
+namespace Rasm.Imaging.Metal.PerformanceShaders;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Images {
+    extension(MPSImage image) {
+        internal IO<PixelExtent> Colored =>
+            IO.lift(Fault.Unless(image.PixelFormat is MTLPixelFormat.RGBA32Float, ImagingReason.Unsupported, image.PixelFormat).Bind(_ => PixelExtent.Validated((int)image.Width, (int)image.Height)));
+    }
+
+    extension(MPSTemporaryImage image) {
+        internal Unit Free() {
+            if (image.ReadCount > 0)
+                image.ReadCount = 0;
+            return unit;
+        }
+    }
+
+    extension(CommandScope scope) {
+
+        // --- [SCRATCH]
+
+        internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4) =>
+            use(
+                IO.lift(() => Textures.Bounded(extent).Map(bounded => {
+                    MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(
+                        scope.Buffer,
+                        MPSImageDescriptor.GetImageDescriptor(
+                            MPSImageFeatureChannelFormat.Float32, (nuint)bounded.Width, (nuint)bounded.Height, (nuint)channels, 1,
+                            MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget));
+                    image.ReadCount = int.MaxValue;
+                    return image;
+                })),
+                static image => ignore(image.Free()));
+
+        internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step) =>
+            from next in scope.Scratch(extent)
+            from encoded in step(prior, next)
+            from freed in IO.lift(() => prior.Free())
+            select next;
+
+        // --- [ENCODING]
+
+        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs) where T : unmanaged => scope.Dispatch(Kernels.Of(values), destination, inputs);
+
+        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination) =>
+            IO.lift(() => {
+                kernel.EncodeToCommandBuffer(scope.Buffer, source, destination);
+                return unit;
+            });
+
+        internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) =>
+            IO.lift(() => {
+                IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
+                blit.CopyFromTexture(
+                    source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, 0, 0, new MTLOrigin(place.X, place.Y, 0));
+                blit.EndEncoding();
+                return unit;
+            });
+
+        internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => scope.Copy(source, destination, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty);
+    }
+}
+
+internal static class Kernels {
+    internal static Call Of<T>(T values) where T : unmanaged =>
+        new PixelKernel<T>(values) switch { var kernel => new Call(kernel.Entry, new Terms([.. kernel.Parameters.Span], [])) };
+}
