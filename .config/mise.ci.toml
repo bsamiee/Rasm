@@ -29,6 +29,7 @@ enable_tools = [
     "http:yak",
     "jq",
     "jscpd",
+    "llvm",
     "ninja",
     "node",
     "pnpm",

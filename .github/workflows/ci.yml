@@ -93,6 +93,7 @@ jobs:
                       exclude: *rust
                     - name: Rust Windows check
                       runner: windows-2025
+                      saves: true
                       mise: ci
                       targets: check--clippy
                       exclude: '*,!tag:technology:rust,tag:os:*,!tag:os:win32'
@@ -106,19 +107,18 @@ jobs:
                       runner: xcode-27
                       saves: true
                       mise: ci
-                      targets: check,test,build
+                      targets: check,test,build,pack--dotnet
                       graph: true
                       hk: true
                       steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
                       exclude: '*,!tag:os:darwin,tag:host:rhino,tag:host:unreal,tag:host:claude-code'
                     - name: Windows
                       runner: windows-2025
-                      saves: true
-                      mise: ci
-                      targets: test
+                      mise: ci,ci-llvm
+                      targets: check,test
                       configuration: headless
                       host: tag:host:rhino
-                      exclude: '*,!tag:os:win32,!tag:host:rhino,tag:host:claude-code'
+                      exclude: '*,!tag:os:win32,tag:technology:rust,tag:host:claude-code'
         runs-on: ${{ matrix.runner }}
         timeout-minutes: 120
         env:
@@ -233,6 +233,8 @@ jobs:
                   if-no-files-found: ignore
                   path: |-
                       .artifacts/cmake/*/*.log
+                      .artifacts/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
+                      .artifacts/cmake/*/Testing/Temporary/LastTest.log
                       .artifacts/dotnet/test
                       .artifacts/playwright
                       .artifacts/vitest

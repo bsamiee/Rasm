@@ -6,4 +6,4 @@ llvm = "github:llvm/llvm-project"
 # --- [TOOLS] ----------------------------------------------------------------------------
 
 [tools]
-llvm = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
+llvm = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }

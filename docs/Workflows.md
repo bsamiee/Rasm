@@ -45,8 +45,8 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, so every `cfg(windows)` branch compiles
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
-- Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable`, Rhino, Unreal, and Claude Code projects aside
-- Row `Windows` runs `test -c headless` over `os:win32` and `host:rhino` projects
+- Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable` over `check,test,build,pack--dotnet`, Rhino, Unreal, and Claude Code projects aside, so .NET packs place native assets as releases do
+- Row `Windows` runs `check,test -c headless` over `os:win32` projects, Rust crates and Claude Code projects aside
 - Linux rows delete the Android SDK, system .NET, GHC, and CodeQL in the background, as mise supplies .NET and a row's tools outgrow the free disk
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
@@ -70,17 +70,18 @@ Composite actions and the mise environments jobs load:
 - Workflows name composite actions and reusable workflows by `$/` paths, read from the archive of the commit a run started from
 - Runners fail a job before its first step where a tracked symlink of the archive names an untracked file
 - Action `tools` replaces a restored mise with its newest release, as an older mise refuses a newer lock format
-- Mise caches hold one entry per platform keyed by its locks, saved by one row each, and row `Linux` installs `ci-llvm` tools over it
+- Mise caches hold one entry per platform keyed by its locks, saved by one row each, and rows `Linux` and `Windows` install `ci-llvm` tools over it
 - Job containers install mise tools in the runner's tool cache, outside the checkout
 - CMake checks uninitialized variables in each file inside the source tree, vcpkg's toolchain file included where mise installs it there
 - Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
 - Action `tools` sets `RUSTUP_INIT_SKIP_PATH_CHECK`, as macOS runner images hold a Homebrew rustup that `rustup-init` reports as an installed Rust before mise installs its own
-- Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`
+- Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`, row `Windows` with `ci-llvm`
 - Environment `ci` sets `enable_tools` to the tools its jobs' steps, Nx tasks, and graph creation run, and skips Python environments and Playwright browsers
 - Environment `ci-linux` sets `disable_tools` to the tools no Linux job runs, as the full Linux set outgrows the free disk, and a new tool row joins Linux jobs by itself
 - Environment `ci-linux` skips the Blender and darkroom environments, as Nx Python targets sync their own environments through `uv run`
 - Mise environments replace each other's arrays, so Linux jobs take an environment of their own in place of rows added to `ci`
-- Environment `ci-llvm` adds LLVM to row `Linux` under tool alias `llvm`, as `disable_tools` matches the configured name and the base row stays disabled
+- Environment `ci-llvm` adds LLVM to rows `Linux` and `Windows` under alias `llvm`, as both environments match the configured name and keep the base row off
+- Row `Windows` loads LLVM for the resource directory Rasm.Rhino's binding generation reads
 - Row `Linux` frees disk before its tools install, as LLVM unpacks to about 12 GB, and other rows free it in the background
 - Environment `ci-no-uv` disables mise's uv dependency provider on rows whose tasks read no root Python environment
 - Environments state a `[tools]` row only with a lock of their own file, as a locked install fails on a row its lock lacks
@@ -99,7 +100,8 @@ Actions caches and cargo state of each workflow:
 - Tool cache keys leave out `mise.toml` and the OS and machine mise files, as `mise.lock` pins every tool and those files change with hooks and rows no tool reads
 - GitHub-hosted jobs hold rustup and cargo homes inside the mise folder `jdx/mise-action` caches, and a restored cache holds the Rust toolchain
 - Hosted jobs restore both analyzers and mise freshness state as one entry, as an entry per analyzer overwrote the other's freshness rows
-- Analyzer entries key on both analyzers' sources and `mise.lock`, and save from pushes to `main` that restored no exact entry
+- Analyzer entries key on both analyzers' sources, the root MSBuild files the .NET analyzer inherits, and `mise.lock`
+- Analyzer entries save from pushes to `main` on rows setting `save` that restored no exact entry
 - Analyzer caches save a new entry where the mise file holding the analyzer row changed, as mise rebuilds where restored state names another command
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
@@ -169,6 +171,7 @@ Sources of run, job, and task times and cache hits:
 - Rows upload the task database of their run with their reports as artifact `<row>-reports-<attempt>`
 - Rows upload `project-graph.json` beside it, and a task machines hash apart differs in an input or in its project's configuration there
 - Row `macOS` uploads each `test--xcodebuild` result bundle, holding attachments and window captures of failing tests
+- Rows upload each CMake build tree's `CMakeConfigureLog.yaml` and `LastTest.log`, where a failed configure and a failed suite write their detail
 - `duckdb` reads the task database through `ATTACH '<file>' (TYPE sqlite)`, times in milliseconds
 - Batch executors stamp each task with its own start and end, and the critical path of a batch holds task times
 - First `nx` commands of a job create the project graph, and their time holds graph creation, longest after a plugin change

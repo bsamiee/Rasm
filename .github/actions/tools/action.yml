@@ -1,12 +1,12 @@
 name: Tools
-description: Installs the mise tools and project dependencies of its mise environments and, on macOS, the selected Xcode's Metal toolchain, restoring cached analyzers on GitHub-hosted runners, and exports mise env
+description: Installs the mise tools and project dependencies of its mise environments and, on macOS where the repository tracks a Metal source, the selected Xcode's Metal toolchain, restoring cached analyzers on GitHub-hosted runners, and exports mise env
 
 inputs:
     mise-env:
         description: Mise environments the job loads, ci-linux on GitHub-hosted Linux runners with ci-llvm on the row running the C++ suite and ci-no-uv where the job reads no root Python environment, and ci on every other runner
         required: true
     save:
-        description: Saves the mise cache on a push to main, set on one row per platform whose environments add no tool to that platform's shared entry
+        description: Saves the mise and analyzer caches on a push to main, set on one row per platform whose environments add no tool to that platform's shared entry
         default: 'false'
 
 runs:
@@ -54,9 +54,11 @@ runs:
         - if: ${{ runner.os == 'macOS' }}
           shell: bash
           run: |-
+              metal="$(git ls-files -- '*.metal')"
+              [[ -n "${metal}" ]] || exit 0
               status="$(xcodebuild -showComponent MetalToolchain -json | jq --raw-output '.status')"
               [[ "${status}" == installed ]] || xcodebuild -downloadComponent MetalToolchain
-        - if: ${{ steps.analyzers.outcome == 'success' && steps.analyzers.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        - if: ${{ inputs.save == 'true' && steps.analyzers.outcome == 'success' && steps.analyzers.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ${{ steps.setup.outputs.analyzers }}
