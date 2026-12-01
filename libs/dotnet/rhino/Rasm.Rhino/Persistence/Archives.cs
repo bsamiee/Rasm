@@ -30,24 +30,38 @@ public sealed record ArchiveRead(File3dm Model, Option<string> Log);
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class RelationKind {
-    public static readonly RelationKind OnLayer = new(ModelComponentType.Layer, static archive =>
-        Conversions.Rows(archive.Objects).SelectMany(static item => Conversions.Present(item.Attributes.LayerIndex).ToSeq(), static (item, index) => (item.Id, Left<int, Guid>(index))));
-    public static readonly RelationKind UsesMaterial = new(ModelComponentType.Material, static archive =>
-        Conversions.Rows(archive.Objects).Filter(static item => item.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject)
-            .SelectMany(static item => Conversions.Present(item.Attributes.MaterialIndex).ToSeq(), static (item, index) => (item.Id, Left<int, Guid>(index))));
-    public static readonly RelationKind InGroup = new(ModelComponentType.Group, static archive =>
-        Conversions.Rows(archive.Objects).SelectMany(static item => Conversions.Rows(item.Attributes.GetGroupList()), static (item, index) => (item.Id, Left<int, Guid>(index))));
+
+    // --- [KINDS]
+
+    public static readonly RelationKind OnLayer = new(ModelComponentType.Layer, Objects(static item => At(item.Attributes.LayerIndex)));
+    public static readonly RelationKind UsesMaterial = new(ModelComponentType.Material, Objects(static item =>
+        item.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject ? At(item.Attributes.MaterialIndex) : []));
+    public static readonly RelationKind UsesLinetype = new(ModelComponentType.LinePattern, Objects(static item =>
+        item.Attributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject ? At(item.Attributes.LinetypeIndex) : []));
+    public static readonly RelationKind UsesHatchPattern = new(ModelComponentType.HatchPattern, Objects(static item => item.Geometry is Hatch hatch ? At(hatch.PatternIndex) : []));
+    public static readonly RelationKind UsesDimensionStyle = new(ModelComponentType.DimStyle, Objects(static item => item.Geometry is AnnotationBase annotation ? At(annotation.DimensionStyleId) : []));
+    public static readonly RelationKind InGroup = new(ModelComponentType.Group, Objects(static item => Conversions.Rows(item.Attributes.GetGroupList()).Map(Left<int, Guid>)));
+    public static readonly RelationKind InstanceOf = new(ModelComponentType.InstanceDefinition, Objects(static item => item.Geometry is InstanceReferenceGeometry placed ? At(placed.ParentIdefId) : []));
     public static readonly RelationKind MemberOf = new(ModelComponentType.InstanceDefinition, static archive =>
         Conversions.Rows(archive.AllInstanceDefinitions).SelectMany(static definition => Conversions.Rows(definition.GetObjectIds()), static (definition, member) => (member, Right<int, Guid>(definition.Id))));
-    public static readonly RelationKind InstanceOf = new(ModelComponentType.InstanceDefinition, static archive =>
-        Conversions.Rows(archive.Objects).SelectMany(static item => Optional(item.Geometry as InstanceReferenceGeometry).ToSeq(), static (item, placed) => (item.Id, Right<int, Guid>(placed.ParentIdefId))));
-    public static readonly RelationKind ChildOf = new(ModelComponentType.Layer, static archive =>
-        Conversions.Rows(archive.AllLayers).SelectMany(static layer => Conversions.Present(layer.ParentLayerId).ToSeq(), static (layer, parent) => (layer.Id, Right<int, Guid>(parent))));
-    public static readonly RelationKind LayerMaterial = new(ModelComponentType.Material, static archive =>
-        Conversions.Rows(archive.AllLayers).SelectMany(static layer => Conversions.Present(layer.RenderMaterialIndex).ToSeq(), static (layer, index) => (layer.Id, Left<int, Guid>(index))));
+    public static readonly RelationKind ChildOf = new(ModelComponentType.Layer, Layers(static layer => At(layer.ParentLayerId)));
+    public static readonly RelationKind LayerMaterial = new(ModelComponentType.Material, Layers(static layer => At(layer.RenderMaterialIndex)));
+    public static readonly RelationKind LayerLinetype = new(ModelComponentType.LinePattern, Layers(static layer => At(layer.LinetypeIndex)));
 
     internal ModelComponentType Target { get; }
     internal Func<File3dm, Seq<(Guid Source, Either<int, Guid> Reference)>> Read { get; }
+
+    // --- [REFERENCES]
+
+    private static Func<File3dm, Seq<(Guid Source, Either<int, Guid> Reference)>> Objects(Func<File3dmObject, Seq<Either<int, Guid>>> references) =>
+        archive => Conversions.Rows(archive.Objects).SelectMany(references, static (item, reference) => (item.Id, reference));
+
+    private static Func<File3dm, Seq<(Guid Source, Either<int, Guid> Reference)>> Layers(Func<Layer, Seq<Either<int, Guid>>> references) =>
+        archive => Conversions.Rows(archive.AllLayers).SelectMany(references, static (layer, reference) => (layer.Id, reference));
+
+    private static Seq<Either<int, Guid>> At(int index) => Conversions.Present(index).Map(Left<int, Guid>).ToSeq();
+
+    private static Seq<Either<int, Guid>> At(Guid id) => Conversions.Present(id).Map(Right<int, Guid>).ToSeq();
 }
 
 public sealed record ComponentRelation(ComponentIdentity Source, ComponentIdentity Target, RelationKind Kind) : IEdge<ComponentIdentity>;
@@ -92,8 +106,9 @@ public static class Archives {
 
     public static IO<ArchiveGraph> Graph(File3dm archive) =>
         from read in IO.lift(() => (
-            Vertices: (Conversions.Rows<ModelComponent>(archive.AllLayers) + Conversions.Rows<ModelComponent>(archive.AllMaterials) + Conversions.Rows<ModelComponent>(archive.AllGroups)
-                    + Conversions.Rows<ModelComponent>(archive.AllInstanceDefinitions) + Conversions.Rows<ModelComponent>(archive.Objects))
+            Vertices: Seq<System.Collections.Generic.IEnumerable<ModelComponent>>(
+                    archive.AllLayers, archive.AllMaterials, archive.AllLinetypes, archive.AllHatchPatterns, archive.AllDimStyles, archive.AllGroups, archive.AllInstanceDefinitions, archive.Objects)
+                .Bind(static table => Conversions.Rows(table))
                 .Filter(static component => !component.IsSystemComponent)
                 .Map(static component => (Identity: new ComponentIdentity(component.Id, component.ComponentType), component.Index)).Strict(),
             Links: toSeq(RelationKind.Items).SelectMany(kind => kind.Read(archive), static (kind, reference) => new DanglingLink(reference.Source, kind, reference.Reference)).Strict(),
