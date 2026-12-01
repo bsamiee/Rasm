@@ -650,12 +650,12 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
     const double outer = scalar_of(list, evaluation, part, sector.outer, source);
     const double from = scalar_of(list, evaluation, part, sector.from, source);
     const double to = scalar_of(list, evaluation, part, sector.to, source);
-    const std::expected<ON_Plane, Refusal> plane = plane_of(sector.plane);
+    const ON_Plane plane = frame_of(sector.plane);
     const double sweep = std::abs(to - from);
     const bool full = sweep >= ON_2PI || equal(sweep, ON_2PI);
     const ON_Interval angles{std::min(from, to), full ? std::min(from, to) + ON_2PI : std::max(from, to)};
-    const auto arc_at = [&](double radius) { return std::make_unique<ON_ArcCurve>(ON_Arc{ON_Circle{*plane, radius}, angles}); };
-    if (!plane || outer <= 0.0) {
+    const auto arc_at = [&](double radius) { return std::make_unique<ON_ArcCurve>(ON_Arc{ON_Circle{plane, radius}, angles}); };
+    if (outer <= 0.0) {
         return Built{};
     }
     if (equal(outer, inner)) {
@@ -694,12 +694,12 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
             boundary->Append(hub.release());
             boundary->Append(std::make_unique<ON_LineCurve>(hub_start, rim_start).release());
         } else {
-            boundary->Append(std::make_unique<ON_LineCurve>(rim_end, plane->origin).release());
-            boundary->Append(std::make_unique<ON_LineCurve>(plane->origin, rim_start).release());
+            boundary->Append(std::make_unique<ON_LineCurve>(rim_end, plane.origin).release());
+            boundary->Append(std::make_unique<ON_LineCurve>(plane.origin, rim_start).release());
         }
         loops.push_back(Stroke{.curve = std::move(boundary), .cache = {}, .color = ON_Color::UnsetColor, .heads = open_ends});
     }
-    std::optional<ON_Hatch> fill = fill_of(*plane, loops).transform([&](ON_Hatch hatch) { return grade(list, evaluation, part, row.fill, std::move(hatch)); });
+    std::optional<ON_Hatch> fill = fill_of(plane, loops).transform([&](ON_Hatch hatch) { return grade(list, evaluation, part, row.fill, std::move(hatch)); });
     return Built{.strokes = std::move(loops), .runs = {}, .fill = std::move(fill), .body = nullptr, .subd = {}, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
 }
 

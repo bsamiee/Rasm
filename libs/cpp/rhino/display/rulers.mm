@@ -609,8 +609,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         .ruler = ruler,
         .font = list.rows.fonts[lettering.font].get(),
         .document = source == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*source},
-        .plane =
-            has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesPlane) ? plane_of(ruler.plane).transform([](const ON_Plane& plane) { return std::optional{plane}; }).value_or(std::nullopt) : std::nullopt,
+        .plane = has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesPlane) ? std::optional{frame_of(ruler.plane)} : std::nullopt,
         .drawn = drawn,
         .visible = ON_Interval{drawn.ParameterAt(seen->Min()), drawn.ParameterAt(seen->Max())},
         .height = read[4],
