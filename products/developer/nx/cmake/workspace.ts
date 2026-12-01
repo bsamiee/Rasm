@@ -3,7 +3,7 @@ import { basename, delimiter, isAbsolute, join, posix, win32 } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { above, below, inside } from '@rasm/nx/inference';
-import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Filter, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer } from 'effect';
+import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -178,14 +178,7 @@ const graph = <N>(nodes: readonly N[], key: (node: N) => string, successors: (no
     return Graph.fromSnapshot({
         type: 'directed',
         nodes: nodes.map((data, index) => ({ index, data })),
-        edges: nodes
-            .flatMap((node, source) =>
-                Array.filterMap(
-                    successors(node),
-                    Filter.fromPredicateOption((at: string) => Option.fromUndefinedOr(indexes.get(at))),
-                ).map((target) => ({ source, target })),
-            )
-            .map((edge, index) => ({ ...edge, index, data: undefined })),
+        edges: nodes.flatMap((node, source) => successors(node).flatMap((at) => Array.fromNullishOr(indexes.get(at)).map((target) => ({ source, target })))).map((edge, index) => ({ ...edge, index, data: undefined })),
     });
 };
 
@@ -200,6 +193,14 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
         return isAbsolute(at) ? at : posix.join(root, normalizePath(at));
     };
     const vendored = Record.map(vendor?.[VENDOR]?.inputs ?? {}, (stated) => stated.map(located((at) => expand(sourced(at), {}))));
+    const byName = new Map(configurePresets.map((preset) => [preset.name, preset] as const));
+    const orphaned = Array.findFirst(configurePresets, ({ name, inherits = [] }) =>
+        Option.map(
+            Array.findFirst(Array.ensure(inherits), (parent) => !byName.has(parent)),
+            (parent) => ({ name, parent }),
+        ),
+    );
+    yield* Option.match(orphaned, { onNone: () => Effect.void, onSome: ({ name, parent }) => new Cause.UnknownError(parent, `${presets} lists configure preset ${name} inheriting ${parent}, a preset it does not define, which cmake refuses`) });
     const inheriting = graph(
         configurePresets,
         ({ name }) => name,
@@ -207,57 +208,49 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     );
     yield* Effect.when(new Cause.UnknownError(inheriting, `${presets} lists configure presets inheriting each other in a cycle, which cmake refuses`), Effect.succeed(!Graph.isAcyclic(inheriting)));
     const chains = new Map(configurePresets.map(({ name }, at) => [name, inheriting.pipe(Graph.dfs({ start: [at] }), Graph.values, Array.fromIterable)] as const));
-    const byName = new Map(configurePresets.map((preset) => [preset.name, preset] as const));
     const conditionOf = (name: string): Option.Option<Condition> => Option.flatMap(Option.fromUndefinedOr(byName.get(name)), ({ condition, inherits = [] }) => (condition === undefined ? Array.findFirst(Array.ensure(inherits), conditionOf) : Option.fromNullOr(condition)));
-    const resolvePreset = (configure: string) => {
-        const chain = chains.get(configure) ?? [];
-        const generator = Array.findFirst(chain, (preset) => Option.fromUndefinedOr(preset.generator));
-        const environment = Record.filter(INHERITED.combineAll(chain.map((preset) => preset.environment ?? {})), Predicate.isString);
-        const variables = INHERITED.combineAll(chain.map(({ cacheVariables = {} }) => cacheVariables));
-        const macros = (at: string, system: typeof HOST = HOST) => expand({ ...sourced(at, system), presetName: configure, configurePresetName: configure, ...Record.getSomes({ generator }) }, environment);
-        const locate = located(macros);
-        const tree = locate(
-            Option.getOrElse(
-                Array.findFirst(chain, ({ binaryDir }) => Option.fromUndefinedOr(binaryDir)),
-                () => '.',
-            ),
-        );
-        return {
-            platforms: Result.map(Result.all(Record.map(SYSTEMS, (system) => evaluate(macros(source, system))(Option.getOrElse(conditionOf(configure), Function.constTrue)))), (held) => Record.keys(Record.filter(held, Function.identity))),
-            tree,
-            contained: contained(tree),
-            toolchain: Option.getOrUndefined(Option.map(Option.firstSomeOf([Option.fromNullishOr(variables['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']), Array.findFirst(chain, ({ toolchainFile }) => Option.fromUndefinedOr(toolchainFile)), Option.fromNullishOr(variables['CMAKE_TOOLCHAIN_FILE'])]), locate)),
-            tidy: Record.collect(
-                Record.filterMap(variables, (stated, variable) => (TIDY.test(variable) && stated !== null && stated !== '' ? Result.succeed(stated) : Result.failVoid)),
-                (variable, launcher) => ({ variable, launcher: macros(WORKING)(launcher) }),
-            ),
-            disabled: new Set(Record.toEntries(variables).flatMap(([variable, stated]) => (isOn(stated) ? Array.fromNullishOr(DISABLING.exec(variable)?.groups?.['name']) : []))),
-            verifies: Record.map(VERIFICATIONS, (_, set) => isOn(variables[`CMAKE_VERIFY_${set.toUpperCase()}_HEADER_SETS`])),
-        };
-    };
     const workflows = yield* Effect.filterMapEffect(
         workflowPresets.flatMap(({ name, steps }) => Array.fromNullishOr(step(steps, 'configure')).map((configure) => ({ name, steps, configure }))),
-        ({ name, steps, configure }) => {
-            const { platforms, ...resolved } = resolvePreset(configure);
-            return Effect.mapBoth(Effect.fromResult(platforms), {
-                onFailure: (undecided) => new Cause.UnknownError(undecided, `${presets} conditions configure preset ${configure} on ${undecided}, which this plugin cannot evaluate alike on every machine of a platform`),
-                onSuccess: Array.match({
-                    onEmpty: () => Result.failVoid,
-                    onNonEmpty: (holding) =>
-                        Result.succeed({
-                            build: step(steps, 'build'),
-                            test: step(steps, 'test'),
-                            after: Option.getOrUndefined(Array.findFirst(steps, (each, at) => (each.type === 'test' ? Option.fromUndefinedOr(step(steps.slice(at + 1), 'build')) : Option.none()))),
-                            ...resolved,
-                            name,
-                            configure,
-                            confined: holding.length < Record.size(SYSTEMS) ? holding : [],
-                        }),
-                }),
+        Effect.fnUntraced(function* ({ name, steps, configure }) {
+            const chain = yield* Effect.mapError(Effect.fromNullishOr(chains.get(configure)), () => new Cause.UnknownError(configure, `${presets} lists workflow preset ${name} configuring through ${configure}, a configure preset it does not define, which cmake refuses`));
+            const environment = Record.filter(INHERITED.combineAll(chain.map((preset) => preset.environment ?? {})), Predicate.isString);
+            const variables = INHERITED.combineAll(chain.map(({ cacheVariables = {} }) => cacheVariables));
+            const macros = (at: string, system: typeof HOST = HOST) => expand({ ...sourced(at, system), presetName: configure, configurePresetName: configure, ...Record.getSomes({ generator: Array.findFirst(chain, (preset) => Option.fromUndefinedOr(preset.generator)) }) }, environment);
+            const locate = located(macros);
+            const tree = locate(
+                Option.getOrElse(
+                    Array.findFirst(chain, ({ binaryDir }) => Option.fromUndefinedOr(binaryDir)),
+                    () => '.',
+                ),
+            );
+            const platforms = yield* Effect.mapError(
+                Effect.fromResult(Result.all(Record.map(SYSTEMS, (system) => evaluate(macros(source, system))(Option.getOrElse(conditionOf(configure), Function.constTrue))))),
+                (undecided) => new Cause.UnknownError(undecided, `${presets} conditions configure preset ${configure} on ${undecided}, which this plugin cannot evaluate alike on every machine of a platform`),
+            );
+            return Array.match(Record.keys(Record.filter(platforms, Function.identity)), {
+                onEmpty: () => Result.failVoid,
+                onNonEmpty: (holding) =>
+                    Result.succeed({
+                        name,
+                        configure,
+                        build: step(steps, 'build'),
+                        test: step(steps, 'test'),
+                        after: Option.getOrUndefined(Array.findFirst(steps, (each, at) => (each.type === 'test' ? Option.fromUndefinedOr(step(steps.slice(at + 1), 'build')) : Option.none()))),
+                        tree,
+                        contained: contained(tree),
+                        toolchain: Option.getOrUndefined(Option.map(Option.firstSomeOf([Option.fromNullishOr(variables['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']), Array.findFirst(chain, ({ toolchainFile }) => Option.fromUndefinedOr(toolchainFile)), Option.fromNullishOr(variables['CMAKE_TOOLCHAIN_FILE'])]), locate)),
+                        tidy: Record.collect(
+                            Record.filterMap(variables, (stated, variable) => (TIDY.test(variable) && stated !== null && stated !== '' ? Result.succeed(stated) : Result.failVoid)),
+                            (variable, launcher) => ({ variable, launcher: macros(WORKING)(launcher) }),
+                        ),
+                        disabled: new Set(Record.toEntries(variables).flatMap(([variable, stated]) => (isOn(stated) ? Array.fromNullishOr(DISABLING.exec(variable)?.groups?.['name']) : []))),
+                        verifies: Record.map(VERIFICATIONS, (_, set) => isOn(variables[`CMAKE_VERIFY_${set.toUpperCase()}_HEADER_SETS`])),
+                        confined: holding.length < Record.size(SYSTEMS) ? holding : [],
+                    }),
             });
-        },
+        }),
     );
-    const trees = Array.filter(matched, (file) => posix.basename(file) === PRESETS && file !== presets && inside(root)(file)).map(posix.dirname);
+    const trees = Array.filter(matched, (file) => posix.basename(file) === PRESETS && file !== presets && inside(root)(file) && matched.has(posix.join(posix.dirname(file), MANIFEST))).map(posix.dirname);
     const inputs = Array.filter(matched, (file) => inside(root)(file) && !trees.some((nested) => inside(nested)(file)));
     const parsed = yield* Effect.forEach(
         inputs.filter((file) => posix.basename(file) === MANIFEST),
@@ -294,10 +287,9 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                 Option.flatMap(Array.head(args), ({ value }) => Record.get(defined, value)),
                 () => owner(folder),
             );
-            return Array.filterMap(
-                Array.drop(args, 1),
-                Filter.fromPredicateOption(({ value }: { readonly value: string }) => Option.filter(Record.get(defined, value), Predicate.not(Equal.equals(from)))),
-            ).map((target) => ({ from, root: target, file }));
+            return Array.drop(args, 1)
+                .flatMap(({ value }) => Option.toArray(Option.filter(Record.get(defined, value), Predicate.not(Equal.equals(from)))))
+                .map((to) => ({ from, root: to, file }));
         }),
         ({ from }) => from,
     );
