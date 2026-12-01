@@ -185,7 +185,6 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - `NativeHandle` passes its handle to its issuing session alone, as handle generations start at 1 in each session
 - `Native.Register` passes its context to a registering entry and holds the engine through `Native.Acquire`
 - `Native.Dispatch` and `Native.Released` each run in one `Session.Run`, and `Dispatch` answers `Declined` where its handler fails
-- `Selections.Filter` runs its predicate through the `Session.Run` overload over a function, as a window pick asks it of every object and an effect's run enters the joinable task context
 - Analyzer RASM2204 requires one `Session.Run` per `[UnmanagedCallersOnly]` body
 
 ## [07]-[CHECKS]

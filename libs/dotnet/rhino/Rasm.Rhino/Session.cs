@@ -125,12 +125,8 @@ public static class Session {
                 return await effect.RunAsync(token).ConfigureAwait(false);
         }).RunSafeAsync().AsTask();
 
-    public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") => Answer(RunSafe(effect, CancellationToken.None), failed, member);
-
-    internal static T Run<T>(Func<T> body, T failed, [CallerMemberName] string member = "") => Answer(Try.lift(body).Run(), failed, member);
-
-    private static T Answer<T>(Fin<T> answer, T failed, string member) =>
-        answer.IfFail(error => {
+    public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") =>
+        RunSafe(effect, CancellationToken.None).IfFail(error => {
             State.Value.Iter(bound => bound.Logger.Value.IfSucc(logger => logger.Failed(error, member)));
             return failed;
         });
