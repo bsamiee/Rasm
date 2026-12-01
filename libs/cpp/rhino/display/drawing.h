@@ -249,8 +249,7 @@ typedef enum RasmRhinoPresenceFlagBits {
     RasmRhinoPresenceFlagBitsHidden = 1U << 0U,
     RasmRhinoPresenceFlagBitsDisabled = 1U << 1U,
     RasmRhinoPresenceFlagBitsFollows = 1U << 2U,
-    RasmRhinoPresenceFlagBitsKeepsUndo = 1U << 3U,
-    RasmRhinoPresenceFlagBitsDark = 1U << 4U,
+    RasmRhinoPresenceFlagBitsDark = 1U << 3U,
 } RasmRhinoPresenceFlagBits;
 
 typedef uint32_t RasmRhinoPresenceFlags;
@@ -348,6 +347,7 @@ typedef struct RasmRhinoRail {
 
 typedef struct RasmRhinoMotion {
     RasmRhinoPlane plane;
+    RasmRhinoPlace origin;
     RasmRhinoRange spans;
     RasmRhinoRange components;
     uint32_t rail;
@@ -535,6 +535,7 @@ typedef struct RasmRhinoGeometryPrimitive {
 
 typedef struct RasmRhinoSector {
     RasmRhinoPlane plane;
+    RasmRhinoPlace origin;
     RasmRhinoScalar inner;
     RasmRhinoScalar outer;
     RasmRhinoScalar from;
@@ -588,7 +589,8 @@ typedef struct RasmRhinoLabel {
 
 typedef struct RasmRhinoImage {
     RasmRhinoPlace at;
-    RasmRhinoSize2f size;
+    RasmRhinoScalar width;
+    RasmRhinoScalar height;
     RasmRhinoRange svg;
     RasmRhinoHandle image;
     uint32_t reserved;
@@ -730,6 +732,7 @@ typedef struct RasmRhinoDisplayList {
     double scale;
     RasmRhinoRange singular;
     RasmRhinoRange plural;
+    RasmRhinoRange frame;
     RasmRhinoPresenceFlags presence;
     uint32_t alternate;
 } RasmRhinoDisplayList;

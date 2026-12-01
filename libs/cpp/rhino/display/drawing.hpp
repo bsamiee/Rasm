@@ -79,6 +79,8 @@ private:
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+inline constexpr std::uint32_t plane_components = 9U;
+
 inline constexpr Correspondence point_styles{
     Row{RasmRhinoPointStyle{0}, RPS_SQUARE},
     Row{RasmRhinoPointStyle{1}, RPS_CONTROL_POINT},
@@ -143,6 +145,7 @@ struct Rows {
     double scale;
     RasmRhinoRange singular;
     RasmRhinoRange plural;
+    RasmRhinoRange frame;
     RasmRhinoPresenceFlags presence;
     std::uint32_t alternate;
 };
@@ -185,10 +188,15 @@ struct Change {
 
 // --- [BUILDS]
 
-struct Run {
+struct Line {
     ON_wString text;
-    std::reference_wrapper<const ON_Font> font;
     std::vector<ON_2dPoint> positions;
+    ON_2dVector origin;
+};
+
+struct Run {
+    std::vector<Line> lines;
+    std::reference_wrapper<const ON_Font> font;
     ON_2dPoint min;
     ON_2dPoint max;
     double height;
@@ -461,6 +469,10 @@ auto scalar_of(const List& list, Evaluation& evaluation, std::uint32_t part, con
 
 auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place, Source source) -> ON_3dPoint;
 
+auto frame_at(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlane& axes, const RasmRhinoPlace& origin, Source source) -> ON_Plane;
+
+auto mapped_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double value, Source source) -> double;
+
 auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform;
 
 auto framing_of(const List& list, Evaluation& evaluation, std::uint32_t part, Source source) -> ON_Xform;
@@ -494,6 +506,8 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
 auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit>;
 
 auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_BoundingBox;
+
+auto span_of(List& list, const CRhinoViewport& viewport, std::optional<ON_4iRect> port, std::uint32_t part) -> std::optional<double>;
 
 auto redraw(const List& list) -> void;
 
