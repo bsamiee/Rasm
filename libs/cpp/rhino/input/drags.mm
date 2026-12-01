@@ -271,7 +271,7 @@ auto DefinedDrag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint&
     if (moved) {
         xform = *moved;
     }
-    return moved.has_value();
+    return moved ? TRUE : FALSE;
 }
 
 auto DefinedDrag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void {
@@ -351,7 +351,7 @@ public:
         if (!held_) {
             return std::nullopt;
         }
-        const double tolerance = static_cast<double>(RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol);
+        const auto tolerance = static_cast<double>(RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol);
         dragging_ = dragging_ || pointer.typed.has_value() || origin_.transform([&pointer, tolerance](const ON_2dPoint& from) { return from.DistanceTo(pointer.pixel) > tolerance; }).value_or(true);
         if (!dragging_) {
             return ON_Xform::IdentityTransformation;
@@ -423,7 +423,7 @@ private:
         }
         const display::Look look = display::look_of(*list_, display::evaluation_of(*list_, pipeline, now), *held.part, now);
         const RasmRhinoStyle& row = look.row.get();
-        const double dpi = static_cast<double>(pipeline.DpiScale());
+        const auto dpi = static_cast<double>(pipeline.DpiScale());
         const ON_3dPoint at = screen * capture.at;
         const display::Run run = display::measure(capture.name, list_->rows.fonts[row.font], look.font_size * dpi, static_cast<double>(row.tracking) * dpi, row.flags);
         const ON_2dPoint anchor{at.x + (look.extent * dpi), at.y};
@@ -539,7 +539,7 @@ auto view_under(const CRhinoDoc& document, NSEvent* event) -> std::optional<CRhi
     return found == indices.end() ? std::nullopt : std::optional<CRhinoView&>{*views[*found]};
 }
 
-auto window_of(CRhinoView& view, NSEvent* event) -> ON_2iPoint {
+auto window_of(const CRhinoView& view, NSEvent* event) -> ON_2iPoint {
     NSView* const shown = view.OSXView();
     const NSPoint local = [shown convertPoint:event.locationInWindow fromView:nil];
     return ON_2iPoint{static_cast<int>(std::lround(local.x)), static_cast<int>(std::lround(shown.flipped ? local.y : NSHeight(shown.bounds) - local.y))};
@@ -629,9 +629,10 @@ auto handled(Gesture& gesture, NSEvent* event, display::Clock::time_point now) -
 }
 
 auto monitor_of(std::shared_ptr<Gesture> gesture, Now& clock) -> id {
+    const auto handle = [&clock, held = std::move(gesture)](NSEvent* event) { return handled(*held, event, clock()) ? nil : event; };
     return [NSEvent addLocalMonitorForEventsMatchingMask:gestured
                                                  handler:^NSEvent* _Nullable(NSEvent* _Nonnull event) {
-                                                     return handled(*gesture, event, clock()) ? nil : event;
+                                                     return handle(event);
                                                  }];
 }
 
@@ -689,8 +690,9 @@ auto constrain(CRhinoGetPoint& getter, const Geometric& geometric, bool off) -> 
 }
 
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
-    const auto flag = [flags = settings.flags](RasmRhinoDragFlagBits bit) { return has_flag(flags, bit); };
-    CRhinoGetXform* const xform = dynamic_cast<CRhinoGetXform*>(&getter);
+    const auto flag = [mask = settings.flags](RasmRhinoDragFlagBits bit) { return has_flag(mask, bit); };
+    const auto permits = [&flag](RasmRhinoDragFlagBits bit) -> BOOL32 { return flag(bit) ? TRUE : FALSE; };
+    auto* const xform = dynamic_cast<CRhinoGetXform*>(&getter);
     static_cast<void>(settings.constraint.visit(Overloaded{
         [](std::monostate) { return true; },
         [&getter](const ON_Line& line) { return getter.Constrain(line) != 0; },
@@ -719,16 +721,16 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
     for (const ON_3dPoint& point : settings.construction_points) {
         static_cast<void>(getter.AddConstructionPoint(point));
     }
-    getter.PermitObjectSnap(flag(RasmRhinoDragFlagBitsObjectSnap));
-    getter.PermitOrthoSnap(flag(RasmRhinoDragFlagBitsOrtho));
+    getter.PermitObjectSnap(permits(RasmRhinoDragFlagBitsObjectSnap));
+    getter.PermitOrthoSnap(permits(RasmRhinoDragFlagBitsOrtho));
     if (settings.base && flag(RasmRhinoDragFlagBitsTrackingLine)) {
-        getter.DrawLineFromPoint(*settings.base, true);
+        getter.DrawLineFromPoint(*settings.base, TRUE);
     }
-    getter.PermitFromOption(flag(RasmRhinoDragFlagBitsFrom));
+    getter.PermitFromOption(permits(RasmRhinoDragFlagBitsFrom));
     getter.PermitTabMode(flag(RasmRhinoDragFlagBitsTab));
-    getter.EnableCurveSnapTangentBar(flag(RasmRhinoDragFlagBitsCurveMarks));
-    getter.EnableCurveSnapPerpBar(flag(RasmRhinoDragFlagBitsCurveMarks));
-    getter.EnableCurveSnapArrow(flag(RasmRhinoDragFlagBitsCurveMarks));
+    getter.EnableCurveSnapTangentBar(permits(RasmRhinoDragFlagBitsCurveMarks));
+    getter.EnableCurveSnapPerpBar(permits(RasmRhinoDragFlagBitsCurveMarks));
+    getter.EnableCurveSnapArrow(permits(RasmRhinoDragFlagBitsCurveMarks));
     getter.PermitElevatorMode(settings.elevator);
     if (xform != nullptr) {
         for (const CRhinoObjRef& preview : settings.previews) {
@@ -851,7 +853,7 @@ auto ended(display::List& list, Dragged& subject, CRhinoGet::result result, disp
     }
 }
 
-auto hold(const std::shared_ptr<display::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, Now& clock) -> CRhinoCommand::result {
+auto hold(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, Now& clock) -> CRhinoCommand::result {
     const Pointer pointer = pointer_of(mouse, clock());
     const CRhinoViewport* const viewport = mouse.Viewport();
     std::expected<Held, Refusal> pressed = viewport == nullptr ? std::unexpected{Refusal::Missing} : press(list, part, *viewport, pointer, document.RuntimeSerialNumber());
@@ -873,7 +875,7 @@ auto carry(display::State& state, display::List& list, std::uint32_t part, CRhin
     if (carried.tooltip.count != 0U) {
         getter.SetCommandPrompt(display::text_of(list.rows, carried.tooltip));
     }
-    getter.PermitObjectSnap(false);
+    getter.PermitObjectSnap(FALSE);
     display::enter(list, pressing(list, display::Press{.part = part, .faulted = false}), clock());
     const CRhinoGet::result result = getter.GetPoint(nullptr, true);
     const CRhinoView* const view = getter.View();
@@ -927,7 +929,7 @@ auto enclose(const std::shared_ptr<display::List>& list, std::uint32_t part, con
     const display::Clock::time_point now = clock();
     CRhinoView* const view = getter.View();
     const std::optional<CRhinoPickContext> context = result == CRhinoGet::rect2d && view != nullptr ? window_pick_of(*view, getter.Rectangle2d()) : std::nullopt;
-    CRhinoDisplayPipeline* const pipeline = view == nullptr ? nullptr : view->ActiveViewport().DisplayPipeline();
+    const CRhinoDisplayPipeline* const pipeline = view == nullptr ? nullptr : view->ActiveViewport().DisplayPipeline();
     const std::span<const RasmRhinoJoin> members = std::span{list->rows.joins}.subspan(input.joins.first, input.joins.count);
     const std::vector<std::uint32_t> flags = members | std::views::transform(&RasmRhinoJoin::component) | std::ranges::to<std::vector>();
     std::expected<Held, Refusal> pressed = context && pipeline != nullptr ? press(list, flags, document.RuntimeSerialNumber()) : std::unexpected{Refusal::Declined};
@@ -985,7 +987,7 @@ auto gizmo(display::State& state, const std::shared_ptr<display::List>& list, co
         Dragged subject{list, state, serial, std::nullopt, std::nullopt};
         DefinedDrag getter{subject, Settings{}};
         getter.SetDocument(serial);
-        getter.AcceptNothing(true);
+        getter.AcceptNothing(TRUE);
         const CRhinoGet::result result = getter.GetPoint(nullptr, true);
         const display::Clock::time_point now = clock();
         const bool accepted = result == CRhinoGet::point || result == CRhinoGet::number || result == CRhinoGet::nothing;
