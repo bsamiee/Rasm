@@ -14,6 +14,7 @@
 
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/retirement.hpp"
 #include "rhino/runtime/session.hpp"
 #include "rhino/ui/state.hpp"
 #include "rhino/ui/ui.h"
@@ -64,7 +65,7 @@ struct Addition {
 
 namespace {
 
-class UserInterfaceEngine : public std::enable_shared_from_this<UserInterfaceEngine> {
+class UserInterfaceEngine {
 public:
     // --- [LIFETIME]
 
@@ -108,8 +109,6 @@ protected:
     }
 
     // --- [DISPATCH]
-
-    auto pin() noexcept -> std::shared_ptr<UserInterfaceEngine> { return weak_from_this().lock(); }
 
     auto receives(RasmRhinoUserInterfaceEventKind kind) const noexcept -> bool { return (events_ & (1U << std::to_underlying(kind))) != 0U; }
 
@@ -196,7 +195,7 @@ protected:
 
     template <std::invocable Run, std::invocable Input>
     auto forward(RasmRhinoUserInterfaceEventKind kind, Run run, Input input) -> void {
-        const std::shared_ptr<UserInterfaceEngine> pinned = this->pin();
+        const ProtectedRegion region;
         std::invoke(run);
         this->notify(kind, std::move(input));
     }
@@ -214,7 +213,7 @@ public:
     using Dispatching<Base>::Dispatching;
 
     void OnDrag(const ON_3dPoint& point, const CRhinoMouseEventArgs& mouse) override {
-        const std::shared_ptr<UserInterfaceEngine> pinned = this->pin();
+        const ProtectedRegion region;
         RasmRhinoUserInterfaceAnswer answer{.point = std::bit_cast<RasmRhinoPoint>(point)};
         const RasmRhinoStatus status = this->ask(
             RasmRhinoUserInterfaceEventKindDrag,
@@ -238,7 +237,7 @@ public:
     using Dragging<Base>::Dragging;
 
     void OnRotationDrag(double angle, const CRhinoMouseEventArgs& mouse) override {
-        const std::shared_ptr<UserInterfaceEngine> pinned = this->pin();
+        const ProtectedRegion region;
         RasmRhinoUserInterfaceAnswer answer{.angle = angle};
         const RasmRhinoStatus status = this->ask(
             RasmRhinoUserInterfaceEventKindRotationDrag, [this, &mouse, angle] { return RasmRhinoUserInterfaceInput{.rotation_drag = {.mouse = this->encode(mouse), .angle = angle}}; }, answer);
@@ -345,7 +344,7 @@ public:
     }
 
     auto OnRunCommand(const CRhinoCommandContext& context, const CRhinoMouseEventArgs& mouse) -> CRhinoCommand::result override {
-        const std::shared_ptr<UserInterfaceEngine> pinned = this->pin();
+        const ProtectedRegion region;
         RasmRhinoUserInterfaceAnswer answer{.result = RasmRhinoCommandResultSuccess};
         const RasmRhinoStatus status = this->ask(
             RasmRhinoUserInterfaceEventKindRunCommand,
@@ -421,7 +420,7 @@ private:
     template <std::invocable Run>
         requires std::same_as<std::invoke_result_t<Run&>, bool>
     auto forward_key(RasmRhinoUserInterfaceEventKind kind, unsigned int key, unsigned int flags, Run run) -> bool {
-        const std::shared_ptr<UserInterfaceEngine> pinned = this->pin();
+        const ProtectedRegion region;
         RasmRhinoUserInterfaceAnswer answer{};
         return std::invoke(run) || this->ask(kind, [key, flags] { return RasmRhinoUserInterfaceInput{.key = {.key = key, .flags = flags}}; }, answer) == RasmRhinoStatusDone;
     }
@@ -463,9 +462,10 @@ auto with_object(State& state, RasmRhinoUserInterfaceObjectHandle object, Operat
 
 template <typename Base>
 auto entry_of(CRhinoDoc& document, const std::shared_ptr<State>& state, RasmRhinoHandle handle, Addition addition) -> std::expected<UserInterfaceObject, Refusal> {
-    auto engine = std::make_shared<DefinedUserInterfaceObject<Base>>(state, handle, std::move(addition.values), std::move(addition.definition));
-    DefinedUserInterfaceObject<Base>& held = *engine;
-    return document.AddUserInterfaceObject(std::shared_ptr<CRhinoUserInterfaceObject>{std::move(engine)}, addition.group)
+    auto defined = std::make_unique<DefinedUserInterfaceObject<Base>>(state, handle, std::move(addition.values), std::move(addition.definition));
+    DefinedUserInterfaceObject<Base>& held = *defined;
+    std::shared_ptr<CRhinoUserInterfaceObject> owner{defined.release(), [](CRhinoUserInterfaceObject* released) { ProtectedRegion::retire(std::unique_ptr<CRhinoUserInterfaceObject>{released}); }};
+    return document.AddUserInterfaceObject(std::move(owner), addition.group)
                ? std::expected<UserInterfaceObject, Refusal>{UserInterfaceObject{.registration = Registration{addition.callbacks}, .target = std::ref(held)}}
                : std::unexpected{Refusal::Declined};
 }
