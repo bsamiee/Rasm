@@ -1,5 +1,7 @@
 #include "rhino/gumball/gumball.h"
 
+#include <magic_enum/magic_enum.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -210,12 +212,12 @@ constexpr std::tuple fields{
     },
 };
 
-constexpr RasmRhinoGumballControlFlags every_control =
-    std::ranges::fold_left(controls, RasmRhinoGumballControlFlags{}, [](RasmRhinoGumballControlFlags held, const Control& control) { return held | control.bit; });
+static_assert(
+    std::cmp_equal(std::popcount(std::ranges::fold_left(controls, RasmRhinoGumballControlFlags{}, [](RasmRhinoGumballControlFlags held, const Control& control) { return held | control.bit; })),
+                   magic_enum::enum_count<RasmRhinoGumballControlFlagBits, magic_enum::as_flags<>>()));
 
-constexpr RasmRhinoGumballFieldFlags every_field = std::apply([](const auto&... field) { return (RasmRhinoGumballFieldFlags{} | ... | field.bit); }, fields);
-
-static_assert(std::cmp_equal(std::popcount(every_control), controls.size()) && std::cmp_equal(std::popcount(every_field), std::tuple_size_v<decltype(fields)>));
+static_assert(std::cmp_equal(std::popcount(std::apply([](const auto&... field) { return (RasmRhinoGumballFieldFlags{} | ... | field.bit); }, fields)),
+                             magic_enum::enum_count<RasmRhinoGumballFieldFlagBits, magic_enum::as_flags<>>()));
 
 // --- [FRAMES]
 
@@ -398,7 +400,8 @@ private:
 
 auto appearance_of(const RasmRhinoGumballAppearance& requested) -> std::expected<CRhinoGumballAppearance, Refusal> {
     const auto stated = [&requested](const auto& field) { return has_flag(requested.stated, field.bit); };
-    return require((requested.shown & requested.hidden) == 0U && ((requested.shown | requested.hidden) & ~every_control) == 0U && (requested.stated & ~every_field) == 0U
+    return require((requested.shown & requested.hidden) == 0U && flag_set_of<RasmRhinoGumballControlFlagBits>(requested.shown | requested.hidden)
+                       && flag_set_of<RasmRhinoGumballFieldFlagBits>(requested.stated)
                        && std::apply([&](const auto&... field) { return ((!stated(field) || field.accepts(requested.*field.member)) && ...); }, fields),
                    Refusal::Invalid)
         .transform([&requested, &stated] {
@@ -421,21 +424,19 @@ auto appearance_of(const RasmRhinoGumballAppearance& requested) -> std::expected
 
 // --- [FRAMES]
 
-auto encode(const ON_Plane& plane) -> RasmRhinoPlane {
-    return RasmRhinoPlane{
-        .origin = std::bit_cast<RasmRhinoPoint>(plane.origin),
-        .xaxis = std::bit_cast<RasmRhinoVector>(plane.xaxis),
-        .yaxis = std::bit_cast<RasmRhinoVector>(plane.yaxis),
-        .zaxis = std::bit_cast<RasmRhinoVector>(plane.zaxis),
-        .equation = {plane.plane_equation.x, plane.plane_equation.y, plane.plane_equation.z, plane.plane_equation.d},
-    };
-}
-
 auto encode(const CRhinoGumballFrame& frame, const RasmRhinoGumballFrame& input) -> RasmRhinoGumballFrame {
+    const ON_Plane& plane = frame.m_plane;
     std::array<ON_3dVector, std::extent_v<decltype(RasmRhinoGumballFrame::uvn)>> uvn{};
     frame.GetUvnDirections(uvn[0], uvn[1], uvn[2], uvn[3], uvn[4]);
     return RasmRhinoGumballFrame{
-        .plane = encode(frame.m_plane),
+        .plane =
+            {
+                .origin = std::bit_cast<RasmRhinoPoint>(plane.origin),
+                .xaxis = std::bit_cast<RasmRhinoVector>(plane.xaxis),
+                .yaxis = std::bit_cast<RasmRhinoVector>(plane.yaxis),
+                .zaxis = std::bit_cast<RasmRhinoVector>(plane.zaxis),
+                .equation = {plane.plane_equation.x, plane.plane_equation.y, plane.plane_equation.z, plane.plane_equation.d},
+            },
         .scale_grip_distance = std::bit_cast<RasmRhinoVector>(frame.m_scale_grip_distance),
         .uvn =
             {
@@ -454,11 +455,8 @@ auto encode(const CRhinoGumballFrame& frame, const RasmRhinoGumballFrame& input)
 
 auto frame_of(const RasmRhinoGumballFrame& requested) -> std::expected<CRhinoGumballFrame, Refusal> {
     const auto vector_of = [](const RasmRhinoVector& vector) { return std::bit_cast<ON_3dVector>(vector); };
-    return build_from([](const ON_Plane& plane, std::span<const RasmRhinoVector> extraordinary) { return std::pair{plane, extraordinary}; },
-                      plane_of(requested.plane),
-                      elements_of(requested.extraordinary, requested.extraordinary_count))
-        .and_then([&requested, &vector_of](const std::pair<ON_Plane, std::span<const RasmRhinoVector>>& decoded) {
-            const auto& [plane, extraordinary] = decoded;
+    return build_from(
+        [&requested, &vector_of](const ON_Plane& plane, std::span<const RasmRhinoVector> extraordinary) {
             const bool cardinal = std::ranges::any_of(requested.uvn, [&vector_of](const RasmRhinoVector& direction) { return !vector_of(direction).IsZero(); });
             return require(requested.scale_mode >= 0 && requested.scale_mode <= 4 && vector_of(requested.scale_grip_distance).IsValid()
                                && (extraordinary.empty() || (requested.active_extraordinary >= -1 && std::cmp_less(requested.active_extraordinary, extraordinary.size()))),
@@ -475,7 +473,9 @@ auto frame_of(const RasmRhinoGumballFrame& requested) -> std::expected<CRhinoGum
                     frame.SetActiveUvnExtraordinaryDirection(extraordinary.empty() ? -1 : requested.active_extraordinary);
                     return set ? std::expected<CRhinoGumballFrame, Refusal>{std::move(frame)} : std::unexpected{Refusal::Invalid};
                 });
-        });
+        },
+        plane_of(requested.plane),
+        elements_of(requested.extraordinary, requested.extraordinary_count));
 }
 
 auto box_in(const ON_Plane& plane, const Objects& objects) -> ON_BoundingBox {
@@ -546,7 +546,7 @@ auto drag_gumball(CRhinoDoc& document, const CRhinoGumballAppearance& appearance
         dragger.Enable(document.RuntimeSerialNumber());
         const CRhinoGet::result result = [&dragger] {
             input::DefinedDrag getter{dragger, input::Settings{}};
-            getter.AcceptNothing(true);
+            getter.AcceptNothing();
             return getter.GetPoint(nullptr, true);
         }();
         const std::optional<Drag> drag = result == CRhinoGet::point ? dragger.drag() : std::nullopt;
@@ -563,12 +563,10 @@ auto drag_gumball(CRhinoDoc& document, const CRhinoGumballAppearance& appearance
 extern "C" RasmRhinoStatus
 rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable objects, size_t object_count, const RasmRhinoPlane* _Nullable plane, RasmRhinoGumballFrame* frame) noexcept {
     return status_of(document_of(document).and_then([objects, object_count, plane](CRhinoDoc& held) {
-        return build_from([](std::span<const RasmRhinoUuid> ids, std::optional<ON_Plane> stated) { return std::pair{ids, stated}; },
+        return build_from([&held](std::span<const RasmRhinoUuid> ids,
+                                  std::optional<ON_Plane> stated) { return objects_of(held, ids).and_then([&held, stated](const Objects& found) { return frame_for(held, found, stated); }); },
                           elements_of(objects, object_count),
                           plane == nullptr ? std::expected<std::optional<ON_Plane>, Refusal>{std::nullopt} : plane_of(*plane).transform([](const ON_Plane& decoded) { return std::optional{decoded}; }))
-            .and_then([&held](const std::pair<std::span<const RasmRhinoUuid>, std::optional<ON_Plane>>& decoded) {
-                return objects_of(held, decoded.first).and_then([&held, stated = decoded.second](const Objects& found) { return frame_for(held, found, stated); });
-            })
             .transform([](const CRhinoGumballFrame& computed) { return encode(computed, RasmRhinoGumballFrame{}); });
     }),
                      *frame);
@@ -577,14 +575,13 @@ rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable 
 extern "C" RasmRhinoStatus
 rasm_rhino_gumball_drag(uint32_t document, const RasmRhinoGumballAppearance* appearance, const RasmRhinoUuid* _Nullable objects, size_t object_count, RasmRhinoGumballDrag* drag) noexcept {
     return status_of(document_of(document).and_then([appearance, objects, object_count, drag](CRhinoDoc& held) {
-        return build_from([](CRhinoGumballAppearance stated, CRhinoGumballFrame start, std::span<const RasmRhinoUuid> ids) { return std::tuple{std::move(stated), std::move(start), ids}; },
-                          appearance_of(*appearance),
-                          frame_of(drag->frame),
-                          elements_of(objects, object_count))
-            .and_then([&held](std::tuple<CRhinoGumballAppearance, CRhinoGumballFrame, std::span<const RasmRhinoUuid>> decoded) {
-                auto& [stated, start, ids] = decoded;
-                return objects_of(held, ids).and_then([&](const Objects& found) { return drag_gumball(held, stated, std::move(start), found); });
-            })
+        return build_from(
+                   [&held](const CRhinoGumballAppearance& stated, CRhinoGumballFrame start, std::span<const RasmRhinoUuid> ids) {
+                       return objects_of(held, ids).and_then([&](const Objects& found) { return drag_gumball(held, stated, std::move(start), found); });
+                   },
+                   appearance_of(*appearance),
+                   frame_of(drag->frame),
+                   elements_of(objects, object_count))
             .transform([input = drag->frame](const Drag& result) {
                 return RasmRhinoGumballDrag{.frame = encode(result.frame, input), .xform = std::bit_cast<RasmRhinoXform>(result.xform), .mode = result.mode};
             });
