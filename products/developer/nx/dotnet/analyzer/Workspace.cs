@@ -238,7 +238,7 @@ internal static partial class Workspace {
                     .Order(StringComparer.Ordinal)],
                 [.. evaluated
                     .Bind(static instance => instance.ExpandString("$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))") is { Length: > 0 } targeted ? Seq(targeted) : toSeq(instance.GetItems("SupportedPlatform")).Map(static item => item.EvaluatedInclude))
-                    .Distinct()
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Order(StringComparer.Ordinal)],
                 [.. toSeq(outer.GetItems("NxImplicitDependency")).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
                 Stated("NxTag"),
