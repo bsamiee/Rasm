@@ -144,7 +144,7 @@ struct State {
 
     ~State();
 
-    auto callbacks(RasmRhinoHandle handle) const -> std::optional<RasmRhinoUserInterfaceCallbacks> { return callbacks_of(objects, handle, &UserInterfaceObject::registration); }
+    auto callbacks(RasmRhinoHandle handle) const -> std::optional<Registration<RasmRhinoUserInterfaceCallbacks>> { return registration_of(objects, handle, &UserInterfaceObject::registration); }
 
     Pool<UserInterfaceObject> objects;
 };

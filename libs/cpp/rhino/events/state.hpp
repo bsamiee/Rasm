@@ -55,7 +55,7 @@ public:
 
     __attribute__((locks_excluded(mutex_))) auto clear() -> void;
 
-    __attribute__((locks_excluded(mutex_))) auto callbacks(RasmRhinoHandle handle) -> std::optional<RasmRhinoEventWatcherCallbacks>;
+    __attribute__((locks_excluded(mutex_))) auto callbacks(RasmRhinoHandle handle) -> std::optional<Registration<RasmRhinoEventWatcherCallbacks>>;
 
     __attribute__((locks_excluded(mutex_))) auto select(const Watch& watch) -> std::vector<RasmRhinoHandle>;
 

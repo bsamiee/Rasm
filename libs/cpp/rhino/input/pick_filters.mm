@@ -1,4 +1,3 @@
-#include <bit>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -36,7 +35,7 @@ auto DefinedPickFilter::IsAcceptableCandidate(const CRhinoPickContext& context, 
         return false;
     }
     const RasmRhinoPickFilterEvent event{
-        .object = {.document = object->DocumentRuntimeSerialNumber(), .id = std::bit_cast<RasmRhinoUuid>(object->ModelObjectId())},
+        .object = identity_of(*object),
         .filter = {.handle = handle_},
         .view = CRhinoView::RuntimeSerialNumber(context.m_view),
         .style = static_cast<RasmRhinoPickStyle>(context.m_pick_style),
@@ -45,7 +44,7 @@ auto DefinedPickFilter::IsAcceptableCandidate(const CRhinoPickContext& context, 
                  | flag_of(ignore_selection_state, RasmRhinoPickFlagBitsIgnoreSelectionState) | flag_of(ignore_locking, RasmRhinoPickFlagBitsIgnoreLocking)
                  | flag_of(ignore_visibility, RasmRhinoPickFlagBitsIgnoreVisibility),
     };
-    return rhino::ask(state_, [](State& state, RasmRhinoHandle handle) { return callbacks_of(state.pick_filters, handle, &PickFilter::registration); }, handle_, event) != RasmRhinoStatusDeclined;
+    return rhino::ask(state_, [](State& state, RasmRhinoHandle handle) { return registration_of(state.pick_filters, handle, &PickFilter::registration); }, handle_, event) != RasmRhinoStatusDeclined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -55,7 +54,8 @@ namespace {
 auto add_filter(const std::shared_ptr<State>& state, RasmRhinoPickRules rules, std::optional<RasmRhinoPickFilterCallbacks> callbacks) -> std::expected<RasmRhinoPickFilterHandle, Refusal> {
     return state->pick_filters
         .add([&state, rules, callbacks](RasmRhinoHandle handle) {
-            return PickFilter{.registration = Registration<RasmRhinoPickFilterCallbacks>{callbacks}, .filter = std::make_unique<DefinedPickFilter>(state, handle, rules)};
+            return PickFilter{.registration = callbacks.transform([](RasmRhinoPickFilterCallbacks registered) { return Registration{registered}; }),
+                              .filter = std::make_unique<DefinedPickFilter>(state, handle, rules)};
         })
         .transform([](RasmRhinoHandle handle) { return RasmRhinoPickFilterHandle{.handle = handle}; });
 }

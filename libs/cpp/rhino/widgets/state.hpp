@@ -251,8 +251,8 @@ public:
     }
 
     template <typename EngineType>
-    auto callbacks(RasmRhinoHandle handle) const -> std::optional<typename EngineType::CallbacksType> {
-        return callbacks_of(std::get<Pool<Record<EngineType>>>(pools_), handle, &Record<EngineType>::registration);
+    auto callbacks(RasmRhinoHandle handle) const -> std::optional<Registration<typename EngineType::CallbacksType>> {
+        return registration_of(std::get<Pool<Record<EngineType>>>(pools_), handle, &Record<EngineType>::registration);
     }
 
 private:

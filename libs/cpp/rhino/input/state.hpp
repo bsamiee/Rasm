@@ -2,6 +2,7 @@
 
 #include <expected>
 #include <memory>
+#include <optional>
 #include <variant>
 
 #include "input/input.h"
@@ -56,7 +57,7 @@ private:
 using EdgeSlider = std::variant<EdgeSlide<ON_Mesh, RhinoMeshEdgeSlider>, EdgeSlide<ON_SubD, RhinoSubDEdgeSlider>>;
 
 struct PickFilter {
-    Registration<RasmRhinoPickFilterCallbacks> registration;
+    std::optional<Registration<RasmRhinoPickFilterCallbacks>> registration;
     std::unique_ptr<DefinedPickFilter> filter;
 };
 

@@ -67,9 +67,9 @@ auto Subscriptions::clear() -> void {
     }();
 }
 
-auto Subscriptions::callbacks(RasmRhinoHandle handle) -> std::optional<RasmRhinoEventWatcherCallbacks> {
+auto Subscriptions::callbacks(RasmRhinoHandle handle) -> std::optional<Registration<RasmRhinoEventWatcherCallbacks>> {
     const std::scoped_lock lock{mutex_};
-    return callbacks_of(pool_, handle, &Subscription::registration);
+    return registration_of(pool_, handle, &Subscription::registration);
 }
 
 auto Subscriptions::select(const Watch& watch) -> std::vector<RasmRhinoHandle> {
@@ -162,8 +162,6 @@ private:
 // --- [WATCHERS]
 
 namespace {
-
-auto identity_of(const CRhinoObject& object) -> RasmRhinoObject { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<RasmRhinoUuid>(object.ModelObjectId())}; }
 
 auto content_of(const CRhRdkContent& content) -> RasmRhinoContent {
     return {.document = CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc()), .id = std::bit_cast<RasmRhinoUuid>(content.InstanceId())};
