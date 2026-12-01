@@ -1,0 +1,113 @@
+#include <algorithm>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "rhino/display/display.h"
+#include "rhino/display/state.hpp"
+#include "rhino/runtime/decoding.hpp"
+#include "rhino/runtime/session.hpp"
+#include "rhino/runtime/status.hpp"
+
+namespace rasm::rhino::display {
+
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <typename... Cases>
+struct Overloaded : Cases... {
+    using Cases::operator()...;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto bitmap_of(const RasmRhinoBitmap& face) -> std::expected<Bitmap, Refusal> {
+    return elements_of(face.pixels, face.length).and_then([&face](std::span<const std::uint8_t> pixels) -> std::expected<Bitmap, Refusal> {
+        const std::size_t rows = face.height > 0 ? static_cast<std::size_t>(face.height) : 0U;
+        const std::size_t stride = rows == 0U ? 0U : pixels.size() / rows;
+        const bool laid = face.width > 0 && rows != 0U && pixels.size() == stride * rows && stride % 4U == 0U && stride >= static_cast<std::size_t>(face.width) * 4U && std::in_range<int>(stride);
+        return laid ? std::expected<Bitmap, Refusal>{Bitmap{
+                          .pixels = std::as_bytes(pixels) | std::ranges::to<std::vector>(),
+                          .width = face.width,
+                          .height = face.height,
+                          .row_stride = static_cast<int>(stride),
+                          .cache = {},
+                      }}
+                    : std::unexpected{Refusal::Invalid};
+    });
+}
+
+auto svg_of(const ON_wString& text) -> std::expected<Image, Refusal> {
+    return require(!text.IsEmpty(), Refusal::Invalid).transform([&text] { return Image{Svg{.text = text, .rasters = {}}}; });
+}
+
+auto raster_of(Svg& svg, std::uint32_t dpi, const RasmRhinoViewportRectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
+    const auto held = std::ranges::find(svg.rasters, dpi, &Raster::dpi);
+    if (held != svg.rasters.end() && std::cmp_equal(held->dib->Width(), destination.width) && std::cmp_equal(held->dib->Height(), destination.height)) {
+        return std::cref(*held->dib);
+    }
+    auto dib = std::make_unique<CRhinoDib>();
+    if (!dib->ReadFromSvgData(svg.text, destination.width, destination.height)) {
+        return std::unexpected{Refusal::Declined};
+    }
+    Raster& raster = held == svg.rasters.end() ? svg.rasters.emplace_back(Raster{.dpi = dpi, .dib = nullptr}) : *held;
+    raster.dib = std::move(dib);
+    return std::cref(*raster.dib);
+}
+
+}
+
+auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal> {
+    return require(destination.width > 0 && destination.height > 0, Refusal::Invalid).and_then([&] {
+        return image.visit(Overloaded{
+            [&](Bitmap& bitmap) {
+                return present(pipeline.Engine(), Refusal::Declined).and_then([&](CRhinoDisplayEngine& engine) {
+                    return require(engine.DrawBitmap(bitmap.pixels.data(),
+                                                     bitmap.width,
+                                                     bitmap.height,
+                                                     CRhinoDisplayEngine::PixelFormat::BGRA8,
+                                                     destination.left,
+                                                     destination.top,
+                                                     destination.width,
+                                                     destination.height,
+                                                     bitmap.row_stride,
+                                                     false,
+                                                     &bitmap.cache),
+                                   Refusal::Declined);
+                });
+            },
+            [&](Svg& svg) {
+                return raster_of(svg, std::bit_cast<std::uint32_t>(pipeline.DpiScale()), destination).transform([&](const CRhinoDib& dib) {
+                    pipeline.DrawBitmap(dib, destination.left, destination.top, destination.width, destination.height);
+                });
+            },
+        });
+    });
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+extern "C" RasmRhinoStatus
+rasm_rhino_display_image_define(RasmRhinoSession* _Nonnull session, const RasmRhinoBitmap* _Nullable bitmap, const void* _Nullable svg, RasmRhinoHandle* _Nonnull image) noexcept {
+    return status_of(session->display->images.add([bitmap, svg](RasmRhinoHandle) -> std::expected<Image, Refusal> {
+        return (bitmap == nullptr) == (svg == nullptr) ? std::unexpected{Refusal::Invalid}
+               : bitmap != nullptr                     ? bitmap_of(*bitmap).transform([](Bitmap made) { return Image{std::move(made)}; })
+                                                       : svg_of(*static_cast<const ON_wString*>(svg));
+    }),
+                     *image);
+}
+
+extern "C" RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination) noexcept {
+    return status_of(session->display->images.find(image).and_then([pipeline, &destination](Image& found) { return draw(found, *static_cast<CRhinoDisplayPipeline*>(pipeline), destination); }));
+}
+
+}

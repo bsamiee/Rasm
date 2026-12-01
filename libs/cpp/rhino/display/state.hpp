@@ -1,13 +1,48 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <variant>
+#include <vector>
+
+#include "rhino/display/display.h"
 #include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::display {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Bitmap {
+    std::vector<std::byte> pixels;
+    int width;
+    int height;
+    int row_stride;
+    CRhinoCacheHandle cache;
+};
+
+struct Raster {
+    std::uint32_t dpi;
+    std::unique_ptr<CRhinoDib> dib;
+};
+
+struct Svg {
+    ON_wString text;
+    std::vector<Raster> rasters;
+};
+
+using Image = std::variant<Bitmap, Svg>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct State {
-    Pool<CRhinoCacheHandle> caches;
+    Pool<Image> images;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal>;
 
 }
