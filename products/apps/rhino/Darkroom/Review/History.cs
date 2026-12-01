@@ -21,10 +21,8 @@ internal sealed record RenderingState(Guid Session, string Engine, Guid EngineId
 internal sealed record Rendering(Rimage Image, PixelExtent Extent, Instant Saved, Option<RenderingState> State) {
     public static ChainState Ungraded { get; } = new([], ValueSet.Empty);
 
-    public IO<PixelFrame> Frame =>
-        from pixels in Image.Channel(RenderWindow.StandardChannels.RGBA)
-        from straight in new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, Extent, Extent, block => pixels.Span.CopyTo(block)))).Unassociated(Extent)
-        select straight;
+    public IO<PixelPass> Pass =>
+        Image.Channel(RenderWindow.StandardChannels.RGBA).Map(PixelPass (pixels) => new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, Extent, Extent, block => pixels.Span.CopyTo(block)))));
 
     public IO<ChainState> RestoreChain(RhinoDoc doc) =>
         IO.lift(Image.Running.Exists(static id => id == typeof(DarkroomEffect).GUID) ? EffectList.State<DarkroomEffect, ChainState>(Image) : Ungraded)
