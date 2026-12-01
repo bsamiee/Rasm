@@ -119,7 +119,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 Generation reads one LLVM and keeps its inputs:
 - Generator releases follow the `latest` mise row, and an explicit resource directory replaces its search for an installed clang of its own LLVM major
 - `clang++` on `PATH` is the repository's LLVM, so generation, clang-tidy, and clang-format read one LLVM major
-- ClangSharp's native library names Homebrew's `libzstd.1.dylib` by absolute path, so the Exec sets `DYLD_FALLBACK_LIBRARY_PATH` to the `lib/` folder holding the resource directory
+- ClangSharp's native library names Homebrew's `libzstd.1.dylib` by absolute path, so on macOS hosts alone the Exec sets `DYLD_FALLBACK_LIBRARY_PATH` to the `lib/` folder holding the resource directory
 - `dyld` finds `libzstd.1.dylib` there by leaf name once the absolute path misses, as the generator's ad hoc signature carries no hardened runtime
 - `ListNativeMethodsInputs` writes the generator's release and `clang++ -dumpversion` beside the face headers, so a new release generates again in MSBuild as in the Nx hash
 - Code generation keeps the generator's default .NET release, the one the repository builds, as `--config codegen=latest` names a newer one
