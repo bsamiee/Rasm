@@ -42,6 +42,7 @@ const Settings = {
     retention: setting('retention', Schema.DurationFromString, Flag.withDefault(Duration.hours(1)), 'How long an idle handle and a finished execution stay'),
     limit: setting('events', Count, Flag.withDefault(256), 'Events a handle can fall behind by before the oldest drop'),
     budget: setting('event-characters', Count, Flag.withDefault(8000), 'Characters of events a result leads with, the rest waiting for the next call'),
+    within: setting('answer-within', Schema.DurationFromString, Flag.withDefault(Duration.seconds(50)), 'How long a call runs before its result returns early, the call finishing as an event of a later result, inside the minute a host waits for an answer'),
 };
 const CallArguments = {
     tool: Argument.String('tool').pipe(Argument.withDescription('Tool to call, one listed under TOOLS')),

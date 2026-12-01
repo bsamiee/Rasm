@@ -88,6 +88,7 @@ class Handles extends Context.Service<
         retention,
         limit,
         budget,
+        within,
         state: folder,
         draining: signal,
     }: {
@@ -95,6 +96,7 @@ class Handles extends Context.Service<
         readonly retention: Duration.Duration;
         readonly limit: number;
         readonly budget: number;
+        readonly within: Duration.Duration;
         readonly state?: string;
         readonly draining?: Deferred.Deferred<void>;
     }) {
@@ -168,7 +170,16 @@ class Handles extends Context.Service<
                         const ends = SubscriptionRef.changes(early).pipe(Stream.switchMap((streams) => Stream.mergeAll(streams, { concurrency: 'unbounded' })));
                         const notify = (report: Parameters<(typeof ToolCall)['Service']['progress']>[0]) => Option.match(token, { onNone: () => Effect.void, onSome: (progressToken) => server.notifications['notifications/progress']({ progressToken, ...report }) });
                         const poll = SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })));
-                        const ended = Stream.runHead(Stream.merge(ends, Option.match(token, { onNone: () => Stream.empty, onSome: () => pace.pipe(SubscriptionRef.changes, Stream.debounce(Duration.minutes(1)), Stream.mapEffect(Function.constant(poll)), Stream.drain) })));
+                        const ended = Stream.runHead(
+                            Stream.mergeAll(
+                                [
+                                    Stream.map(ends, Option.some),
+                                    Effect.sleep(within).pipe(Effect.as(Option.none<string>()), Stream.fromEffect),
+                                    Option.match(token, { onNone: () => Stream.empty, onSome: () => pace.pipe(SubscriptionRef.changes, Stream.debounce(Duration.minutes(1)), Stream.mapEffect(Function.constant(poll)), Stream.drain) }),
+                                ],
+                                { concurrency: 'unbounded' },
+                            ),
+                        );
                         const answer = Effect.zipWith(Effect.catchTag(options.handle(Record.remove(payload, 'handle')), 'InvalidParams', refused), Ref.get(blocks), (outcome, more) =>
                             outcome instanceof McpSchema.InputRequired ? outcome : McpSchema.CallToolResult.make({ ...outcome, content: [...outcome.content, ...more] }),
                         ).pipe(
@@ -192,11 +203,11 @@ class Handles extends Context.Service<
                         const started = { call, tool: options.tool.name, fiber, ends };
                         const detach = settleCall(row, limit, numbered, settled, { detached: Option.some(started) });
                         yield* Effect.addFinalizer((exit) => (Exit.hasInterrupts(exit) ? Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(draining)), Effect.asVoid)) : Effect.void));
-                        const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<string>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
+                        const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<string>>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
                         yield* Effect.when(detach, Effect.succeed(Option.isSome(returned)));
                         const outcome = yield* Option.match(returned, {
                             onNone: () => Fiber.join(fiber),
-                            onSome: (text) => Effect.succeed(McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text })] })),
+                            onSome: (text) => Effect.succeed(McpSchema.CallToolResult.make({ content: Option.toArray(text).map((line) => McpSchema.TextContent.make({ text: line })) })),
                         });
                         return yield* outcome instanceof McpSchema.InputRequired
                             ? Effect.map(
