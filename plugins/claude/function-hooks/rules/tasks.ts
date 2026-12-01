@@ -376,21 +376,21 @@ const tasks: Table = {
         decide: Effect.fnUntraced(function* (tidy, call) {
             const cwd = Option.getOrElse(tidy.cwd, Function.constant(call.cwd));
             const graph = Array.isReadonlyArrayNonEmpty(tidy.operands) ? yield* readGraph(cwd) : Option.none();
-            const operands = yield* Option.match(graph, {
-                onNone: () => Effect.succeed([]),
-                onSome: ({ root }) =>
-                    locate(
+            const target = `${Array.isReadonlyArrayEmpty(tidy.writes) ? 'check' : 'fix'}--${Option.getOrElse(tidy.name, Function.constant(''))}`;
+            const refusals = yield* Effect.forEach(
+                Option.toArray(graph),
+                Effect.fnUntraced(function* (found) {
+                    const operands = yield* locate(
                         tidy.operands.map(({ word }) => word),
                         cwd,
-                        root,
-                    ),
-            });
-            const target = `${Array.isReadonlyArrayEmpty(tidy.writes) ? 'check' : 'fix'}--${Option.getOrElse(tidy.name, Function.constant(''))}`;
-            return Option.toArray(graph).flatMap((found): readonly Verdict<'Shell'>[] => {
-                const owners = Array.dedupe(Array.getSomes(operands.map(({ file }) => Option.flatMap(file, found.owner))));
-                const rows = owners.flatMap((owner) => Array.fromNullishOr(found.tasks.get(`${owner}:${target}`)));
-                return Array.isArrayNonEmpty(rows) ? [{ subject: tidy.label, deny: `skips the configuration ${target} passes`, next: new Call({ tool: 'Bash', given: { command: restate(found, rows, [], false).join(' ') } }) }] : [];
-            });
+                        found.root,
+                    );
+                    const owners = Array.dedupe(Array.getSomes(operands.map(({ file }) => Option.flatMap(file, found.owner))));
+                    const rows = owners.flatMap((owner) => Array.fromNullishOr(found.tasks.get(`${owner}:${target}`)));
+                    return Array.isArrayNonEmpty(rows) ? [{ subject: tidy.label, deny: `skips the configuration ${target} passes`, next: new Call({ tool: 'Bash', given: { command: restate(found, rows, [], false).join(' ') } }) }] : [];
+                }),
+            );
+            return refusals.flat();
         }),
     },
     'pulumi.deploy': {
