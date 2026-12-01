@@ -34,15 +34,22 @@ internal static unsafe class Denoise {
 
     // --- [DEVICES]
 
-    private static readonly AtomHashMap<ulong, Fin<nint>> Devices = AtomHashMap<ulong, Fin<nint>>();
+    private static readonly Lock Gate = new();
+    private static readonly Dictionary<ulong, nint> Devices = [];
 
-    private static Fin<nint> Device(IMTLCommandQueue queue) =>
-        Devices.FindOrAdd(queue.Device.RegistryId, () =>
-            from supported in Try.lift(() => NativeMethods.oidnIsMetalDeviceSupported((void*)queue.Device.Handle)).Run()
-                .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error)
-            from metal in Fault.Unless(supported, MetalReason.Missing, queue.Device.Name)
-            from opened in Opened(queue)
-            select opened);
+    private static Fin<nint> Device(IMTLCommandQueue queue) {
+        lock (Gate) {
+            Fin<nint> device = Devices.TryGetValue(queue.Device.RegistryId, out nint held)
+                ? held
+                : from supported in Try.lift(() => NativeMethods.oidnIsMetalDeviceSupported((void*)queue.Device.Handle)).Run()
+                      .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error)
+                  from metal in Fault.Unless(supported, MetalReason.Missing, queue.Device.Name)
+                  from opened in Opened(queue)
+                  select opened;
+            device.IfSucc(opened => Devices.TryAdd(queue.Device.RegistryId, opened));
+            return device;
+        }
+    }
 
     private static Fin<nint> Opened(IMTLCommandQueue queue) {
         nint queued = queue.Handle;
