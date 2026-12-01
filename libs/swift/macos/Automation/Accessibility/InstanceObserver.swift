@@ -95,6 +95,7 @@ package actor InstanceObserver {
     private var reordered: Bool = false
     private var lowered: Set<CGWindowID> = []
     private var stepWindows: Set<CGWindowID> = []
+    private var quitSent: Bool = false
     private var windowsChanged: Bool = false
     private var rows: [InstanceState.Window] = []
     private var depth: Depth = .attended
@@ -872,7 +873,10 @@ package actor InstanceObserver {
         let placed: [CGWindowID: [Container]] = Dictionary(grouping: open.values.filter { container in container.window != nil }) { container in container.window ?? kCGNullWindowID }
         return rows.map { row in
             let held: [Container] = placed[row.number] ?? []
-            var described: InstanceState.Window = row.described(by: held.first { container in container.parent == nil } ?? held.first, blocking: blocking && row.onScreen && row.band == .modalPanel)
+            var described: InstanceState.Window = row.described(
+                by: held.first { container in container.parent == nil } ?? held.first,
+                blocking: (blocking || quitSent) && row.onScreen && row.band == .modalPanel,
+            )
             described.asking = described.asking || held.contains(where: \.asking)
             return described
         }
@@ -1548,26 +1552,36 @@ extension InstanceObserver {
                 return ApplicationFailure(subject: subject, reason: .system(error))
             }
         }
-        var sent: Bool = false
-        var asked: Bool = false
-        for await element in merge(
-            await messages().map { message -> Result<Message, ApplicationFailure>? in .success(message) },
-            refusals.map { refusal -> Result<Message, ApplicationFailure>? in .failure(refusal) },
-            AsyncTimerSequence(interval: deadline, clock: clock).prefix(1).map { _ in Result<Message, ApplicationFailure>?.none },
-        ) {
-            guard let message = try element?.get() else { break }
-            asked = asked || message[case: \.event]?.change.is(\.asking) == true
-            guard let state = message[case: \.state] else { continue }
-            switch (state, mode == .forcing, sent) {
-                case (.exited, _, _): return await states().reduce(state) { _, next in next }
-                case (.running(let running), false, _) where asked || !running.asking.isEmpty || running.status.is(\.unresponsive) && running.status.isIdle: return state
-                case (.running(let running), false, false) where running.status.is(\.unresponsive) && !running.status.isIdle && running.status != .unresponsive(thread: .runnable): continue
-                case (_, _, false):
-                    sent = true
-                    ready.yield()
-                case (_, _, true): continue
+        let outcome: Result<InstanceState, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> InstanceState in
+            var sent: Bool = false
+            var asked: Bool = false
+            for await element in merge(
+                await messages().map { message -> Result<Message, ApplicationFailure>? in .success(message) },
+                refusals.map { refusal -> Result<Message, ApplicationFailure>? in .failure(refusal) },
+                AsyncTimerSequence(interval: deadline, clock: clock).prefix(1).map { _ in Result<Message, ApplicationFailure>?.none },
+            ) {
+                guard let message = try element?.get() else { break }
+                asked = asked || message[case: \.event]?.change.is(\.asking) == true
+                guard let state = message[case: \.state] else { continue }
+                switch (state, mode == .forcing, sent) {
+                    case (.exited, _, _): return await states().reduce(state) { _, next in next }
+                    case (.running(let running), false, _) where asked || !running.asking.isEmpty || running.status.is(\.unresponsive) && running.status.isIdle: return state
+                    case (.running(let running), false, false) where running.status.is(\.unresponsive) && !running.status.isIdle && running.status != .unresponsive(thread: .runnable): continue
+                    case (_, _, false):
+                        sent = true
+                        ready.yield()
+                        await mark(quitSent: true)
+                    case (_, _, true): continue
+                }
             }
+            return await current
         }
-        return await current
+        await mark(quitSent: false)
+        return try outcome.get()
+    }
+
+    private func mark(quitSent sent: Bool) {
+        quitSent = sent
+        update()
     }
 }
