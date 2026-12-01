@@ -17,9 +17,11 @@ internal sealed record OidnFilter(ImmutableArray<byte> Type, ImmutableArray<byte
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) {
+internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     private readonly Lock gate = new();
     private Option<nint> opened;
+
+    // --- [DEVICE]
 
     internal Fin<nint> Open() {
         lock (gate) {
@@ -45,6 +47,15 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) {
                 NativeMethods.oidnReleaseDevice((OIDNDeviceImpl*)created);
             return fault;
         });
+    }
+
+    // --- [RELEASE]
+
+    public void Dispose() {
+        lock (gate) {
+            opened.Iter(static handle => NativeMethods.oidnReleaseDevice((OIDNDeviceImpl*)handle));
+            opened = None;
+        }
     }
 }
 

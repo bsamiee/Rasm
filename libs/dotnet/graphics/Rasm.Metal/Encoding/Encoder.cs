@@ -44,16 +44,24 @@ public sealed partial class MetalReason : IFaultReason {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class PassEncoder {
+public sealed class PassEncoder : IDisposable {
     private const int ShaperSide = 256;
 
     private static readonly Dictionary<ulong, PassEncoder> Encoders = new();
     private static readonly Lock Gate = new();
 
-    private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) =>
-        (Device, Queue, Programs, Textures, Timings, Executables, Context, Oidn) = (
-            device, queue, new Programs(device), new Textures(device), new Timings(device), new Graph.Executables(device),
-            new Lazy<Fin<CIContext>>(() => CoreImage.Filters.Context(device)), new Denoising.OidnDevice(queue));
+    static PassEncoder() => MTLDevice.GetAllDevices(static (device, _) => Evict(device), out _);
+
+    private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) {
+        Device = device;
+        Queue = queue;
+        Programs = new Programs(device);
+        Textures = new Textures(device);
+        Timings = new Timings(device);
+        Executables = new Graph.Executables(device);
+        Context = new Lazy<Fin<CIContext>>(() => CoreImage.Filters.Context(device));
+        Oidn = new Denoising.OidnDevice(queue);
+    }
 
     public IMTLDevice Device { get; }
     public IMTLCommandQueue Queue { get; }
@@ -176,6 +184,23 @@ public sealed class PassEncoder {
         float[] samples = GC.AllocateUninitializedArray<float>(3 * texels.Length);
         MemoryMarshal.Cast<Vector4, float>(texels.Span).AsSpan2D(texels.Length, 4)[.., ..3].CopyTo(samples.AsSpan().AsSpan2D(texels.Length, 3));
         return samples;
+    }
+
+    // --- [RELEASE]
+
+    public void Dispose() {
+        Oidn.Dispose();
+        Executables.Dispose();
+        if (Context.IsValueCreated)
+            Context.Value.IfSucc(static context => context.Dispose());
+        Queue.Dispose();
+    }
+
+    private static void Evict(IMTLDevice device) {
+        lock (Gate) {
+            if (Encoders.Remove(device.RegistryId, out PassEncoder? evicted))
+                evicted.Dispose();
+        }
     }
 }
 

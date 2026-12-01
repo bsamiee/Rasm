@@ -53,7 +53,7 @@ internal sealed record Padding(PixelExtent Input, PixelExtent Padded, Margins Ma
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class Executables(IMTLDevice device) {
+internal sealed class Executables(IMTLDevice device) : IDisposable {
     private readonly NSCache cache = new();
     private readonly Lock gate = new();
 
@@ -76,7 +76,6 @@ internal sealed class Executables(IMTLDevice device) {
             key?.Dispose();
         }
     }
-
 
     // --- [COMPILATION]
 
@@ -101,6 +100,13 @@ internal sealed class Executables(IMTLDevice device) {
                 _ => Option<int>.None,
             }).As())
             .Map(static order => order.Strict());
+
+    // --- [RELEASE]
+
+    public void Dispose() {
+        lock (gate)
+            cache.Dispose();
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
