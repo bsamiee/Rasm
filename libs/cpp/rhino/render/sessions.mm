@@ -1,7 +1,7 @@
 #include <bit>
 #include <cstdint>
 #include <expected>
-#include <optional>
+#include <functional>
 
 #include "render/render.h"
 #include "runtime/handles.hpp"
@@ -13,10 +13,14 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto render_session_document(const ON_UUID& render_session) -> std::expected<std::uint32_t, Refusal> {
+auto find_session(const ON_UUID& render_session) -> std::expected<std::reference_wrapper<const IRhRdkRenderSession>, Refusal> {
     const IRhRdkRenderSession* const found = ::RhRdkFindRenderSession(render_session);
-    const std::optional<unsigned int> document = found == nullptr ? std::nullopt : std::optional{found->RhinoDocSerialNumber()};
-    return document && *document != CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::uint32_t, Refusal>{*document} : std::unexpected{Refusal::Missing};
+    return found == nullptr ? std::unexpected{Refusal::Missing} : std::expected<std::reference_wrapper<const IRhRdkRenderSession>, Refusal>{*found};
+}
+
+auto read_document(const IRhRdkRenderSession& session) -> std::expected<std::uint32_t, Refusal> {
+    const unsigned int document = session.RhinoDocSerialNumber();
+    return document == CRhinoDoc::NullRuntimeSerialNumber ? std::unexpected{Refusal::Declined} : std::expected<std::uint32_t, Refusal>{document};
 }
 
 }
@@ -24,7 +28,7 @@ auto render_session_document(const ON_UUID& render_session) -> std::expected<std
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus rasm_rhino_render_session_document_read(RasmRhinoUuid render_session, uint32_t* _Nonnull document) noexcept {
-    return status_of(render_session_document(std::bit_cast<ON_UUID>(render_session)), *document);
+    return status_of(find_session(std::bit_cast<ON_UUID>(render_session)).and_then(read_document), *document);
 }
 
 }
