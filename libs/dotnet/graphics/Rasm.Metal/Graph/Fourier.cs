@@ -92,16 +92,18 @@ internal static class Fourier {
     // --- [CONVOLUTION]
 
     internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, PixelPass.Convolved pass, MPSImage destination) =>
-        from extent in input.Colored
-        from blocks in spread.Colored
-        let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
-        from layers in IO.lift(() => spread.FeatureChannels is 4
-            ? Seq(spread)
-            : toSeq(Range(0, (int)spread.FeatureChannels / 4)).Traverse(slice => Optional(spread.Texture.CreateTextureView(
-                    spread.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1))).Map(static view => new MPSImage(view, 4))).As()
-                .ToFin(Fault.Of(MetalReason.Refused, spread.FeatureChannels)))
-        from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
-        select convolved;
+        (from extent in input.Colored
+         from blocks in spread.Colored
+         let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
+         from layers in spread.FeatureChannels is 4
+             ? IO.pure(Seq(spread))
+             : toSeq(Range(0, (int)spread.FeatureChannels / 4)).TraverseM(slice =>
+                 from view in use(IO.lift(() => Optional(spread.Texture.CreateTextureView(spread.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
+                     .ToFin(Fault.Of(MetalReason.Refused, (spread.FeatureChannels, slice)))))
+                 from layer in view.Wrap()
+                 select layer).As()
+         from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
+         select convolved).Bracket();
 
     // --- [SPECTRA]
 

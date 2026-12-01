@@ -236,37 +236,30 @@ internal static class Statistics {
     }
 
     private static IO<Unit> Binned(Target target, Scope.Histogram histogram) {
-        int entries = int.Max((int)BitOperations.RoundUpToPowerOf2((uint)histogram.Bins), (int)target.Scope.Device.GetMinimumLinearTextureAlignment(MTLPixelFormat.RGBA8Unorm) / sizeof(uint));
+        IMTLDevice device = target.Scope.Device;
+        int entries = int.Max((int)BitOperations.RoundUpToPowerOf2((uint)histogram.Bins), (int)device.GetMinimumLinearTextureAlignment(MTLPixelFormat.RGBA8Unorm) / sizeof(uint));
+        MPSImageHistogramInfo info = new() { NumberOfHistogramEntries = (nuint)entries, HistogramForAlpha = true, MinPixelValue = Vector4.Zero, MaxPixelValue = new Vector4(entries) };
         return (
             from bounded in IO.lift(Fault.Unless(histogram.Bins <= ExactBins, MetalReason.Oversize, histogram.Bins))
             from bins in target.Scratch
             from placed in target.Scope.Dispatch(
                 Terms.Of(new HistogramTerms { Luminance = histogram.Working.Luminance, BinsPerStop = histogram.BinsPerStop, TopStop = histogram.TopStop }).Called(Calls.Named(histogram)),
                 bins, [target.Source])
-            from counts in IO.lift(() => Allocated(target.Scope.Device, entries, bins.PixelFormat))
+            from kernel in use(() => new MPSImageHistogram(device, ref info))
+            let length = kernel.GetHistogramSize(bins.PixelFormat)
+            from sized in IO.lift(Fault.Unless(length == (nuint)entries * 4 * sizeof(uint), MetalReason.Mismatch, (length, entries)))
+            from counts in use(IO.lift(() => Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, length))))
+            from layout in use(() => new MTLTextureDescriptor {
+                TextureType = MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA8Unorm, Width = (nuint)entries, Height = 4, Usage = MTLTextureUsage.ShaderRead, StorageMode = MTLStorageMode.Private,
+            })
+            from view in use(IO.lift(() => Optional(counts.CreateTexture(layout, 0, (nuint)entries * sizeof(uint))).ToFin(Fault.Of(MetalReason.Refused, entries))))
             from counted in IO.lift(() => {
-                counts.Kernel.EncodeToCommandBuffer(target.Scope.Buffer, bins.Texture, counts.Counts, 0);
+                kernel.EncodeToCommandBuffer(target.Scope.Buffer, bins.Texture, counts, 0);
                 return unit;
             })
-            from written in target.Scope.Dispatch(new HistogramCounts(), target.Destination, [new MPSImage(counts.View, 4)])
+            from image in view.Wrap()
+            from written in target.Scope.Dispatch(new HistogramCounts(), target.Destination, [image])
             select written).Bracket();
-    }
-
-    private static Fin<(MPSImageHistogram Kernel, IMTLBuffer Counts, IMTLTexture View)> Allocated(IMTLDevice device, int entries, MTLPixelFormat source) {
-        MPSImageHistogramInfo info = new() { NumberOfHistogramEntries = (nuint)entries, HistogramForAlpha = true, MinPixelValue = Vector4.Zero, MaxPixelValue = new Vector4(entries) };
-        MPSImageHistogram kernel = new(device, ref info);
-        nuint length = kernel.GetHistogramSize(source);
-        return
-            from sized in Fault.Unless(length == (nuint)entries * 4 * sizeof(uint), MetalReason.Mismatch, (length, entries))
-            from counts in Optional(device.CreateBuffer(length, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, length))
-            from view in Optional(counts.CreateTexture(
-                    new MTLTextureDescriptor {
-                        TextureType = MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA8Unorm, Width = (nuint)entries, Height = 4, Usage = MTLTextureUsage.ShaderRead,
-                        StorageMode = MTLStorageMode.Private,
-                    },
-                    0, (nuint)entries * sizeof(uint)))
-                .ToFin(Fault.Of(MetalReason.Refused, entries))
-            select (kernel, counts, view);
     }
 
     // --- [CLUSTERS]

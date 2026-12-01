@@ -54,9 +54,11 @@ internal static class Filters {
         select (MPSImage)entries;
 
     private static IO<Unit> Nearest(CommandScope scope, MPSImage input, MPSImage entries, MPSImage destination) =>
-        from image in IO.lift(() => Textured(input))
-        from palette in IO.lift(() => Textured(entries))
-        from written in Render(scope, () => new CIPalettize { InputImage = image, PaletteImage = palette, Perceptual = false }.OutputImage, destination, flipped: false)
+        from image in Textured(input)
+        from palette in Textured(entries)
+        from filter in use(() => new CIPalettize { InputImage = image, PaletteImage = palette, Perceptual = false })
+        from output in Output(filter, filter.Name)
+        from written in Render(scope, output, destination, flipped: false)
         select written;
 
     internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
@@ -65,14 +67,13 @@ internal static class Filters {
         select clustered;
 
     private static IO<Unit> Clustered(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
-        from image in IO.lift(() => Textured(colors))
-        from centers in IO.lift(() => Textured(seeds))
-        from clustered in Render(
-            scope,
-            () => new CIKMeans {
-                InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count, InputPasses = ClusterPasses, Perceptual = false, Means = centers,
-            }.OutputImage,
-            means, flipped: false)
+        from image in Textured(colors)
+        from centers in Textured(seeds)
+        from filter in use(() => new CIKMeans {
+            InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count, InputPasses = ClusterPasses, Perceptual = false, Means = centers,
+        })
+        from output in Output(filter, filter.Name)
+        from clustered in Render(scope, output, means, flipped: false)
         select clustered;
 
     private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
@@ -90,33 +91,33 @@ internal static class Filters {
     // --- [GLYPHS]
 
     internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination) =>
-        from extent in destination.Colored
-        let rows = (field.Elements.Count + field.Columns - 1) / field.Columns
-        from tiled in IO.lift(Fault.Unless(
-            (extent.Width, extent.Height) == (field.Columns * field.Side, rows * field.Side), MetalReason.Mismatch, (extent.Width, extent.Height, field.Columns, rows, field.Side)))
-        from font in IO.lift(() => Fitted(field.Font, field.Elements, field.Side))
-        from tiles in IO.lift(() => field.Elements.Map((element, at) => Tile(element, font, new Point(at % field.Columns, rows - 1 - (at / field.Columns)), field.Side)).Traverse(identity).As())
-        from written in Render(scope, () => tiles.Fold(CIImage.ClearImage, static (atlas, tile) => tile.CreateByCompositingOverImage(atlas)), destination, flipped: true)
-        select written;
+        (from extent in destination.Colored
+         let rows = (field.Elements.Count + field.Columns - 1) / field.Columns
+         from tiled in IO.lift(Fault.Unless(
+             (extent.Width, extent.Height) == (field.Columns * field.Side, rows * field.Side), MetalReason.Mismatch, (extent.Width, extent.Height, field.Columns, rows, field.Side)))
+         from font in Fitted(field.Font, field.Elements, field.Side)
+         from tiles in field.Elements.Map((element, at) => Tile(element, font, new Point(at % field.Columns, rows - 1 - (at / field.Columns)), field.Side)).TraverseM(identity).As()
+         from atlas in tiles.Fold(IO.pure(CIImage.ClearImage), static (prior, tile) => prior.Bind(atlas => use(() => tile.CreateByCompositingOverImage(atlas))))
+         from written in Render(scope, atlas, destination, flipped: true)
+         select written).Bracket();
 
-    private static Fin<NSFont> Fitted(string font, Seq<string> elements, int side) =>
-        from nominal in Sized(font, side)
-        let most = elements.Fold((Width: 1d, Height: 1d), (held, element) =>
-            new NSAttributedString(element, new NSStringAttributes { Font = nominal }).GetSize() switch { var size => (double.Max(held.Width, size.Width), double.Max(held.Height, size.Height)) })
-        from fitted in Sized(font, side * double.Min(side / most.Width, side / most.Height))
+    private static IO<NSFont> Fitted(string font, Seq<string> elements, int side) =>
+        from nominal in IO.lift(Sized(font, side))
+        from sizes in elements.TraverseM(element => use(() => new NSAttributedString(element, new NSStringAttributes { Font = nominal })).Map(static text => text.GetSize())).As()
+        let most = sizes.Fold((Width: 1d, Height: 1d), static (held, size) => (double.Max(held.Width, size.Width), double.Max(held.Height, size.Height)))
+        from fitted in IO.lift(Sized(font, side * double.Min(side / most.Width, side / most.Height)))
         select fitted;
 
     private static Fin<NSFont> Sized(string font, double size) => Optional(NSFont.FromFontName(font, (NFloat)size)).ToFin(Fault.Of(MetalReason.Missing, font));
 
-    private static Fin<CIImage> Tile(string element, NSFont font, Point cell, int side) =>
-        Optional(new CIAttributedTextImageGenerator {
-            Text = new NSAttributedString(element, new NSStringAttributes { Font = font, ForegroundColor = NSColor.White }), ScaleFactor = 1f, Padding = 0f,
-        }.OutputImage)
-            .ToFin(Fault.Of(MetalReason.Refused, element))
-            .Map(image => image
-                .ImageByApplyingTransform(CGAffineTransform.MakeTranslation(
-                    (NFloat)(((double)cell.X * side) + double.Round((side - image.Extent.Width) / 2d) - image.Extent.X), (NFloat)(((double)cell.Y * side) - image.Extent.Y)))
-                .ImageByCroppingToRect(new CGRect((double)cell.X * side, (double)cell.Y * side, side, side)));
+    private static IO<CIImage> Tile(string element, NSFont font, Point cell, int side) =>
+        from text in use(() => new NSAttributedString(element, new NSStringAttributes { Font = font, ForegroundColor = NSColor.White }))
+        from generator in use(() => new CIAttributedTextImageGenerator { Text = text, ScaleFactor = 1f, Padding = 0f })
+        from image in Output(generator, element)
+        from placed in use(() => image.ImageByApplyingTransform(CGAffineTransform.MakeTranslation(
+            (NFloat)(((double)cell.X * side) + double.Round((side - image.Extent.Width) / 2d) - image.Extent.X), (NFloat)(((double)cell.Y * side) - image.Extent.Y))))
+        from tile in use(() => placed.ImageByCroppingToRect(new CGRect((double)cell.X * side, (double)cell.Y * side, side, side)))
+        select tile;
 
     // --- [RENDERING]
 
@@ -128,25 +129,25 @@ internal static class Filters {
             ("kCIContextWorkingFormat", NSNumber.FromInt32(CIImage.FormatRGBAf)), ("kCIContextCacheIntermediates", NSNumber.FromBoolean(false)),
         ]).Map(options => CIContext.FromMetalDevice(device, options));
 
-    private static Fin<CIImage> Textured(MPSImage image) =>
-        Options([("kCIImageColorSpace", NSNull.Null)]).Bind(options => Optional(CIImage.FromMetalTexture(image.Texture, options)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)));
+    private static IO<CIImage> Textured(MPSImage image) =>
+        from options in use(IO.lift(() => Options([("kCIImageColorSpace", NSNull.Null)])))
+        from textured in use(IO.lift(() => Optional(CIImage.FromMetalTexture(image.Texture, options)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat))))
+        select textured;
 
     private static Fin<NSDictionary<NSString, NSObject>> Options(Seq<(string Symbol, NSObject Value)> entries) =>
         entries.Traverse(static entry => Optional(Dlfcn.GetStringConstant(Symbols, entry.Symbol)).ToFin(Fault.Of(MetalReason.Missing, entry.Symbol))).As()
             .Map(keys => new NSDictionary<NSString, NSObject>([.. keys], [.. entries.Map(static entry => entry.Value)]));
 
-    private static IO<Unit> Render(CommandScope scope, Func<CIImage?> output, MPSImage destination, bool flipped) =>
+    private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
+
+    private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped) =>
         from extent in destination.Colored
         from context in IO.lift(() => scope.Encoder.Context.Value)
-        from image in IO.lift(() => Optional(output()).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height))))
-        from started in IO.lift(() => {
-            using CIRenderDestination target = new(destination.Texture, scope.Buffer.RootCommandBuffer) {
-                AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
-            };
-            CIRenderTask? task = context.StartTaskToRender(image, new CGRect(0, 0, extent.Width, extent.Height), target, CGPoint.Empty, out NSError? error);
-            return Answered(task, error, (extent.Width, extent.Height)).Map(static _ => unit);
+        from target in use(() => new CIRenderDestination(destination.Texture, scope.Buffer.RootCommandBuffer) {
+            AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
         })
-        select started;
+        from task in use(IO.lift(() => Answered(context.StartTaskToRender(image, new CGRect(0, 0, extent.Width, extent.Height), target, CGPoint.Empty, out NSError? error), error, (extent.Width, extent.Height))))
+        select unit;
 
     private static Fin<T> Answered<T>(T? answer, NSError? error, object subject) where T : class =>
         Optional(answer).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));

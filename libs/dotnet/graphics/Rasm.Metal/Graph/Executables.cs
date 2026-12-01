@@ -62,12 +62,14 @@ internal sealed class Executables(IMTLDevice device) {
     internal Fin<Executable> Cached(GraphOperation operation) {
         OperationKey key = new(operation);
         lock (gate) {
-            return cache.ObjectForKey(key) is Executable held
-                ? held
-                : Compile(operation).Map(made => {
-                    cache.SetObjectForKey(made, key);
-                    return made;
-                });
+            if (cache.ObjectForKey(key) is Executable held) {
+                key.Dispose();
+                return held;
+            }
+            Fin<Executable> compiled = Compile(operation);
+            compiled.IfSucc(made => cache.SetObjectForKey(made, key));
+            compiled.IfFail(_ => key.Dispose());
+            return compiled;
         }
     }
 
