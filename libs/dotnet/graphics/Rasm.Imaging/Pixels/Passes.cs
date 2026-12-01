@@ -97,7 +97,7 @@ public abstract partial record PositionalOperation {
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
     public sealed record EdgeSource(Filtering.EdgeSource Source) : PositionalOperation;
-    public sealed record BokehDepth(Camera Camera, double Cap) : PositionalOperation;
+    public sealed record BokehDepth(LensFocus Focus, Projection.Rectilinear Lens, double Cap) : PositionalOperation;
     public sealed record Reciprocal : PositionalOperation;
 }
 

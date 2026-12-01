@@ -282,7 +282,8 @@ public static class Calls {
                 value: static (terms, _) => terms,
                 alpha: static (terms, _) => terms,
                 luma: static (terms, luma) => terms.Vector(luma.Working.Luminance)).Called(Named(edge, edge.Source)),
-            bokehDepth: static depth => Terms.Empty.Camera(depth.Camera).Scalar((float)depth.Cap).Called(Named(depth)),
+            bokehDepth: static depth => Terms.Empty.Projected(depth.Lens).Scalar((float)depth.Focus.FocalLength.Meters.ToDouble()).Scalar((float)depth.Focus.FocusDistance.Meters.ToDouble())
+                .Scalar((float)depth.Focus.FNumber).Scalar((float)depth.Cap).Called(Named(depth)),
             reciprocal: static reciprocal => Terms.Empty.Called(Named(reciprocal)));
 
     // --- [QUANTIZATION]
@@ -488,11 +489,7 @@ public static class Calls {
                 .Scalar(distortion.Map(static lens => (float)lens.K3).IfNone(0f)).Scalar(distortion.Map(static lens => (float)lens.Fold).IfNone(0f)).Scalar(sweep).Scalar(ratio).Pair(panini)
                 .Scalar(alpha);
 
-        internal Terms Camera(Camera camera) =>
-            camera.Focus.Match(
-                Some: focus => terms.Matrix(camera.ViewToWorld).Projected(camera.Lens).Flag(true).Scalar((float)focus.FocalLength.Meters.ToDouble())
-                    .Scalar((float)focus.FocusDistance.Meters.ToDouble()).Scalar((float)focus.FNumber),
-                None: () => terms.Matrix(camera.ViewToWorld).Projected(camera.Lens).Flag(false).Scalar(0f).Scalar(0f).Scalar(0f));
+        internal Terms Camera(Camera camera) => terms.Matrix(camera.ViewToWorld).Projected(camera.Lens);
 
         internal Terms Thresholds(ThresholdMap thresholds) =>
             thresholds.Switch(terms,

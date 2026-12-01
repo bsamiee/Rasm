@@ -76,12 +76,12 @@ internal sealed partial class FocusField {
     public static readonly FocusField Uniform = new("uniform", [], static (state, input, context, cap) =>
         new PointSpread.Bokeh(state.Aperture, state.Fringe, new Vector4(cap)).Convolved(input, context.Extent, WrapMode.Clamp).Map(static pass => Some(pass)));
     public static readonly FocusField Depth = new("depth", [GuideRole.Depth], static (state, input, context, cap) =>
-        from depth in context.Guide(GuideRole.Depth)
-        from camera in context.Camera
-        from gathered in Bokeh.Depth(input, depth, state.Aperture, state.Fringe, camera, cap)
-        select gathered);
-    public static readonly FocusField Curvature = new("curvature", [], static (state, input, context, cap) => Some(state.Focal(input, context.Extent, state.Aspect, 2, cap)));
-    public static readonly FocusField Tilt = new("tilt", [], static (state, input, context, cap) => Some(state.Focal(input, context.Extent, 0f, 1, cap)));
+        (from depth in context.Guide(GuideRole.Depth)
+         from camera in context.Camera
+         select (Depth: depth, Camera: camera))
+        .Traverse(scene => Bokeh.Depth(input, scene.Depth, state.Aperture, state.Fringe, scene.Camera, cap)).As().Map(static gathered => gathered.Flatten()));
+    public static readonly FocusField Curvature = new("curvature", [], static (state, input, context, cap) => state.Focal(input, context.Extent, state.Aspect, 2, cap));
+    public static readonly FocusField Tilt = new("tilt", [], static (state, input, context, cap) => state.Focal(input, context.Extent, 0f, 1, cap));
 
     public Seq<GuideRole> Guides { get; }
 
@@ -100,10 +100,11 @@ internal sealed record Defocus(
     public static Fin<Option<PixelPass>> Pass(Defocus state, PixelPass input, PassContext context) =>
         state.Field.Pass(state, input, context, (float)state.Radius.Pixels(context.Extent));
 
-    public PixelPass Focal(PixelPass input, PixelExtent extent, float aspect, int power, float cap) =>
+    public Fin<Option<PixelPass>> Focal(PixelPass input, PixelExtent extent, float aspect, int power, float cap) =>
         Bokeh.Focal(input, Aperture, Fringe, extent,
             aspect > 0f ? new DistanceField.Ellipse(new Vector2(Extent / aspect, Extent), 2f) : new DistanceField.Box(new Vector2(float.PositiveInfinity, Extent), 0f),
-            DistanceField.Frame(extent, extent.Point(Placement.Center) + new Vector2(0.5f), Placement.Rotation), Feather, power, cap);
+            DistanceField.Frame(extent, extent.Point(Placement.Center) + new Vector2(0.5f), Placement.Rotation), Feather, power, cap)
+            .Map(static pass => Some(pass));
 }
 
 [SmartEnum<string>]

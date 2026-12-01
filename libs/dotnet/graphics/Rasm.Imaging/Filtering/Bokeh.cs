@@ -20,6 +20,8 @@ public sealed partial class Iris {
             var arc => double.Sqrt(double.Tau / (Blades * (double.SinPi(2d / Blades) + (arc - double.Sin(arc) is > 0d and var segment ? segment / (Roundness * Roundness) : 0d)))),
         };
 
+    public double Reach => Circumradius / double.Min(Squeeze, 1d);
+
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int blades, ref double rotation, ref double roundness, ref double obstruction, ref double squeeze) =>
         validationError = blades >= 3 && double.IsFinite(rotation) && roundness is >= 0d and <= 1d && obstruction is >= 0d and <= 1d && squeeze is > 0d and < double.PositiveInfinity ? null
             : Fault.Of(ImagingReason.Range, (blades, rotation, roundness, obstruction, squeeze));
@@ -28,12 +30,15 @@ public sealed partial class Iris {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Bokeh {
-    public static Option<PixelPass> Depth(PixelPass input, PixelPass depth, Iris iris, double fringe, Camera camera, double cap) =>
-        camera is { Focus.IsSome: true, Lens: Projection.Rectilinear }
-            ? Some<PixelPass>(new PixelPass.Filtered(input,
-                new ImageFilter.BokehGather(iris, fringe, new PixelPass.Positional(depth, new PositionalOperation.BokehDepth(camera, cap)), cap / 3d)))
-            : None;
+    public static Fin<Option<PixelPass>> Depth(PixelPass input, PixelPass depth, Iris iris, double fringe, Camera camera, double cap) =>
+        (from focus in camera.Focus
+         from lens in camera.Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None
+         select new PixelPass.Positional(depth, new PositionalOperation.BokehDepth(focus, lens, cap)))
+        .Traverse(radius => Gathered(input, iris, fringe, radius, cap, cap / 3d)).As();
 
-    public static PixelPass Focal(PixelPass input, Iris iris, double fringe, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, float cap) =>
-        new PixelPass.Filtered(input, new ImageFilter.BokehGather(iris, fringe, new PixelPass.Generated(extent, new ProceduralField.Focus(region, frame, feather, power, cap)), 0d));
+    public static Fin<PixelPass> Focal(PixelPass input, Iris iris, double fringe, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, float cap) =>
+        Gathered(input, iris, fringe, new PixelPass.Generated(extent, new ProceduralField.Focus(region, frame, feather, power, cap)), cap, 0d);
+
+    private static Fin<PixelPass> Gathered(PixelPass input, Iris iris, double fringe, PixelPass radius, double cap, double smoothing) =>
+        Gaussian.Taps(cap * iris.Reach).Map(PixelPass (_) => new PixelPass.Filtered(input, new ImageFilter.BokehGather(iris, fringe, radius, smoothing)));
 }

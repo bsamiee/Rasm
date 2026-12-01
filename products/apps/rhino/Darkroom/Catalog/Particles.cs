@@ -137,7 +137,7 @@ internal sealed record ParticleField(
         double middle = (layer + 0.5d) / Layers;
         (double nearest, double farthest) = (double.Pow(Depth, -(middle - spread)), double.Pow(Depth, -(middle + spread)));
         double cell = (float)Cells.Spacing * double.Pow(Depth, -middle);
-        double support = ((Aperture.Circumradius + (Cells.Softness / 2d)) * ((Cells.Reach * nearest) + (Defocus.Share * double.Max(double.Abs(nearest - Focal), double.Abs(farthest - Focal)))))
+        double support = (Aperture.Reach * (1d + (Cells.Softness / (2d * Aperture.Circumradius))) * ((Cells.Reach * nearest) + (Defocus.Share * double.Max(double.Abs(nearest - Focal), double.Abs(farthest - Focal)))))
             + (Turbulence.Share * double.Max(nearest, farthest));
         ((double Low, double High) across, (double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
         double left = double.Floor((-context.Extent.Width / 2d / side - across.High - support) / cell) - 1d;
