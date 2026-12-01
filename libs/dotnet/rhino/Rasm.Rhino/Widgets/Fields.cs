@@ -1,8 +1,10 @@
 using System.Globalization;
 using Rasm.Rhino.Display;
+using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.UI;
 using Rasm.Rhino.UI.Numeric;
 using Rasm.Telemetry;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI;
@@ -223,6 +225,11 @@ public static class Fields {
                 new Part(cell.Outline(0d, cell.Width), new Primitive.Label(text.Value, new Place(Inset, Inset, 0d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Top }) {
                     Role = WidgetRole.Field, Input = new PartInput.Press(edit),
                 }),
+        };
+
+    public static PanelRow File(WidgetState<string> path, LocalizeStringPair title, FileBrowse browse, Seq<FileTypeRow> types, Option<RhinoDoc> document) =>
+        path.Run(held => browse.Asked(title, held, types, document).Map(chosen => chosen.IfNone(held)) | @catch(static error => error.IsCancellation, IO.pure(held))) switch {
+            var browsed => new(new PanelField.Entry(path.Value, path.Entry(static (_, text) => text)) { Placeholder = Some(title.Local) }, Action("…", new PartInput.Press(browsed))),
         };
 
     // --- [COLORS]

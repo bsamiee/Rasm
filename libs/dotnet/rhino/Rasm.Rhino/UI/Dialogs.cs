@@ -34,14 +34,14 @@ public sealed partial class FileBrowse {
             var dialog => (dialog.ShowSaveDialog(), Some(dialog.FileName)),
         }));
 
-    public static readonly FileBrowse SelectFolder = new(static (title, current, _, scope) =>
+    public static readonly FileBrowse SelectFolder = new(static (title, current, _, document) =>
         (from dialog in use(() => new Eto.Forms.SelectFolderDialog { Title = title.Local })
          from seeded in IO.lift(() => Conversions.Present(current).Iter(path => dialog.Directory = path))
-         from chosen in HostDialogs.Ask(() => (dialog.ShowDialog(HostDialogs.Parent(scope.Document)) is Eto.Forms.DialogResult.Ok, Some(dialog.Directory)))
+         from chosen in HostDialogs.Ask(() => (dialog.ShowDialog(HostDialogs.Parent(document)) is Eto.Forms.DialogResult.Ok, Some(dialog.Directory)))
          select chosen).Bracket());
 
     [UseDelegateFromConstructor]
-    public partial IO<Option<string>> Asked(LocalizeStringPair title, string current, Seq<FileTypeRow> types, RowScope scope);
+    public partial IO<Option<string>> Asked(LocalizeStringPair title, string current, Seq<FileTypeRow> types, Option<RhinoDoc> document);
 
     private static string Filter(Seq<FileTypeRow> types) => HostDialogs.Filter(types.Map(static row => (row.Description, row.Extensions)));
 }
