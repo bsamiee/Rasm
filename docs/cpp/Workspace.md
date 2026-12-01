@@ -13,11 +13,10 @@ Root `CMakeLists.txt` adds every package and suite to one tree:
 - Include folder `libs/cpp` also serves packages a target links no library of, which the link refuses
 - `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
 - Preset `tree` makes each CMake diagnostic category a configure error but `uninitialized` and `unusedCli`, as `Catch2Targets.cmake` and the empty `default` tree raise them
-- Root reads each `find_package` call under `libs/cpp` and `tests/libs/cpp` before `project()` and selects the `vcpkg.json` feature of its package
-- List files naming a disabled package in a `REQUIRED` call select no feature, as their member returns before `project()`
 - Root configure depends on `.config/cmake/triplets/llvm.cmake`, which the `xcode` and `unreal` triplets include
 - Root configure depends on each file under `.config/cmake/ports`, which vcpkg reads outside CMake, so a port edit reaches each tree's Nx inputs
-- Triplet `xcode` holds a block per port that departs from it, and `oidn` builds dynamic with its CPU device off and its Metal device on
+- Port `oidn` builds the Metal device alone, as Rhino's own OIDN of the same release holds the CPU device alone
+- `oidn` builds dynamic through `vcpkg_check_linkage(ONLY_DYNAMIC_LIBRARY)`, as .NET loads it by file name and its core loads the device module beside it
 - `oidn` takes library name `rasm-oidn` unversioned, so its dylibs take install names no Rhino image holds
 - `oidn` installs `librasm-oidn.dylib`, `librasm-oidn_core.dylib`, and `librasm-oidn_device_metal.dylib`
 - `OIDN_API_NAMESPACE` stays unset, as ClangSharp writes a namespaced function's Mach-O symbol (`__ZN...`) as its entry point
@@ -37,20 +36,19 @@ tests/libs/cpp/
 ```
 
 - Vendor packages are their vendor folder, as one SDK states every concept they hold, and `libs/cpp/rhino` is `rasm-rhino`
-- `libs/cpp/oidn` is `rasm-oidn`, holding one `find_package(OpenImageDenoise CONFIG REQUIRED)` and no target, so it selects feature `openimagedenoise`
-- `rasm-oidn` gives Nx the project whose build installs the port, which `Rasm.Metal` names as its native assets' implicit dependency
 - Packages hold no template folder, `PLACEMENT.txt`, or `.gitkeep`, and a vendor folder keeps `.gitkeep` until its first file
 - Vendor packages link field packages, and no field package links a vendor's
 
 `vcpkg.json` is the one manifest of every package:
 - `builtin-baseline` pins each port's version, and target `upgrade--vcpkg` moves it with `vcpkg x-update-baseline`
-- Features are catalog rows named by a `find_package` call's lowercased package (`hwy`), holding its port (`highway`) and a description of its role
-- Features install their port once a configure selects them, so a row costs no build in a family where no member calls its package
-- Presets refuse a row for their family through `CMAKE_DISABLE_FIND_PACKAGE_<Package>`, as `xcode` and `unreal` refuse `Catch2`
+- Features are catalog rows, each holding its port (`highway` under `hwy`) and a description of its role
+- Family presets select their rows through `VCPKG_MANIFEST_FEATURES`, `llvm` taking `catch2` and `xcode` taking `openimagedenoise` for `Rasm.Metal`
+- Features install their port in the families selecting them alone, so a row costs no build elsewhere
 - `dependencies` stays empty, as vcpkg builds a port there on every configure of every family
 - `HWY_DYNAMIC_DISPATCH` indexes its target table in the calling unit, so a dispatch call sits inside its package's `unsafe_buffer_usage` region
 - `vcpkg-configuration` names `.config/cmake/triplets` as the overlay triplets and `.config/cmake/ports` as the overlay ports, and hk step `vcpkg` formats the file through `vcpkg format-manifest`
 - Overlay port `oidn` builds Open Image Denoise, as vcpkg's registry holds no `oidn` port
+- Overlay ports a preset installs are Nx projects named by their port, whose `build--cmake` configures the tree and outputs each file vcpkg lists for the port
 - `oidn` builds from the release source archive, which holds the trained weights its tag archive leaves out
 - Preset `tree` stages ports under `.cache/vcpkg/<preset>`, as each C++ task configures its preset first and tasks of different presets run at once
 
@@ -80,14 +78,12 @@ Each family builds what its toolchain serves:
 - Projects take as Nx configuration each workflow holding their `project()` with a target or test (`@rasm/nx-cmake`)
 - Workspace data holding no recorded tree (a clone, `nx reset`) lists no C++ project until `nx run-many -t typegen--cmake` runs
 - Every C++ task runs `cmake --preset` first, so a refused configure fails that task alone and graphs keep the last reply
-- Projects holding imported targets alone (`rasm-oidn`) take a `build--cmake` that configures the tree and outputs the libraries vcpkg installed
 - Each target defaults to its first workflow holding the project's tests, else its first, and `typegen--cmake` alone takes a workflow building outside the workspace
 - Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their calls and linked members require, as configure refuses either
 - Suites return before `project()` when the member they link is no target, as the root adds them after every member
 - Suites requiring Catch2 return before `project()` where `CMAKE_DISABLE_FIND_PACKAGE_Catch2` is set, so a preset disabling `Catch2` holds no suite
 - Targets linking, compiling against, or depending on another project's target draw an Nx edge, static from the list file opening the call (`@rasm/nx-cmake`)
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone and enters macOS graphs alone
-- `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise` and `xcode` clears it, as for `rhino_sdk_cpp`, so the `oidn` port, which needs ISPC and the Metal toolchain, builds in `xcode` alone
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
 - `xcode` disables Catch2 until Xcode's libc++ accepts Catch2 comparing non-void `std::expected` values, where its `operator==` constraint recurses
 - `xcode-asan` builds `librasm-rhino.dylib` for Rhino's own .NET host and takes no test step, as no suite of `xcode` runs package code
@@ -226,11 +222,11 @@ Target `GenerateBindings` of `.config/ClangSharp.targets` runs ClangSharpPInvoke
 - Font rows name `Rhino.DocObjects.Font` unqualified
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
-- `NativeAsset` rows name their C++ project in `NxImplicitDependency`, and `build--dotnet` builds those of the host's runtime identifier first
+- `NativeAsset` rows name the C++ or port project writing them in `NxImplicitDependency`, and `build--dotnet` builds those of the host's runtime identifier first
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
-- `Rasm.Metal.csproj` binds `oidn.h` and `config.h` of the `xcode` tree's installed `oidn` port into `Rasm.Metal.Denoising.NativeMethods`, refusing a build where `nx build rasm-oidn` wrote no header
-- `librasm-oidn` libraries are `NativeAsset` rows of the `xcode` and `xcode-asan` trees with implicit dependency `rasm-oidn`
+- `Rasm.Metal.csproj` binds `oidn.h` and `config.h` of the `xcode` tree's installed `oidn` port into `Rasm.Metal.Denoising.NativeMethods`, refusing a build where `nx build oidn` wrote no header
+- `librasm-oidn` libraries are `NativeAsset` rows of the `xcode` and `xcode-asan` trees with implicit dependency `oidn`
 - `librasm-oidn` libraries copy beside `Rasm.Metal.dll`, where the core loads the Metal device module from its own folder
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:

@@ -16,7 +16,6 @@
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
-                "CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
             }
@@ -25,7 +24,7 @@
             "name": "llvm",
             "hidden": true,
             "inherits": "tree",
-            "cacheVariables": { "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake" }
+            "cacheVariables": { "VCPKG_MANIFEST_FEATURES": "catch2", "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake" }
         },
         {
             "name": "tidy",
@@ -66,8 +65,8 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
-                "CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_Catch2": true,
+                "VCPKG_MANIFEST_FEATURES": "openimagedenoise",
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
