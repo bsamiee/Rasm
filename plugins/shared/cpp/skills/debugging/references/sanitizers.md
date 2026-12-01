@@ -36,8 +36,8 @@ LLDB stops at an `address`, `undefined`, or `thread` report on its own, with no 
 
 Reads at a report's stop, in order:
 1. Snapshot frames and locals open at the first frame with source, the line the report names
-2. `read {"of": "exception"}` -> `runtime-instrumentation` with the structured report: address and kind, file, line, and column, or a race's accesses as JSON
-3. `read {"of": "output", "since": 0}` -> report text with use, free, and allocation stacks, which outrank any frame
+2. `read` `exception` -> `runtime-instrumentation` with the structured report: address and kind, file, line, and column, or a race's accesses as JSON
+3. `read` `output` -> report text with use, free, and allocation stacks, which outrank any frame
 
 ## [03]-[OPTIONS]
 

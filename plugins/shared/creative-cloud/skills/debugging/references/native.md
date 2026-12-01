@@ -6,7 +6,7 @@ Native plug-ins, CEP panels, and Photoshop Generator, each a runtime apart from 
 
 Gate read before an attach:
 1. `codesign -d --entitlements - "<app>" | rg get-task-allow` prints the entitlement, none -> no native attach, and a `sample` or crash report stands in
-2. `dwarfdump --uuid <plug-in binary> <plug-in dSYM>` prints one UUID for both
+2. Plug-in binary and dSYM share one UUID by the check of `tool:debugging`
 
 Facts:
 - Entitlements differ between a release and its Beta, so the gate reads the build that runs the plug-in

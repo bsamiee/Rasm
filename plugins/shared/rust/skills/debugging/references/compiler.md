@@ -9,11 +9,7 @@ Build scripts run as programs Cargo starts, and proc macros and lint libraries r
 - Crates expanding a proc macro compile under `<sysroot>/bin/rustc --crate-name <crate>`, the macro loading from `--extern <macro crate>=<library>`
 - `[profile.<profile>.build-override] debug = "full"` gives build scripts and proc macros the variable info Cargo leaves out of them
 
-Launch that program with its arguments, `env` holding the line's variables, and `cwd` the workspace root its relative paths read from:
-
-```text
-session {"action": "launch", "language": "rust", "program": "<program of the line>", "args": ["<argument>"], "env": {"<variable>": "<value>"}, "cwd": "<workspace root>", "breakpoints": [{"file": "<macro source>", "statement": "<line text>"}]}
-```
+Launches take that program with its arguments, `env` holding the line's variables, `cwd` the workspace root its relative paths read from, and breakpoints in the macro source.
 
 ## [02]-[LINT_LIBRARIES]
 

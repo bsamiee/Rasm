@@ -5,7 +5,7 @@ description: "Use when debugging a Rust program, test, or proc macro at runtime,
 
 # [RUST_DEBUGGING]
 
-Covers Rust programs, test binaries, and code rustc loads, under CodeLLDB with rustc's formatters. Use `tool:debugging` for the method, sessions, stepping, detach, hangs, and crash reports. Use `rust:testing` for test runs.
+Covers Rust programs, test binaries, and code rustc loads, under CodeLLDB with rustc's formatters. Use `tool:debugging` for the method, session answers, hangs, and crash reports. Use `rust:testing` for test runs.
 
 [REFERENCES]:
 - [01]-[CHECKS](references/checks.md): Miri, sanitizers, and checked std over undefined behavior, memory errors, and races
@@ -52,22 +52,11 @@ Stops of a build without variable info read alike: frames named without their cr
 
 ## [03]-[SESSIONS]
 
-Launch of a program, a breakpoint on a statement of its source:
-
-```text
-session {"action": "launch", "language": "rust", "program": "<program>", "args": ["<arg>"], "cwd": "<package folder>", "env": {"RUST_BACKTRACE": "1"}, "breakpoints": [{"file": "<absolute path>.rs", "statement": "<line text>"}]}
-```
-
+Programs launch by the path Cargo printed, `cwd` the package folder, and `env` `{"RUST_BACKTRACE": "1"}`:
 - Output line `Loading Rust formatters from <sysroot>/lib/rustlib/etc` names the toolchain that prints values
-- Server finds `codelldb` and `rustc` on the PATH of the project environment `cwd` gives
-- Std frames read source through a map from `/rustc/<hash>` of the found `rustc` to its `rust-src`
+- Std frames read source through a map from `/rustc/<hash>` of the project's `rustc` to its `rust-src`
 
-Test binaries take the `binary-path` and `cwd` nextest listed:
-
-```text
-session {"action": "launch", "language": "rust", "program": "<binary-path>", "args": ["--exact", "<test>", "--nocapture"], "cwd": "<cwd>"}
-```
-
+Test binaries launch from the `binary-path` and `cwd` nextest listed, `args` `["--exact", "<test>", "--nocapture"]`:
 - Output prints `running 1 test`, and `running 0 tests` -> pass the name nextest listed
 - Failing assertions stop at `rust_panic`, the test's frame named `<crate>::<module>::<test>`, and output holds `left:` and `right:`
 - Tests reading nextest variables (setup scripts, `NEXTEST_*`) run under nextest's wrapper, as it lifts capture and time limits for one test:
@@ -78,45 +67,32 @@ cargo nextest run --cargo-profile debug -p <package> -E 'test(=<test>)' --debugg
 
 `PASS` or `FAIL` there reports the debugger's exit, never the test's.
 
-Attach to a running program by its own pid, never `cargo` or a runner parent, read by `ps -o pid,ppid,command -p <pid>`:
-
-```text
-session {"action": "attach", "language": "rust", "pid": <pid>}
-```
-
-Attach leaves the program running, and `resume {"action": "pause"}` stops it with system frames above the program's.
+Attaches take the program's own pid, never `cargo` or a runner parent, read by `ps -o pid,ppid,command -p <pid>`, and `resume` `pause` stops it with system frames above the program's.
 
 ## [04]-[PANICS]
 
-Sessions arm exception filter `rust_panic` (`breakpoints {}` lists `exceptions: rust_panic`):
+Sessions arm exception filter `rust_panic`:
 - Panics stop in `__rustc::rust_panic`, the hook's message already in `output`
 - Program's frame is the first `<crate>::` frame below `core::panicking`, indexing, and `assert_failed` frames
-- `read {"of": "frames", "start": 5}` lists frames past the first five
 - Unwinding continues past the stop into `catch_unwind`, a test harness, or a task runtime, and a returned `Err` never stops
-- `breakpoints {"exceptions": []}` lets a panic unwind to exit code 101
+- `breakpoints` `exceptions` `[]` lets a panic unwind to exit code 101
 - Non-unwinding panics (`unsafe precondition(s) violated`) print `thread caused non-unwinding panic. aborting.` and stop on `signal SIGABRT`
-- Backtraces in output cover the panicking thread, and `read {"of": "threads"}` lists other threads
+- Backtraces in output cover the panicking thread, and `read` `threads` lists other threads
 - `RUST_BACKTRACE` (`1`, `full`) governs panic output, `RUST_LIB_BACKTRACE` overrides it for `Backtrace::capture`, and each process reads them once
 
-Objective-C exceptions abort a Rust program with `fatal runtime error: Rust cannot catch foreign exceptions, aborting` and no Rust frame naming them. Launch with `"functions": [{"name": "objc_exception_throw"}]`, then at the stop:
-
-```text
-evaluate {"expression": "po $x0", "context": "repl"}
-```
-
-Output prints the exception's reason (`$rdi` on x86_64), frame 1 names its method, and a `<crate>::` frame below called it.
+Objective-C exceptions abort a Rust program with `fatal runtime error: Rust cannot catch foreign exceptions, aborting` and no Rust frame naming them. Launch with `functions` `objc_exception_throw`, and at the stop `repl` `po $x0` prints the exception's reason (`$rdi` on x86_64), frame 1 names its method, and a `<crate>::` frame below called it.
 
 ## [05]-[VALUES]
 
 Locals print through rustc's formatters: `size=<n>` for collections, `strong=<n>, weak=<n>` for `Rc` and `Arc`, `Some(<value>)` and `<Variant>(<fields>)` for enums. Reads past a summary take these calls:
-- `read {"of": "value", "reference": <ref>}` opens one: `[<index>]` entries of a collection, child `value` of a smart pointer, `[raw]` its own layout
+- `read` `value` opens one: `[<index>]` entries of a collection, child `value` of a smart pointer, `[raw]` its own layout
 - `evaluate` takes CodeLLDB's simple expressions: paths, fields, tuple fields (`note.0` inside `Some`), indexing (`names[1]`), arithmetic, comparisons
 - Method calls answer `Syntax error`, members `Attribute '<name>' is not defined`, and `*<rc>` `<error: invalid value object>`
 - `/nat <expression>` runs LLDB's C++ evaluator over fields and casts, and Rust syntax beyond them fails
 - Breakpoint conditions and logpoint `{<expression>}` holes take simple expressions, and logpoint text arrives as `[console]` output
-- `resume {"action": "step_out"}` answers the returned value as `local [return value]`
+- `step_out` answers the returned value as `local [return value]`
 
-Console commands run under `"context": "repl"` as LLDB commands (`frame variable <path>`, `memory read`, `image lookup`), and `?<expression>` evaluates one, each answering the text it prints as `result`.
+`repl` takes `?<expression>` for one CodeLLDB expression beside LLDB commands.
 
 ## [06]-[BREAKPOINTS]
 
@@ -124,10 +100,10 @@ Rust names and lines bind as frames print them:
 - Function breakpoints take a frame's path: `<crate>::<module>::<fn>`, or an instantiation (`<crate>::<fn>::<u32>`)
 - `/re ^<crate>::<fn>` binds every instantiation and closure of a function
 - `main` binds the C entry point first, and `<crate>::main` binds the Rust one alone
-- Macro lines (`println!`, `format!`, `vec!`) bind a location per expansion part and stop at each, and `resume {"action": "next"}` leaves the line
+- Macro lines (`println!`, `format!`, `vec!`) bind a location per expansion part and stop at each, and `next` leaves the line
 - `async fn` lines stop where a caller builds the future, and body statements stop when a task polls it
 - `step_in` skips `std`, `core`, and `alloc` frames, as CodeLLDB sets `target.process.thread.step-avoid-regexp`
-- `evaluate {"expression": "settings set target.process.thread.step-avoid-regexp ''", "context": "repl"}` lets `step_in` enter them
+- `repl` `settings set target.process.thread.step-avoid-regexp ''` lets `step_in` enter them
 
 ## [07]-[ASYNC]
 

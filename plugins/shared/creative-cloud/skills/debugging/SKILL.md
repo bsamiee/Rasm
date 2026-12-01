@@ -5,7 +5,7 @@ description: "Use when code inside an Adobe application misbehaves at runtime an
 
 # [CREATIVE_CLOUD_DEBUGGING]
 
-Covers UXP plug-ins and scripts, ExtendScript, and Acrobat JavaScript inside Photoshop, InDesign, Illustrator, After Effects, Premiere Pro, Media Encoder, and Acrobat on macOS. Use `tool:debugging` for method, sessions, breakpoints, stops, detach, crash reports, and the report, `typescript:debugging` for js-debug and source maps, and `creative-cloud:coding` for host APIs and manifests.
+Covers UXP plug-ins and scripts, ExtendScript, and Acrobat JavaScript inside Photoshop, InDesign, Illustrator, After Effects, Premiere Pro, Media Encoder, and Acrobat on macOS. Use `tool:debugging` for the method, session answers, crash reports, and the report, `typescript:debugging` for js-debug and source maps, and `creative-cloud:coding` for host APIs and manifests.
 
 [REFERENCES]:
 - [01]-[SCRIPTS](references/scripts.md): ExtendScript stops and syntax checks, and Acrobat JavaScript failures
@@ -29,7 +29,7 @@ Each question takes one route:
 
 Facts read before a UXP session, in order:
 1. `cat "/Library/Application Support/Adobe/UXP/Developer/settings.json"` prints `{"developer": true}`, else every host refuses a development load
-2. `applications` of server `atelier` lists the host running, else `applications` `{"action": "open", "application": "<name>", "activate": false}`
+2. `applications` of server `atelier` lists the host running, else `applications` `open` with `activate` false
 3. `lsof -nP -iTCP:14001 -sTCP:LISTEN` prints at most one listener, more than one -> quit all but one, as hosts dial the port announced to them
 4. `jq '{id, host, entrypoints, main}' <build>/manifest.json` names the plug-in and its host
 5. `jq '{version, sources}' <build>/main.js.map` prints sources relative to `<build>`, and `tail -c 150 <build>/main.js` names that map
@@ -59,27 +59,15 @@ Broker rules:
 
 Sessions run in order:
 1. Start the broker, and read `<session>` from its `Plugin/load` answer, or from `webSocketDebuggerUrl` of its `/json/list`
-2. `session` of server `debugger` attaches with `cwd` at `<build>`, where js-debug resolves relative map sources:
-
-```json
-{
-    "action": "attach",
-    "language": "javascript",
-    "websocket": "ws://127.0.0.1:14001/socket/cdt/<session>",
-    "settings": { "cwd": "<build>" },
-    "breakpoints": [{ "file": "<absolute .ts path>", "statement": "<line text>" }]
-}
-```
-
-3. `breakpoints` `{}` lists each breakpoint `bound` on its TypeScript line, `pending` -> `Plugin/reload` of the session, or a rebuild a watching broker reloads
+2. `session` `attach` with language `javascript`, `websocket` `ws://127.0.0.1:14001/socket/cdt/<session>`, breakpoints in the `.ts` sources, and `settings` `{"cwd": "<build>"}`, where js-debug resolves relative map sources
+3. Breakpoints read `bound` on their TypeScript line, and `pending` takes `Plugin/reload` of the session, or a rebuild a watching broker reloads
 4. Trigger the code by its real entry: a menu command, a panel action, a tool call reaching the plug-in, or a host event
-5. `resume` `{"action": "wait"}` answers a stop with its frame on the TypeScript line, then `read` and `evaluate` at it
-6. `session` `{"action": "detach"}` clears every breakpoint and answers `program: left running`
+5. `resume` `wait` answers a stop on the TypeScript line
 
 Session facts:
 - Hosts report no script parsed while no debugger was attached, so a plug-in loaded with none binds breakpoints after its next reload
 - Stopped plug-ins hold their host's JavaScript thread, so a tool call that reached the breakpoint answers after `resume`
-- `evaluate` runs at a stop alone, as UXP finds no execution context outside one and the call waits out its time
+- `evaluate` runs at a stop alone, as UXP finds no execution context outside one
 - Stops read named scalars and plain variables: InDesign crashes on a listing of `app` prototype getters, After Effects on an expanded `selectedProperties`
 - Development loads replace an installed instance of one id, logging `Devtools: Removing existing plugin with id <id>`
 - Direct loads take `breakOnStart` false, as js-debug's start-up probes crash a host held in its start-up frame
@@ -117,7 +105,7 @@ Host facts beside the crash method of `tool:debugging`:
 - Adobe frames carry a module and an offset and no symbol, so a cause in Adobe code stays unproven from frames alone
 - InDesign quit crash `EXC_BAD_ACCESS` in `__dynamic_cast` under `VulcanMessage5.dylib` says nothing of the plug-in
 - After Effects opens `Crash Repair Options` at the launch after a crash, answered by `act` of server `atelier` with key `return` (Continue)
-- `-1712` from a tool call -> a modal dialog or a stopped debugger holds the host: `view` of server `atelier` shows a modal, `session` `{"action": "list"}` a stop
+- `-1712` from a tool call -> a modal dialog or a stopped debugger holds the host: `view` of server `atelier` shows a modal, `session` `list` a stop
 
 ## [08]-[BRANCHES]
 

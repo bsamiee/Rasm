@@ -5,7 +5,7 @@ description: "Use when C, C++, or Objective-C misbehaves at run time and its cau
 
 # [CPP_DEBUGGING]
 
-Covers native programs and tests built from C, C++, and Objective-C, stopped through the `debugger` server's `cpp` language, which drives LLVM's `lldb-dap`. Use `tool:debugging` for sessions, breakpoint states, stops, detach, crash reports, and the method a defect takes. Use `cpp:coding` for the fix.
+Covers native programs and tests built from C, C++, and Objective-C, debugged under LLVM's `lldb-dap`. Use `tool:debugging` for the method, session answers, and crash reports. Use `cpp:coding` for the fix.
 
 [REFERENCES]:
 - [01]-[SANITIZERS](references/sanitizers.md): Sanitizer sets per build, the stop and report each leaves, runtime options, and symbolizers
@@ -74,12 +74,7 @@ CTest holds each case's program, arguments, folder, and environment, and that pr
     - `WORKING_DIRECTORY` -> `cwd`, each `ENVIRONMENT` entry `<name>=<value>` -> one `env` key
 
 4. `environment` of the test preset and each preset it inherits -> more `env` keys, as the JSON lists none of them
-5. `session`, with each breakpoint in a source's absolute path:
-
-    ```json
-    {"action": "launch", "language": "cpp", "program": "<program>", "args": ["<case>"], "cwd": "<folder>", "env": {"<name>": "<value>"}, "breakpoints": [{"file": "<source>", "statement": "<line text>"}], "wait_seconds": 60}
-    ```
-
+5. `session` `launch` with those values and each breakpoint by a source's absolute path:
     - `stopped, breakpoint` -> read values by `[04]`
     - Program ends with no stop -> line holds no code, or objects changed, moved, or deleted after the link (`[06]`)
 
@@ -89,11 +84,11 @@ Launch facts:
 - Calls under test take a stop inside them, by `functions` `[{"name": "<function>"}]` or a line of their body, in place of a step from an assertion
 - Paths relative to `<root>` resolve against the client's git root, and another root takes `"settings": {"sourceMap": [[".", "<root>"]]}`
 - Wrong source maps read every frame as `external, no source`
-- `settings` keys reach `lldb-dap`: `initCommands` run before the target exists, `preRunCommands` before the launch, `launchCommands` in its place
+- `lldb-dap` keys of `settings`: `initCommands` run before the target exists, `preRunCommands` before the launch, `launchCommands` in its place
 
 ## [04]-[VALUES]
 
-`evaluate` runs a C++ or Objective-C expression in a frame, and `context` `repl` runs an LLDB command in LLDB's selected frame:
+Value readings, `repl` commands running in LLDB's selected frame:
 
 | [INDEX] | [READING]                                             | [MEANING]                       | [NEXT]                                       |
 | :-----: | :---------------------------------------------------- | :------------------------------ | :------------------------------------------- |
@@ -168,7 +163,7 @@ Cores load through a launch that stops on entry:
 
 ## [08]-[ATTACH]
 
-`session` `attach` takes `pid`, and an attach interrupts the system call each thread blocks in:
+Attaches interrupt the system call each thread blocks in:
 - Blocked `read` returns `-1` with `errno` `EINTR` once the attach completes, and other blocking calls can too
 - Programs treating `EINTR` as an error or end of input fail or exit at the attach -> launch under the server, or retry the call on `EINTR`
 

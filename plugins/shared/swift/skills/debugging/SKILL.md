@@ -5,7 +5,7 @@ description: "Use when Swift code misbehaves at runtime and its cause is unprove
 
 # [SWIFT_DEBUGGING]
 
-Covers Swift executables, test bundles, and apps on macOS, which server `debugger` drives for `language` `swift` through the `lldb-dap` of `xcode-select`'s Xcode. Use `tool:debugging` for the method, session lifecycle, breakpoint kinds, detach, attach rules, crash reports, and LLDB outside a session. Use `swift:testing` for test selection, plans, and result bundles.
+Covers Swift executables, test bundles, and apps on macOS, debugged under the `lldb-dap` of `xcode-select`'s Xcode. Use `tool:debugging` for the method, session answers, crash reports, and LLDB outside a session. Use `swift:testing` for test selection, plans, and result bundles.
 
 [REFERENCES]:
 - [01]-[CONCURRENCY](references/concurrency.md): Task trees, hung tasks, executor violations, and races
@@ -49,22 +49,9 @@ One route per question:
 
 ## [03]-[PROGRAMS]
 
-Executables launch with their breakpoints, bound before the program runs:
-
-```json
-{
-    "action": "launch",
-    "language": "swift",
-    "program": "<bin>/<product>",
-    "args": ["<arg>"],
-    "breakpoints": [{ "file": "<source>", "statement": "<line text>" }]
-}
-```
-
+Executables launch from the build folder of `[01]`:
 - Apps launch by their executable, `<App>.app/Contents/MacOS/<App>`, built Debug
-- Answers open with `state: stopped, breakpoint, breakpoint <n>.<m>`, then frames, then the top frame's locals
-- Rows `frames <a>-<b>: external, no source` hold runtime and SDK frames, and the first numbered frame with a path is program code
-- `exceptions` takes the filters Swift sessions declare: `swift_throw`, `swift_catch`, `objc_throw`, `objc_catch`, `cpp_throw`, `cpp_catch`
+- Swift's exception filters: `swift_throw`, `swift_catch`, `objc_throw`, `objc_catch`, `cpp_throw`, `cpp_catch`
 
 ## [04]-[TESTS]
 
@@ -90,27 +77,25 @@ PLATFORM="$(xcrun --show-sdk-platform-path)"
 - `$HELPER` launches take `env` `DYLD_FRAMEWORK_PATH` `$PLATFORM/Developer/Library/Frameworks` and `DYLD_LIBRARY_PATH` `$PLATFORM/Developer/usr/lib`
 - Either variable missing -> stop `Fatal error: Failed to open test bundle` naming `XCTest.framework`
 
-Failure stops, as `functions` on the launch or through `breakpoints`:
+Failure stops take `functions`:
 - `failureBreakpoint` stops on each failed Swift Testing expectation and `_XCTFailureBreakpoint` on each XCTest failure, above the test's frame
 - Lines holding a macro (`#expect`, `#require`) bind inside its expansion and answer `bound, moved to line <n>`, the test's locals one frame down
 
 ## [05]-[VALUES]
 
 Reads at a stop, in order:
-1. Snapshot rows `local <name>: <summary>, type <type>, ref <n>`, expanded by `read` `{"of": "value", "reference": <n>}`
-2. `evaluate` `{"expression": "<swift>"}` compiles Swift in the frame and runs it: `order.items.count * 10` answers `result: 30, type Int`
-3. `evaluate` `{"expression": "frame variable <name>", "context": "repl"}` prints the whole value from debug information and runs no code
-4. `po <expression>` through `repl` prints through `CustomDebugStringConvertible` or `Mirror`, running code in the process
+1. `evaluate` compiles Swift in the frame and runs it: `order.items.count * 10` answers `result: 30, type Int`
+2. `repl` `frame variable <name>` prints the whole value from debug information and runs no code
+3. `repl` `po <expression>` prints through `CustomDebugStringConvertible` or `Mirror`, running code in the process
 
-- Frame indexes of `read` scopes and `evaluate` count from the stack's top, as `thread backtrace -c <n>` through `repl` numbers them
-- Top frame without source -> `read` `{"of": "scopes", "frame": <n>, "scope": "Locals"}` at the first frame with a path
+- Top frame without source -> `read` `scopes` of the first frame with a path
 - Locals missing or lines jumping -> optimized build, rebuild with `-Onone`
 - `next` over an `await` can stop on later lines before its task suspends, with their locals unassigned
 - Tasks resume at their `await` line, possibly on another thread, and `language swift task info` through `repl` prints the id identifying a task
 
 ## [06]-[ERRORS]
 
-Thrown errors stop through filter `swift_throw`, set in the launch's `exceptions` or by `breakpoints` `{"exceptions": ["swift_throw"]}`:
+Thrown errors stop through filter `swift_throw`:
 - Untyped throw -> frame 0 `swift_willThrow`, frame 1 the throwing line
 - `po $arg1` through `repl` at `swift_willThrow` prints an untyped error
 - Typed throw (`throws(E)`) -> frames 0 and 1 in runtime code, frame 2 the throwing line
@@ -156,6 +141,6 @@ Installed apps come from an archive, which strips each binary and leaves build o
 1. `xcrun dwarfdump --uuid <App>.app/Contents/MacOS/<App> <archive>.xcarchive/dSYMs/<App>.app.dSYM` prints equal UUIDs per architecture
 2. Crash report -> `tool:debugging` symbolication with that dSYM
 3. Session on a binary without debug information -> breakpoints stay `pending`
-4. `evaluate` `{"expression": "target symbols add <dSYM>", "context": "repl"}` adds the dSYM, and pending breakpoints bind
+4. `repl` `target symbols add <dSYM>` adds the dSYM, and pending breakpoints bind
 
 Archived and exported apps carry no `get-task-allow`, so sessions take a Debug build of the same source.

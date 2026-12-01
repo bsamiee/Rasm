@@ -34,7 +34,7 @@ xcrun swift-inspect dump-concurrency <pid>
 
 Hung work separates by what its tasks wait on:
 1. Output line `SWIFT TASK CONTINUATION MISUSE: <function> leaked its continuation without resuming it` -> that checked continuation never resumes
-2. Attach, `resume` `{"action": "pause"}`, then `language swift task tree -f 8`: each waiting task names the task it awaits and its line
+2. Attach, `resume` `pause`, then `language swift task tree -f 8`: each waiting task names the task it awaits and its line
 3. Awaited task `running` -> `language swift task select <address>`, then `frame variable`
 4. Empty tree -> `swift-inspect dump-concurrency <pid>`, where an async backtrace names the suspended function
 5. Main thread busy in program frames -> hang route of `tool:debugging`, or a Time Profiler trace of `references/instruments.md`

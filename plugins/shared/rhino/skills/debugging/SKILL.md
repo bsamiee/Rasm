@@ -5,7 +5,7 @@ description: "Use when code running inside Rhino on macOS misbehaves and its cau
 
 # [RHINO_DEBUGGING]
 
-Covers code Rhino 9 for Mac runs: compiled plug-ins and Grasshopper 2 components on Rhino's bundled .NET, RhinoCode C# and Python 3 scripts, native libraries a plug-in loads, and tests booting Rhino on its .NET host. Use `tool:debugging` for the debugging method and the `debugger` server's calls. Use `dotnet:debugging` for PDB document paths, DNCDbg readings, and `dotnet-*` diagnostics. Use `python:debugging` for debugpy. Use `rhino:host` for `rhino-mcp-platform` tools and launching or quitting Rhino. Use `rhino:testing` for the test host and its runs.
+Covers code Rhino 9 for Mac runs: compiled plug-ins and Grasshopper 2 components on Rhino's bundled .NET, RhinoCode C# and Python 3 scripts, native libraries a plug-in loads, and tests booting Rhino on its .NET host. Use `tool:debugging` for the method and session answers. Use `dotnet:debugging` for PDB document paths, DNCDbg readings, and `dotnet-*` diagnostics. Use `python:debugging` for debugpy. Use `rhino:host` for `rhino-mcp-platform` tools and launching or quitting Rhino. Use `rhino:testing` for the test host and its runs.
 
 [REFERENCES]:
 - [01]-[SCRIPTS](references/scripts.md): RhinoCode C# and Python 3 scripts and Grasshopper 2 script components
@@ -63,13 +63,11 @@ Trigger forms by code:
 - Code running while Rhino starts -> launch with `DOTNET_DefaultDiagnosticPortSuspend=1`, which holds the runtime until the attach resumes it
 
 Compiled plug-in sessions run in order:
-1. `session` `{"action":"attach","language":"dotnet","pid":<pid>,"functions":[{"name":"<Namespace.Type.Method>"}]}` answers `state: running`
-    - Line breakpoints in `breakpoints` take `file` in the PDB document form `dotnet:debugging` gives
+1. `session` `attach` with language `dotnet`, `<pid>`, and `functions` `<Namespace.Type.Method>` answers `state: running`
     - Library code more than one loaded plug-in carries -> `functions`, as DNCDbg binds a line in one module alone
 2. Trigger in its form above
-3. `resume` `{"action":"wait","wait_seconds":<seconds>}` answers the stop, and no `rhino-mcp-platform` call answers until a `resume` runs Rhino on
+3. `resume` `wait` answers the stop, and no `rhino-mcp-platform` call answers until a `resume` runs Rhino on
 4. Evaluations read values alone, as an expression runs methods inside Rhino and one that times out goes on running there
-5. `session` `{"action":"detach"}` clears every breakpoint and answers `program: running`, which a `rhino-mcp-platform` call that answers proves
 
 ## [04]-[GRASSHOPPER]
 
@@ -91,7 +89,7 @@ Native code in Rhino needs `get-task-allow`, which a re-sign alone gives, while 
     - Relaunched Rhino opens its old arguments as files -> quit it and launch again
 4. `codesign -d --entitlements - "/Applications/Rhino 9.app"` lists `get-task-allow`
 5. Rhino launches with `PAL_MachExceptionMode=2`, as CoreCLR otherwise takes LLDB's stop at a library load and Rhino hangs in `dlopen`
-6. `session` `{"action":"attach","language":"cpp","pid":<pid>,"settings":{"postRunCommands":["process handle SIGUSR1 -p true -s false -n false"]}}`, as CoreCLR suspends threads with `SIGUSR1` and each signal otherwise stops Rhino
+6. `session` `attach` with language `cpp`, `<pid>`, and `settings` `{"postRunCommands": ["process handle SIGUSR1 -p true -s false -n false"]}`, as CoreCLR suspends threads with `SIGUSR1` and each signal otherwise stops Rhino
 7. `breakpoints` by the absolute path of the source file, or `functions` for an exported entry
 8. Trigger in the scheduled form of `[03]`, then `resume` `wait`
 
@@ -118,8 +116,8 @@ Reads that stop nothing:
 Readings in Rhino, meaning, action:
 - `rhino-mcp-platform` call times out, or `run_csharp` fails with `TaskCanceledException` -> a session holds Rhino stopped -> `resume` `wait`, then `continue`
 - `bound` with no stop in library code -> a copy in another loaded plug-in holds the line -> `functions` breakpoint
-- `You are debugging a Release build of <assembly>` in `read` `of: output` -> it loaded before the attach and stops nowhere -> Debug build installed, or a startup trigger
-- Native stop on `SIGUSR1` -> the attach lacked its `process handle` line -> `evaluate` `{"context":"repl","expression":"process handle SIGUSR1 -p true -s false -n false"}`, then `resume` `continue`
+- `You are debugging a Release build of <assembly>` in `read` `output` -> it loaded before the attach and stops nowhere -> Debug build installed, or a startup trigger
+- Native stop on `SIGUSR1` -> the attach lacked its `process handle` line -> `repl` `process handle SIGUSR1 -p true -s false -n false`, then `resume` `continue`
 - "Make This Rhino Debuggable?" at a launch the task did not ask for -> `MRKeepDebuggableAfterUpdate` is set -> close it without re-signing, then gate step 3
 - License prompt in a Rhino -> another Rhino holds its Cloud Zoo license -> quit each Rhino the task did not open
 - `g2_solve_canvas` answers `Completed` while objects hold no data -> its 60-second limit cancelled its solve -> solve in the form of `[04]`

@@ -18,7 +18,7 @@ Script breakpoints are `functions` alone, bound again in the module each run loa
 - `<Type.Method>` stops in a method of a type the script declares
 
 Sessions run in order:
-1. `session` attaches as a compiled plug-in session does, with `"functions":[{"name":"<Type.Method>"}]`
+1. `session` attaches as a compiled plug-in session does, with `functions` `<Type.Method>`
 2. `run_csharp` schedules the run after its call returns:
 
 ```csharp
@@ -26,7 +26,7 @@ System.Threading.Tasks.Task.Delay(500).ContinueWith(_ => Rhino.RhinoApp.InvokeOn
 ```
 
 3. `resume` `wait` answers the stop, read and stepped as any C# stop
-4. `breakpoints` `{"functions":[]}` before the next `run_csharp` call ends a `__RhinoCodeScript__.__RunScript__` breakpoint, as each call compiles its own text into it
+4. `breakpoints` `functions` `[]` before the next `run_csharp` call ends a `__RhinoCodeScript__.__RunScript__` breakpoint, as each call compiles its own text into it
 
 ## [02]-[PYTHON]
 
@@ -37,7 +37,7 @@ Rhino runs Python 3 on an embedded CPython 3.13 whose environment, `sys.prefix`,
 - RhinoCode runs a script under its URI, so a breakpoint by its path reads `bound` and never stops, and a `functions` stop reads `external, no source`
 - Scripts `runpy` runs carry their real path, so their line breakpoints stop and their frames show source
 - `#! python3` on line 1 marks a script as Python 3, and `.py` files resolve once Python 3 started in that Rhino
-- Script output reaches Rhino's command window alone, never `read` `of: output`
+- Script output reaches Rhino's command window alone, never `read` `output`
 - Stops hold the GIL, so other Python in Rhino waits until a `resume` runs on
 
 Endpoint file `<endpoint.py>`, opening `<port>`:
@@ -66,7 +66,7 @@ Sessions run in order:
 2. `run_command` `-_ScriptEditor _Run "<endpoint.py>"` prints pydevd's frozen modules warning, then `lsof -nP -iTCP:<port> -sTCP:LISTEN` lists the listener
     - `No module named 'debugpy'` in the command output -> `PYTHONPATH` missed Rhino's launch, quit and launch again
     - Another Rhino opens -> `configure` line missing from `<endpoint.py>`
-3. `session` `{"action":"attach","language":"python","address":"127.0.0.1:<port>","breakpoints":[{"file":"<script.py>","statement":"<line text>"}]}` answers `state: running`
+3. `session` `attach` with language `python`, `address` `127.0.0.1:<port>`, and breakpoints in `<script.py>` answers `state: running`
 4. Trigger in the scheduled form of `[01]` step 2 with `<driver.py>` as `<script>`, then `resume` `wait`
 
 ## [03]-[GRASSHOPPER]

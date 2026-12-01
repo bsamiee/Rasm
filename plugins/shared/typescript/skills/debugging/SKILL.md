@@ -5,7 +5,7 @@ description: "Use when JavaScript or TypeScript misbehaves at runtime in Node, a
 
 # [TYPESCRIPT_DEBUGGING]
 
-Covers programs V8's inspector serves, debugged under language `javascript` of server `debugger`, which drives js-debug. Use `tool:debugging` for the method and the server's five tools, and `typescript:testing` for suite design.
+Covers programs V8's inspector serves, debugged under js-debug. Use `tool:debugging` for the method and session answers, and `typescript:testing` for suite design.
 
 [REFERENCES]:
 - [01]-[TESTS](references/tests.md): Vitest in Node and browser mode, Playwright specs and their pages, and traces
@@ -31,42 +31,21 @@ Each question takes one route:
 
 ## [02]-[ADAPTER]
 
-Server `debugger` starts js-debug's DAP server under the project's Node:
-- `node` and `dapDebugServer.js` resolve on the PATH `mise env` gives in the program's folder, or in `cwd` when given, and on the server's own PATH where mise is absent
+js-debug's DAP server runs under the project's Node:
 - `dapDebugServer.js` sits in folder `js-debug/src` of js-debug release asset `js-debug-dap-<version>.tar.gz`
 - Launched processes carry `--require <js-debug>/bootloader.js --inspect-publish-uid=http` in `NODE_OPTIONS`, which every Node process they start inherits
-- `settings` lays js-debug launch or attach keys over the generated configuration (`runtimeArgs`, `sourceMapPathOverrides`, `type`), and `null` removes a generated key
 
 ## [03]-[LAUNCH]
 
-Launches take the entry and the breakpoints that bind before its first line:
-
-```json
-{
-    "action": "launch",
-    "language": "javascript",
-    "program": "<absolute entry>",
-    "args": ["<argument>"],
-    "cwd": "<project folder>",
-    "breakpoints": [{ "file": "<absolute source>.ts", "statement": "<text of the line>" }]
-}
-```
-
-Answers name programs by number:
+Launches take the entry as `program` and breakpoints in `.ts` sources:
 - Program 0 is js-debug's own session, and the Node process, its worker threads, and followed processes are `child <n>` rows in start order
 - `children: true` follows processes the program forks or spawns (test workers, plug-in workers, executors), and worker threads follow without it
-- Stops name their `program <n>`, and `read`, `evaluate`, and `resume` reach the stopped program
-- `cwd` defaults to the program's folder, so a runner or CLI that reads its configuration from the project root takes `cwd`
+- Runners and CLIs reading configuration from the project root take `cwd` `<project>`
 - `.ts` entries run where `node <entry>.ts` runs, and other TypeScript runs from its built `.js` with breakpoints in the `.ts` sources
 
 ## [04]-[ATTACH]
 
-Running processes attach by `pid`:
-1. `session` `{"action": "attach", "language": "javascript", "pid": <pid>, "breakpoints": [...], "wait_seconds": 3}` answers `running` with row `child 1` once js-debug attached
-2. Request or action that reaches the line, then `resume` `{"action": "wait"}`
-3. `session` `{"action": "detach"}` answers `program: left running`, and the next request the process answers proves it
-
-Attach facts:
+Running processes attach by `pid` with `wait_seconds` 3, answering `running` with row `child 1` once js-debug attached:
 - Requests sent before row `child 1` appears run past every breakpoint
 - Breakpoint rows of an attached process read `pending` until the line first runs
 - Processes under `--disable-sigusr1`, or beside another process holding their inspector port, open no inspector on attach, so they restart under `--inspect=127.0.0.1:<port>` and attach by `address`
@@ -78,10 +57,10 @@ Attach facts:
 
 ## [05]-[STOPS]
 
-js-debug declares conditions, hit counts, and logpoints, and refuses function breakpoints (`refused: function-breakpoints undeclared`):
+js-debug takes conditions, hit counts, and logpoints, and refuses function breakpoints:
 - Exception filters are `all` and `uncaught`, none armed by default: `exceptions: ["uncaught"]` stops on an uncaught throw or rejection, `["all"]` on every throw
 - Top-level throws of an ES module stop under `uncaught` as `Paused on promise rejection` inside `node:internal/modules/esm`, and under `all` at the throw
-- Snapshot locals hold the innermost block scope, and `read` `{"of": "scopes"}` lists function, closure, module, and global scopes by ref
+- Snapshot locals hold the innermost block scope, and `read` `scopes` lists function, closure, module, and global scopes by ref
 
 ## [06]-[SOURCE_MAPS]
 

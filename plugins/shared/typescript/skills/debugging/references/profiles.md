@@ -11,7 +11,7 @@ jq '{event: .header.event, message: .javascriptStack.message, stack: .javascript
 
 - `--report-on-signal` writes one on `SIGUSR2`
 - Reports hold stacks, heap sizes, and handles and no variable, so a value question takes a launch
-- Native crashes leave an `.ips` report. Use `tool:debugging` for reading it
+- Native crashes leave an `.ips` report, which `tool:debugging` reads
 
 ## [02]-[CPU]
 

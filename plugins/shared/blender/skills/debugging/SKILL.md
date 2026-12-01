@@ -5,7 +5,7 @@ description: "Use when Python or native code inside Blender gives a wrong value,
 
 # [BLENDER_DEBUGGING]
 
-Covers code Blender runs on macOS, in a GUI or a background run, under the `debugger` MCP server. Use `tool:debugging` for the method, sessions, breakpoints, stops, reads, detach, and the report. Use `python:debugging` for debugpy and interpreter behavior outside a host. Use `blender:host` for launching, driving, and quitting Blender and its logs. Use `blender:extensions` for extension builds, installs, and lifecycle.
+Covers code Blender runs on macOS, in a GUI or a background run. Use `tool:debugging` for the method, session answers, and the report. Use `python:debugging` for debugpy and interpreter behavior outside a host. Use `blender:host` for launching, driving, and quitting Blender and its logs. Use `blender:extensions` for extension builds, installs, and lifecycle.
 
 [REFERENCES]:
 - [01]-[CRASH](references/crash.md): Stack dumps and crash outputs of a Blender that hangs or dies
@@ -131,10 +131,9 @@ Reloads keep the process, the session, and its breakpoints:
 
 ## [06]-[BRANCHES]
 
-Readings that redirect a session:
-- `state: running` after a trigger -> `breakpoints` answers each one's state
-    - `pending` -> module not loaded or path unmapped, `evaluate` `sys.modules['<module>'].__file__` names the loaded file
-    - `bound` with no stop -> code not reached, the log and Info reports name a failed `poll` or context, breakpoint one caller up
+Readings and the next action:
+- `pending` after a trigger -> module not loaded or path unmapped, `evaluate` `sys.modules['<module>'].__file__` names the loaded file
+- `bound` and no stop after a trigger -> code not reached, the log and Info reports name a failed `poll` or context, breakpoint one caller up
 - `bound`, `moved to line <n>` -> loaded copy differs from source, `diff <source file> <loaded file>`, then reinstall
 - Stop in a module of another repository -> extension installed twice, `bpy.context.preferences.extensions.repos` names each folder
 - Blender MCP call hangs -> a stop holds the main thread, `resume` `wait`, then `continue`

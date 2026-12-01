@@ -5,7 +5,7 @@ description: "Use when C# or another CoreCLR program misbehaves at runtime and i
 
 # [DOTNET_DEBUGGING]
 
-Covers C# and every CoreCLR program, test assembly, and component a test loads, which server `debugger` drives for `language` `dotnet` through DNCDbg. Use `tool:debugging` for the method, session lifecycle, breakpoint states, stops, detach, and macOS crash reports. Use `dotnet:codelens` for static reads of a stack trace, a throw site, generated source, or IL, and `msbuild:diagnostics` for a failing build.
+Covers C# and every CoreCLR program, test assembly, and component a test loads, debugged under DNCDbg. Use `tool:debugging` for the method, session answers, and macOS crash reports. Use `dotnet:codelens` for static reads of a stack trace, a throw site, generated source, or IL, and `msbuild:diagnostics` for a failing build.
 
 [REFERENCES]:
 - [01]-[DUMPS](references/dumps.md): Crash and hang dumps, test runner dumps, crash reports, SOS commands, and native frames
@@ -14,11 +14,8 @@ Covers C# and every CoreCLR program, test assembly, and component a test loads, 
 
 Facts read before a session, in order:
 1. `dncdbg --version` answers on the program folder's PATH, else a `viewizard/dncdbg` release archive installs it beside `libdbgshim`
-2. `dotnet build <project> -c Debug` writes `<dll>`, the program or test assembly that runs the code
-3. `<dll>` or the apphost beside it is `program`, never a project or source file
-
-Build facts:
-- Debug keeps the locals and sequence points C# optimization removes
+2. `dotnet build <project> -c Debug` writes `<dll>`, the program or test assembly that runs the code, with the locals and sequence points optimization removes
+3. `<dll>` or the apphost beside it is `program`
 
 ## [02]-[ROUTES]
 
@@ -38,25 +35,13 @@ Question to route:
 
 ## [03]-[LAUNCH]
 
-Launch call, its breakpoints bound before `Main` runs:
-
-```json
-{
-    "action": "launch",
-    "language": "dotnet",
-    "program": "<dll>",
-    "args": ["<argument>"],
-    "breakpoints": [{ "file": "<absolute source path>", "statement": "<line text>" }]
-}
-```
-
 Launch facts:
 - `stop_on_entry: true` stops at the first line of `Main` with its arguments readable
 - `functions: [{name}]` binds `Namespace.Type.Method`, `Type.Method`, or `Method` of a synchronous method
 - Function breakpoints on an `async` method or iterator bind nothing, so the program runs past them: line breakpoint inside it
 - Release builds launched read locals, as DNCDbg turns JIT optimization off for an assembly with symbols
 
-`settings` lays DNCDbg keys over the launch or attach configuration:
+DNCDbg keys `settings` takes:
 
 | [INDEX] | [KEY]                                               | [EFFECT]                                                        |
 | :-----: | :-------------------------------------------------- | :-------------------------------------------------------------- |
@@ -81,7 +66,7 @@ DOTNET_DefaultDiagnosticPortSuspend=1 <command> &
 - Attach resumes the runtime once its breakpoints bind
 - `Debugger.Launch()` starts no debugger on macOS: it returns `true` and `Debugger.IsAttached` stays `false`
 
-`session` `{action: "attach", language: "dotnet", pid: <pid>, breakpoints}` attaches:
+Attach readings:
 - `no CoreCLR debugger pipe: pid <pid>, TMPDIR <folder>` -> process runs no CoreCLR, or started with `DOTNET_EnableDiagnostics=0`
 - Hardened processes attach with no `get-task-allow`, as DNCDbg reads the runtime over its pipes
 
@@ -97,14 +82,14 @@ Test assemblies run one test under `launch` of `<tests.dll>` with `exceptions: [
 
 - `<tests> -list methods` (`xunit.v3`) and `<tests> --list-tests` (platform) print the names a filter takes
 - `--filter` takes `FullyQualifiedName~<name>` where the framework reads VSTest filters, other frameworks name their option in `--help`
-- Assertion stops list the assertion library's frames above the test frame, which `read` `{of: "scopes", frame: <i>}` reads
+- Assertion stops list the assertion library's frames above the test frame, which `read` `scopes` of frame `<i>` reads
 - Test timeouts and long-running detection of `xunit.v3` turn off under a debugger
 
 VSTest holds its host on `VSTEST_HOST_DEBUG=1 dotnet test <project> --filter "FullyQualifiedName~<name>"`, which prints `Process Id: <pid>, Name: dotnet` and waits for the attach. A platform test started by another tool takes `--debug` or `TESTINGPLATFORM_WAIT_ATTACH_DEBUGGER=1` and prints `Waiting for debugger to attach... Process Id: <pid>`.
 
 ## [06]-[STOPS]
 
-`exceptions` takes the filters DNCDbg declares, each stopping at:
+DNCDbg's exception filters:
 
 | [INDEX] | [FILTERS]            | [STOPS]                                                     |
 | :-----: | :------------------- | :---------------------------------------------------------- |
@@ -112,7 +97,7 @@ VSTest holds its host on `VSTEST_HOST_DEBUG=1 dotnet test <project> --filter "Fu
 |  [02]   | `["user-unhandled"]` | Exception leaving project code for code without symbols     |
 |  [03]   | `["all"]`            | Every throw, caught ones and library throw helpers included |
 
-Readings that differ from other languages:
+Readings:
 - `[External Code]` frames stand for runtime and library frames under Just My Code
 - Unhandled stop frames read `[Exception] <method>`, unwound, with scopes refused `0x80004005`: `launch` again with `exceptions: ["all"]`
 - `$exception` evaluates the exception in flight, and each frame's scope lists it as a local
@@ -166,7 +151,7 @@ ps eww -o command= -p <pid> | tr ' ' '\n' | rg '^TMPDIR='
 ## [08]-[FAILURES]
 
 Readings and the next action:
-- `bound` and no stop in code that ran -> `read` `{of: "modules"}` names the copy loaded and its PDB, then the document check below
+- `bound` and no stop in code that ran -> `read` `modules` names the copy loaded and its PDB, then the document check below
 - `pending` in a Release build after an attach -> methods ran optimized before it: held start or `launch`
 - `pending, The breakpoint will not currently be hit. No symbols ...` -> module reads `Symbols not found.`, no PDB beside or inside it: build again
 - `error: unknown option: <option>` (`xunit.v3`) or `Unknown option '<option>'` (platform) -> runner refused its arguments: `<tests> --help`

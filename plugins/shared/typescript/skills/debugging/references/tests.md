@@ -6,7 +6,7 @@ Test runners under a launch run tests in worker processes, which `children: true
 
 Node projects stop in Vitest's test worker:
 1. `session` launch with `program` `<project>/node_modules/vitest/vitest.mjs`, `cwd` `<project>`, `args` `["run", "<test file>", "-t", "<test name>"]`, `children: true`, and `breakpoints` in the test or the code it reaches
-2. Answer stops in program 2 (`forks.js`), and every later call reaches it
+2. Answer stops in program 2 (`forks.js`)
 
 - Pool `forks`, the default, runs test files in child processes, and `--pool threads` runs them in worker threads, followed without `children`
 - More than one test file takes `--no-file-parallelism`, so one file runs at a time
@@ -18,7 +18,7 @@ Browser mode runs tests in a Chromium page, attached through its debugging port:
 1. `vitest run <test file> --inspect-brk=127.0.0.1:<port> --no-file-parallelism` in the background opens the browser's port and holds the test file at its first statement
 2. `curl -s http://127.0.0.1:<port>/json/list` lists page `Vitest Browser Runner`
 3. `session` attach by `address` `127.0.0.1:<port>`, `breakpoints` in the test file, and `settings` `{"type": "pwa-chrome", "webRoot": "<project>", "urlFilter": "*__vitest_test__*"}` answers `Paused on debugger statement`
-4. `resume` `{"action": "continue"}` runs to the breakpoint, and `session` `{"action": "detach"}` lets the suite run to its end
+4. `resume` `continue` runs to the breakpoint, and `session` `detach` lets the suite run to its end
 
 ## [03]-[PLAYWRIGHT]
 

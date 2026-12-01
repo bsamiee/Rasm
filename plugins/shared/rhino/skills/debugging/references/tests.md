@@ -12,28 +12,13 @@ dotnet test --project <tests.csproj> --configuration Debug -- --debug --filter-m
 ```
 
 2. Output prints `Waiting for debugger to attach... Process Id: <pid>, Name: dotnet` before Rhino boots
-3. `session` attaches to `<pid>` with language `dotnet` and its breakpoints, as `dotnet:debugging` attaches a held test process, then `resume` `wait`
+3. `session` `attach` to `<pid>` with language `dotnet` and its breakpoints, then `resume` `wait`
     - Second `Waiting for debugger` line after the attach -> a controller started a child that waits too, as `--report-trx`, `--hangdump`, or `--crashdump` reached its run
 
 ## [02]-[NATIVE]
 
-`session` launches Rhino's host under LLDB:
-
-```json
-{
-    "action": "launch",
-    "language": "cpp",
-    "program": "<rhcore>/dotnet/arm64/dotnet",
-    "args": ["exec", "<tests.dll>", "--filter-method", "<pattern>"],
-    "cwd": "<project folder>",
-    "env": { "<NAME>": "<value>" },
-    "settings": { "initCommands": ["process handle SIGUSR1 -p true -s false -n false"] },
-    "breakpoints": [{ "file": "<source>", "statement": "<line text>" }],
-    "wait_seconds": 120
-}
-```
-
+`session` launches Rhino's host under LLDB with language `cpp`, `program` `<rhcore>/dotnet/arm64/dotnet`, `args` `["exec", "<tests.dll>", "--filter-method", "<pattern>"]`, `cwd` the project folder, and `settings` `{"initCommands": ["process handle SIGUSR1 -p true -s false -n false"]}`:
 - `env` holds each `RuntimeEnvironmentVariable` the test project sets, as a direct run reads no MSBuild item
 - `initCommands` pass `SIGUSR1` before any target exists, as CoreCLR suspends threads with it and each signal otherwise stops the run
 - `--debug` stays off a native run, as the test platform waits for a managed debugger alone
-- `evaluate` `{"context":"repl","expression":"bt"}` names the native frames a stop reads as `external, no source`
+- `repl` `bt` names the native frames a stop reads as `external, no source`

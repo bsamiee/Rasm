@@ -5,7 +5,7 @@ description: "Use when a program misbehaves at runtime and its cause is unproven
 
 # [TOOL_DEBUGGING]
 
-Covers runtime defects of programs the `debugger` MCP server drives (JavaScript and TypeScript, Python, .NET, C and C++, Rust, Swift) and the evidence a hang or crash leaves on macOS.
+Covers runtime defects of programs the `debugger` MCP server drives, and the evidence a hang or crash leaves on macOS.
 
 - Use the `debugging` skill of the program's language or host for its launch forms, attach routes, and runtime stack tools
 - Use `code:test` for the test that keeps a fixed defect fixed
@@ -49,22 +49,7 @@ Program state decides the first call:
 |  [04]   | Ended in a crash it repeats         | Crash report, then `launch`, which stops at the fault           |
 |  [05]   | Ended in a crash it does not repeat | Crash report or core alone                                      |
 
-## [03]-[SESSIONS]
-
-`debugger` server tools take `session`, the number `launch` or `attach` answered, and act on the last session started without it:
-1. `session` `{action: "launch", language, program: <absolute path>, args, cwd, breakpoints: [{file: <absolute path>, statement: <line text>}]}`
-2. Attach in place of a launch: `session` `{action: "attach", language, pid}`, `address` (`<host>:<port>`) or `websocket` replacing `pid`
-3. Read its answer: `session: <n>` first, then a stop, an exit, or `state: running`
-4. `state: running` -> run the code path, then `resume` `{action: "wait"}`
-
-Facts of a start:
-- Breakpoints given to `session` bind before the program runs or resumes, so startup code takes its breakpoints there
-- `launch` waits 10 seconds for a first stop and `attach` none, `wait_seconds` setting either up to 300
-- `children: true` on `launch` follows child processes the program starts
-- Attaching leaves the program running unless `stop_on_entry` is set
-- `cwd` names a folder whose project environment resolves the adapter, the program's folder by default
-- Calls name `session` wherever another agent starts sessions on one connection, as each start moves the default
-- `session` `{action: "list"}` lists sessions with their state
+## [03]-[ANSWERS]
 
 Answers lead with rows of what any session did since the previous call, then rows of the session called:
 
@@ -74,7 +59,7 @@ Answers lead with rows of what any session did since the previous call, then row
 |  [02]   | `exception: <id>`, `trace: <line>`         | Exception of the stop with its message and stack text             |
 |  [03]   | `frame <i>: <function>, <file>:<line>`     | Frame of the stopped thread, 0 the top                            |
 |  [04]   | `frames <a>-<b>: external, no source`      | Run of frames with no source on disk                              |
-|  [05]   | `local <name>: <value>, type <T>, ref <n>` | Local of the top frame, `ref` naming its children                 |
+|  [05]   | `local <name>: <value>, type <T>, ref <n>` | Local of the first frame with source, `ref` naming its children   |
 |  [06]   | `changed <name>: <before> -> <after>`      | Local a repeated stop in one frame changed, `changed: none` alone |
 |  [07]   | `state: exited, code <n>`                  | Program ended                                                     |
 |  [08]   | `unhit <file>:<line>`                      | Breakpoint bound and never stopped before the exit                |
@@ -82,54 +67,32 @@ Answers lead with rows of what any session did since the previous call, then row
 |  [10]   | `output: <line>`                           | Program or adapter line printed since the last answer             |
 |  [11]   | `child <n>: <name>`                        | Child process the session follows                                 |
 |  [12]   | `session <m> state: <state>`               | Another session stopped or ended                                  |
+|  [13]   | `state: running`                           | Program runs: run the code path, then `resume` `wait`             |
 
-Trailing calls:
-- Rows ending in `- <tool> {<arguments>}` name a call that reads more or waits again
+- Rows ending in `- <tool> {<arguments>}` name the call that reads more or waits again
 - Refused calls answer their reason and a `next:` row naming the call that recovers
+- Calls name `session` wherever another agent starts sessions on one connection, as each start moves the target
 
 ## [04]-[BREAKPOINTS]
 
-`breakpoints` edits the set of a live session and answers every breakpoint with its state:
-- `add: [{file, statement}]` matches the line's text, or a distinctive part of it, against the file as it is now
-- `add: [{file, line}]` binds a line number
-- `condition`, `hit` (`"3"`, `">=5"`), and `log` (`{expression}` interpolated, no stop) refine either form
-- `remove: [{file, line}]` drops one, `clear: true` drops every line breakpoint before the rest of the call
-- `functions: [{name}]` replaces every function breakpoint, each stopping on entry to its symbol
-- `exceptions: [<filter>]` replaces the armed exception filters
-
-Readings:
+Breakpoint states and the next action:
 - `statement: <text> in <file>, lines <list>` -> text matched no line or more than one, and `near: <line>` picks the nearest
 - `refused: <capability> undeclared` -> adapter lacks conditions, hit counts, logpoints, or function breakpoints: stop plain, read with `evaluate`
-- `program exited` or `session failed` -> `session` `{action: "restart"}`, or a new `launch` carrying the breakpoints
-- `exceptions:`, `filters:` -> filters armed, and filters the adapter declares
 - `bound` -> adapter accepted the line, no proof that a loaded copy of the code runs it
 - `bound, moved to line <n>` -> asked line holds no code, and the stop comes at line `<n>`
 - `pending` -> module not loaded yet, reading `bound` once it loads
 - `failed` -> adapter refused the line, its message following
-- `stopped <k> times` -> stops so far
+- `program exited` or `session failed` -> `session` `restart`, or a new `launch` carrying the breakpoints
 
-`restart` launches or attaches again as first started with each breakpoint at its resolved line, so an edit that moves lines takes `detach` and a new `launch` by statement.
+`restart` keeps each breakpoint at its resolved line, so an edit that moves lines takes `detach` and a new `launch` by statement.
 
 ## [05]-[STOPS]
 
-Calls at a stop:
-- `read` `{of: "frames", start}` -> 20 frames from `start`, of the stopped thread or of `thread`
-- `read` `{of: "scopes", frame: <i>}` -> scopes of frame `<i>`, the first with values, others by `ref` or `scope: <name>`
-- `read` `{of: "value", reference: <ref>}` -> children of a value, `start` and `count` paging long ones
-- `read` `{of: "threads"}` -> every thread, then frames of one by `thread: <id>`
-- `read` `{of: "exception"}`, `{of: "modules"}` with symbol status per module, `{of: "output", since: <n>}` from line `<n>`
-- `evaluate` `{expression, frame}` -> `result:` with type and `ref`, and `printed:` lines the program wrote while evaluating
-- `evaluate` `{context: "repl", expression}` -> debugger console command, an LLDB command for C, C++, Rust, and Swift
-- `evaluate` `{expression: <name>, value, reference: <scope ref>}` -> sets a variable, an expression without `reference`
-- `resume` `{action: "next" | "step_in" | "step_out" | "continue"}` -> next stop or exit, `until: {file, line}` running to a line
-- `resume` `{action: "pause"}` -> stops a running program where it is
-
-Rules:
-- Refs expire at the next stop, and `ref: <n> unread at this stop` takes `read` `{of: "scopes"}` again
+Rules at a stop:
 - Each stop is read before the next `resume`, as a step over an unread stop loses a value that moved
+- Refs expire at the next stop, and `ref: <n> unread at this stop` takes `read` `scopes` again
 - Expressions that call functions run them at the stop, with their side effects
 - Stopped programs serve nothing they host, so a client timing out during a stop is the stop's doing
-- Child processes take `target: <n>` on `read`, `resume`, and `evaluate`, 0 being the program started
 
 ## [06]-[FAILURES]
 
@@ -139,11 +102,11 @@ Readings and the next action:
 - `not an object file`, `is a source` -> `launch` the program its build wrote
 - `no process: <pid>` -> process ended, `pgrep -lf <name>` finds the pid of its successor
 - `session not started` with `output:` lines -> act on the adapter's printed lines, never repeating the call
-- `adapter died` -> `read` `{of: "output"}` tail, then the next route
+- `adapter died` -> `read` `output` tail, then the next route
 - Native attach refused on macOS (`Not allowed to attach to process`, or no reason) -> hardened binary lacking `get-task-allow`: launch an own build
-- `bound` and no stop where the code ran -> `read` `{of: "modules"}` for which copy loaded, then rebuild a binary that predates the edit
-- `pending` after the module loaded -> `read` `{of: "modules"}` symbol status, then `dwarfdump --uuid` for native code
-- `pause: no stop in <n> s` -> `resume` `{action: "wait"}`
+- `bound` and no stop where the code ran -> `read` `modules` for which copy loaded, then rebuild a binary that predates the edit
+- `pending` after the module loaded -> `read` `modules` symbol status, then `dwarfdump --uuid` for native code
+- `pause: no stop in <n> s` -> `resume` `wait`
 - `pause: adapter repl frame` -> breakpoint on a line that runs, as the pause landed in the adapter's own frame
 
 Flags of `codesign -dv <binary>` holding `runtime` mark a hardened binary, which attaches only with `com.apple.security.get-task-allow` in `codesign -d --entitlements - <binary>`. Copies re-signed with it attach and lose grants keyed to the original signature.
@@ -163,7 +126,7 @@ Crash with no live process:
 4. Crash it repeats -> `launch` stops at the faulting instruction with frames and locals, no breakpoint needed
 
 Cores:
-- `evaluate` `{context: "repl", expression: "process save-core --style modified-memory <path>"}` writes a core of a stopped native session
+- `evaluate` `repl` `process save-core --style modified-memory <path>` writes a core of a stopped native session
 - Kernel cores of a crash need `get-task-allow` on their binary, `ulimit -c unlimited` in its launching shell, and `/cores` writable by its user
 - Kernel cores hold the whole address space, gigabytes for a small program
 - `xcrun lldb --batch -c <core> -o 'thread backtrace all' -- <binary>` reads every thread of one
@@ -176,11 +139,9 @@ Symbols of native code:
 ## [08]-[CLEANUP]
 
 Cleanup removes what the session added:
-- `session` `{action: "detach"}` per session clears its breakpoints, continues a stopped program, and ends a launched one
-- Attached programs keep running after `detach` unless `terminate: true` is set
 - Signals go to a pid the session started or attached to, by number, never a name or pattern
 - Reports, cores, samples, and scratch files written leave with the session, and `/cores` takes back its mode
-- `session` `{action: "list"}` answers `sessions: none` at the end
+- `session` `list` answers `sessions: none` at the end
 
 `detach` answer row `program:` and its next action:
 - `ended`, `running` -> released
