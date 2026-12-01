@@ -444,7 +444,7 @@ inline auto hosts_of(const State& state [[clang::lifetimebound]], RasmRhinoHandl
     return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return same(entry.value.get()->list(), list); });
 }
 
-// --- [DECODING]
+// --- [LISTS]
 
 auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
@@ -551,7 +551,7 @@ auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
 
 auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run;
 
-// --- [PANELS]
+// --- [SCREEN]
 
 auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 
