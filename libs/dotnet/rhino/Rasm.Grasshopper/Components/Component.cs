@@ -296,13 +296,13 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     internal Seq<IWidgetDisplay> Widgets { get; private set; }
 
-    public Held<TState> Held<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
-        Holding.Of(Bound(parameter, inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
+    public WidgetInput<TState> WidgetInput<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
+        WidgetInputs.Of(Bound(parameter, inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
 
     public Func<IDataAccess, TState, Fin<TState>> Widget<TState>(
-        Func<Rasm.Rhino.Widgets.WidgetState<TState>, Rasm.Rhino.Widgets.Widget> definition, Func<TState, Rasm.Rhino.Widgets.WidgetPresence> presence, params Seq<Held<TState>> held)
+        Func<Rasm.Rhino.Widgets.WidgetState<TState>, Rasm.Rhino.Widgets.Widget> definition, Func<TState, Rasm.Rhino.Widgets.WidgetPresence> presence, params Seq<WidgetInput<TState>> widgetInputs)
         where TState : notnull {
-        WidgetInstances<TState> instances = new(Owner, Widgets.Count, definition, presence, held, inputs.IndexOf);
+        WidgetInstances<TState> instances = new(Owner, Widgets.Count, definition, presence, widgetInputs, inputs.IndexOf);
         Widgets = Widgets.Add(instances);
         Attached(_ => instances.Attached);
         ignore(GrasshopperIO.IO.RegisterRestorableType(typeof(KnobState)));

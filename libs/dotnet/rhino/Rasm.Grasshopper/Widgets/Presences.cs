@@ -15,15 +15,15 @@ internal static class Presences {
 
     // --- [RULES]
 
-    public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<Held<TState>> held, Seq<DeclaredParameter<TState>> declared, WidgetPresence stated, Option<Color> tint) =>
+    public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<WidgetInput<TState>> inputs, Seq<DeclaredParameter<TState>> declared, WidgetPresence stated, Option<Color> tint) =>
         (owner.Document?.Display.Guises ?? Defaults.UserDefault) switch {
             var guises => stated with {
                 Visible = stated.Visible && Drawn(owner),
                 Locked = stated.Locked + declared
                     .Map(static (parameter, position) => (Parameter: parameter, Position: position))
-                    .Filter(bound => held.Exists(port => port.Driven && Moves(bound.Parameter, port)))
+                    .Filter(bound => inputs.Exists(port => port.Driven && Moves(bound.Parameter, port)))
                     .Map(static bound => bound.Position),
-                Sheet = Tinted((tint | held.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
+                Sheet = Tinted((tint | inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
                     .Combine(stated.Sheet)
                     .Combine(owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetSheet.Empty),
             },
@@ -34,7 +34,7 @@ internal static class Presences {
         && (display.DrawWires || display.DrawMeshes)
         && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
 
-    private static bool Moves<TState>(DeclaredParameter<TState> parameter, Held<TState> port) =>
+    private static bool Moves<TState>(DeclaredParameter<TState> parameter, WidgetInput<TState> port) =>
         parameter.Set(parameter.State, parameter.Measure.Components.Map((component, at) => parameter.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
             .Match(Succ: next => !port.Same(parameter.State, next), Fail: static _ => false);
 

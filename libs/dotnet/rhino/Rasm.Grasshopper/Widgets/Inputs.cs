@@ -8,8 +8,8 @@ namespace Rasm.Grasshopper.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed class Held<TState> {
-    internal Held(
+public sealed class WidgetInput<TState> {
+    internal WidgetInput(
         IParameter parameter,
         Func<bool> driven,
         Func<IDataAccess, int, WidgetAddress, TState, Fin<TState>> read,
@@ -32,11 +32,11 @@ public sealed class Held<TState> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Holding {
+internal static class WidgetInputs {
 
     // --- [VALUES]
 
-    public static Held<TState> Of<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
+    public static WidgetInput<TState> Of<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
         new(
             parameter,
             () => parameter.Inputs.Count > 0 || !parameter.Modifiers.IsEmpty || parameter.ExpressionEnabled,
