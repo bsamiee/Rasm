@@ -74,7 +74,7 @@ public abstract partial record ObjectPlacement {
         align: static _ => "Align", space: static p => p.Gap.IsSome ? "Stack" : "Distribute", level: static _ => "Level",
         tidy: static _ => "Tidy", layered: static _ => "Layer", frame: static _ => "Frame", grid: static _ => "Snap");
 
-    public Nomen Face => Switch(Verb,
+    public Nomen Nomen => Switch(Verb,
         align: static (verb, p) => LayoutAxis.Get(p.Axis).Sides[int.Clamp((int)MathF.Round(p.Edge * 2f, MidpointRounding.ToEven), 0, 2)] switch {
             var side => new Nomen($"{verb} {CultureInfo.InvariantCulture.TextInfo.ToTitleCase(side)}", $"{verb} the selected objects to the {side}."),
         },
@@ -114,7 +114,7 @@ public static class Placements {
              settings => new ObjectPlacement.Space(axis.Key, Some(axis.Gap(settings)))))
          + Seq<Func<SnappingSettings, ObjectPlacement>>(static _ => new ObjectPlacement.Level(), static _ => new ObjectPlacement.Tidy(), static _ => new ObjectPlacement.Layered()))
         .Map(static place => Chrome.Run(
-            place(SnappingSettings.Default).Face,
+            place(SnappingSettings.Default).Nomen,
             canvas => IO.lift(static () => SnappingSettings.Current).Bind(settings => Selected(place(settings))(canvas)),
             enabled: static canvas => canvas.Document is { Objects.SelectedCount: > 0 }));
 

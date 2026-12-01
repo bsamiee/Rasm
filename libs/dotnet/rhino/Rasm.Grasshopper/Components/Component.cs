@@ -30,7 +30,7 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public interface IComponentDefinition<TSelf> where TSelf : Component<TSelf>, IComponentDefinition<TSelf> {
-    public static abstract Nomen Face { get; }
+    public static abstract Nomen DeclaredNomen { get; }
 
     public static abstract Func<IDataAccess, Fin<Unit>> Define(Ports<TSelf> ports);
 }
@@ -52,9 +52,9 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
     private Option<(Ports<TSelf> Ports, Func<IDataAccess, Fin<Unit>> Solve)> declared;
 
     protected Component()
-        : base(TSelf.Face switch {
-            { Chapter: var chapter } face when string.IsNullOrWhiteSpace(chapter) => face.WithChapter(typeof(TSelf).Assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title),
-            var face => face,
+        : base(TSelf.DeclaredNomen switch {
+            { Chapter: var chapter } nomen when string.IsNullOrWhiteSpace(chapter) => nomen.WithChapter(typeof(TSelf).Assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title),
+            var nomen => nomen,
         }) { }
 
     protected Component(GrasshopperIO.IReader reader) : base(reader) {
@@ -349,33 +349,33 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     // --- [SETTINGS]
 
-    public Func<T> Setting<T>(GrasshopperIO.Name key, T fallback, Nomen face, Seq<T> choices = default) where T : notnull {
-        Preference<T> preference = GrasshopperPreferences.Object(Owner, key, fallback, face);
-        Rows = Rows.Add(() => Row(preference, fallback, face, choices));
+    public Func<T> Setting<T>(GrasshopperIO.Name key, T fallback, Nomen nomen, Seq<T> choices = default) where T : notnull {
+        Preference<T> preference = GrasshopperPreferences.Object(Owner, key, fallback, nomen);
+        Rows = Rows.Add(() => Row(preference, fallback, nomen, choices));
         return () => Session.Run(preference.Read, fallback);
     }
 
-    private static Option<BarItem> Row<T>(Preference<T> preference, T fallback, Nomen face, Seq<T> choices) where T : notnull =>
+    private static Option<BarItem> Row<T>(Preference<T> preference, T fallback, Nomen nomen, Seq<T> choices) where T : notnull =>
         (Session.Run(preference.Read, fallback), choices.IsEmpty && typeof(T).IsEnum ? toSeq(Enum.GetValues(typeof(T)).Cast<T>()) : choices) switch {
-            (bool state, _) => Some<BarItem>(new RadioToggle(icon: null, face, state, value => Written(preference, (T)(object)value))),
-            (var current, { IsEmpty: false } offered) => Some<BarItem>(Choice(preference, current, face, offered)),
-            (var current, _) => Typed(preference, current, face)
+            (bool state, _) => Some<BarItem>(new RadioToggle(icon: null, nomen, state, value => Written(preference, (T)(object)value))),
+            (var current, { IsEmpty: false } offered) => Some<BarItem>(Choice(preference, current, nomen, offered)),
+            (var current, _) => Typed(preference, current, nomen)
                 || Session.Run(IO.fail<Option<BarItem>>(Fault.Of(RhinoReason.Declined, typeof(T).ToString())), None),
         };
 
-    private static DropDown<T> Choice<T>(Preference<T> preference, T current, Nomen face, Seq<T> choices) where T : notnull {
-        DropDown<T> choice = new(face, value => Written(preference, value));
-        choices.Iter(item => choice.AddOption(item, new Nomen(string.Create(CultureInfo.InvariantCulture, $"{item}"), face.Info)));
+    private static DropDown<T> Choice<T>(Preference<T> preference, T current, Nomen nomen, Seq<T> choices) where T : notnull {
+        DropDown<T> choice = new(nomen, value => Written(preference, value));
+        choices.Iter(item => choice.AddOption(item, new Nomen(string.Create(CultureInfo.InvariantCulture, $"{item}"), nomen.Info)));
         choice.SetValue(current);
         return choice;
     }
 
-    private static Option<BarItem> Typed<T>(Preference<T> preference, T current, Nomen face) where T : notnull =>
+    private static Option<BarItem> Typed<T>(Preference<T> preference, T current, Nomen nomen) where T : notnull =>
         Optional(TypeAssistantServer.Find<T>()).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
             Pear<T> existing = Garden.Pear(current);
             string initial = assistant.Format(current);
             Result<T> parsed = Result<T>.Succeed(current, initial);
-            TextField field = new(icon: null, face, initial) { Validator = _ => parsed.Success };
+            TextField field = new(icon: null, nomen, initial) { Validator = _ => parsed.Success };
             field.TextChanged += (_, text) => {
                 parsed = assistant.Parse(constructor: null, text, existing);
                 if (parsed.Success) Written(preference, parsed.Value);

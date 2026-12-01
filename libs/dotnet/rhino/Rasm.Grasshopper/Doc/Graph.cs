@@ -216,14 +216,14 @@ public static class ObjectSelections {
     public static Seq<Command> Commands =>
         (from relation in toSeq(Relationship.Items)
          from mode in toSeq(Enum.GetValues<SelectionMode>())
-         let face = mode switch {
+         let phrase = mode switch {
              SelectionMode.Promote => (Verb: "Select", Info: "Replaces the selection with"),
              SelectionMode.Include => (Verb: "Add", Info: "Adds to the selection"),
              SelectionMode.Exclude => (Verb: "Remove", Info: "Removes from the selection"),
              SelectionMode.Inverse => (Verb: "Toggle", Info: "Toggles in the selection"),
          }
          select Chrome.Run(
-             new Nomen($"{face.Verb} {relation.Noun}", $"{face.Info} the {relation.Noun} of the selected objects"),
+             new Nomen($"{phrase.Verb} {relation.Noun}", $"{phrase.Info} the {relation.Noun} of the selected objects"),
              canvas => Select(canvas.Document, relation, 1, mode).Map(static _ => unit)))
             .Add(Chrome.Run(new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"), Search, Application.Instance.CommonModifier | Keys.F));
 }

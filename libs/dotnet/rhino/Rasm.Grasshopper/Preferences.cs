@@ -27,7 +27,7 @@ public static class GrasshopperPreferences {
 
     private const string Element = "Value";
 
-    public static Preference<T> Object<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, Nomen face) where T : notnull =>
+    public static Preference<T> Object<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, Nomen nomen) where T : notnull =>
         key.ToString() switch {
             var name => Preferences.Of(
                 IO.lift(() => owner.CustomValues.Get(name, NTuple.Empty) switch {
@@ -36,7 +36,7 @@ public static class GrasshopperPreferences {
                 }),
                 value => IO.lift(() => owner.CustomValues.Set(name, new NTuple((Element, typeof(T).IsEnum ? Garden.IPear(Convert.ToInt32(value, CultureInfo.InvariantCulture)) : Garden.Pear(value))))) switch {
                     var set => IO.lift(() => Optional(owner.Document)).Bind(document => document.Match(
-                        Some: placed => DocumentEdits.Commit(placed, ("Set", face.Name), actions => IO.lift(() => actions.Add(new CustomValueAction(owner, name))) >> set),
+                        Some: placed => DocumentEdits.Commit(placed, ("Set", nomen.Name), actions => IO.lift(() => actions.Add(new CustomValueAction(owner, name))) >> set),
                         None: () => set)),
                 },
                 Some(Subscriptions.Inline<KeyValueEventArgs>(h => owner.CustomValues.ValueChanged += h, h => owner.CustomValues.ValueChanged -= h)

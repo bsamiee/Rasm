@@ -18,40 +18,40 @@ public static class Chrome {
 
     // --- [COMMANDS]
 
-    public static Command Run(Nomen face, Func<Canvas, IO<Unit>> run, Keys shortcut = Keys.None, Predicate<Canvas>? enabled = null) =>
+    public static Command Run(Nomen nomen, Func<Canvas, IO<Unit>> run, Keys shortcut = Keys.None, Predicate<Canvas>? enabled = null) =>
         fun((Canvas canvas) => canvas is not null && (enabled?.Invoke(canvas) ?? true)) switch {
             var ready => new Command {
-                MenuText = face.Name,
-                ToolTip = face.Info,
+                MenuText = nomen.Name,
+                ToolTip = nomen.Info,
                 Shortcut = shortcut,
                 DelegatedCommand = new RelayCommand<Canvas>(
                     canvas => {
-                        if (ready(canvas)) Shown(face, run(canvas));
+                        if (ready(canvas)) Shown(nomen, run(canvas));
                     },
                     canvas => ready(canvas)),
             },
         };
 
-    public static CheckCommand Toggle(Nomen face, Preference<bool> state) =>
-        new((sender, _) => Shown(face,
+    public static CheckCommand Toggle(Nomen nomen, Preference<bool> state) =>
+        new((sender, _) => Shown(nomen,
             from active in state.Read
             from written in state.Write(!active)
             from shown in IO.lift(() => Optional(sender as CheckCommand).Iter(toggle => toggle.Checked = !active))
             select unit)) {
-            MenuText = face.Name,
-            ToolTip = face.Info,
+            MenuText = nomen.Name,
+            ToolTip = nomen.Info,
             Tag = state,
         };
 
-    private static Unit Shown(Nomen face, IO<Unit> effect) =>
+    private static Unit Shown(Nomen nomen, IO<Unit> effect) =>
         Session.Run(
             effect | @catch(
                 static error => !error.IsCancellation,
                 error => IO.lift(() => (error.IsExceptional
-                    ? new Grasshopper2.UI.ErrorFeedback.Error("Unhandled Error", error.ToException()) { Origin = face.Name }
-                    : new Grasshopper2.UI.ErrorFeedback.Error("Command Failed") { Origin = face.Name, Message = error.Message }).ShowModal()) >> IO.fail<Unit>(error)),
+                    ? new Grasshopper2.UI.ErrorFeedback.Error("Unhandled Error", error.ToException()) { Origin = nomen.Name }
+                    : new Grasshopper2.UI.ErrorFeedback.Error("Command Failed") { Origin = nomen.Name, Message = error.Message }).ShowModal()) >> IO.fail<Unit>(error)),
             unit,
-            face.Name);
+            nomen.Name);
 
     private static bool Allowed(Command command, FlexControl control) =>
         Optional(command.DelegatedCommand).Match(Some: delegated => delegated.CanExecute(control), None: () => command.Enabled);

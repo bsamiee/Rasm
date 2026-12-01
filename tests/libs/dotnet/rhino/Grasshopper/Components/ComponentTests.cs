@@ -27,7 +27,7 @@ public sealed class Subtraction : Component<Subtraction>, IComponentDefinition<S
 
     // --- [DEFINITION]
 
-    public static Nomen Face => new("Subtraction", "First value less the second", "Maths", "Tests");
+    public static Nomen DeclaredNomen => new("Subtraction", "First value less the second", "Maths", "Tests");
 
     public static Func<IDataAccess, Fin<Unit>> Define(Ports<Subtraction> ports) {
         Func<IDataAccess, Fin<double>> minuend = ports.Item(new NumberParameter("Minuend", "A", "Value to subtract from", Access.Item));
