@@ -68,7 +68,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         Effect.fromOption(() => new Cause.UnknownError(hosts, `${descriptor} is loaded by no .uproject whose EngineAssociation names an engine on this machine`)),
     );
     type Loading = (typeof loading)[number];
-    const edited = ({ scripts, platform, project: at }: Loading, given: readonly string[], named: readonly (typeof operation)[]) => tool(path.join(scripts, 'RunUBT.sh'), ['-TargetType=Editor', platform, `-Project=${at}`, '-WaitMutex', ...given], named);
+    const edited = ({ scripts, platform, project: at }: Loading, given: readonly string[], named: readonly (typeof operation)[]) => tool(path.join(scripts, 'RunUBT.sh'), ['-TargetType=Editor', platform, `-Project=${at}`, '-WaitMutex', '-NoHotReload', ...given], named);
     const indexed = Effect.fnUntraced(function* (each: Loading) {
         const folder = path.dirname(each.project);
         const database = path.join(folder, 'compile_commands.json');
