@@ -12,7 +12,7 @@ public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryP
         from ended in Markups.Ended(doc)
         from prior in IO.lift(() => Conversions.Present(doc.Markups.Find(Name)))
         from cleared in prior.Traverse(index => Products.Accepted(() => doc.Markups.Delete(index, quiet: true))).As()
-        from index in IO.lift(Conversions.Required(Conversions.Present(
+        from index in IO.lift(() => Conversions.Required(Conversions.Present(
             doc.Markups.Create(Source, Geometry.Map(static pair => pair.Geometry), Geometry.Map(static pair => pair.Attributes.ValueUnsafe())))))
         from named in Markups.Named(doc, index, Name)
         select NamedWrite.Undoable;
@@ -22,7 +22,7 @@ public sealed record MarkupRestore(StateName Name) : NamedRestore(Markups.Table,
     internal override IO<NamedWrite> Restore(RhinoDoc doc) =>
         from index in Markups.Index(doc, Name)
         from held in Markups.Hold(doc)
-        from viewed in Products.Accepted(() => doc.Markups.View(index)).Catch(error => NamedWrite.Undone([held]) >> IO.fail<Unit>(error))
+        from viewed in held.OrUndo(Products.Accepted(() => doc.Markups.View(index)))
         select held;
 }
 
@@ -34,7 +34,7 @@ public static class Markups {
 
     public static NamedTable Table { get; } = new(nameof(Markups), Rows.Names<Markup>()) {
         Marks = [ReadModels.Marks(Subscriptions.On<MarkupTableEventArgs>(static h => RhinoDoc.MarkupTableEvent += h, static h => RhinoDoc.MarkupTableEvent -= h).Documents(static args => args.Document))],
-        Entries = static doc => Rows.Listed(doc.Markups).Map(static rows => rows.Map(Entry)),
+        Entries = static doc => IO.lift(() => TableKinds.Markups.Live(doc).Filter(static row => !row.IsReference && Conversions.Present(row.Name).IsSome).Map(Entry).Strict()),
         Rename = static (doc, entry, name) => Index(doc, entry.Name).Bind(index => Named(doc, index, name)).Map(static _ => NamedWrite.Undoable),
         Delete = static (doc, entry) =>
             Index(doc, entry.Name).Bind(index => Products.Accepted(() => doc.Markups.Delete(index, quiet: true))).Map(static _ => NamedWrite.Undoable),
@@ -62,10 +62,10 @@ public static class Markups {
     // --- [HOSTS]
 
     internal static IO<int> Index(RhinoDoc doc, string name) =>
-        IO.lift(() => Conversions.Present(doc.Markups.Find(name)).ToFin(Table.Missing(name)));
+        Table.Found(name, () => Conversions.Present(doc.Markups.Find(name)));
 
     internal static IO<Markup> Named(RhinoDoc doc, int index, StateName name) =>
-        Rows.Edit(doc, TableKinds.Markups, new ComponentRef<Markup>.ByIndex(index), [Rows.Set<Markup, string>(static row => row.Name, static (row, held) => row.Name = held, name)]);
+        Rows.Edit(doc, TableKinds.Markups, index, [Rows.Set<Markup, string>(static row => row.Name, static (row, held) => row.Name = held, name)]);
 
     internal static IO<Unit> Ended(RhinoDoc doc) =>
         IO.lift(() => doc.MarkupMode is not MarkupMode.None).Bind(active => when(active, Products.Accepted(() => doc.Markups.Cancel())).As());
