@@ -2,6 +2,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.Intrinsics;
+using MathNet.Numerics;
+using MathNet.Numerics.LinearAlgebra;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using Wacton.Unicolour;
 
@@ -40,15 +42,12 @@ public sealed partial record Gamut : IConvertible<string> {
     public override int GetHashCode() => primaries.GetHashCode();
 
     public static Fin<Gamut> Of(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white) =>
-        new Gamut(red, green, blue, white) switch {
-            var stated => Fault.Unless(float.IsNormal(stated.ToXyz.GetDeterminant()), ImagingReason.Degenerate, (red, green, blue, white))
-                .Map(_ => Known.Find(known => Vector256.Sum(Vector256.Abs(known.primaries - stated.primaries)) < 1e-3f).IfNone(stated)),
-        };
+        Validated(red, green, blue, white).Map(static stated => Known.Find(known => Vector256.Sum(Vector256.Abs(known.primaries - stated.primaries)) < 1e-3f).IfNone(stated));
 
-    public Gamut Inset(Vector3 inset, Vector3 rotation) {
+    public Fin<Gamut> Inset(Vector3 inset, Vector3 rotation) {
         Configuration own = new(Rgb, new XyzConfiguration(Rgb.WhitePoint));
         Chromaticity white = Rgb.WhitePoint.Chromaticity;
-        return new(Moved(Rgb.ChromaticityR, inset.X, rotation.X), Moved(Rgb.ChromaticityG, inset.Y, rotation.Y), Moved(Rgb.ChromaticityB, inset.Z, rotation.Z), Rgb.WhitePoint);
+        return Validated(Moved(Rgb.ChromaticityR, inset.X, rotation.X), Moved(Rgb.ChromaticityG, inset.Y, rotation.Y), Moved(Rgb.ChromaticityB, inset.Z, rotation.Z), Rgb.WhitePoint);
 
         Chromaticity Moved(Chromaticity primary, double share, double turn) {
             (double sin, double cos) = double.SinCos(double.Atan2(primary.Y - white.Y, primary.X - white.X) + turn);
@@ -57,6 +56,13 @@ public sealed partial record Gamut : IConvertible<string> {
             return new(white.X + (reach * cos), white.Y + (reach * sin));
         }
     }
+
+    private static Fin<Gamut> Validated(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white) =>
+        new Gamut(red, green, blue, white) switch {
+            var stated => Fault.Unless(
+                float.IsNormal(stated.ToXyz.GetDeterminant()) && Matrix<float>.Build.Dense(3, 3, (row, column) => stated.ToXyz[row, column]).ConditionNumber() < 1d / Precision.SinglePrecision,
+                ImagingReason.Degenerate, (red, green, blue, white)).Map(_ => stated),
+        };
 
     private static Seq<double> Coordinates(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white) =>
         Seq(red, green, blue, white.Chromaticity).Bind(static point => Seq(point.X, point.Y));

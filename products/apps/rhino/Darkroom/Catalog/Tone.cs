@@ -90,7 +90,7 @@ internal sealed record SceneExposure(float Stops) : IPixelStage<SceneExposure> {
 internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gamut> Basis, Vector3 Inset, Vector3 Rotation) {
     public static CurveControls Default { get; } = new(1f, 0f, None, Vector3.Zero, Vector3.Zero);
 
-    public ViewTransform Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
+    public Fin<ViewTransform> Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -158,7 +158,7 @@ internal abstract partial record ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, CurveControls.Default);
 
         public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ToneCurve.Sigmoid(Contrast, Skew, Black, display.Device.Peak).Map(shape => Controls.Applied(context.Working, shape));
+            ToneCurve.Sigmoid(Contrast, Skew, Black, display.Device.Peak).Bind(shape => Controls.Applied(context.Working, shape));
     }
 
     public sealed record HablePiecewise(float ToeStrength, float ToeLength, float ShoulderAngle, float Gamma, float ShoulderStrength, float ShoulderLength, CurveControls Controls) : ToneMapping {
@@ -172,7 +172,7 @@ internal abstract partial record ToneMapping {
         public static Logarithmic Default { get; } = new(0.85f, None, CurveControls.Default);
 
         public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ToneCurve.Drago(Bias, Whitened(White, context.Working), display.Device.Peak).Map(shape => Controls.Applied(context.Working, shape));
+            ToneCurve.Drago(Bias, Whitened(White, context.Working), display.Device.Peak).Bind(shape => Controls.Applied(context.Working, shape));
     }
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float LightAdaptation, float ChromaticAdaptation) : ToneMapping {

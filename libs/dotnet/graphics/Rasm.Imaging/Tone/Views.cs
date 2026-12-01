@@ -63,14 +63,10 @@ public sealed partial record ViewTransform(ColorEncoding Scene, Seq<ColorTransfo
 
     public static ViewTransform PbrNeutral { get; } = Of(new(Gamut.StandardRgb, new Transfer.Linear()), new ColorTransform.PbrNeutral());
 
-    public static ViewTransform Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default) =>
-        new ColorEncoding(basis, new Transfer.Linear()) switch {
-            var linear => Of(
-                linear,
-                (linear with { Gamut = basis.Inset(inset, rotation) }).To(linear),
-                new ColorTransform.ToneCurve(shape, preserveHue),
-                linear.To(linear with { Gamut = basis.Inset(purity * inset, rotation) })),
-        };
+    public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default) =>
+        (basis.Inset(inset, rotation), basis.Inset(purity * inset, rotation)).Apply((rendering, recovery) => new ColorEncoding(basis, new Transfer.Linear()) switch {
+            var linear => Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue), linear.To(linear with { Gamut = recovery })),
+        }).As();
 
     public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic) =>
         Of(new(working, new Transfer.Linear()), new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));

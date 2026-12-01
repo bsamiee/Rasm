@@ -250,7 +250,7 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
     }
 
     public static LutSpace AgX(Lut3D compensation) {
-        Gamut inset = Gamut.Rec2020.Inset(new(0.32965205f, 0.28051336f, 0.12475368f), Vector3.DegreesToRadians(new(2.13976149f, -1.22827335f, -3.05174246f)));
+        Gamut inset = Gamut.Rec2020.Inset(new(0.32965205f, 0.28051336f, 0.12475368f), Vector3.DegreesToRadians(new(2.13976149f, -1.22827335f, -3.05174246f))).ThrowIfFail();
         ColorTransform formed = ColorTransform.Of([new ColorTransform.Affine(Gamut.EGamut.MatrixTo(Gamut.Rec2020) * inset.MatrixTo(Gamut.Rec2020)), Filmic.Into]);
         return new(
             new(Gamut.EGamut, new Transfer.Linear()),
