@@ -29,7 +29,7 @@ public sealed partial class ColorFilter {
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref double red, ref double green, ref double blue) =>
         validationError = Math.Min(red, Math.Min(green, blue)) >= 0d && Math.Max(red, Math.Max(green, blue)) is > 0d and < double.PositiveInfinity
             ? null
-            : Fault.Of(RhinoReason.Outside, (red, green, blue));
+            : Fault.Of(RhinoReason.OutOfRange, (red, green, blue));
 }
 
 [Union]

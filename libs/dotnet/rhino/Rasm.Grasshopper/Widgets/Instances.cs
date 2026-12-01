@@ -237,7 +237,7 @@ internal sealed class WidgetInstances<TState>(
             changed: static (at, changed) =>
                 from row in IO.lift(() => at.Cell.Value)
                 from declared in at.Self.Declarations(row)
-                from next in IO.lift(declared.At(at.Position).ToFin(Fault.Of(RhinoReason.Outside, at.Position)).Bind(parameter => parameter.With(at.Component, changed.Value)))
+                from next in IO.lift(declared.At(at.Position).ToFin(Fault.Of(RhinoReason.OutOfRange, at.Position)).Bind(parameter => parameter.With(at.Component, changed.Value)))
                 from edited in at.Self.Edited(at.Cell, new Edit<TState>.Changed(changed.Applies, next))
                 select edited,
             cancel: static (at, _) => at.Self.Edited(at.Cell, new Edit<TState>.Cancel()));

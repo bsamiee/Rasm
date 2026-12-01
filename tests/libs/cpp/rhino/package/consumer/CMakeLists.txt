@@ -8,14 +8,14 @@ find_package(rasm-rhino REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-get_target_property(faces rasm-rhino::rhino INTERFACE_INCLUDE_DIRECTORIES)
-file(GLOB_RECURSE headers RELATIVE "${faces}" "${faces}/*.h")
+get_target_property(include_directory rasm-rhino::rhino INTERFACE_INCLUDE_DIRECTORIES)
+file(GLOB_RECURSE headers RELATIVE "${include_directory}" "${include_directory}/*.h")
 list(TRANSFORM headers REPLACE "^(.+)$" "#include \"\\1\"")
 list(JOIN headers "\n" included)
 file(
     CONFIGURE
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/consumer.c"
-    CONTENT "${included}\n\nint main(void) {\n    RasmRhinoSession* session = 0;\n    return rasm_rhino_open(RASM_RHINO_FACE_DIGEST, (RasmRhinoUuid){0}, &session) == RasmRhinoStatusDone;\n}\n"
+    CONTENT "${included}\n\nint main(void) {\n    RasmRhinoSession* session = 0;\n    return rasm_rhino_open(RASM_RHINO_INTERFACE_DIGEST, (RasmRhinoUuid){0}, &session) == RasmRhinoStatusDone;\n}\n"
     @ONLY
 )
 add_executable(consumer "${CMAKE_CURRENT_BINARY_DIR}/consumer.c")

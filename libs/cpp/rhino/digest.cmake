@@ -1,10 +1,10 @@
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-file(GLOB faces RELATIVE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/*/*.h")
+file(GLOB headers RELATIVE "${CMAKE_CURRENT_LIST_DIR}" "${CMAKE_CURRENT_LIST_DIR}/*/*.h")
 set(manifest "")
-foreach(face IN LISTS faces)
-    file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/${face}" hash)
-    string(APPEND manifest "${hash}  ${face}\n")
+foreach(header IN LISTS headers)
+    file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/${header}" hash)
+    string(APPEND manifest "${hash}  ${header}\n")
 endforeach()
 string(SHA256 digest "${manifest}")
 string(SUBSTRING "${digest}" 0 16 digest)

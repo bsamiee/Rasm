@@ -1188,7 +1188,7 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
 auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, Refusal> {
     display::List& held = *list;
     const display::Rows& rows = held.rows;
-    return require(std::ranges::all_of(components, [&rows](std::uint32_t component) { return component < rows.components.size(); }), Refusal::Outside)
+    return require(std::ranges::all_of(components, [&rows](std::uint32_t component) { return component < rows.components.size(); }), Refusal::OutOfRange)
         .and_then([&] { return require(std::ranges::any_of(components, [&rows](std::uint32_t component) { return !is_locked(rows, component); }), Refusal::Declined); })
         .transform([&] {
             std::vector<std::uint32_t> sorted = components | std::ranges::to<std::vector>();

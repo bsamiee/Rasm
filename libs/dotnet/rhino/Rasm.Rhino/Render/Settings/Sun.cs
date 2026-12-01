@@ -55,8 +55,8 @@ public sealed record SunSite {
         select site;
 
     private static Fin<(Offset Standard, Option<Duration> Saving)> Clock(Offset standard, Option<Duration> saving) =>
-        (Fault.Unless(standard >= MinStandard && standard <= MaxStandard, RhinoReason.Outside, standard),
-         Fault.Unless(saving.ForAll(static held => held >= Duration.Zero && held <= MaxSaving), RhinoReason.Outside, saving))
+        (Fault.Unless(standard >= MinStandard && standard <= MaxStandard, RhinoReason.OutOfRange, standard),
+         Fault.Unless(saving.ForAll(static held => held >= Duration.Zero && held <= MaxSaving), RhinoReason.OutOfRange, saving))
             .Apply((_, _) => (Standard: standard, Saving: saving))
             .As();
 
@@ -96,7 +96,7 @@ public sealed record SunSite {
          select value).Bracket();
 
     internal static Fin<DateTime> Universal(Instant at) =>
-        Fault.Unless(Dated.Contains(at.InUtc().Date), RhinoReason.Outside, at).Map(_ => DateTime.SpecifyKind(at.ToDateTimeUtc(), DateTimeKind.Unspecified));
+        Fault.Unless(Dated.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => DateTime.SpecifyKind(at.ToDateTimeUtc(), DateTimeKind.Unspecified));
 
     // --- [DAYS]
 
@@ -107,7 +107,7 @@ public sealed record SunSite {
     private static readonly DateInterval Dated = new(new LocalDate(1971, 1, 1), new LocalDate(2105, 12, 31));
 
     public Fin<SunDay> Day(LocalDate date) =>
-        from dated in Fault.Unless(Dated.Contains(date), RhinoReason.Outside, date)
+        from dated in Fault.Unless(Dated.Contains(date), RhinoReason.OutOfRange, date)
         let altitude = fun((double hour) => Sun.AltitudeFromValues(
             Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), Hours, Minutes, date.ToDateTimeUnspecified(), hour))
         let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
@@ -177,7 +177,7 @@ public sealed partial class SunWindow {
         (Fault.Unless(start <= end, RhinoReason.Invalid, (start, end)),
          Fault.Unless(step.Years is 0 && step.Months is 0 && (step.HasTimeComponent ? !step.HasDateComponent && start.Date == end.Date : start.TimeOfDay == end.TimeOfDay), RhinoReason.Invalid, step)
              .Bind(_ => Conversions.Whole(step.ToDuration(), step.HasTimeComponent ? Duration.FromMinutes(1) : Duration.FromDays(1)))
-             .Bind(static count => Fault.Unless(count > 0, RhinoReason.Outside, count)))
+             .Bind(static count => Fault.Unless(count > 0, RhinoReason.OutOfRange, count)))
             .Apply(static (_, _) => unit)
             .As();
 

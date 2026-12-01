@@ -30,7 +30,7 @@ public sealed partial class Tolerances {
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref double absolute, ref double relative, ref double angle) =>
         validationError = double.IsFinite(absolute) && absolute > 0d && relative is > 0d and < 1d && angle is > 0d and <= Math.PI
             ? null
-            : Fault.Of(RhinoReason.Outside, (absolute, relative, angle));
+            : Fault.Of(RhinoReason.OutOfRange, (absolute, relative, angle));
 }
 
 [ComplexValueObject(SkipToString = true)]
@@ -51,7 +51,7 @@ public sealed partial class UnitsAndTolerances {
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref LengthUnit lengthUnit, ref Tolerances tolerances, ref DistanceDisplayMode display, ref int precision) =>
         validationError = Enum.IsDefined(display) && precision is >= 0 and <= 8
             ? null
-            : Fault.Of(RhinoReason.Outside, (display, precision));
+            : Fault.Of(RhinoReason.OutOfRange, (display, precision));
 
     public IO<Unit> Write(RhinoDoc doc, Space space) =>
         Commits.Undoable(doc, $"{space.Name} {nameof(UnitsAndTolerances)}", IO.lift(() => space.Read(doc)), value => Assigned(doc, space, value), this);

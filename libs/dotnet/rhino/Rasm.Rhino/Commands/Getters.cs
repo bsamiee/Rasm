@@ -116,7 +116,7 @@ public sealed record EdgeSlideRequest<TGeometry, T>(string Prompt, TGeometry Geo
     public EdgeSlide Slide { get; init; } = new(Across: true, Absolute: false, Smoothness: 0d, Amount: 0d);
 }
 
-public sealed record StageKit<TStage, TValue>(
+public sealed record StageTransitions<TStage, TValue>(
     Func<TStage, IO<StageStep<TStage, TValue>>> Advance,
     Func<TStage, IO<StageStep<TStage, TValue>>> Replace,
     Func<Error, IO<StageStep<TStage, TValue>>> Retry,
@@ -126,8 +126,8 @@ public sealed record StageKit<TStage, TValue>(
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record StageStep<TStage, TValue> {
     internal static IO<Next<(TStage Current, Seq<TStage> Earlier), TValue>> Transition(
-        (TStage Current, Seq<TStage> Earlier) trail, Func<TStage, StageKit<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt) =>
-        prompt(trail.Current, Kit(trail)).Bind(step => step.Switch(
+        (TStage Current, Seq<TStage> Earlier) trail, Func<TStage, StageTransitions<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt) =>
+        prompt(trail.Current, Transitions(trail)).Bind(step => step.Switch(
             trail,
             advance: static (at, advance) => IO.pure(Next.Loop<(TStage Current, Seq<TStage> Earlier), TValue>((advance.Stage, advance.Undoable ? at.Current.Cons(at.Earlier) : at.Earlier))),
             back: static (_, back) => IO.pure(Next.Loop<(TStage Current, Seq<TStage> Earlier), TValue>((back.Stage, back.Earlier))),
@@ -136,7 +136,7 @@ public abstract partial record StageStep<TStage, TValue> {
 
     private static readonly Func<Error, IO<StageStep<TStage, TValue>>> Retried = static error => IO.pure<StageStep<TStage, TValue>>(new Retry(error));
 
-    private static StageKit<TStage, TValue> Kit((TStage Current, Seq<TStage> Earlier) trail) =>
+    private static StageTransitions<TStage, TValue> Transitions((TStage Current, Seq<TStage> Earlier) trail) =>
         new(
             static stage => IO.pure<StageStep<TStage, TValue>>(new Advance(stage, Undoable: true)),
             static stage => IO.pure<StageStep<TStage, TValue>>(new Advance(stage, Undoable: false)),
@@ -453,7 +453,7 @@ public static class Getters {
 
     // --- [STAGES]
 
-    public static IO<TValue> Stages<TStage, TValue>(TStage entry, Func<TStage, StageKit<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt) =>
+    public static IO<TValue> Stages<TStage, TValue>(TStage entry, Func<TStage, StageTransitions<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt) =>
         Monad.recur((Current: entry, Earlier: Seq<TStage>()), trail => StageStep<TStage, TValue>.Transition(trail, prompt)).As();
 
     // --- [WAITING]

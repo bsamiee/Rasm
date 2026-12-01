@@ -21,7 +21,7 @@ public sealed record MassSubject {
     public Seq<Transform> Placements { get; }
 
     public static Fin<MassSubject> Validated(MassSource source, double density, Seq<Transform> placements) =>
-        Fault.Unless(double.IsFinite(density) && density >= 0d, RhinoReason.Outside, density).Map(_ => new MassSubject(source, density, placements));
+        Fault.Unless(double.IsFinite(density) && density >= 0d, RhinoReason.OutOfRange, density).Map(_ => new MassSubject(source, density, placements));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

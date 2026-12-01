@@ -56,10 +56,10 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
     // --- [DOCUMENTS]
 
     [SupportedOSPlatform("macos27.0")]
-    public unsafe IO<Guid> Put(RhinoDoc doc, Option<Guid> replaced) =>
+    public unsafe IO<Guid> Set(RhinoDoc doc, Option<Guid> replaced) =>
         from face in IO.lift(Lower)
         from id in Native.Call<Guid>((doc.RuntimeSerialNumber, replaced), (_, placed) =>
-            NativeMethods.rasm_rhino_document_cage_put(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, face, placed))
+            NativeMethods.rasm_rhino_document_cage_set(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, face, placed))
         select id;
 
     [SupportedOSPlatform("macos27.0")]

@@ -33,8 +33,8 @@ public sealed class EditsTests {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
         Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stages.InPlace<LineCurve>(), line, [
             Steps.Of<LineCurve>(static _ => true),
-            Steps.Derived<LineCurve>(static held => IO.fail<LineCurve>(Fault.Of(RhinoReason.Outside, held.GetLength())))]));
-        Assert.Equal((RhinoReason.Outside, Some(1), (object?)1d), (fault.Reason, fault.Index, fault.Subject));
+            Steps.Derived<LineCurve>(static held => IO.fail<LineCurve>(Fault.Of(RhinoReason.OutOfRange, held.GetLength())))]));
+        Assert.Equal((RhinoReason.OutOfRange, Some(1), (object?)1d), (fault.Reason, fault.Index, fault.Subject));
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class EditsTests {
             GeometryBase geometry = solid ? brep : mesh;
             HashMap<ComponentIndexType, int> counts = solid ? BrepCounts : MeshCounts;
             Seq<(Option<RhinoReason>, Option<int>)> expected = toSeq(components).Map((component, at) => counts.Find(component.ComponentIndexType).Match(
-                Some: count => component.Index >= 0 && component.Index < count ? Option<(Option<RhinoReason>, Option<int>)>.None : Some((Some(RhinoReason.Outside), Some(at))),
+                Some: count => component.Index >= 0 && component.Index < count ? Option<(Option<RhinoReason>, Option<int>)>.None : Some((Some(RhinoReason.OutOfRange), Some(at))),
                 None: () => Some((Some(RhinoReason.Mismatched), Some(at))))).Somes().Strict();
             Assert.Equal(
                 expected,

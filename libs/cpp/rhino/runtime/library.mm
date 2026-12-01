@@ -41,9 +41,9 @@ auto session_of(const ON_UUID& product) -> std::unique_ptr<RasmRhinoSession> {
     });
 }
 
-auto open_session(std::uint64_t face_digest, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
+auto open_session(std::uint64_t interface_digest, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
     return !::RhinoIsMainThread()                                                                                                                    ? std::unexpected{Refusal::Declined}
-           : face_digest != RASM_RHINO_FACE_DIGEST || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
+           : interface_digest != RASM_RHINO_INTERFACE_DIGEST || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
            : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
                                    : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{session_of(product)};
 }
@@ -58,8 +58,8 @@ constexpr auto endings = std::to_array<Ending>({
 
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_open(uint64_t face_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session) noexcept {
-    return status_of(open_session(face_digest, std::bit_cast<ON_UUID>(product)), *session);
+extern "C" RasmRhinoStatus rasm_rhino_open(uint64_t interface_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session) noexcept {
+    return status_of(open_session(interface_digest, std::bit_cast<ON_UUID>(product)), *session);
 }
 
 extern "C" void rasm_rhino_close(RasmRhinoSession* _Nonnull session) noexcept { ProtectedRegion::end(std::unique_ptr<RasmRhinoSession>{session}); }

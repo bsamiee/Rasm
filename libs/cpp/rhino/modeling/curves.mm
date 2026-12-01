@@ -19,7 +19,7 @@ namespace {
 
 auto make_radius_spline(const ON_Interval& domain, std::span<const RasmRhinoRadiusSplineData> data, bool closed) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     if (data.empty() || !std::in_range<int>(data.size())) {
-        return std::unexpected{Refusal::Outside};
+        return std::unexpected{Refusal::OutOfRange};
     }
     if (!domain.IsIncreasing() || !std::ranges::all_of(data, [](const RasmRhinoRadiusSplineData& entry) { return ON_IsValid(entry.t) && ON_IsValid(entry.distance); })
         || std::ranges::adjacent_find(data, std::ranges::greater_equal{}, &RasmRhinoRadiusSplineData::t) != data.end()) {

@@ -102,7 +102,7 @@ public abstract partial record Spacing {
                 Conversions.Required(at.Path.DivideEquidistant(equidistant.Chord, out double[] parameters)).Map(_ => toSeq(parameters)),
             lengths: static (at, lengths) =>
                 Conversions.Required(at.Path.NormalizedLengthParameters([.. lengths.Normalized], at.Tolerances.Absolute, at.Tolerances.Relative)).Map(static found => toSeq(found)),
-            parameters: static (at, parameters) => Products.Each(parameters.Values, (t, index) => Fault.Unless(at.Path.Domain.IncludesParameter(t), RhinoReason.Outside, t, index).Map(_ => t)),
+            parameters: static (at, parameters) => Products.Each(parameters.Values, (t, index) => Fault.Unless(at.Path.Domain.IncludesParameter(t), RhinoReason.OutOfRange, t, index).Map(_ => t)),
             inflections: static (at, _) => at.Path.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters),
             curvatureMaxima: static (at, _) => at.Path.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters),
             extremes: static (at, extremes) => toSeq(at.Path.ExtremeParameters(extremes.Direction)) switch {
@@ -145,7 +145,7 @@ public abstract partial record Law {
 
         public static Fin<Through> Validated(Seq<(double At, double Value)> keys) =>
             toSeq(keys.DistinctBy(static key => key.At).OrderBy(static key => key.At)) switch {
-                var sorted => Fault.Unless(sorted.Count >= 2 && sorted.ForAll(static key => double.IsFinite(key.At) && double.IsFinite(key.Value)), RhinoReason.Outside, sorted.Count)
+                var sorted => Fault.Unless(sorted.Count >= 2 && sorted.ForAll(static key => double.IsFinite(key.At) && double.IsFinite(key.Value)), RhinoReason.OutOfRange, sorted.Count)
                     .Map(_ => new Through(sorted, CubicSpline.InterpolatePchipSorted([.. sorted.Map(static key => key.At)], [.. sorted.Map(static key => key.Value)]))),
             };
     }
@@ -193,9 +193,9 @@ public abstract partial record Frames {
         Switch(
             tolerances,
             through: static (_, through) => Indexed(through.At),
-            linear: static (_, linear) => Fault.Unless(linear.Count >= 1, RhinoReason.Outside, linear.Count)
+            linear: static (_, linear) => Fault.Unless(linear.Count >= 1, RhinoReason.OutOfRange, linear.Count)
                 .Map(_ => Indexed(toSeq(Range(0, linear.Count)).Map(at => linear.Start with { Origin = linear.Start.Origin + (linear.Step * at) }).Strict())),
-            polar: static (_, polar) => Fault.Unless(polar.Count >= 1 && double.IsFinite(polar.Sweep), RhinoReason.Outside, (polar.Count, polar.Sweep))
+            polar: static (_, polar) => Fault.Unless(polar.Count >= 1 && double.IsFinite(polar.Sweep), RhinoReason.OutOfRange, (polar.Count, polar.Sweep))
                 .Bind(_ => Products.Each(toSeq(Range(0, polar.Count)), (step, index) => polar.Start switch {
                     var plane => Fault.Unless(plane.Transform(Transform.Rotation(polar.Step * step, polar.Axis.Direction, polar.Axis.From)), RhinoReason.Declined, step, index).Map(_ => plane),
                 }))

@@ -49,7 +49,7 @@ auto build_cage(ON_NurbsCage& cage, const RasmRhinoCage& face) -> std::expected<
         const auto [count0, count1, count2] = std::to_array(face.cv_count);
         int cv_capacity{static_cast<int>(sizeof(ON_3dPoint) / sizeof(double))};
         if (ckd_mul(&cv_capacity, cv_capacity, count0) || ckd_mul(&cv_capacity, cv_capacity, count1) || ckd_mul(&cv_capacity, cv_capacity, count2)) {
-            return std::unexpected{Refusal::Outside};
+            return std::unexpected{Refusal::OutOfRange};
         }
         return require(cage.Create(corners.data(), order0, order1, order2, count0, count1, count2) && std::ranges::equal(cage.m_order, face.order), Refusal::Invalid);
     });
@@ -65,7 +65,7 @@ auto place_cage(const ON_3dmObjectAttributes& attributes, const RasmRhinoCage& f
     });
 }
 
-auto put_cage(const RasmRhinoObject& target, const RasmRhinoCage& face) -> std::expected<RasmRhinoUuid, Refusal> {
+auto set_cage(const RasmRhinoObject& target, const RasmRhinoCage& face) -> std::expected<RasmRhinoUuid, Refusal> {
     return ON_UuidIsNil(std::bit_cast<ON_UUID>(target.id))
                ? document_of(target.document).and_then([&face](CRhinoDoc& found) {
                      return place_cage(found.DefaultObjectAttributes(), face, [&found](CRhinoCageObject* placed) { return found.AddObject(placed); });
@@ -193,7 +193,7 @@ auto capture_joining(const RasmRhinoObject& target, const ON_SimpleArray<ON_UUID
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_put(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id) noexcept { return status_of(put_cage(object, cage), *id); }
+extern "C" RasmRhinoStatus rasm_rhino_document_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id) noexcept { return status_of(set_cage(object, cage), *id); }
 
 extern "C" RasmRhinoStatus rasm_rhino_document_cage_read(const void* _Nonnull geometry, RasmRhinoCage* _Nonnull cage, void* _Nonnull points, void* _Nonnull weights) noexcept {
     return status_of(nurbs_cage_of(*static_cast<const ON_Geometry*>(geometry)).and_then(form_of).transform([cage, points, weights](CageForm form) noexcept {

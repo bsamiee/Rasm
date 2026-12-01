@@ -29,7 +29,7 @@ auto straighten(const ON_Brep& brep, double tolerance) {
 auto merge_cylindrical_faces(const ON_Brep& brep, std::int32_t face0, std::int32_t face1, double tolerance, double angle_tolerance) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     const ON_COMPONENT_INDEX first{ON_COMPONENT_INDEX::brep_face, face0};
     const ON_COMPONENT_INDEX second{ON_COMPONENT_INDEX::brep_face, face1};
-    return brep.Face(first) == nullptr || brep.Face(second) == nullptr ? std::unexpected{Refusal::Outside}
+    return brep.Face(first) == nullptr || brep.Face(second) == nullptr ? std::unexpected{Refusal::OutOfRange}
            : face0 == face1 ? std::unexpected{Refusal::Invalid}
                             : modify(std::unique_ptr<ON_Brep>{ON_Brep::New(brep)},
                                      [first, second, tolerance, angle_tolerance](ON_Brep& merged) { return RhinoMergeCylindricalFaces(merged, first, second, tolerance, angle_tolerance); });

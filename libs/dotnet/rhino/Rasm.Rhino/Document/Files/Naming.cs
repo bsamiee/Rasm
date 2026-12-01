@@ -45,12 +45,12 @@ public sealed partial class OutputVersion : IMinMaxValue<OutputVersion> {
 
     public static OutputVersion MaxValue { get; } = new(int.MaxValue);
 
-    public Fin<OutputVersion> Next() => _value < MaxValue._value ? Validated(_value + 1) : Fault.Of(RhinoReason.Outside, _value);
+    public Fin<OutputVersion> Next() => _value < MaxValue._value ? Validated(_value + 1) : Fault.Of(RhinoReason.OutOfRange, _value);
 
     public static Fin<OutputVersion> Validated(int value) => TryCreate(value, out OutputVersion? version, out Fault<RhinoReason>? fault) ? version : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref int value) =>
-        validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.Outside, value);
+        validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.OutOfRange, value);
 }
 
 [ValueObject<int>]
@@ -63,7 +63,7 @@ public sealed partial class SequenceNumber : IMinMaxValue<SequenceNumber> {
     public static Fin<SequenceNumber> Validated(int value) => TryCreate(value, out SequenceNumber? number, out Fault<RhinoReason>? fault) ? number : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref int value) =>
-        validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.Outside, value);
+        validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.OutOfRange, value);
 }
 
 [Union]

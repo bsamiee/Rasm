@@ -23,7 +23,7 @@ enum class Refusal : std::uint8_t {
     Declined = RasmRhinoStatusDeclined,
     Missing = RasmRhinoStatusMissing,
     Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
+    OutOfRange = RasmRhinoStatusOutOfRange,
     Mismatched = RasmRhinoStatusMismatched,
     Unsupported = RasmRhinoStatusUnsupported,
 };

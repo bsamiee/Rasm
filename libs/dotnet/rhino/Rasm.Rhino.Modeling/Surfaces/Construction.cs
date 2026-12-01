@@ -35,7 +35,7 @@ public sealed partial class PointGrid {
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref Seq<Point3d> points, ref int uCount) =>
         validationError = uCount >= 2 && points.Count / uCount >= 2 && points.Count % uCount is 0
             ? null
-            : Fault.Of(RhinoReason.Outside, (Points: points.Count, UCount: uCount));
+            : Fault.Of(RhinoReason.OutOfRange, (Points: points.Count, UCount: uCount));
 }
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -58,7 +58,7 @@ public sealed partial class HermiteGrid {
         ref Fault<RhinoReason>? validationError, ref AscendingParameters u, ref AscendingParameters v, ref Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations) =>
         validationError = stations.Count == (long)u.Values.Count * v.Values.Count
             ? null
-            : Fault.Of(RhinoReason.Outside, (Stations: stations.Count, UCount: u.Values.Count, VCount: v.Values.Count));
+            : Fault.Of(RhinoReason.OutOfRange, (Stations: stations.Count, UCount: u.Values.Count, VCount: v.Values.Count));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

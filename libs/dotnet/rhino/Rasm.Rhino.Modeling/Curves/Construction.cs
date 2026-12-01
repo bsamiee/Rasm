@@ -84,7 +84,7 @@ public static class CurveConstruction {
     private static Fin<Seq<Interval>> Cuts(Curve curve, Seq<double> corners, double before, double after) {
         Seq<Interval> spans = corners.Map(corner => curve.GetLength(new Interval(curve.Domain.T0, corner))).Map(at => new Interval(at - before, at + after)).Strict();
         Seq<Interval> edges = 0d.Cons(spans.Map(static span => span.T1)).Zip(spans.Map(static span => span.T0).Add(curve.GetLength()), static (start, end) => new Interval(start, end)).Strict();
-        return from apart in Products.Each(edges, static (edge, index) => Fault.Unless(edge.T0 < edge.T1, RhinoReason.Outside, edge, index))
+        return from apart in Products.Each(edges, static (edge, index) => Fault.Unless(edge.T0 < edge.T1, RhinoReason.OutOfRange, edge, index))
                from cuts in Products.Each(spans, (span, _) => (CurveMeasure.Length.Resolve(curve, span.T0), CurveMeasure.Length.Resolve(curve, span.T1)).Apply(static (start, end) => new Interval(start, end)).As())
                select cuts;
     }

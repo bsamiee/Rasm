@@ -38,7 +38,7 @@ public:
     auto add(Make make) -> std::expected<RasmRhinoHandle, Refusal> {
         const std::optional<std::uint32_t> index = reserve();
         if (!index) {
-            return std::unexpected{Refusal::Outside};
+            return std::unexpected{Refusal::OutOfRange};
         }
         const RasmRhinoHandle handle = handle_at(*index);
         const Reservation reservation{*this, *index};

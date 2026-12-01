@@ -1502,7 +1502,7 @@ auto style_look_of(const List& list, Evaluation& evaluation, std::uint32_t style
 }
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const RasmRhinoTransition& transition, Clock::time_point now) -> std::expected<void, Refusal> {
-    return require(std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), RasmRhinoRange{.first = first, .count = static_cast<std::uint32_t>(values.size())}), Refusal::Outside)
+    return require(std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), RasmRhinoRange{.first = first, .count = static_cast<std::uint32_t>(values.size())}), Refusal::OutOfRange)
         .and_then([&] { return require(std::ranges::all_of(values, [](double value) { return std::isfinite(value); }), Refusal::Invalid); })
         .transform([&] {
             for (const auto [component, target] : std::views::zip(std::views::iota(first), values)) {

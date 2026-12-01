@@ -26,7 +26,7 @@ Packages sit in one folder per vendor or field:
 ```text
 libs/cpp/
 ├── <vendor>/                     One vendor's SDK, a folder per SDK concept
-│   └── <concept>/                C face, units, and state of one concept
+│   └── <concept>/                C interface, units, and state of one concept
 └── <field>/<package>/            One concept of a field, naming no vendor
 tests/libs/cpp/
 └── <package>/<suite>/
@@ -87,14 +87,14 @@ Each family builds what its toolchain serves:
 - `xcode-asan` leaves out `implicit-conversion` and `float-divide-by-zero`, as inline code of SDK headers compiles into the library
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds (suites, fuzz harnesses, tools)
 - `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
-- C faces state source property `LANGUAGE` `C`, so verification compiles each as C17 (`CMAKE_C_STANDARD` of `tree`) and units include it as Objective-C++
-- `package.cmake` turns `-Wnullability-extension` off for C and C++ in verification builds alone, as both call the nullability qualifiers of a face an extension and suites verify faces as C++
+- Interface headers state source property `LANGUAGE` `C`, so verification compiles each as C17 (`CMAKE_C_STANDARD` of `tree`) and units include it as Objective-C++
+- `package.cmake` turns `-Wnullability-extension` off for C and C++ in verification builds alone, as both call the nullability qualifiers of an interface header an extension and suites verify interface headers as C++
 - `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
 - Members take `package.cmake`'s warning set as target options, so a member's CMake names no warning flag
 - `package.cmake` exports the prefix `rasm_` from each shared member, through the version script `exports.map` it writes on Linux
 - `package.cmake` removes `<library>.dSYM` and runs the compiler's `dsymutil` after each shared or module library links on macOS, in every configuration, lint builds aside
 - `build--cmake` caches the artifacts CMake's codemodel names, so a cache hit restores no dSYM
-- `.clangd` reads database `.artifacts/cmake/lint` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++ and whose faces parse as C17
+- `.clangd` reads database `.artifacts/cmake/lint` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++ and whose interface headers parse as C17
 - `.clangd` parses Metal files as C++17 and reports none of their diagnostics
 
 ## [03]-[TOOLCHAINS]
@@ -131,10 +131,10 @@ mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at
 ## [05]-[RASM_RHINO]
 
 Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, and covers what RhinoCommon cannot reach, a capability C# reaches staying in C#:
-- Concept folders are `runtime`, `input`, `ui`, `display`, `document`, `events`, `grips`, `gumball`, `modeling`, and `widgets`, each holding its face `<concept>/<concept>.h` and its `.mm` units, and `display` also the display list face `drawing.h`
+- Concept folders are `runtime`, `input`, `ui`, `display`, `document`, `events`, `grips`, `gumball`, `modeling`, and `widgets`, each holding its interface header `<concept>/<concept>.h` and its `.mm` units, and `display` also the display list header `drawing.h`
 - `input`, `ui`, `display`, `events`, `grips`, and `widgets` hold what lives between calls in a `state.hpp`, and `runtime/library.mm` constructs each state
 - `runtime/session.hpp` forward-declares those states, so a state edit recompiles its own concept alone
-- `runtime/runtime.h` is the shared face header, with the status, session, and value aggregates every concept reads
+- `runtime/runtime.h` is the shared interface header, with the status, session, and value aggregates every concept reads
 - `runtime/status.hpp`, `handles.hpp`, `callbacks.hpp`, and `decoding.hpp` name no SDK type, so suites compile them in the `llvm` family
 - `runtime/status.hpp` holds `Refusal` and the `status_of` overloads an entry answers through
 - `runtime/handles.hpp` holds `Pool`
@@ -143,13 +143,13 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the geometry decoders
 - `runtime/retirement.hpp` holds `ProtectedRegion`, and an object retired through it ends on the main queue once no region is in progress
 - `runtime` opens namespace `rasm::rhino`, and every other concept `rasm::rhino::<concept>`, which resolves `runtime` unqualified
-- Faces are the public `HEADERS` file set, and file set `private_headers` holds each `.hpp`
-- `install(TARGETS)` puts faces under `${CMAKE_INSTALL_INCLUDEDIR}/rhino`, and `rasm-rhino.cps` names `${CMAKE_INSTALL_INCLUDEDIR}` as the include directory
+- Interface headers are the public `HEADERS` file set, and file set `private_headers` holds each `.hpp`
+- `install(TARGETS)` puts interface headers under `${CMAKE_INSTALL_INCLUDEDIR}/rhino`, and `rasm-rhino.cps` names `${CMAKE_INSTALL_INCLUDEDIR}` as the include directory
 - `rasm-rhino.cps` requires `rhino_sdk_cpp`, so the install puts its config package under `${CMAKE_INSTALL_LIBDIR}/cmake/rhino_sdk_cpp`, read from a consumer's `RHINO_SDK_CPP_ROOT`
 - Project `rasm-rhino` states no `COMPAT_VERSION`, so its `.cps` file provides its own version alone
 - Package preset `xcode` packs the install tree, its library stripped, as a `TXZ`, and release version actions move `project(VERSION)` by the package's own commits
 
-Faces of the package take one form per decision:
+Interface headers of the package take one form per decision:
 
 | [INDEX] | [DECISION]                  | [FORM]                                                                                |
 | :-----: | :-------------------------- | :------------------------------------------------------------------------------------ |
@@ -165,15 +165,15 @@ Faces of the package take one form per decision:
 |  [10]   | Geometry leaving            | Heap object `Interop.CreateFromNativePointer` adopts                                  |
 |  [11]   | Callbacks                   | `on(context, event)` beside `released(context)`, ended by `rasm_rhino_release`        |
 |  [12]   | Threads                     | Rhino's main thread, where C# runs each call and `rasm_rhino_open` alone succeeds     |
-|  [13]   | Version                     | Digest of every face header, compared by `rasm_rhino_open`                            |
+|  [13]   | Version                     | Digest of every interface header, compared by `rasm_rhino_open`                       |
 |  [14]   | SDK booleans                | `uint8_t`, nonzero for true, as C states no `bool` width a binding reads              |
 
-- `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `Outside`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
+- `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `OutOfRange`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
-- `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Declined` off Rhino's main thread, `Unsupported` unless the face digest and the SDK release match, and `Invalid` for a nil product id
-- Face digests are the first 64 bits of the SHA-256 `digest.cmake` takes over each face's sorted `<sha256>  <path>` line, and both builds run it
-- Renaming a face, swapping content between faces, or editing any header changes the digest
-- `RASM_RHINO_FACE_DIGEST` reaches `runtime/library.mm` and each target linking the package, and an edited face configures the tree again
+- `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Declined` off Rhino's main thread, `Unsupported` unless the interface digest and the SDK release match, and `Invalid` for a nil product id
+- Interface digests are the first 64 bits of the SHA-256 `digest.cmake` takes over each header's sorted `<sha256>  <path>` line, and both builds run it
+- Renaming an interface header, swapping content between headers, or editing any header changes the digest
+- `RASM_RHINO_INTERFACE_DIGEST` reaches `runtime/library.mm` and each target linking the package, and an edited interface header configures the tree again
 - Class identities derive from the product's plug-in id, so each product's copy of the library registers classes of its own
 - `Registration::ask` takes its registration by value, so every call in flight holds the callback set and `released` runs once, after every call in flight returned
 - `ask` answers `Missing` where its engine's slot went during the call, and an engine reads an event's answer after `Done` alone
@@ -185,7 +185,7 @@ Faces of the package take one form per decision:
 
 ## [06]-[BINDINGS]
 
-Target `GenerateBindings` of `.config/ClangSharp.targets` runs ClangSharpPInvokeGenerator over a project's `BindingHeader` items into one `<MethodClassName>.g.cs` per method class, and `Rasm.Rhino.csproj` binds every face header into one `NativeMethods.g.cs`:
+Target `GenerateBindings` of `.config/ClangSharp.targets` runs ClangSharpPInvokeGenerator over a project's `BindingHeader` items into one `<MethodClassName>.g.cs` per method class, and `Rasm.Rhino.csproj` binds every interface header into one `NativeMethods.g.cs`:
 - Root `Directory.Build.targets` imports `ClangSharp.targets` into every project, as an import condition reads no `BindingHeader` item
 - `Rasm.Metal.csproj` packs it at `buildTransitive/ClangSharp.targets`, which `Rasm.Metal.targets` imports for a package consumer embedding a Metal library
 - NuGet imports `buildTransitive/<package_id>.targets` of a package alone, and nothing of a project reference
@@ -197,11 +197,11 @@ Target `GenerateBindings` of `.config/ClangSharp.targets` runs ClangSharpPInvoke
 - `ListBindingInputs` writes each set's arguments under the generator's `--version` lines to `<MethodClassName>.rsp`, the generator's response file
 - Sets generate again once their response file, a header, a header of their include directory, or `ClangSharp.targets` changes
 - `GenerateBindings` inputs name every `BindingHeader`, so Nx hashes a header outside the project folder
-- `ReadFaceHeaders` of `Rasm.Rhino.csproj` writes constant `NativeMethods.FaceDigest` from `digest.cmake` on every build, as a renamed face changes no header's time
+- `ReadInterfaceHeaders` of `Rasm.Rhino.csproj` writes constant `NativeMethods.InterfaceDigest` from `digest.cmake` on every build, as a renamed header changes no header's time
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
 - `BindingRemap` rows bind each aggregate or scalar to the RhinoCommon or `System.Drawing` value type of its layout
-- `ReadFaceHeaders` adds a `BindingRemap` row binding each `<Kind>Flags` mask of a face header to its `FlagBits` enumeration, `Attribute` `System.Flags`
+- `ReadInterfaceHeaders` adds a `BindingRemap` row binding each `<Kind>Flags` mask of an interface header to its `FlagBits` enumeration, `Attribute` `System.Flags`
 - Rows name a RhinoCommon type as its namespace's members do (`PickStyle`, `DimensionStyle.ArrowType`), and their `Namespace` metadata reaches `--with-using`, which imports it at the generated file's top level, where `Rhino` names RhinoCommon's namespace and not `Rasm.Rhino`
 - Rows naming a type a global using already imports (`Rhino.Geometry`, `System`) state no namespace, and `System.Drawing` types keep their namespace, as importing it would make `Point` meet `Rhino.Geometry.Point` and `Font` meet `Rhino.DocObjects.Font`, which the font rows name simply
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
@@ -213,7 +213,7 @@ Target `GenerateBindings` of `.config/ClangSharp.targets` runs ClangSharpPInvoke
 - The three `librasm-oidn` libraries are `NativeAsset` rows of the `xcode` and `xcode-asan` trees with implicit dependency `rasm-oidn`, copied beside `Rasm.Metal.dll`, where the core loads the Metal device module from its own folder
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
-- `NativeSession.Open` passes the product's plug-in id and `NativeMethods.FaceDigest` to `rasm_rhino_open`
+- `NativeSession.Open` passes the product's plug-in id and `NativeMethods.InterfaceDigest` to `rasm_rhino_open`
 - `NativeSession` is the `SafeHandle` that `Session` disposes on Rhino's UI thread
 - `NativeSession.Call` holds its session through `DangerousAddRef`, which alone tells a closed session, and answers `Missing` for one
 - `ToFin` maps each status onto the `RhinoReason` of the same name, beside the subject its caller passes
@@ -246,7 +246,7 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
 - `tests/libs/cpp/rhino/runtime` finds Catch2 in `llvm` and registers no test
 - Suite `runtime` lists the `runtime` headers naming no SDK type in a file set `lint` compiles, and its Nx tasks hash them with no edge, as `lint` holds no `rasm-rhino`
-- `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every face header, and tests the dylib's facts in `xcode`
+- `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every interface header, and tests the dylib's facts in `xcode`
 - `nx test <suite> -c <workflow>` runs a suite's tests under sanitizer workflow `asan`, `tsan`, or `fuzz`
 - Hidden test preset `sanitizers` sets the runtime options of `asan` and `fuzz`, and test preset `tsan` sets its own
 

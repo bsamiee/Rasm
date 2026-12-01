@@ -88,7 +88,7 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
 
     private static Fin<Rimage> Decoded(string fileName, XElement xml, long body) =>
         from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
-        from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.Outside, size)
+        from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, size)
         from listed in Conversions.Required(xml.Element("post-effects-new"), subject: "post-effects-new")
         from effects in Products.Each(toSeq(listed.Elements()), (stage, _) => Stage(listed, stage)).Map(static stages => stages.Flatten())
         from planes in Products.Each(

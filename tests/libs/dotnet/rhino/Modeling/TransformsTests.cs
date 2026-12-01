@@ -85,13 +85,13 @@ public sealed class TransformsTests {
                 RhinoMath.SqrtEpsilon));
 
     [Fact]
-    public void ParameterBeyondEitherEndFailsAsOutside() =>
+    public void ParameterBeyondEitherEndFailsAsOutOfRange() =>
         Gen.OneOf(
                 Gen.Double[-10d, -1e-6],
                 Gen.Double[1d + 1e-6, 10d],
                 Gen.OneOf(Gen.Const(double.NaN), Gen.Const(double.PositiveInfinity), Gen.Const(double.NegativeInfinity), Gen.Const(double.BitDecrement(0d)), Gen.Const(double.BitIncrement(1d))))
             .Sample(static t =>
-                Assert.Equal(RhinoReason.Outside, Expect<Fault<RhinoReason>>.Failed(
+                Assert.Equal(RhinoReason.OutOfRange, Expect<Fault<RhinoReason>>.Failed(
                     Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail().Interpolate(Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail(), t)).Reason));
 
     [Fact]

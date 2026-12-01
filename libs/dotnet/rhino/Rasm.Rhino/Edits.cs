@@ -35,7 +35,7 @@ public static class Steps {
             Products.Each(components, (component, at) => Holds(geometry, component).Match(
                 Some: held => held
                     ? Fin.Succ(component)
-                    : Fault.Of(RhinoReason.Outside, (Component: component, Geometry: geometry.ObjectType), at),
+                    : Fault.Of(RhinoReason.OutOfRange, (Component: component, Geometry: geometry.ObjectType), at),
                 None: () => Fault.Of(RhinoReason.Mismatched, (Component: component.ComponentIndexType, Geometry: geometry.ObjectType), at)));
 
         public Fin<Seq<int>> Within(ComponentIndexType kind, Seq<int> indices) =>

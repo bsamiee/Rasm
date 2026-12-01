@@ -37,7 +37,7 @@ public sealed record MeshField {
 
     public static Fin<MeshField> Validated(Mesh mesh, Seq<double> values) =>
         (Fault.Unless(values.Count == mesh.Vertices.Count && mesh.TextureCoordinates.Count == mesh.Vertices.Count, RhinoReason.Mismatched, (values.Count, mesh.Vertices.Count, mesh.TextureCoordinates.Count)),
-         Products.Each(values, static (value, index) => Fault.Unless(double.IsFinite(value), RhinoReason.Outside, value, index)))
+         Products.Each(values, static (value, index) => Fault.Unless(double.IsFinite(value), RhinoReason.OutOfRange, value, index)))
             .Apply((_, _) => new MeshField(mesh, values)).As();
 }
 

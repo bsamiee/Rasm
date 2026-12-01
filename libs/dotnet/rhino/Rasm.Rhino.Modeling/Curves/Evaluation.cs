@@ -10,17 +10,17 @@ public sealed partial class AscendingParameters {
     public Seq<double> Values { get; }
 
     public static Fin<AscendingParameters> Validated(Seq<double> values) =>
-        (Fault.Unless(values.Count >= 2, RhinoReason.Outside, values.Count), Products.Each(values.Zip(values.Tail), static (pair, index) => Fault.Unless(pair.First < pair.Second, RhinoReason.Outside, pair, index)))
+        (Fault.Unless(values.Count >= 2, RhinoReason.OutOfRange, values.Count), Products.Each(values.Zip(values.Tail), static (pair, index) => Fault.Unless(pair.First < pair.Second, RhinoReason.OutOfRange, pair, index)))
             .Apply((_, _) => new AscendingParameters(values)).As();
 }
 
 [SmartEnum]
 public sealed partial class CurveMeasure {
     public static readonly CurveMeasure Parameter = new(static (curve, t) => Conversions.Within(curve.Domain, t));
-    public static readonly CurveMeasure Length = new(static (curve, length) => Fault.Unless(curve.LengthParameter(length, out double t), RhinoReason.Outside, length).Map(_ => t));
-    public static readonly CurveMeasure NormalizedLength = new(static (curve, length) => Fault.Unless(curve.NormalizedLengthParameter(length, out double t), RhinoReason.Outside, length).Map(_ => t));
+    public static readonly CurveMeasure Length = new(static (curve, length) => Fault.Unless(curve.LengthParameter(length, out double t), RhinoReason.OutOfRange, length).Map(_ => t));
+    public static readonly CurveMeasure NormalizedLength = new(static (curve, length) => Fault.Unless(curve.NormalizedLengthParameter(length, out double t), RhinoReason.OutOfRange, length).Map(_ => t));
     public static readonly CurveMeasure NurbsForm = new(static (curve, parameter) =>
-        Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(parameter, out double t), RhinoReason.Outside, parameter).Map(_ => t));
+        Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(parameter, out double t), RhinoReason.OutOfRange, parameter).Map(_ => t));
 
     [UseDelegateFromConstructor]
     internal partial Fin<double> Resolve(Curve curve, double value);

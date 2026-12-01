@@ -41,34 +41,34 @@ internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceD
 internal sealed record OutputEdit(OutputBook Book, int Current) {
     private Option<OutputTarget> Target => toSeq(Book.Targets).At(Current);
 
-    public Seq<OptionSpec<StageStep<OutputEdit, OutputBook>>> Options(RhinoDoc doc, StageKit<OutputEdit, OutputBook> kit) =>
+    public Seq<OptionSpec<StageStep<OutputEdit, OutputBook>>> Options(RhinoDoc doc, StageTransitions<OutputEdit, OutputBook> transitions) =>
         [
             OptionSpecs.Of("Add", OptionType.List(toSeq(TargetFile.Items), static file => file.Key), TargetFile.Png, file =>
-                kit.Advance(new OutputEdit(Book with { Targets = Book.Targets.Add(OutputTarget.Default.Retyped(file)) }, Book.Targets.Count))),
-            Exports.Literal(doc, "Folder", Book.Folder.ToValue(), text => OutputFolder.Validated(text).Map(held => this with { Book = Book with { Folder = held } }), kit),
-            Exports.Literal(doc, nameof(Stem), Book.Stem.ToValue(), text => Stem.Validated(text).Map(held => this with { Book = Book with { Stem = held } }), kit),
-            OptionSpecs.Of(nameof(Book.Overwrite), OptionType.Toggle(LabelPair.NoYes), Book.Overwrite, overwrite => kit.Advance(this with { Book = Book with { Overwrite = overwrite } })),
-            .. Book.Targets.IsEmpty ? [] : Seq(OptionSpecs.Of(nameof(Target), OptionType.Integer(1, Book.Targets.Count), Current + 1, index => kit.Advance(this with { Current = index - 1 }))),
-            .. Target.ToSeq().Bind(target => Targeted(target, kit)),
+                transitions.Advance(new OutputEdit(Book with { Targets = Book.Targets.Add(OutputTarget.Default.Retyped(file)) }, Book.Targets.Count))),
+            Exports.Literal(doc, "Folder", Book.Folder.ToValue(), text => OutputFolder.Validated(text).Map(held => this with { Book = Book with { Folder = held } }), transitions),
+            Exports.Literal(doc, nameof(Stem), Book.Stem.ToValue(), text => Stem.Validated(text).Map(held => this with { Book = Book with { Stem = held } }), transitions),
+            OptionSpecs.Of(nameof(Book.Overwrite), OptionType.Toggle(LabelPair.NoYes), Book.Overwrite, overwrite => transitions.Advance(this with { Book = Book with { Overwrite = overwrite } })),
+            .. Book.Targets.IsEmpty ? [] : Seq(OptionSpecs.Of(nameof(Target), OptionType.Integer(1, Book.Targets.Count), Current + 1, index => transitions.Advance(this with { Current = index - 1 }))),
+            .. Target.ToSeq().Bind(target => Targeted(target, transitions)),
         ];
 
-    private Seq<OptionSpec<StageStep<OutputEdit, OutputBook>>> Targeted(OutputTarget target, StageKit<OutputEdit, OutputBook> kit) =>
+    private Seq<OptionSpec<StageStep<OutputEdit, OutputBook>>> Targeted(OutputTarget target, StageTransitions<OutputEdit, OutputBook> transitions) =>
         [
-            OptionSpecs.Plain("Remove", None, hidden: false, _ => kit.Advance(new OutputEdit(Book with { Targets = Book.Targets.RemoveAt(Current) }, int.Max(Current - 1, 0)))),
-            OptionSpecs.Of(nameof(target.FileFormat), OptionType.List(toSeq(TargetFile.Items), static file => file.Key), target.FileFormat, file => Edited(kit, target.Retyped(file))),
-            OptionSpecs.Of(nameof(target.Alpha), OptionType.Toggle(LabelPair.NoYes), target.Alpha, alpha => Edited(kit, target with { Alpha = alpha })),
-            OptionSpecs.Of(nameof(target.ColorDepth), OptionType.List(target.FileFormat.Depths, static depth => depth.Key), target.ColorDepth, depth => Edited(kit, target with { ColorDepth = depth })),
+            OptionSpecs.Plain("Remove", None, hidden: false, _ => transitions.Advance(new OutputEdit(Book with { Targets = Book.Targets.RemoveAt(Current) }, int.Max(Current - 1, 0)))),
+            OptionSpecs.Of(nameof(target.FileFormat), OptionType.List(toSeq(TargetFile.Items), static file => file.Key), target.FileFormat, file => Edited(transitions, target.Retyped(file))),
+            OptionSpecs.Of(nameof(target.Alpha), OptionType.Toggle(LabelPair.NoYes), target.Alpha, alpha => Edited(transitions, target with { Alpha = alpha })),
+            OptionSpecs.Of(nameof(target.ColorDepth), OptionType.List(target.FileFormat.Depths, static depth => depth.Key), target.ColorDepth, depth => Edited(transitions, target with { ColorDepth = depth })),
             .. target.FileFormat == TargetFile.Exr
-                ? Seq(OptionSpecs.Of(nameof(target.Codec), OptionType.List(toSeq(ExrCompression.Items), static codec => codec.Key), target.Codec, codec => Edited(kit, target with { Codec = codec })))
+                ? Seq(OptionSpecs.Of(nameof(target.Codec), OptionType.List(toSeq(ExrCompression.Items), static codec => codec.Key), target.Codec, codec => Edited(transitions, target with { Codec = codec })))
                 : [],
             OptionSpecs.Of(nameof(target.Reader), OptionType.List(Option<LayerReader>.None.Cons(toSeq(LayerReader.Items).Map(Some)), static reader => reader.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
-                target.Reader, reader => Edited(kit, target with { Reader = reader })),
-            OptionSpecs.Of(nameof(target.Position), OptionType.Toggle(LabelPair.NoYes), target.Position, position => Edited(kit, target with { Position = position })),
-            OptionSpecs.Of(nameof(target.Quality), OptionType.Integer(1, 100), target.Quality, quality => Edited(kit, target with { Quality = quality })),
+                target.Reader, reader => Edited(transitions, target with { Reader = reader })),
+            OptionSpecs.Of(nameof(target.Position), OptionType.Toggle(LabelPair.NoYes), target.Position, position => Edited(transitions, target with { Position = position })),
+            OptionSpecs.Of(nameof(target.Quality), OptionType.Integer(1, 100), target.Quality, quality => Edited(transitions, target with { Quality = quality })),
         ];
 
-    private IO<StageStep<OutputEdit, OutputBook>> Edited(StageKit<OutputEdit, OutputBook> kit, OutputTarget target) =>
-        kit.Advance(this with { Book = Book with { Targets = Book.Targets.SetItem(Current, target) } });
+    private IO<StageStep<OutputEdit, OutputBook>> Edited(StageTransitions<OutputEdit, OutputBook> transitions, OutputTarget target) =>
+        transitions.Advance(this with { Book = Book with { Targets = Book.Targets.SetItem(Current, target) } });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -105,15 +105,15 @@ internal static class Exports {
         from graph in state.Graph(new PixelPass.Frame(), context)
         let colors = graph.Steps.Filter(step => graph.Context.Formed || step.Stage is PostEffectType.Early)
             .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty ? Some((point.Transform, step.Mix)) : None)
-        from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT to export") {
-            Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<LutChoice, LutChoice>>(None, kit.Done(choice))) },
+        from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT to export") {
+            Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<LutChoice, LutChoice>>(None, transitions.Done(choice))) },
             Options = [
-                OptionSpecs.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => kit.Advance(choice with { Size = size })),
-                OptionSpecs.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => kit.Advance(choice with { Low = (float)low })),
-                OptionSpecs.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => kit.Advance(choice with { Span = (float)span })),
-                OptionSpecs.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => kit.Advance(choice with { Gamut = gamut })),
-                Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), kit),
-                OptionSpecs.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => kit.Advance(choice with { Format = format })),
+                OptionSpecs.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => transitions.Advance(choice with { Size = size })),
+                OptionSpecs.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => transitions.Advance(choice with { Low = (float)low })),
+                OptionSpecs.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => transitions.Advance(choice with { Span = (float)span })),
+                OptionSpecs.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => transitions.Advance(choice with { Gamut = gamut })),
+                Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), transitions),
+                OptionSpecs.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => transitions.Advance(choice with { Format = format })),
             ],
         }))
         from table in Getters.Await(doc, "Baking LUT", None, _ => chosen.Bake(colors, context.Working))
@@ -131,13 +131,13 @@ internal static class Exports {
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
     private static IO<ExportFile> Reference(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
-        from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference image to export") {
-            Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<ReferenceChoice, ReferenceChoice>>(None, kit.Done(choice))) },
+        from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference image to export") {
+            Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<ReferenceChoice, ReferenceChoice>>(None, transitions.Done(choice))) },
             Options = [
-                OptionSpecs.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => kit.Advance(choice with { Preset = preset, Distribution = None })),
+                OptionSpecs.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => transitions.Advance(choice with { Preset = preset, Distribution = None })),
                 OptionSpecs.Of(nameof(choice.Distribution), OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
-                    choice.Distribution, distribution => kit.Advance(choice with { Distribution = distribution })),
-                OptionSpecs.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => kit.Advance(choice with { Seed = seed })),
+                    choice.Distribution, distribution => transitions.Advance(choice with { Distribution = distribution })),
+                OptionSpecs.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => transitions.Advance(choice with { Seed = seed })),
             ],
         }))
         from pass in IO.lift(chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting).Pass(extent, chosen.Seed))
@@ -165,9 +165,9 @@ internal static class Exports {
 
     private static IO<Unit> Booked(RhinoDoc doc) =>
         from book in OutputBook.Read(doc)
-        from edited in Getters.Stages<OutputEdit, OutputBook>(new OutputEdit(book, 0), (edit, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<OutputEdit, OutputBook>>("Output targets") {
-            Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<OutputEdit, OutputBook>>(None, kit.Done(edit.Book))) },
-            Options = edit.Options(doc, kit),
+        from edited in Getters.Stages<OutputEdit, OutputBook>(new OutputEdit(book, 0), (edit, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<OutputEdit, OutputBook>>("Output targets") {
+            Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<OutputEdit, OutputBook>>(None, transitions.Done(edit.Book))) },
+            Options = edit.Options(doc, transitions),
         }))
         from written in edited.Written(doc)
         select written;
@@ -175,12 +175,12 @@ internal static class Exports {
     // --- [ENTRIES]
 
     internal static OptionSpec<StageStep<TStage, TValue>> Literal<TStage, TValue>(
-        RhinoDoc doc, string caption, string current, Func<string, Fin<TStage>> parsed, StageKit<TStage, TValue> kit) =>
+        RhinoDoc doc, string caption, string current, Func<string, Fin<TStage>> parsed, StageTransitions<TStage, TValue> transitions) =>
         OptionSpecs.Plain(caption, Conversions.Present(current), hidden: false, _ => Getters.Text(
             doc,
             new EntryRequest<GetString, string, StageStep<TStage, TValue>>(caption) {
-                Accept = new() { Nothing = Some(new NothingEntry<StageStep<TStage, TValue>>(Conversions.Present(current), parsed(current).Match(Succ: kit.Replace, Fail: kit.Retry))) },
+                Accept = new() { Nothing = Some(new NothingEntry<StageStep<TStage, TValue>>(Conversions.Present(current), parsed(current).Match(Succ: transitions.Replace, Fail: transitions.Retry))) },
             },
             literal: true,
-            entered => parsed(entered.Value).Match(Succ: kit.Advance, Fail: kit.Retry)));
+            entered => parsed(entered.Value).Match(Succ: transitions.Advance, Fail: transitions.Retry)));
 }

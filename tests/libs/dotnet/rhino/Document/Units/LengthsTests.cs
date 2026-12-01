@@ -46,26 +46,26 @@ public sealed class LengthsTests {
     // --- [LIMITS]
 
     [Fact]
-    public void TolerancesAreAcceptedExactlyInsideRhinoRangesAndOtherwiseFailAsOutside() =>
+    public void TolerancesAreAcceptedExactlyInsideRhinoRangesAndOtherwiseFailAsOutOfRange() =>
         Gen.OneOf(Absolute.Select(Inside.Relative, Inside.Angle), Inside.Absolute.Select(Relative, Inside.Angle), Inside.Absolute.Select(Inside.Relative, Angle)).Sample(static (absolute, relative, angle) => {
             Fin<Tolerances> validated = Tolerances.Validated(absolute, relative, angle);
             Assert.Equal(
                 double.IsFinite(absolute) && absolute > 0d && relative > 0d && relative < 1d && angle > 0d && angle <= Math.PI
                     ? Right<Option<RhinoReason>, (double, double, double)>((absolute, relative, angle))
-                    : Left<Option<RhinoReason>, (double, double, double)>(RhinoReason.Outside),
+                    : Left<Option<RhinoReason>, (double, double, double)>(RhinoReason.OutOfRange),
                 validated.Match(
                     Succ: static held => Right<Option<RhinoReason>, (double, double, double)>((held.Absolute, held.Relative, held.Angle)),
                     Fail: _ => Left<Option<RhinoReason>, (double, double, double)>(Expect<Fault<RhinoReason>>.Failed(validated).Reason)));
         }, iter: 10_000);
 
     [Fact]
-    public void DisplayIsAcceptedForADefinedModeAndAPrecisionFromZeroToEightAndOtherwiseFailsAsOutside() =>
+    public void DisplayIsAcceptedForADefinedModeAndAPrecisionFromZeroToEightAndOtherwiseFailsAsOutOfRange() =>
         Gen.OneOf(Gen.Enum<DistanceDisplayMode>(), Gen.Const((DistanceDisplayMode)99)).Select(Gen.OneOf(Gen.Int[-100, 100], Gen.OneOf(-1, 0, 8, 9))).Sample(static (display, precision) => {
             Fin<UnitsAndTolerances> validated = UnitsAndTolerances.Validated(LengthUnit.Millimeters, ModelGrid.Model, display, precision);
             Assert.Equal(
                 Enum.IsDefined(display) && precision is >= 0 and <= 8
                     ? Right<Option<RhinoReason>, (DistanceDisplayMode, int)>((display, precision))
-                    : Left<Option<RhinoReason>, (DistanceDisplayMode, int)>(RhinoReason.Outside),
+                    : Left<Option<RhinoReason>, (DistanceDisplayMode, int)>(RhinoReason.OutOfRange),
                 validated.Match(
                     Succ: static held => Right<Option<RhinoReason>, (DistanceDisplayMode, int)>((held.Display, held.Precision)),
                     Fail: _ => Left<Option<RhinoReason>, (DistanceDisplayMode, int)>(Expect<Fault<RhinoReason>>.Failed(validated).Reason)));

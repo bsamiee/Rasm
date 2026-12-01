@@ -77,9 +77,9 @@ auto all(const std::expected<Values, Refusal>&... checks) -> std::expected<void,
     return refused == refusals.end() ? std::expected<void, Refusal>{} : std::unexpected{**refused};
 }
 
-auto within(std::size_t size, std::uint32_t index) -> std::expected<void, Refusal> { return require(index < size, Refusal::Outside); }
+auto within(std::size_t size, std::uint32_t index) -> std::expected<void, Refusal> { return require(index < size, Refusal::OutOfRange); }
 
-auto within(std::size_t size, RasmRhinoRange range) -> std::expected<void, Refusal> { return require(holds(size, range), Refusal::Outside); }
+auto within(std::size_t size, RasmRhinoRange range) -> std::expected<void, Refusal> { return require(holds(size, range), Refusal::OutOfRange); }
 
 auto within(std::size_t size, RasmRhinoRange range, std::uint32_t step) -> std::expected<void, Refusal> {
     return within(size, range).and_then([range, step] { return require(range.count % step == 0U, Refusal::Invalid); });
@@ -460,7 +460,7 @@ auto copy_pools(const RasmRhinoDisplayList& face) -> std::expected<Rows, Refusal
 }
 
 auto reuse(std::optional<const Rows&> prior, std::size_t index) -> std::expected<std::shared_ptr<const ON_Geometry>, Refusal> {
-    return prior && index < prior->geometries.size() ? std::expected<std::shared_ptr<const ON_Geometry>, Refusal>{prior->geometries[index]} : std::unexpected{Refusal::Outside};
+    return prior && index < prior->geometries.size() ? std::expected<std::shared_ptr<const ON_Geometry>, Refusal>{prior->geometries[index]} : std::unexpected{Refusal::OutOfRange};
 }
 
 auto adopt(const ON_Geometry& source) -> std::expected<std::shared_ptr<const ON_Geometry>, Refusal> {
@@ -486,7 +486,7 @@ auto adopt_geometries(Rows rows, const RasmRhinoDisplayList& face, std::optional
 // --- [TEXT]
 
 auto widen(std::span<const std::uint16_t> utf16) -> std::expected<ON_wString, Refusal> {
-    return utf16.empty() ? std::expected<ON_wString, Refusal>{ON_wString{}} : require(std::in_range<int>(utf16.size()), Refusal::Outside).and_then([utf16] {
+    return utf16.empty() ? std::expected<ON_wString, Refusal>{ON_wString{}} : require(std::in_range<int>(utf16.size()), Refusal::OutOfRange).and_then([utf16] {
         const ON_UnicodeErrorParameters& masked = ON_UnicodeErrorParameters::MaskErrors;
         const int count = static_cast<int>(utf16.size());
         const int length = ON_ConvertUTF16ToWideChar(0, utf16.data(), count, nullptr, 0, nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr);
@@ -518,7 +518,7 @@ auto ranges_of(const Rows& rows, std::span<const RasmRhinoFont> fonts) -> std::v
 }
 
 auto strings_of(std::span<const std::uint16_t> characters, std::vector<RasmRhinoRange> ranges) -> std::expected<std::flat_map<std::uint64_t, ON_wString>, Refusal> {
-    return require(std::ranges::all_of(ranges, std::bind_front(holds, characters.size())), Refusal::Outside)
+    return require(std::ranges::all_of(ranges, std::bind_front(holds, characters.size())), Refusal::OutOfRange)
         .and_then([characters, &ranges] {
             std::ranges::sort(ranges, {}, key_of);
             const auto [first, last] = std::ranges::unique(ranges, {}, key_of);

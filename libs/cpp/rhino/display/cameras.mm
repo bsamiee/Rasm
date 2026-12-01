@@ -16,7 +16,7 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto match_perspective(std::uint32_t serial, const std::vector<ON_3dPoint>& world, std::span<const RasmRhinoScreenPoint> screen) -> std::expected<ON_Viewport, Refusal> {
-    return require(screen.size() >= 6U, Refusal::Outside)
+    return require(screen.size() >= 6U, Refusal::OutOfRange)
         .and_then([serial] { return present(CRhinoView::FromRuntimeSerialNumber(serial), Refusal::Missing); })
         .and_then([&world, screen](CRhinoView& view) -> std::expected<ON_Viewport, Refusal> {
             ON_3dmView matched;

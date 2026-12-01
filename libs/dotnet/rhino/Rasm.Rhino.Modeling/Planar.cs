@@ -92,11 +92,11 @@ public static class Planar {
             () => IO.lift(Products.Each(points, (point, index) => Local(tolerances, plane, point, index))),
             coordinates => criterion.Switch(
                 (Plane: plane, Points: Factory.CreateMultiPointFromCoords([.. coordinates]), HolesAllowed: holesAllowed),
-                maximumEdgeLength: static (at, of) => Fault.Unless(double.IsFinite(of.Length) && of.Length >= 0d, RhinoReason.Outside, of)
+                maximumEdgeLength: static (at, of) => Fault.Unless(double.IsFinite(of.Length) && of.Length >= 0d, RhinoReason.OutOfRange, of)
                     .Bind(_ => Region(at.Plane, ConcaveHull.ConcaveHullByLength(at.Points, of.Length, at.HolesAllowed))),
-                maximumEdgeLengthRatio: static (at, of) => Fault.Unless(of.Ratio is >= 0d and <= 1d, RhinoReason.Outside, of)
+                maximumEdgeLengthRatio: static (at, of) => Fault.Unless(of.Ratio is >= 0d and <= 1d, RhinoReason.OutOfRange, of)
                     .Bind(_ => Region(at.Plane, ConcaveHull.ConcaveHullByLengthRatio(at.Points, of.Ratio, at.HolesAllowed))),
-                alpha: static (at, of) => Fault.Unless(double.IsFinite(of.Radius) && of.Radius >= 0d, RhinoReason.Outside, of)
+                alpha: static (at, of) => Fault.Unless(double.IsFinite(of.Radius) && of.Radius >= 0d, RhinoReason.OutOfRange, of)
                     .Bind(_ => Region(at.Plane, ConcaveHull.AlphaShape(at.Points, of.Radius, at.HolesAllowed)))));
 
     // --- [DIAGRAMS]
@@ -105,7 +105,7 @@ public static class Planar {
         from envelope in IO.lift(() => Fault.Unless(frame.IsValid && frame.Width > 0 && frame.Height > 0, RhinoReason.Invalid, frame).Map(_ => new Envelope(frame.X.Min, frame.X.Max, frame.Y.Min, frame.Y.Max)))
         from coordinates in IO.lift(Products.Each(sites, (site, index) =>
             from at in Local(tolerances, frame.Plane, site, index)
-            from covered in Fault.Unless(envelope.Covers(at), RhinoReason.Outside, site, index)
+            from covered in Fault.Unless(envelope.Covers(at), RhinoReason.OutOfRange, site, index)
             select at))
         from diagram in IO.lift(() => {
             VoronoiDiagramBuilder builder = new() { ClipEnvelope = envelope, Tolerance = tolerances.Absolute };
@@ -145,14 +145,14 @@ public static class Planar {
         from lines in Products.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0, 0))
         from vertices in IO.lift(Products.Each(toSeq(lines.ToPolyline()), (vertex, _) => Local(tolerances, plane, vertex, index)))
         from ring in IO.lift(curve.IsClosed switch {
-            true => Fault.Unless(vertices.Count >= 4, RhinoReason.Outside, vertices.Count, index).Map(_ => vertices.Init.Add(vertices[0].Copy())),
+            true => Fault.Unless(vertices.Count >= 4, RhinoReason.OutOfRange, vertices.Count, index).Map(_ => vertices.Init.Add(vertices[0].Copy())),
             false => vertices,
         })
         select ring;
 
     private static Fin<Coordinate> Local(Tolerances tolerances, Plane plane, Point3d point, int index) =>
         from mapped in Fault.Unless(plane.RemapToPlaneSpace(point, out Point3d local), RhinoReason.Declined, point, index).Map(_ => local)
-        from flat in Fault.Unless(Math.Abs(mapped.Z) <= tolerances.Absolute, RhinoReason.Outside, mapped.Z, index)
+        from flat in Fault.Unless(Math.Abs(mapped.Z) <= tolerances.Absolute, RhinoReason.OutOfRange, mapped.Z, index)
         select new Coordinate(mapped.X, mapped.Y);
 
     private static Point3d World(Plane plane, Coordinate at) => plane.PointAt(at.X, at.Y);

@@ -55,7 +55,7 @@ public static class Channels {
                from inside in Fault.Unless(
                    rect is { Width: > 0, Height: > 0 } && Rectangle.Intersect(new Rectangle(0, 0, cpu.Width, cpu.Height), rect) == rect
                        && (long)rect.Width * rect.Height <= System.Array.MaxLength / components && rect.Width <= int.MaxValue / (components * sizeof(float)),
-                   RhinoReason.Outside, (rect, cpu.Width, cpu.Height))
+                   RhinoReason.OutOfRange, (rect, cpu.Width, cpu.Height))
                select Copied(cpu, rect, components, order);
     }
 

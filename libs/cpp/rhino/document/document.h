@@ -51,7 +51,7 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_rea
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, RasmRhinoUuid layer);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_put(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_read(const void* _Nonnull geometry, RasmRhinoCage* _Nonnull cage, void* _Nonnull points, void* _Nonnull weights);
 

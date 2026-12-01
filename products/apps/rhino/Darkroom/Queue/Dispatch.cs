@@ -96,44 +96,44 @@ internal static partial class Dispatch {
             new QueueTarget.Packaged(QueueTarget.Jobs(book.Folder), book.Stem, PackageUse.JobFile),
             new QueueTarget.Packaged(QueueTarget.Jobs(book.Folder), book.Stem, PackageUse.Handoff),
             new QueueTarget.Flamenco(QueueTarget.Jobs(book.Folder), book.Stem, settings.Flamenco))
-        from send in Getters.Stages<QueueRequest, IO<Unit>>(QueueRequest.Default, (request, kit) =>
+        from send in Getters.Stages<QueueRequest, IO<Unit>>(QueueRequest.Default, (request, transitions) =>
             Getters.Choice(doc, new GetterRequest<GetOption, StageStep<QueueRequest, IO<Unit>>>("Add or send render queue entries") {
-                Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<QueueRequest, IO<Unit>>>(None, kit.Done(IO.pure(unit)))) },
+                Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<QueueRequest, IO<Unit>>>(None, transitions.Done(IO.pure(unit)))) },
                 Options = [
-                    Added("ActiveView", IO.pure(Seq(QueuePlacement.Active)), doc, request, kit),
+                    Added("ActiveView", IO.pure(Seq(QueuePlacement.Active)), doc, request, transitions),
                     Added(
                         "NamedViews",
                         NamedViews.Table.Entries(doc).Map(static entries => entries.Map(static entry => QueuePlacement.Active with { Source = RenderSettings.RenderingSources.NamedView, View = entry.Name })),
-                        doc, request, kit),
+                        doc, request, transitions),
                     Added(
                         "Snapshots",
                         Snapshots.Table.Entries(doc).Map(static entries => entries.Map(static entry => QueuePlacement.Active with { Source = RenderSettings.RenderingSources.SnapShot, View = entry.Name })),
-                        doc, request, kit),
+                        doc, request, transitions),
                     Added(
                         "SunStudy",
                         (from copy in use(() => doc.AnimationProperties)
                          from window in IO.lift(SunWindow.Read(copy).Bind(found => found.ToFin(Fault.Of(DarkroomReason.SunStudy, doc.Name))))
                          select Seq(QueuePlacement.Active with { Sun = window })).Bracket(),
-                        doc, request, kit),
-                    OptionSpecs.Of(nameof(request.Clay), OptionType.Toggle(LabelPair.OffOn), request.Clay.IsSome, clay => kit.Advance(request with { Clay = clay ? Some(Albedo) : None })),
-                    OptionSpecs.Of(nameof(request.Overscan), OptionType.Number(0d, 1d), request.Overscan, overscan => kit.Advance(request with { Overscan = overscan })),
-                    OptionSpecs.Of(nameof(request.Region), OptionType.List(toSeq(RegionFrame.Items), static frame => frame.Key), request.Region, region => kit.Advance(request with { Region = region })),
-                    OptionSpecs.Of(nameof(request.Resume), OptionType.Toggle(LabelPair.NoYes), request.Resume, resume => kit.Advance(request with { Resume = resume })),
-                    OptionSpecs.Of(nameof(QueueEdit.Remove), OptionType.Integer(1, None), 1, index => new QueueEdit.Remove(HashSet(index - 1)).Committed(doc).Bind(Shown) >> kit.Advance(request)),
+                        doc, request, transitions),
+                    OptionSpecs.Of(nameof(request.Clay), OptionType.Toggle(LabelPair.OffOn), request.Clay.IsSome, clay => transitions.Advance(request with { Clay = clay ? Some(Albedo) : None })),
+                    OptionSpecs.Of(nameof(request.Overscan), OptionType.Number(0d, 1d), request.Overscan, overscan => transitions.Advance(request with { Overscan = overscan })),
+                    OptionSpecs.Of(nameof(request.Region), OptionType.List(toSeq(RegionFrame.Items), static frame => frame.Key), request.Region, region => transitions.Advance(request with { Region = region })),
+                    OptionSpecs.Of(nameof(request.Resume), OptionType.Toggle(LabelPair.NoYes), request.Resume, resume => transitions.Advance(request with { Resume = resume })),
+                    OptionSpecs.Of(nameof(QueueEdit.Remove), OptionType.Integer(1, None), 1, index => new QueueEdit.Remove(HashSet(index - 1)).Committed(doc).Bind(Shown) >> transitions.Advance(request)),
                     OptionSpecs.Of(nameof(QueueEdit.Toggle), OptionType.Integer(1, None), 1, index =>
                         QueueState.Read(doc).Bind(state => state.Entries.At(index - 1).ToFin(Fault.Of(DarkroomReason.Unqueued, index)).Match(
-                            Succ: entry => new QueueEdit.Toggle(index - 1, !entry.Renders).Committed(doc).Bind(Shown) >> kit.Advance(request),
-                            Fail: kit.Retry))),
+                            Succ: entry => new QueueEdit.Toggle(index - 1, !entry.Renders).Committed(doc).Bind(Shown) >> transitions.Advance(request),
+                            Fail: transitions.Retry))),
                     OptionSpecs.Of(
                         nameof(Send), OptionType.List(targets, static target => target.Switch(local: static _ => nameof(QueueTarget.Local), packaged: static held => held.Use.Key, flamenco: static _ => nameof(QueueTarget.Flamenco))),
-                        targets[0], target => kit.Done(Send(doc, target, request.Resume))),
+                        targets[0], target => transitions.Done(Send(doc, target, request.Resume))),
                 ],
             }))
         from sent in send
         select unit;
 
     private static OptionSpec<StageStep<QueueRequest, IO<Unit>>> Added(
-        string caption, IO<Seq<QueuePlacement>> placed, RhinoDoc doc, QueueRequest request, StageKit<QueueRequest, IO<Unit>> kit) =>
+        string caption, IO<Seq<QueuePlacement>> placed, RhinoDoc doc, QueueRequest request, StageTransitions<QueueRequest, IO<Unit>> transitions) =>
         OptionSpecs.Plain(caption, None, hidden: false, _ =>
             from placements in placed
             from extent in SaveSource.Extent(doc)
@@ -146,7 +146,7 @@ internal static partial class Dispatch {
                 Clay = request.Clay, Overscan = request.Overscan, Region = region, Sun = placement.Sun,
             })).Committed(doc)
             from shown in Shown(state)
-            from step in kit.Advance(request)
+            from step in transitions.Advance(request)
             select step);
 
     private static IO<Unit> Shown(QueueState state) =>

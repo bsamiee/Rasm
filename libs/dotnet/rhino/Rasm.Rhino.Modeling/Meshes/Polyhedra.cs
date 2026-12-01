@@ -49,7 +49,7 @@ public sealed record Hull {
     public Seq<Seq<int>> Facets { get; }
 
     public static Fin<Hull> Validated(Seq<Point3d> points, Seq<Seq<int>> facets) =>
-        Products.Each(facets, (facet, index) => Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < points.Count), RhinoReason.Outside, facet.Count, index))
+        Products.Each(facets, (facet, index) => Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < points.Count), RhinoReason.OutOfRange, facet.Count, index))
             .Map(_ => new Hull(points, facets));
 
     public Fin<Seq<Point3d>> Poles(Point3d centre, double tolerance) =>
@@ -60,7 +60,7 @@ public sealed record Hull {
                     let middle = corners.Fold(Point3d.Origin, static (sum, point) => sum + point) / corners.Count
                     let outward = fitted.ZAxis * double.Sign(fitted.ZAxis * (middle - inside))
                     let distance = outward * (middle - centre)
-                    from clear in Fault.Unless(distance > tolerance, RhinoReason.Outside, distance, index)
+                    from clear in Fault.Unless(distance > tolerance, RhinoReason.OutOfRange, distance, index)
                     select centre + (outward / distance),
             }),
         };

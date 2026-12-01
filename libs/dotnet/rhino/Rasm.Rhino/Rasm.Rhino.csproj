@@ -131,7 +131,7 @@
         <RhinoIcon Include="icons/*.svg" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Face Access">
+    <ItemGroup Label="Native Interface Access">
         <InternalsVisibleTo Include="Rasm.Rhino.Modeling" />
     </ItemGroup>
 
@@ -141,18 +141,18 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ReadFaceHeaders" BeforeTargets="ListBindingInputs">
+    <Target Name="ReadInterfaceHeaders" BeforeTargets="ListBindingInputs">
         <Exec Command="cmake -P &quot;$(RepositoryRoot)$(_NativeMember)digest.cmake&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_FaceDigest" />
+            <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
         </Exec>
         <ItemGroup>
-            <_FaceMask Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?m)^(?:typedef uint32_t (RasmRhino\w+)Flags\b)?.*\n?', '$1;'))))" Condition="'%(BindingHeader.MethodClassName)' == 'NativeMethods'" />
-            <BindingRemap Include="@(_FaceMask->'%(Identity)FlagBits')" Declaration="%(_FaceMask.Identity)Flags" Attribute="System.Flags" />
+            <_FlagMask Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?m)^(?:typedef uint32_t (RasmRhino\w+)Flags\b)?.*\n?', '$1;'))))" Condition="'%(BindingHeader.MethodClassName)' == 'NativeMethods'" />
+            <BindingRemap Include="@(_FlagMask->'%(Identity)FlagBits')" Declaration="%(_FlagMask.Identity)Flags" Attribute="System.Flags" />
         </ItemGroup>
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong FaceDigest = 0x$(_FaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" />
+            <Compile Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
         </ItemGroup>
     </Target>
 </Project>

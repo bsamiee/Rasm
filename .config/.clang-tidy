@@ -318,7 +318,7 @@ CustomChecks:
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
-    # Definitions of a face sit in units, so headers alone are read
+    # Definitions of an interface header sit in units, so headers alone are read
     - Name: c-export
       Query: |-
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
@@ -394,4 +394,4 @@ CustomChecks:
           - BindName: packed
             Message: '`gnu::packed`, order fields by descending alignment'
           - BindName: load
-            Message: "`gnu::constructor` or `gnu::destructor`, run the work from the face's opening entry"
+            Message: "`gnu::constructor` or `gnu::destructor`, run the work from the interface's opening entry"

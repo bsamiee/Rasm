@@ -27,7 +27,7 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
                 from id in parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, product))
                 from session in Try.lift(() => {
                     RasmRhinoSession* opened = null;
-                    return NativeMethods.rasm_rhino_open(NativeMethods.FaceDigest, id, &opened).ToFin(product, (nint)opened);
+                    return NativeMethods.rasm_rhino_open(NativeMethods.InterfaceDigest, id, &opened).ToFin(product, (nint)opened);
                 }).Run()
                 select new NativeSession { handle = session },
             var product => Fault.Of(RhinoReason.Unsupported, product),
@@ -68,7 +68,7 @@ internal static unsafe class Native {
                 RasmRhinoStatus.Declined => Fault.Of(RhinoReason.Declined, subject),
                 RasmRhinoStatus.Missing => Fault.Of(RhinoReason.Missing, subject),
                 RasmRhinoStatus.Invalid => Fault.Of(RhinoReason.Invalid, subject),
-                RasmRhinoStatus.Outside => Fault.Of(RhinoReason.Outside, subject),
+                RasmRhinoStatus.OutOfRange => Fault.Of(RhinoReason.OutOfRange, subject),
                 RasmRhinoStatus.Mismatched => Fault.Of(RhinoReason.Mismatched, subject),
                 RasmRhinoStatus.Unsupported => Fault.Of(RhinoReason.Unsupported, subject),
             };
@@ -84,7 +84,7 @@ internal static unsafe class Native {
     public static IO<Option<T>> Find<T>(object subject, Entry<T> entry) where T : unmanaged =>
         IO.lift(static () => Session.Native).Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status switch {
             RasmRhinoStatus.Declined => Option<T>.None,
-            RasmRhinoStatus.Done or RasmRhinoStatus.Missing or RasmRhinoStatus.Invalid or RasmRhinoStatus.Outside or RasmRhinoStatus.Mismatched or RasmRhinoStatus.Unsupported =>
+            RasmRhinoStatus.Done or RasmRhinoStatus.Missing or RasmRhinoStatus.Invalid or RasmRhinoStatus.OutOfRange or RasmRhinoStatus.Mismatched or RasmRhinoStatus.Unsupported =>
                 status.ToFin(subject, Some(value)),
         }));
 

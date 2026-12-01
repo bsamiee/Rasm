@@ -114,7 +114,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
                 : stepped.Bind(current => held.Set(current, moved.AsSpan(held.First, held.Measure.Components.Count))));
 
     public IO<T> Ran(uint edit, EditArgument given) =>
-        IO.lift(toSeq(edits).At((int)edit).ToFin(Fault.Of(RhinoReason.Outside, edit))).Bind(run => run(state, given));
+        IO.lift(toSeq(edits).At((int)edit).ToFin(Fault.Of(RhinoReason.OutOfRange, edit))).Bind(run => run(state, given));
 
     // --- [SELECTIONS]
 
@@ -598,13 +598,13 @@ public static unsafe class Hosts {
     private const string Finished = "Press Enter when done";
 
     public static IO<T> Prompt<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull =>
-        Getters.Stages<T, T>(initial, (state, kit) =>
+        Getters.Stages<T, T>(initial, (state, transitions) =>
             from tolerances in IO.lift(() => Space.Model.Read(doc))
             from declared in Declare(state, tolerances, definition)
             from step in Getters.Choice(doc, new GetterRequest<GetOption, StageStep<T, T>>(Finished) {
-                Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<T, T>>(None, kit.Done(state))) },
+                Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<T, T>>(None, transitions.Done(state))) },
                 Options = declared.Bind(parameter => parameter.Measure.Components.Map((component, at) =>
-                    OptionSpecs.Of(parameter.Captioned(at), Typed(parameter.Measure, component), parameter.Values[at], value => parameter.With(at, value).Match(Succ: kit.Advance, Fail: kit.Retry)))),
+                    OptionSpecs.Of(parameter.Captioned(at), Typed(parameter.Measure, component), parameter.Values[at], value => parameter.With(at, value).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
             })
             select step);
 

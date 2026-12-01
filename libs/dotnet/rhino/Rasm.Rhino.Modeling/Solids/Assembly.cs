@@ -80,7 +80,7 @@ public static class SolidAssembly {
                 select (Trim: added, Iso: Some(singular.Iso)));
 
     private static Fin<T> Picked<T>(Seq<T> rows, int index, int at) =>
-        rows.At(index).ToFin(Fault.Of(RhinoReason.Outside, (Type: typeof(T), Index: index, rows.Count), at));
+        rows.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, (Type: typeof(T), Index: index, rows.Count), at));
 
     private static BrepFace Oriented(BrepFace face, bool reversed) {
         face.OrientationIsReversed = reversed;

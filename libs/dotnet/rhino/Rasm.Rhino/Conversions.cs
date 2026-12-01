@@ -79,14 +79,14 @@ public static class Conversions {
     public static Fin<int> Whole(Duration span, Duration step) =>
         step > Duration.Zero && Int128.DivRem(span.ToInt128Nanoseconds(), step.ToInt128Nanoseconds()) is var (count, remainder) && remainder == 0 && count >= 0 && count <= int.MaxValue
             ? (int)count
-            : Fault.Of(RhinoReason.Outside, (span, step));
+            : Fault.Of(RhinoReason.OutOfRange, (span, step));
 
     // --- [BOUNDS]
 
-    public static Fin<Unit> Within(int index, int itemCount) => Fault.Unless(index >= 0 && index < itemCount, RhinoReason.Outside, itemCount, index);
+    public static Fin<Unit> Within(int index, int itemCount) => Fault.Unless(index >= 0 && index < itemCount, RhinoReason.OutOfRange, itemCount, index);
 
     public static Fin<double> Within(Interval domain, double parameter) =>
-        domain.IncludesParameter(parameter) ? parameter : Fault.Of(RhinoReason.Outside, (domain, parameter));
+        domain.IncludesParameter(parameter) ? parameter : Fault.Of(RhinoReason.OutOfRange, (domain, parameter));
 
     // --- [TYPES]
 

@@ -53,7 +53,7 @@ auto create(const Geometry& source, std::span<const std::int32_t> edges, std::sp
     -> std::expected<std::unique_ptr<RasmRhinoEdgeSlider>, Refusal> {
     auto geometry = std::make_unique<const Geometry>(source);
     if (!has_components(*geometry, edges, vertices)) {
-        return std::unexpected{Refusal::Outside};
+        return std::unexpected{Refusal::OutOfRange};
     }
     auto slider = std::make_unique<Slider>(*geometry, simple_array_of(edges), simple_array_of(vertices), minimum_edge_length);
     if (Geometry unmoved; !slider->Slide(unmoved, true, true, 0.0, 0.0)) {
@@ -65,7 +65,7 @@ auto create(const Geometry& source, std::span<const std::int32_t> edges, std::sp
 auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> edges, std::span<const std::int32_t> vertices, double minimum_edge_length)
     -> std::expected<std::unique_ptr<RasmRhinoEdgeSlider>, Refusal> {
     if ((edges.empty() && vertices.empty()) || !std::in_range<int>(edges.size()) || !std::in_range<int>(vertices.size())) {
-        return std::unexpected{Refusal::Outside};
+        return std::unexpected{Refusal::OutOfRange};
     }
     const ON_Mesh* const mesh = ON_Mesh::Cast(&geometry);
     const ON_SubD* const subd = ON_SubD::Cast(&geometry);
