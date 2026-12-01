@@ -111,7 +111,7 @@ public:
             input::cancel(*shown->list, std::move(*stale));
             held_.erase(stale);
         }
-        return input::press(shown->list, part, *viewport, pointer_of(*viewport, at), m_owner_object->DocumentRuntimeSerialNumber())
+        return input::press(shown->list, part, *viewport, grips::pointer_of(*viewport, at, getter()), m_owner_object->DocumentRuntimeSerialNumber())
             .transform([this](input::Held held) -> std::optional<const input::Settings&> { return held_.emplace_back(std::move(held)).settings; })
             .value_or(std::nullopt);
     }
@@ -169,24 +169,9 @@ private:
         return view == nullptr ? std::nullopt : std::optional<CRhinoViewport&>{view->ActiveViewport()};
     }
 
-    auto pointer_of(const CRhinoViewport& viewport, const ON_3dPoint& at) const -> input::Pointer {
-        CRhinoDoc* const document = m_owner_object == nullptr ? nullptr : m_owner_object->Document();
-        const CRhinoGetPoint* const getter = document == nullptr ? nullptr : document->InGetPoint();
-        ON_Xform screen;
-        const ON_3dPoint pixel = viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * at : ON_3dPoint::UnsetPoint;
-        ON_Line ray;
-        static_cast<void>(viewport.VP().GetFrustumLine(pixel.x, pixel.y, ray));
-        double number = 0.0;
-        NSEvent* const event = NSApp.currentEvent;
-        return {
-            .point = at,
-            .ray = ray,
-            .pixel = ON_2dPoint{pixel.x, pixel.y},
-            .snap = getter == nullptr || getter->SnapEvent().m_snap_mode == CRhinoAppSettings::os_none ? std::nullopt : std::optional{getter->SnapEvent()},
-            .typed = getter != nullptr && getter->NumberPreview(&number) ? std::optional{number} : std::nullopt,
-            .pressure = event != nil && std::ranges::contains(pressed_events, event.type) ? std::optional{static_cast<double>(event.pressure)} : std::nullopt,
-            .modifiers = static_cast<std::uint32_t>(event == nil ? 0U : event.modifierFlags),
-        };
+    auto getter() const -> const CRhinoGetPoint* {
+        const CRhinoDoc* const document = m_owner_object == nullptr ? nullptr : m_owner_object->Document();
+        return document == nullptr ? nullptr : document->InGetPoint();
     }
 
     auto carry() -> void {
@@ -207,7 +192,7 @@ private:
             carry();
             for (const DefinedGrip& grip : moved) {
                 if (const auto held = std::ranges::find(held_, std::optional{grip.part()}, &input::Held::part); held != held_.end()) {
-                    static_cast<void>(input::move(list, *held, *viewport, pointer_of(*viewport, grip.GripLocation())));
+                    static_cast<void>(input::move(list, *held, *viewport, grips::pointer_of(*viewport, grip.GripLocation(), getter())));
                 }
             }
         }
@@ -376,6 +361,24 @@ auto State::release(unsigned int document, const ON_UUID& object) noexcept -> vo
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto pointer_of(const CRhinoViewport& viewport, const ON_3dPoint& at, const CRhinoGetPoint* _Nullable getter) -> input::Pointer {
+    ON_Xform screen;
+    const ON_3dPoint pixel = viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * at : ON_3dPoint::UnsetPoint;
+    ON_Line ray;
+    static_cast<void>(viewport.VP().GetFrustumLine(pixel.x, pixel.y, ray));
+    double number = 0.0;
+    NSEvent* const event = NSApp.currentEvent;
+    return {
+        .point = at,
+        .ray = ray,
+        .pixel = ON_2dPoint{pixel.x, pixel.y},
+        .snap = getter == nullptr || getter->SnapEvent().m_snap_mode == CRhinoAppSettings::os_none ? std::nullopt : std::optional{getter->SnapEvent()},
+        .typed = getter != nullptr && getter->NumberPreview(&number) ? std::optional{number} : std::nullopt,
+        .pressure = event != nil && std::ranges::contains(pressed_events, event.type) ? std::optional{static_cast<double>(event.pressure)} : std::nullopt,
+        .modifiers = static_cast<std::uint32_t>(event == nil ? 0U : event.modifierFlags),
+    };
+}
 
 auto grips_of(std::weak_ptr<display::State> display, RasmRhinoHandle list, const ON_UUID& id, Drop drop) -> std::unique_ptr<CRhinoObjectGrips> {
     return std::make_unique<DefinedGrips>(std::move(display), list, id, std::move(drop));

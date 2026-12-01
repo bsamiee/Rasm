@@ -25,6 +25,10 @@ namespace rasm::rhino::widgets {
 
 inline constexpr std::uint32_t body_inputs = ~(1U << static_cast<std::uint32_t>(RasmRhinoInputKindHold));
 
+inline constexpr std::uint32_t entered_inputs = (1U << static_cast<std::uint32_t>(RasmRhinoInputKindHold)) | (1U << static_cast<std::uint32_t>(RasmRhinoInputKindChoose));
+
+inline constexpr std::uint32_t frame_components = 9U;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 class State;
@@ -34,11 +38,17 @@ struct Residence {
     std::weak_ptr<State> widgets;
     RasmRhinoHandle list;
     std::vector<ON_UUID> associated;
+    std::optional<std::uint32_t> frame;
     ON_UUID grips;
     ON_UUID object;
     unsigned int document;
     bool follows;
     bool hosted;
+};
+
+struct Pending {
+    std::shared_ptr<Residence> residence;
+    std::uint32_t part;
 };
 
 struct Dropped {
@@ -55,7 +65,7 @@ public:
     State(State&&) = delete("objects of the document read the names this state interns by address");
     auto operator=(const State&) -> State& = delete("objects of the document read the names this state interns by address");
     auto operator=(State&&) -> State& = delete("objects of the document read the names this state interns by address");
-    ~State() = default;
+    ~State();
 
     [[nodiscard]] auto widget() const noexcept -> const ON_ClassId& { return widget_; }
 
@@ -65,11 +75,17 @@ public:
 
     [[nodiscard]] auto intern(const ON_wString& name) [[clang::lifetimebound]] -> const wchar_t*;
 
+    [[nodiscard]] auto edit(std::shared_ptr<Residence> residence, std::uint32_t part) -> ON_wString;
+
+    [[nodiscard]] auto take() noexcept -> std::optional<Pending> { return std::exchange(pending_, std::nullopt); }
+
 private:
+    ON_UUID product_;
     std::reference_wrapper<const ON_ClassId> widget_;
     std::reference_wrapper<const ON_ClassId> geometry_;
     std::reference_wrapper<const ON_ClassId> phantom_;
     std::deque<ON_wString> names_;
+    std::optional<Pending> pending_;
 };
 
 class Resident final : public display::Host {
@@ -176,6 +192,20 @@ public:
             return 1;
         }
         __builtin_verbose_trap("rasm-rhino", "a pick style past its cases reached a resident object");
+    }
+
+    auto OnDoubleClick(const CRhinoDoubleClickContext& context) const -> ON_wString override {
+        const std::optional<grips::Shown> shown = this->shown();
+        const std::shared_ptr<State> widgets = residence_->widgets.lock();
+        const CRhinoPickContext* const pick = context.PickContext();
+        const std::optional<display::Hit> hit =
+            shown && pick != nullptr
+                ? grips::hit_of(
+                      *shown->list,
+                      *pick,
+                      {.port = std::nullopt, .inputs = entered_inputs, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(shown->list->rows.parts.size())}, .depth = display::Depth::Every})
+                : std::nullopt;
+        return hit && widgets != nullptr ? widgets->edit(residence_, hit->part) : ON_wString{};
     }
 
     auto SnapTo(const CRhinoSnapContext& context, CRhinoSnapEvent& event) const -> bool override {
@@ -289,6 +319,8 @@ public:
         frame = ON_Xform::IdentityTransformation;
         return true;
     }
+
+    auto GumballHack(const CRhinoDoc& document, CRhinoGumball& gumball, bool aligned) const -> bool override;
 
     // --- [DOCUMENT]
 

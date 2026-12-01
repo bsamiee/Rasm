@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cwctype>
 #include <expected>
 #include <format>
 #include <functional>
@@ -46,20 +47,24 @@ auto network_order(ON_UUID id) noexcept -> ON_UUID {
     return id;
 }
 
-auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassId& {
-    const std::string_view name{base.ClassName()};
+auto identity_of(const ON_UUID& product, std::string_view name) -> ON_UUID {
     const auto space = std::bit_cast<std::array<std::byte, sizeof(ON_UUID)>>(network_order(product));
     ON_SHA1 digest;
     digest.AccumulateBytes(space.data(), space.size());
     digest.AccumulateBytes(name.data(), name.size());
     const ON_SHA1_Hash hash = digest.Hash();
-    const ON_UUID id = network_order(std::bit_cast<ON_UUID>([&hash] {
+    return network_order(std::bit_cast<ON_UUID>([&hash] {
         std::array<std::uint8_t, sizeof(ON_UUID)> bytes{};
         std::ranges::copy(std::span{hash.m_digest}.first<sizeof(ON_UUID)>(), bytes.begin());
         bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0FU) | 0x50U);
         bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3FU) | 0x80U);
         return bytes;
     }()));
+}
+
+auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassId& {
+    const std::string_view name{base.ClassName()};
+    const ON_UUID id = identity_of(product, name);
     if (const ON_ClassId* const registered = ON_ClassId::ClassId(id); registered != nullptr) {
         return *registered;
     }
@@ -85,6 +90,84 @@ auto event_of(RasmRhinoDisplayEventKind kind, const Residence& residence, const 
         .edit = 0U,
         .kind = kind,
     };
+}
+
+auto frame_of(RasmRhinoRange frame, std::size_t components) -> std::expected<std::optional<std::uint32_t>, Refusal> {
+    return frame.count == 0U                                     ? std::expected<std::optional<std::uint32_t>, Refusal>{std::nullopt}
+           : frame.count != frame_components                     ? std::unexpected{Refusal::Invalid}
+           : components < std::size_t{frame.first} + frame.count ? std::unexpected{Refusal::Outside}
+                                                                 : std::expected<std::optional<std::uint32_t>, Refusal>{frame.first};
+}
+
+auto entry_of(const CRhinoDoc& document, const grips::Shown& shown, std::uint32_t index) -> CRhinoCommand::result {
+    display::List& list = *shown.list;
+    const RasmRhinoPart& part = list.rows.parts[index];
+    const std::optional<const CRhinoDoc&> held_document{document};
+    CRhinoView* const view = document.ActiveView();
+    std::expected<input::Held, Refusal> pressed = part.input.kind != RasmRhinoInputKindHold ? input::press(shown.list, std::span{&part.input.component, 1U}, document.RuntimeSerialNumber())
+                                                  : view == nullptr
+                                                      ? std::expected<input::Held, Refusal>{std::unexpected{Refusal::Missing}}
+                                                      : input::press(shown.list,
+                                                                     index,
+                                                                     view->ActiveViewport(),
+                                                                     grips::pointer_of(view->ActiveViewport(), display::viewless(list, display::Clock::now()).placements[index].origin, nullptr),
+                                                                     document.RuntimeSerialNumber());
+    if (!pressed) {
+        return CRhinoCommand::failure;
+    }
+    input::Held held = std::move(*pressed);
+    const RasmRhinoRange named = part.tooltip.count != 0U ? part.tooltip : list.rows.singular;
+    const ON_wString prompt = named.count != 0U ? display::text_of(list.rows, named) : ON_wString{};
+    for (const std::uint32_t component : held.components) {
+        const RasmRhinoFormat& format = list.rows.formats[list.rows.components[component].format];
+        ON_wString text = display::format(list, format, list.values[component].current, held_document);
+        const CRhinoCommand::result got = RhinoGetString(static_cast<const wchar_t*>(prompt), FALSE, text);
+        const std::expected<double, input::Unparsed> parsed = got == CRhinoCommand::success ? input::parse(list, format, text, held_document) : std::unexpected{input::Unparsed::Invalid};
+        if (!parsed || !input::move(list, held, component, input::typed(format, *parsed))) {
+            input::cancel(list, std::move(held));
+            return got == CRhinoCommand::success ? CRhinoCommand::failure : got;
+        }
+    }
+    return input::drop(list, std::span{&held, 1U}, std::nullopt) == RasmRhinoStatusDone ? CRhinoCommand::success : CRhinoCommand::failure;
+}
+
+class Entry final : public CRhinoCommand {
+public:
+    Entry(const CRhinoPlugIn& plugin, const ON_UUID& id, ON_wString name)
+        : CRhinoCommand{false, true, &plugin, false}, id_{id}, name_{std::move(name)} {}
+
+    auto CommandUUID() -> UUID override { return id_; }
+
+    auto EnglishCommandName() -> const wchar_t* override { return static_cast<const wchar_t*>(name_); }
+
+    auto RunCommand(const CRhinoCommandContext& context) -> CRhinoCommand::result override {
+        const std::optional<Pending> pending = state ? state->take() : std::nullopt;
+        const std::optional<grips::Shown> shown = pending.and_then([](const Pending& held) { return grips::shown_of(held.residence->display, held.residence->list); });
+        const CRhinoDoc* const document = context.Document();
+        return pending && shown && document != nullptr && pending->part < shown->list->rows.parts.size() ? entry_of(*document, *shown, pending->part) : CRhinoCommand::nothing;
+    }
+
+    std::optional<State&> state;
+
+private:
+    ON_UUID id_;
+    ON_wString name_;
+};
+
+auto entry_for(const ON_UUID& product) -> std::optional<Entry&> {
+    const ON_UUID id = identity_of(product, "CRhinoCommand");
+    if (CRhinoCommand* const found = RhinoApp().FindCommand(id); found != nullptr) {
+        return static_cast<Entry&>(*found);
+    }
+    const CRhinoPlugInRecord* const record = CRhinoPlugIn::GetLoadedPlugIn(product);
+    const CRhinoPlugIn* const plugin = record == nullptr ? nullptr : record->PlugIn();
+    if (plugin == nullptr) {
+        return std::nullopt;
+    }
+    const std::wstring_view named{plugin->PlugInName()};
+    ON_wString name = ON_wString{(named | std::views::filter([](wchar_t letter) { return std::iswalnum(static_cast<wint_t>(letter)) != 0; }) | std::ranges::to<std::wstring>()).c_str()} + L"EditValue";
+    auto made = std::make_unique<Entry>(*plugin, id, std::move(name));
+    return RhinoApp().RegisterCommand(made.get()) ? std::optional<Entry&>{*made.release()} : std::nullopt;
 }
 
 auto insert_widget(CRhinoDoc& document, const std::shared_ptr<Residence>& residence, const State& widgets) -> std::expected<ON_UUID, Refusal> {
@@ -119,7 +202,26 @@ auto recreate(const std::shared_ptr<Residence>& residence) -> void {
 // --- [STATE]
 
 State::State(const ON_UUID& product)
-    : widget_{class_of(product, ON_CLASS_RTTI(CRhinoWidget))}, geometry_{class_of(product, ON_CLASS_RTTI(CRhinoWidgetGeometry))}, phantom_{class_of(product, ON_CLASS_RTTI(CRhinoPhantomObject))} {}
+    : product_{product},
+      widget_{class_of(product, ON_CLASS_RTTI(CRhinoWidget))},
+      geometry_{class_of(product, ON_CLASS_RTTI(CRhinoWidgetGeometry))},
+      phantom_{class_of(product, ON_CLASS_RTTI(CRhinoPhantomObject))} {}
+
+State::~State() {
+    if (const std::optional<Entry&> entry = entry_for(product_); entry && entry->state && &*entry->state == this) {
+        entry->state.reset();
+    }
+}
+
+auto State::edit(std::shared_ptr<Residence> residence, std::uint32_t part) -> ON_wString {
+    const std::optional<Entry&> entry = entry_for(product_);
+    if (!entry) {
+        return {};
+    }
+    entry->state.emplace(*this);
+    pending_ = Pending{.residence = std::move(residence), .part = part};
+    return ON_wString{L"_-"} + entry->EnglishCommandName();
+}
 
 auto State::intern(const ON_wString& name) -> const wchar_t* {
     const auto found = std::ranges::find(names_, name);
@@ -209,6 +311,27 @@ auto DefinedWidget::AddToDocNotification() -> void {
     });
 }
 
+auto DefinedWidget::GumballHack(const CRhinoDoc&, CRhinoGumball& gumball, bool) const -> bool {
+    const std::optional<grips::Shown> shown = this->shown();
+    const std::optional<std::uint32_t> frame = residence()->frame;
+    if (!shown || !frame || shown->list->values.size() < *frame + frame_components) {
+        return false;
+    }
+    const std::span<const display::Value> values = std::span{shown->list->values}.subspan(*frame, frame_components);
+    const auto at = [values](std::size_t first) { return ON_3dVector{values[first].current, values[first + 1U].current, values[first + 2U].current}; };
+    const ON_Plane plane{ON_3dPoint{at(0U)}, at(3U), at(6U)};
+    std::array<ON_3dPoint, 8> corners{};
+    if (!plane.IsValid() || !display::bounds_of(*shown->list, std::nullopt).GetCorners(corners.data())) {
+        return false;
+    }
+    const ON_BoundingBox local = std::ranges::fold_left(corners, ON_BoundingBox::EmptyBoundingBox, [&plane](ON_BoundingBox box, const ON_3dPoint& corner) {
+        const ON_3dVector offset = corner - plane.origin;
+        static_cast<void>(box.Set(ON_3dPoint{offset * plane.xaxis, offset * plane.yaxis, offset * plane.zaxis}, true));
+        return box;
+    });
+    return gumball.SetFromBoundingBox(plane, local);
+}
+
 auto DefinedWidget::DeleteFromDocNotification() -> void {
     CRhinoWidget::DeleteFromDocNotification();
     post([residence = residence(), deleted = std::exchange(deleted_, false)] { deleted ? raise_removal(residence) : recreate(residence); });
@@ -218,15 +341,16 @@ auto DefinedWidget::DeleteFromDocNotification() -> void {
 
 auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, Insert insert) -> std::expected<RasmRhinoHandle, Refusal> {
     const std::shared_ptr<display::State>& display = session.display;
-    return display->lists.find(list).and_then([&](const std::shared_ptr<display::List>&) {
+    return display->lists.find(list).and_then([&](const std::shared_ptr<display::List>& found) {
         return build_from(
-                   [&](CRhinoDoc& document, std::span<const RasmRhinoUuid> associated) {
+                   [&](CRhinoDoc& document, std::span<const RasmRhinoUuid> associated, std::optional<std::uint32_t> frame) {
                        return display->hosts.add([&](RasmRhinoHandle) {
                            const auto residence = std::make_shared<Residence>(Residence{
                                .display = display,
                                .widgets = session.widgets,
                                .list = list,
                                .associated = associated | std::views::transform([](const RasmRhinoUuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>(),
+                               .frame = frame,
                                .grips = session.grips->id(),
                                .object = ON_nil_uuid,
                                .document = document.RuntimeSerialNumber(),
@@ -240,7 +364,8 @@ auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResi
                        });
                    },
                    document_of(resident.document),
-                   elements_of(resident.associated, resident.associated_count))
+                   elements_of(resident.associated, resident.associated_count),
+                   frame_of(resident.frame, found->rows.components.size()))
             .and_then([](std::expected<RasmRhinoHandle, Refusal> added) { return added; });
     });
 }

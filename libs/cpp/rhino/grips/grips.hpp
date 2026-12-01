@@ -63,16 +63,21 @@ inline auto shown_of(const std::weak_ptr<display::State>& display, RasmRhinoHand
 
 inline auto writable_of(unsigned int document, const ON_UUID& object) -> CRhinoObject* { return const_cast<CRhinoObject*>(CRhinoObject::FromId(document, object)); }
 
-inline auto pick(const CRhinoObject& object, display::List& list, const CRhinoPickContext& context, const display::Selection& selection, CRhinoObjRefArray& picked) -> int {
+inline auto hit_of(display::List& list, const CRhinoPickContext& context, const display::Selection& selection) -> std::optional<display::Hit> {
     const CRhinoViewport* const viewport = context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport();
     ON_Xform screen;
     if (viewport == nullptr || !viewport->VP().GetXform(ON::world_cs, ON::screen_cs, screen)) {
-        return 0;
+        return std::nullopt;
     }
     const ON_3dPoint pointer = screen * context.m_pick_line.from;
-    return display::pick(list, *viewport, ON_2dPoint{pointer.x, pointer.y}, selection)
+    return display::pick(list, *viewport, ON_2dPoint{pointer.x, pointer.y}, selection);
+}
+
+inline auto pick(const CRhinoObject& object, display::List& list, const CRhinoPickContext& context, const display::Selection& selection, CRhinoObjRefArray& picked) -> int {
+    return hit_of(list, context, selection)
         .transform([&](const display::Hit& hit) {
-            const auto evaluation = std::ranges::find(list.evaluations, viewport->RuntimeSerialNumber(), &display::Evaluation::viewport);
+            const unsigned int viewport = context.m_view->ActiveViewport().RuntimeSerialNumber();
+            const auto evaluation = std::ranges::find(list.evaluations, viewport, &display::Evaluation::viewport);
             CRhinoObjRef reference{&object, context};
             reference.SetSelectionPoint(evaluation == list.evaluations.end() ? context.m_pick_line.from : evaluation->placements[hit.part].origin);
             reference.SetSelectionDepth(hit.depth);
@@ -82,6 +87,8 @@ inline auto pick(const CRhinoObject& object, display::List& list, const CRhinoPi
         })
         .value_or(0);
 }
+
+auto pointer_of(const CRhinoViewport& viewport, const ON_3dPoint& at, const CRhinoGetPoint* _Nullable getter) -> input::Pointer;
 
 auto grips_of(std::weak_ptr<display::State> display, RasmRhinoHandle list, const ON_UUID& id, Drop drop) -> std::unique_ptr<CRhinoObjectGrips>;
 

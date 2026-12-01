@@ -14,6 +14,7 @@ extern "C" {
 typedef struct RasmRhinoResident {
     const RasmRhinoUuid* _Nullable associated;
     size_t associated_count;
+    RasmRhinoRange frame;
     uint32_t document;
     uint8_t follows;
 } RasmRhinoResident;
