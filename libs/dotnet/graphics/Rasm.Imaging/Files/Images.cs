@@ -65,16 +65,19 @@ public abstract partial record ImageFile {
         result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
 
     private static Fin<(int Index, Seq<(Channel Channel, string Name)> Channels)> Chosen(Seq<Header> headers, Option<string> layer) =>
-        headers.Map((header, index) => (Index: index, Header: header, Channels: Answering(header, layer)))
-            .Find(static held => Rows(held.Channels.Map(static channel => channel.Name)).IsSome)
-            .ToFin(Fault.Of(ImagingReason.Empty, layer))
-            .Bind(static held => held.Header.IsDeep ? Fault.Of(ImagingReason.Unsupported, held.Header.Name) : Fin.Succ((held.Index, held.Channels)));
+        headers.Map(static (header, index) => (Index: index, Header: header))
+            .Bind(part => Layers(part.Header).Filter(held => layer.IsNone || held.Layer == layer).Map(held => (part.Index, part.Header, held.Channels)))
+            .Filter(static held => Rows(held.Channels.Map(static channel => channel.Name)).IsSome) switch {
+                var answering => answering.Find(static held => !held.Header.IsDeep).Map(static held => (held.Index, held.Channels))
+                    .ToFin(answering.Head.Match(Some: static held => Fault.Of(ImagingReason.Unsupported, held.Header.Name), None: () => Fault.Of(ImagingReason.Empty, layer))),
+            };
 
-    private static Seq<(Channel Channel, string Name)> Answering(Header header, Option<string> layer) =>
-        toSeq(header.Channels).Choose(channel => (header.Name.Length is 0 ? Seq(channel.Name) : Seq(channel.Name, $"{header.Name}.{channel.Name}"))
-            .Map(static named => (Dot: named.LastIndexOf('.'), Named: named))
-            .Find(held => (held.Dot > 0 ? Some(held.Named[..held.Dot]) : Option<string>.None) == layer)
-            .Map(held => (channel, held.Named[(held.Dot + 1)..])));
+    private static Seq<(Option<string> Layer, Seq<(Channel Channel, string Name)> Channels)> Layers(Header header) =>
+        toSeq(toSeq(header.Channels)
+            .Map(static channel => (Channel: channel, Dot: channel.Name.LastIndexOf('.')))
+            .GroupBy(static held => held.Dot > 0 ? Some(held.Channel.Name[..held.Dot]) : Option<string>.None)
+            .OrderBy(static layer => layer.Key.IsSome)
+            .Select(static layer => (Layer: layer.Key, Channels: toSeq(layer.Select(static held => (held.Channel, Name: held.Channel.Name[(held.Dot + 1)..]))))));
 
     private static Option<(Seq<(int Component, int Channel)> Rows, bool Associated)> Rows(Seq<string> names) =>
         toSeq(names.Choose((channel, name) => Roles.TryGetValue(name, out (int Family, int Component) role) ? Some((role.Family, role.Component, Channel: channel)) : None)
