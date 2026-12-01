@@ -260,7 +260,7 @@ auto state_of(const List& list, std::uint32_t part, const Interaction& interacti
     const Rows& rows = list.rows;
     const std::uint32_t group = rows.parts[part].group;
     const auto grouped = [&rows, group](std::optional<std::uint32_t> held) { return held.transform([&rows](std::uint32_t index) { return rows.parts[index].group; }) == group; };
-    const auto disabled = [&rows](std::uint32_t index) { return rows.parts[index].disabled != 0U || locked(rows, rows.parts[index].input); };
+    const auto disabled = [&rows](std::uint32_t index) { return has_flag(rows.parts[index].flags, RasmRhinoPartFlagBitsDisabled) || locked(rows, rows.parts[index].input); };
     const auto selected = [&list](std::uint32_t index) {
         const RasmRhinoInput& input = list.rows.parts[index].input;
         return input.kind == RasmRhinoInputKindChoose && equal(list.values[input.component].current, input.choice);
@@ -501,7 +501,7 @@ auto along(const List& list, Evaluation& evaluation, std::uint32_t part, const R
     sample(list, evaluation, part, list.rows.rails[motion.rail], values, points, tangents);
     const ON_Xform turned = [&] {
         ON_Xform rotation = ON_Xform::IdentityTransformation;
-        if (motion.turns != 0U && tangents[0].IsNotZero()) {
+        if (has_flag(motion.flags, RasmRhinoMotionFlagBitsTurns) && tangents[0].IsNotZero()) {
             rotation.Rotation(plane.xaxis, tangents[0], plane.origin);
         }
         return rotation;
@@ -646,7 +646,8 @@ auto readout_of(const List& list, Evaluation& evaluation, const View& view, std:
                                : std::optional{measure(reading_of(list, evaluation, index, part.readout, view.document),
                                                        list.rows.fonts[row.font],
                                                        look.font_size * evaluation.dpi,
-                                                       static_cast<float>(static_cast<double>(row.tracking) * evaluation.dpi))};
+                                                       static_cast<double>(row.tracking) * evaluation.dpi,
+                                                       row.flags)};
 }
 
 auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, bool settled) -> void {

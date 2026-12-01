@@ -714,7 +714,8 @@ auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, c
     runs.push_back(measure(reading_of(list, evaluation, part, row.data.label.readings, document_of(evaluation)),
                            list.rows.fonts[style.font].get(),
                            height,
-                           static_cast<float>(static_cast<double>(style.tracking) * evaluation.dpi)));
+                           static_cast<double>(style.tracking) * evaluation.dpi,
+                           style.flags));
     return Built{.strokes = {}, .runs = std::move(runs), .fill = std::nullopt, .body = nullptr, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
 }
 

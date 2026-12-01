@@ -140,7 +140,7 @@ auto check(const Rows& rows, const RasmRhinoSurface& surface) -> std::expected<v
 
 auto check(const Rows& rows, const RasmRhinoStyle& style) -> std::expected<void, Refusal> {
     return std::ranges::fold_left(style.states,
-                                  all(check(rows, style.preview), within(rows.fonts.size(), style.font), point_styles.decode(style.point_style)),
+                                  all(check(rows, style.preview), within(rows.fonts.size(), style.font), point_styles.decode(style.point_style), flag_set_of<RasmRhinoStyleFlagBitsUpper>(style.flags)),
                                   [&rows](std::expected<void, Refusal> checked, const RasmRhinoSurface& surface) { return checked.and_then([&rows, &surface] { return check(rows, surface); }); });
 }
 
@@ -171,6 +171,7 @@ auto check(const Rows& rows, const RasmRhinoMotion& motion) -> std::expected<voi
         require(motion.spans.count == 0U || motion.spans.count == pair * motion.components.count, Refusal::Invalid),
         require(motion.axes < (1U << coordinates), Refusal::Invalid),
         plane_of(motion.plane),
+        flag_set_of<RasmRhinoMotionFlagBitsTurns>(motion.flags),
         enumerator_of<RasmRhinoMotionKindTranslate, RasmRhinoMotionKindTurn, RasmRhinoMotionKindScale, RasmRhinoMotionKindAlong>(motion.kind).and_then([&rows, &motion](RasmRhinoMotionKind kind) {
             return kind == RasmRhinoMotionKindAlong ? within(rows.rails.size(), motion.rail) : require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count), Refusal::Invalid);
         }));
@@ -224,8 +225,9 @@ auto check(const Rows& rows, const RasmRhinoInput& input) -> std::expected<void,
         switch (input.kind) {
         case RasmRhinoInputKindPassive:
         case RasmRhinoInputKindPress:
-        case RasmRhinoInputKindCarry:
             return {};
+        case RasmRhinoInputKindCarry:
+            return check_style(rows, input.candidate_style);
         case RasmRhinoInputKindChoose:
             return within(rows.components.size(), input.component);
         case RasmRhinoInputKindHold:
@@ -317,6 +319,7 @@ auto check(const Rows& rows, const RasmRhinoPart& part) -> std::expected<void, R
                check_style(rows, part.style),
                check_style(rows, part.readout_style),
                plane_of(part.frame),
+               flag_set_of<RasmRhinoPartFlagBitsDisabled>(part.flags),
                enumerator_of<RasmRhinoFrameKindModel, RasmRhinoFrameKindSized, RasmRhinoFrameKindFacing, RasmRhinoFrameKindScreen>(part.frame_kind))
         .and_then(
             [&rows, &part] { return part.projection.count == 0U ? std::expected<void, Refusal>{} : cast<ON_Viewport>(*rows.geometries[part.projection.first]).transform([](const ON_Viewport&) {}); });
@@ -916,7 +919,7 @@ auto keeps(const Rows& live, const Rows& next, std::uint32_t held) -> bool {
     };
     const auto motions = [&live, &next, &scalars, &rail](RasmRhinoRange left, RasmRhinoRange right) {
         return std::ranges::equal(slice(live.motions, left), slice(next.motions, right), [&](const RasmRhinoMotion& from, const RasmRhinoMotion& to) {
-            return from.kind == to.kind && from.axes == to.axes && from.turns == to.turns && identical(from.components, to.components) && identical(from.plane, to.plane)
+            return from.kind == to.kind && from.axes == to.axes && from.flags == to.flags && identical(from.components, to.components) && identical(from.plane, to.plane)
                    && scalars(from.spans, to.spans) && (from.kind != RasmRhinoMotionKindAlong || rail(live.rails[from.rail], next.rails[to.rail]));
         });
     };

@@ -86,6 +86,7 @@ struct Ruling {
     double gap;
     double spacing;
     double cap;
+    RasmRhinoStyleFlags flags;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -396,7 +397,7 @@ auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::s
     const double items = static_cast<double>(shown.items.count);
     const auto label = [&](const std::array<double, 2>& major) {
         const double index = regular && items > 0.0 ? std::fmod(std::fmod(major[1], items) + items, items) : major[1];
-        return measure(format(ruling.list, shown, shown.kind == RasmRhinoFormatKindItem ? index : major[0], ruling.document), ruling.font, ruling.height, static_cast<float>(ruling.tracking));
+        return measure(format(ruling.list, shown, shown.kind == RasmRhinoFormatKindItem ? index : major[0], ruling.document), ruling.font, ruling.height, ruling.tracking, ruling.flags);
     };
     std::vector<Run> runs = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsLabels) ? majors | std::views::transform(label) | std::ranges::to<std::vector>() : std::vector<Run>{};
     const double spacing = runs.empty() ? ruling.spacing : std::max(ruling.spacing, std::ranges::fold_left(runs, 0.0, [](double held, const Run& run) {
@@ -619,6 +620,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         .gap = static_cast<double>(lettering.gap) * view.dpi,
         .spacing = spacing,
         .cap = (projected_length(view, std::span{chords}.subspan(lead, tail - lead + 1U)) / spacing) + 2.0,
+        .flags = lettering.flags,
     };
     const std::vector<std::vector<double>> marked =
         graduations | std::views::transform([&](const RasmRhinoGraduation& graduation) { return marks_in(graduation) | std::views::transform(value) | std::ranges::to<std::vector>(); })
@@ -813,9 +815,10 @@ auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
     return text;
 }
 
-auto measure(ON_wString text, const ON_Font& font, double height, float tracking) -> Run {
+auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
-    const double spacing = static_cast<double>(tracking);
+    const double spacing = tracking;
+    text = has_flag(flags, RasmRhinoStyleFlagBitsUpper) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
     ON_TextBox box;
     ON_TextBox listed;
     ON_SimpleArray<const ON_FontGlyph*> found;

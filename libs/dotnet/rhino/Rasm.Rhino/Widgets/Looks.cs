@@ -493,6 +493,7 @@ internal static class Looks {
                             fade_high = look.Fade.Map(static fade => fade.High).IfNone(0f),
                             tracking = look.Tracking.IfNone(0f),
                             point_style = look.Point.IfNone(PointStyle.Simple),
+                            flags = look.Upper.Exists(static upper => upper) ? RasmRhinoStyleFlagBits.Upper : 0,
                         };
                         foreach ((RasmRhinoStyleState state, RasmRhinoSurface surface) in surfaces)
                             style.states[(int)state] = surface;
