@@ -99,10 +99,7 @@ const related = ({ nodes }: Report, projects: Readonly<Record<string, ProjectCon
         const pinned = Record.fromIterableWith(packages, (reference) => [reference.id, reference] as const);
         return [
             ...references.map((reference): RawProjectGraphDependency => ({ source: dirname(file), target: reference.root, ...(reference.declared === file && reference.linked ? { type: DependencyType.static, sourceFile: file } : { type: DependencyType.implicit }) })),
-            ...Record.collect(
-                Record.filter(projects, ({ name }) => name !== undefined && implicit.includes(name)),
-                (root): RawProjectGraphDependency => ({ source: dirname(file), target: root, type: DependencyType.implicit }),
-            ),
+            ...Array.getSomes(implicit.map((name) => Record.get(projects, name))).map(({ root }): RawProjectGraphDependency => ({ source: dirname(file), target: root, type: DependencyType.implicit })),
             ...packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: dirname(file), target: external(reference), type: DependencyType.implicit })),
             ...packages.flatMap((reference) => Array.getSomes(reference.dependencies.map((dependency) => Record.get(pinned, dependency))).map((target): RawProjectGraphDependency => ({ source: external(reference), target: external(target), type: DependencyType.static }))),
         ];
