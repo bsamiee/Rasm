@@ -29,7 +29,7 @@ Each host runs one newest runtime, and a dictionary command runs source with no 
 |  [06]   | Illustrator   | UXP behind `EnableThirdPartyUXP`    | `illustrator`  | `do javascript`, ExtendScript alone |
 |  [07]   | Acrobat       | Acrobat JavaScript, SpiderMonkey 24 | None           | `do script`                         |
 
-- CEP turns off by default in December 2028 and leaves new host releases in December 2029
+- CEP turns off by default in Photoshop in December 2027 and in the other hosts in December 2028, and leaves new host releases in December 2029
 - Illustrator checks `EnableThirdPartyUXP` of `AIFeatures.cfg` beside its app (`enabled="1"`, `configurableInRelease="1"`) for plugins UXP developer mode loads
 - Illustrator reads `UXPExtensionPath.json` beside its app, each string value naming a folder it scans as `<folder>/<plugin>/manifest.json`
 - Illustrator parses a plugin that marker finds and runs no `main` of it at launch, and reads no `PluginsInfo` registry
