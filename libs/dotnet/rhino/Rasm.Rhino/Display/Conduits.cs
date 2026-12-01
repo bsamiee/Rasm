@@ -80,9 +80,9 @@ public sealed record ConduitChannel {
                     .Match(None: static () => Seq(new RasmRhinoConduit()), Some: static ports => ports.Map(static port => new RasmRhinoConduit { viewport = port }))
                     .Map(row => definition.Binding.Switch(row, everywhere: static (held, _) => held, bound: static (held, bound) => held with {
                         document = bound.Document.RuntimeSerialNumber,
-                        exclusive = Convert.ToByte(bound.Exclusive),
+                        flags = bound.Exclusive ? RasmRhinoConduitFlagBits.Exclusive : 0,
                     }))
-                    .Map(row => row with { space = definition.Space, extents = Convert.ToByte(definition.Extents) })
+                    .Map(row => row with { space = definition.Space, flags = row.flags | (definition.Extents ? RasmRhinoConduitFlagBits.Extents : 0) })
                     .TraverseM(row => definition.Lighting.Match(
                         Some: held => Hosted(shown, row with { lighting = held.Scheme }, held.Lights),
                         None: () => Hosted(shown, row, [])))
