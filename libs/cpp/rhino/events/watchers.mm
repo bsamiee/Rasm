@@ -104,7 +104,7 @@ auto answer_of(const std::weak_ptr<Subscriptions>& subscriptions, RasmRhinoHandl
     const std::optional<RasmRhinoLayerDeletion> deletion =
         ask(subscriptions, &Subscriptions::callbacks, handle, event) == RasmRhinoStatusDone ? layer_deletion_of(answer.layer_deletion) : std::nullopt;
     if (deletion == RasmRhinoLayerDeletionListed) {
-        layer_index_list = staged;
+        layer_index_list = std::move(staged);
     }
     return deletion.value_or(RasmRhinoLayerDeletionAll);
 }

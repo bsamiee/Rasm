@@ -36,7 +36,7 @@ private:
 template <typename Geometry, typename Slider>
 class EdgeSlide {
 public:
-    EdgeSlide(Geometry geometry, const ON_SimpleArray<int>& edges, const ON_SimpleArray<int>& vertices, double minimum_edge_length);
+    EdgeSlide(const Geometry& geometry, const ON_SimpleArray<int>& edges, const ON_SimpleArray<int>& vertices, double minimum_edge_length);
 
     EdgeSlide(const EdgeSlide&) = delete("the slider holds the address of the geometry it slides");
     EdgeSlide(EdgeSlide&&) = delete("the slider holds the address of the geometry it slides");

@@ -35,8 +35,8 @@ struct Slide {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 template <typename Geometry, typename Slider>
-EdgeSlide<Geometry, Slider>::EdgeSlide(Geometry geometry, const ON_SimpleArray<int>& edges, const ON_SimpleArray<int>& vertices, double minimum_edge_length)
-    : geometry_{std::move(geometry)}, slider_{geometry_, edges, vertices, minimum_edge_length} {}
+EdgeSlide<Geometry, Slider>::EdgeSlide(const Geometry& geometry, const ON_SimpleArray<int>& edges, const ON_SimpleArray<int>& vertices, double minimum_edge_length)
+    : geometry_{geometry}, slider_{geometry_, edges, vertices, minimum_edge_length} {}
 
 template <typename Geometry, typename Slider>
 auto EdgeSlide<Geometry, Slider>::pick(const ON_3dPoint& point, bool across) const -> std::expected<RasmRhinoEdgeSliderPick, Refusal> {
