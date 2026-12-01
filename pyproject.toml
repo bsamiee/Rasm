@@ -547,9 +547,9 @@ quiet      = true
 [tool.ruff]
 format             = { exclude = ["*.md"], docstring-code-format = true, skip-magic-trailing-comma = true }
 line-length        = 200
-namespace-packages = ["products/cli/*/rasm", "libs/python/*/*/rasm", "tools/refurb/rasm", "tests/support/python/rasm"] # PEP 420 `rasm` folders, read as packages so each module resolves under `rasm.<name>`
+namespace-packages = ["products/cli/*/rasm", "libs/python/*/*/rasm", "tools/refurb/rasm", "tests/support/python/rasm"]               # PEP 420 `rasm` folders, read as packages so each module resolves under `rasm.<name>`
 preview            = true
-src                = ["products/cli/*", "libs/python/*/*", "tests/support/python", "tools/refurb"]
+src                = ["products/cli/*", "libs/python/*/*", "tests/support/python", "tools/refurb", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
 
 [tool.ruff.lint]
 select                    = ["ALL"]
@@ -663,6 +663,10 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 "libs/python/runtime/telemetry/rasm/telemetry/_entries.py"                = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
 "libs/python/runtime/telemetry/rasm/telemetry/export.py"                  = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
 "libs/python/runtime/telemetry/rasm/telemetry/process.py"                 = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
+
+# --- [TEMPLATES]
+
+"plugins/*/*/skills/debugging/templates/*.py" = ["debugger"] # Debugging skill templates open the debugger endpoints the rule reports as leftovers
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-lazy             = ["abc", "os", "sys"] # Interpreter startup loads them before any module runs
