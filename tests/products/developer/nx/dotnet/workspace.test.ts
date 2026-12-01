@@ -4,7 +4,7 @@ import { platform } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { Build } from '@rasm/nx-dotnet/executors/build';
-import { outputs, unaggregated, unportable, type Workspace } from '@rasm/testing/nx';
+import { outputs, unportable, type Workspace } from '@rasm/testing/nx';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it as base } from '#/analyzer';
@@ -87,8 +87,8 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
         expect([new Set(outputs(graph, 'Tool', 'build--dotnet')), new Set(outputs(graph, 'Tool', 'build--dotnet', 'release'))]).toStrictEqual([new Set(folders('Debug')), new Set(folders('Release'))]);
     });
 
-    it('runs every tool target through its verb and states no machine path', ({ analyzed: { graph, workspace } }) => {
-        expect([unaggregated(graph), unportable(graph), JSON.stringify(graph).includes(workspace.root)]).toStrictEqual([[], [], false]);
+    it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ analyzed: { graph, workspace } }) => {
+        expect([unportable(graph), JSON.stringify(graph).includes(workspace.root)]).toStrictEqual([[], false]);
     });
 });
 

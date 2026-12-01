@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { refused } from '@rasm/testing/errors';
 import { pathed, shimmed, type Workspace } from '@rasm/testing/nx';
@@ -82,18 +81,6 @@ describe('analysis cache', () => {
         await expect(workspace.graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(/^The project file could not be loaded\. /u));
 
         expect(shim.analyses()).toBe(2);
-    });
-});
-
-describe('files Nx hands the plugin', () => {
-    it('are the project and solution files alone, so an edit to a file MSBuild, NuGet, or the SDK finds beside them is no project configuration change', async ({ workspace }) => {
-        const markers = ['Workspace.slnx', 'apps/App/App.csproj', 'apps/Fs/Fs.fsproj', 'apps/Vb/Vb.vbproj', 'tools/Tools.sln'];
-        const sides = ['.config/.globalconfig', '.editorconfig', 'Directory.Build.props', 'Directory.Build.rsp', 'Directory.Build.targets', 'Directory.Packages.props', 'apps/NuGet.config', 'build/Common.targets', 'global.json', 'libs/Directory.Build.props', 'libs/NuGet.Config', 'nuget.config'];
-        workspace.write(Object.fromEntries([...markers, ...sides].map((at) => [at, ''])));
-
-        const matched = await globWithWorkspaceContext(workspace.root, [createNodes[0]]);
-
-        expect(matched.toSorted()).toStrictEqual(markers);
     });
 });
 

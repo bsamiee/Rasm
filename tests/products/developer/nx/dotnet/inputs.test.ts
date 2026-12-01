@@ -110,7 +110,14 @@ describe('compile check', () => {
     it('checks the project through the build--dotnet compile, whose MSBuild run fails on each finding TreatWarningsAsErrors raises, running no task of its own', async ({ workspace }) => {
         const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj')]) }).graph({ createNodes, createDependencies });
 
-        expect(graph.nodes['Lib']?.data.targets?.['check--dotnet-build']).toMatchObject({ executor: 'nx:noop', dependsOn: ['build--dotnet'] });
+        const { tasks } = taskGraph(graph, ['Lib'], ['check']);
+
+        expect(Object.fromEntries(Object.entries(tasks).map(([id, { target }]) => [id, graph.nodes[target.project]?.data.targets?.[target.target]?.executor]))).toStrictEqual({
+            'Lib:build--dotnet': '@rasm/nx-dotnet:build',
+            'Lib:check': 'nx:noop',
+            'Lib:check--dotnet-build': 'nx:noop',
+            'Lib:check--dotnet-format': '@rasm/nx-dotnet:format',
+        });
     });
 });
 
