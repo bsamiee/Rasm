@@ -20,12 +20,6 @@ namespace rasm::rhino::input {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class ParseError : std::uint8_t {
-    Invalid,
-    DivideByZero,
-    Overflow,
-};
-
 using Now = auto() noexcept -> display::Clock::time_point;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -207,12 +201,6 @@ auto step_value(const display::List& list, std::uint32_t component, double value
 auto increments_across(const display::List& list, std::uint32_t component) -> double;
 
 auto rest_of(const display::List& list, std::uint32_t component) -> std::optional<double>;
-
-// --- [TEXT]
-
-auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, ParseError>;
-
-auto typed_value(const RasmRhinoFormat& format, double number) -> double;
 
 // --- [GETTERS]
 

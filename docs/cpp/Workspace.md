@@ -148,7 +148,7 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `runtime/status.hpp` holds `Refusal` and the `status_of` overloads an entry answers through
 - `runtime/handles.hpp` holds `Pool` and the global `operator==` argument-dependent lookup finds for `RasmRhinoHandle`, as a defaulted comparison must be a member or friend, which a C struct takes neither of
 - `runtime/callbacks.hpp` holds `Registration` and `ask`, which calls through the copy `registration_of` takes from a pool, so a removal during a call leaves the context it reads
-- `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, and flag sets, `build_from` refusing with the first refused part
+- `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, and flag sets, `all` and `build_from` refusing with the first refused part
 - `enumerator_of` and `flag_set_of` accept the enumerators and flag bits magic_enum reflects from an enumeration's declaration, and a mask of no bit, which no `FlagBits` enumeration names
 - `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the scalar and geometry decoders, `valid` and `positive` refusing openNURBS's unset values through `ON_IsValid`
 - `runtime/main_thread.hpp` holds `post`, which runs work on Rhino's main run loop in its common modes, so nested run loops run it, and every concept posts main-thread work through it

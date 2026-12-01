@@ -1,20 +1,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <functional>
-#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <numbers>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -65,12 +60,6 @@ struct Tick {
     bool fixed;
 };
 
-struct LineMetrics {
-    Line line;
-    ON_2dPoint min;
-    ON_2dPoint max;
-};
-
 struct Rank {
     std::reference_wrapper<const RasmRhinoGraduation> graduation;
     std::vector<double> values;
@@ -102,56 +91,9 @@ struct RulerContext {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [NUMBERS]
+// --- [VECTORS]
 
 auto direction_of(ON_3dVector vector) -> ON_3dVector { return vector.Unitize() ? vector : ON_3dVector::ZeroVector; }
-
-auto decimal(double base) {
-    return [base](int places) { return std::pow(base, -places); };
-}
-
-auto sexagesimal(int places) -> double { return places <= 0 ? 1.0 : places == 1 ? 1.0 / 60.0 : 1.0 / (3600.0 * std::pow(10.0, places - 2)); }
-
-auto places_of(double value, int deepest, std::invocable<int> auto place) -> int {
-    const auto rounded = [value, &place](int places) { return std::round(value / place(places)) * place(places); };
-    const double exact = rounded(deepest);
-    const double tolerance = std::max(0.5 * place(deepest), ON_SQRT_EPSILON * std::fabs(value));
-    const auto places = std::views::iota(0, std::max(deepest, 0) + 1);
-    const auto found = std::ranges::find_if(places, [&](int held) { return std::fabs(rounded(held) - exact) <= tolerance; });
-    return found == places.end() ? std::max(deepest, 0) : *found;
-}
-
-auto arc_digits_of(ON_DimStyle::angle_format display, double step) -> int {
-    switch (display) {
-    case ON_DimStyle::angle_format::DecimalDegrees:
-        return places_of(step * ON_RADIANS_TO_DEGREES, 6, decimal(10.0));
-    case ON_DimStyle::angle_format::DegMinSec:
-        return places_of(step * ON_RADIANS_TO_DEGREES, 6, sexagesimal);
-    case ON_DimStyle::angle_format::Radians:
-        return places_of(step, 6, decimal(10.0));
-    case ON_DimStyle::angle_format::Grads:
-        return places_of(step * 200.0 / ON_PI, 6, decimal(10.0));
-    }
-    unreachable_enumerator();
-}
-
-auto digits_of(const RasmRhinoFormat& shown, double step, std::optional<const CRhinoDoc&> document) -> int {
-    switch (shown.kind) {
-    case RasmRhinoFormatKindLength: {
-        const ON::OBSOLETE_DistanceDisplayMode display = (document ? document->Properties().ModelUnitsAndTolerances() : ON_3dmUnitsAndTolerances::Millimeters).DistanceDisplayMode();
-        return places_of(step, 7, decimal(shown.dimension <= 1 && display != ON::OBSOLETE_DistanceDisplayMode::Decimal ? 2.0 : 10.0));
-    }
-    case RasmRhinoFormatKindAngle:
-        return arc_digits_of(ON_DimStyle::AngleFormatFromUnsigned(shown.angle), step);
-    case RasmRhinoFormatKindNumber:
-        return places_of(step * shown.factor, 7, decimal(10.0));
-    case RasmRhinoFormatKindSplit:
-        return places_of(step, 7, decimal(10.0));
-    case RasmRhinoFormatKindItem:
-        return shown.digits;
-    }
-    unreachable_enumerator();
-}
 
 // --- [TRACKS]
 
@@ -338,7 +280,9 @@ auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t 
     }
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.defined);
-    sha1.AccumulateUnsigned64(evaluation.built[primitive].digest);
+    if (const std::optional<std::uint64_t>& built = evaluation.built[primitive].digest) {
+        sha1.AccumulateUnsigned64(*built);
+    }
     accumulate(sha1, evaluation, view);
     sha1.AccumulateDouble(on);
     sha1.AccumulateDouble(off);
@@ -663,143 +607,6 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     }
 }
 
-// --- [TEXT]
-
-auto number_of(double value, int digits, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    ON_wString text;
-    if (digits < 0) {
-        RhinoFormatNumber(value, text);
-        return text;
-    }
-    const wchar_t separator = document ? document->m_dimstyle_table.CurrentDimStyle().DecimalSeparator() : ON_DimStyle::Default.DecimalSeparator();
-    ON_TextContent::FormatLength(value, ON_DimStyle::LengthDisplay::ModelUnits, 0.0, digits, ON_DimStyle::suppress_zero::None, false, separator, text);
-    return text;
-}
-
-auto length_of(const RasmRhinoFormat& shown, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    if (!document) {
-        return number_of(value, shown.digits, std::nullopt);
-    }
-    ON_3dmUnitsAndTolerances units = document->Properties().ModelUnitsAndTolerances();
-    if (shown.digits >= 0) {
-        units.SetDistanceDisplayPrecision(shown.digits);
-    }
-    if (shown.dimension > 1) {
-        ON_wString text = number_of(value, units.DistanceDisplayPrecision(), document);
-        text += static_cast<wchar_t>(ON_UnicodeCodePoint::ON_Space);
-        text += RhinoLocalizedUnitSystemName(false, false, true, units.m_unit_system);
-        text += static_cast<wchar_t>(shown.dimension == 2 ? ON_UnicodeCodePoint::ON_Superscript2 : ON_UnicodeCodePoint::ON_Superscript3);
-        return text;
-    }
-    ON_wString text;
-    RhinoFormatNumber(value, units, text, true);
-    return text;
-}
-
-auto angle_of(const RasmRhinoFormat& shown, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    ON_DimStyle style{document ? static_cast<const ON_DimStyle&>(document->m_dimstyle_table.CurrentDimStyle()) : ON_DimStyle::Default};
-    const ON_DimStyle::angle_format display = ON_DimStyle::AngleFormatFromUnsigned(shown.angle);
-    const int resolution = shown.digits >= 0 ? shown.digits : style.AngleResolution();
-    style.SetAngleFormat(display);
-    style.SetAngleResolution(display == ON_DimStyle::angle_format::DegMinSec ? places_of(value * ON_RADIANS_TO_DEGREES, resolution, sexagesimal) : resolution);
-    ON_wString text;
-    ON_TextContent::FormatAngleMeasurement(value, &style, nullptr, text);
-    return text;
-}
-
-auto split_of(const List& list, const RasmRhinoFormat& shown, double value) -> ON_wString {
-    const std::span<const RasmRhinoPiece> pieces = slice(list.rows.pieces, shown.pieces);
-    const int places = std::max(shown.digits, 0);
-    const double scale = std::pow(10.0, places);
-    const double whole = std::round(std::fabs(value) * scale) / scale;
-    std::vector<double> parts(pieces.size());
-    double leading = whole;
-    for (const std::size_t index : std::views::indices(pieces.size()) | std::views::reverse) {
-        parts[index] = std::fmod(leading, pieces[index].radix);
-        leading = std::floor(leading / pieces[index].radix);
-    }
-    ON_wString text;
-    if (value < 0.0 && whole > 0.0) {
-        text += static_cast<wchar_t>(ON_UnicodeCodePoint::ON_HyphenMinus);
-    }
-    text += std::format(L"{:.{}f}", leading, pieces.empty() ? places : 0).c_str();
-    for (const auto [index, piece, part] : std::views::zip(std::views::indices(pieces.size()), pieces, parts)) {
-        const int decimals = index + 1U == pieces.size() ? places : 0;
-        text += text_of(list.rows, piece.separator);
-        text += std::format(L"{:0{}.{}f}", part, std::max(piece.padding, 0) + (decimals > 0 ? decimals + 1 : 0), decimals).c_str();
-    }
-    return text;
-}
-
-auto item_of(const List& list, const RasmRhinoFormat& shown, double value) -> ON_wString {
-    const std::span<const RasmRhinoRange> items = slice(list.rows.texts, shown.items);
-    const double index = std::round(value);
-    return index >= 0.0 && index < static_cast<double>(items.size()) ? text_of(list.rows, items[static_cast<std::size_t>(index)]) : text_of(list.rows, shown.unset);
-}
-
-auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    const std::optional<std::uint32_t> pressed = list.interaction.pressed.transform([](const Press& press) { return press.part; });
-    if (!pressed || list.rows.parts[*pressed].input.kind != RasmRhinoInputKindHold) {
-        return ON_wString{};
-    }
-    const RasmRhinoDrag& drag = list.rows.drags[list.rows.parts[*pressed].input.drag];
-    std::vector<std::uint32_t> held =
-        slice(list.rows.motions, drag.motions)
-        | std::views::transform([](const RasmRhinoMotion& motion) { return std::views::iota(motion.components.first, motion.components.first + motion.components.count); }) | std::views::join
-        | std::ranges::to<std::vector>();
-    std::ranges::sort(held);
-    const auto [repeated, tail] = std::ranges::unique(held);
-    held.erase(repeated, tail);
-    const auto moved = [&list](std::uint32_t component) { return list.values[component].current - list.values[component].initial; };
-    const std::vector<std::uint32_t> changed =
-        held | std::views::filter([&list](std::uint32_t component) { return !equal(list.values[component].current, list.values[component].initial); }) | std::ranges::to<std::vector>();
-    const std::span<const std::uint32_t> listed = changed.empty() ? std::span<const std::uint32_t>{held}.first(std::min<std::size_t>(held.size(), 1U)) : std::span<const std::uint32_t>{changed};
-    ON_wString text;
-    for (const auto [index, component] : std::views::zip(std::views::indices(listed.size()), listed)) {
-        text += index == 0U ? L"Δ " : L", ";
-        text += moved(component) > 0.0 ? L"+" : L"";
-        text += format(list, list.rows.formats[list.rows.components[component].format], moved(component), document);
-    }
-    return text;
-}
-
-auto measure_line(ON_wString text, const ON_Font& font, double scale, double spacing, double baseline) -> LineMetrics {
-    ON_TextBox box;
-    ON_TextBox listed;
-    ON_SimpleArray<const ON_FontGlyph*> found;
-    const bool laid = !text.IsEmpty() && ON_FontGlyph::GetGlyphListBoundingBox(text.Array(), &font, true, 1.0, box) > 0 && box.IsSet();
-    const bool lined = laid && ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, false, 1.0, listed) == 1;
-    const std::span<const ON_FontGlyph* const> glyphs =
-        lined ? elements_of(found.Array(), found.UnsignedCount()).value_or(std::span<const ON_FontGlyph* const>{}) : std::span<const ON_FontGlyph* const>{};
-    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::filter([&font](ON__UINT32 point) { return font.CodePointGlyph(point) != nullptr; })
-                                      | std::views::transform([&font](ON__UINT32 point) { return font.CodePointGlyph(point)->GlyphBox().m_advance.i; }) | std::ranges::to<std::vector>();
-    const int tabular = numerals.empty() ? 0 : std::ranges::max(numerals);
-    const bool proportional = !numerals.empty() && std::ranges::min(numerals) != tabular;
-    const auto numeral = [proportional](const ON_FontGlyph* glyph) { return proportional && glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
-    const bool placed = std::cmp_equal(glyphs.size(), text.Length()) && (std::fabs(spacing) > 0.0 || std::ranges::any_of(glyphs, numeral));
-    const std::vector<double> cells =
-        placed ? glyphs | std::views::transform([&](const ON_FontGlyph* glyph) { return scale * (numeral(glyph) ? tabular : glyph->GlyphBox().m_advance.i); }) | std::ranges::to<std::vector>()
-               : std::vector<double>{};
-    std::vector<double> starts(cells.size());
-    std::exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0);
-    const double left = laid ? scale * box.m_bbmin.i : 0.0;
-    const double right = placed ? starts.back() + cells.back() + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
-    return LineMetrics{
-        .line =
-            Line{
-                .text = std::move(text),
-                .positions = std::views::zip(std::views::indices(cells.size()), glyphs, starts) | std::views::transform([&](const auto& glyph) {
-                                 const auto& [index, held, start] = glyph;
-                                 return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (numeral(held) ? 0.5 * scale * (tabular - held->GlyphBox().m_advance.i) : 0.0), 0.0};
-                             })
-                             | std::ranges::to<std::vector>(),
-                .origin = ON_2dVector{0.0, -baseline},
-            },
-        .min = ON_2dPoint{std::min(left, 0.0), (laid ? scale * box.m_bbmin.j : 0.0) - baseline},
-        .max = ON_2dPoint{right, (laid ? scale * box.m_bbmax.j : 0.0) - baseline},
-    };
-}
-
 }
 
 // --- [RULERS]
@@ -842,94 +649,13 @@ auto ruler_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part
     return curve;
 }
 
-auto marks_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const Look& look, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
+auto marks_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
     Marks& marks = evaluation.marks[primitive];
-    if (const std::optional<View> view = view_of(pipeline)) {
-        if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
-            rule(list, evaluation, primitive, pipeline, *view, marks);
-        }
-        dash_strokes(list, evaluation, primitive, look, *view, pipeline, marks);
+    if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
+        rule(list, evaluation, primitive, pipeline, view, marks);
     }
+    dash_strokes(list, evaluation, primitive, look, view, pipeline, marks);
     return marks;
-}
-
-auto format(const List& list, const RasmRhinoFormat& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    if (!ON_IsValid(value)) {
-        return text_of(list.rows, format.unset);
-    }
-    ON_wString text = [&] {
-        switch (format.kind) {
-        case RasmRhinoFormatKindLength:
-            return length_of(format, value, document);
-        case RasmRhinoFormatKindAngle:
-            return angle_of(format, value, document);
-        case RasmRhinoFormatKindNumber:
-            return number_of(value * format.factor, format.digits, document);
-        case RasmRhinoFormatKindSplit:
-            return split_of(list, format, value);
-        case RasmRhinoFormatKindItem:
-            return item_of(list, format, value);
-        }
-        unreachable_enumerator();
-    }();
-    text += text_of(list.rows, format.suffix);
-    return text;
-}
-
-auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, double value, double index, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    const bool regular = graduation.marks.count == 0U;
-    const RasmRhinoFormat& stated = list.rows.formats[graduation.format];
-    RasmRhinoFormat shown = stated;
-    shown.digits = stated.digits < 0 && regular ? digits_of(stated, graduation.step, document) : stated.digits;
-    const auto items = static_cast<double>(shown.items.count);
-    const double item = regular && items > 0.0 ? std::fmod(std::fmod(index, items) + items, items) : index;
-    return format(list, shown, shown.kind == RasmRhinoFormatKindItem ? item : value, document);
-}
-
-auto readout_text_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readout, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    ON_wString text;
-    for (const RasmRhinoReadoutRun& run : slice(list.rows.readout_runs, readout)) {
-        text += [&] -> ON_wString {
-            switch (run.kind) {
-            case RasmRhinoReadoutKindText:
-                return text_of(list.rows, run.text);
-            case RasmRhinoReadoutKindValue:
-                return format(list, list.rows.formats[run.format], evaluate(list, evaluation, part, run.value), document);
-            case RasmRhinoReadoutKindDisplacement:
-                return displacement_of(list, document);
-            }
-            unreachable_enumerator();
-        }();
-    }
-    return text;
-}
-
-auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run {
-    const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
-    const double leading = scale * static_cast<double>(font.FontMetrics().LineSpace());
-    ON_wString cased = has_flag(flags, RasmRhinoStyleFlagBitsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
-    for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
-        static_cast<void>(cased.Replace(breaking, L"\n"));
-    }
-    const std::wstring_view whole{cased.Array(), static_cast<std::size_t>(cased.Length())};
-    const std::vector<LineMetrics> measured =
-        std::views::zip(std::views::iota(0UZ), whole | std::views::split(L'\n')) | std::views::transform([&](const auto& row) {
-            const auto& [index, line] = row;
-            return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, scale, tracking, static_cast<double>(index) * leading);
-        })
-        | std::ranges::to<std::vector>();
-    const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const LineMetrics& line) {
-        static_cast<void>(held.Set(line.min, true));
-        static_cast<void>(held.Set(line.max, true));
-        return held;
-    });
-    return Run{
-        .lines = measured | std::views::transform(&LineMetrics::line) | std::ranges::to<std::vector>(),
-        .font = font,
-        .min = box.IsValid() ? ON_2dPoint{box.m_min} : ON_2dPoint::Origin,
-        .max = box.IsValid() ? ON_2dPoint{box.m_max} : ON_2dPoint::Origin,
-        .height = height,
-    };
 }
 
 }

@@ -124,16 +124,6 @@ auto reset(CRhinoDisplayPipeline& pipeline, CRhinoDisplayEngine& engine, CDispla
     attributes = prior.attributes;
 }
 
-}
-
-auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal> {
-    return elements_of(geometry.Array(), static_cast<std::size_t>(geometry.Count())).and_then([](std::span<ON_Geometry* const> elements) {
-        return decode_each(elements, [](const ON_Geometry* element) {
-            return present(element, Refusal::Invalid).and_then([](const ON_Geometry& held) { return cast<ON_Light>(held); }).transform([](const ON_Light& light) { return light; });
-        });
-    });
-}
-
 auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFrame {
     const std::optional<double> thickness = thickness_of(pipeline);
     const id<MTLCommandQueue> queue = pipeline.GetMetalCommandQueue();
@@ -153,6 +143,27 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFra
                                | flag_of(pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance), RasmRhinoFrameFlagBitsDisplayPrecisionErrorGreater),
                            [&pipeline](RasmRhinoFrameFlags flags, const Row<RasmRhinoFrameFlagBits, Query>& query) { return flags | flag_of(std::invoke(query.decoded, pipeline), query.encoded); }),
                    });
+}
+
+auto pop(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> std::expected<void, Refusal> {
+    return build_from(
+        [&pipeline, &prior](CRhinoDisplayEngine& engine, CDisplayPipelineAttributes& attributes) {
+            const bool restored = !prior->depth || pipeline.RestoreDepthBuffer();
+            reset(pipeline, engine, attributes, *prior);
+            return require(restored, Refusal::Declined);
+        },
+        present(pipeline.Engine(), Refusal::Declined),
+        present(pipeline.m_pDisplayAttrs, Refusal::Declined));
+}
+
+}
+
+auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal> {
+    return elements_of(geometry.Array(), static_cast<std::size_t>(geometry.Count())).and_then([](std::span<ON_Geometry* const> elements) {
+        return decode_each(elements, [](const ON_Geometry* element) {
+            return present(element, Refusal::Invalid).and_then([](const ON_Geometry& held) { return cast<ON_Light>(held); }).transform([](const ON_Light& light) { return light; });
+        });
+    });
 }
 
 auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth)
@@ -182,27 +193,16 @@ auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> pro
         present(pipeline.m_pDisplayAttrs, Refusal::Declined));
 }
 
-auto pop(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> std::expected<void, Refusal> {
-    return build_from(
-        [&pipeline, &prior](CRhinoDisplayEngine& engine, CDisplayPipelineAttributes& attributes) {
-            const bool restored = !prior->depth || pipeline.RestoreDepthBuffer();
-            reset(pipeline, engine, attributes, *prior);
-            return require(restored, Refusal::Declined);
-        },
-        present(pipeline.Engine(), Refusal::Declined),
-        present(pipeline.m_pDisplayAttrs, Refusal::Declined));
-}
-
-auto restore(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> void {
+auto restore(CRhinoDisplayPipeline& pipeline, const RasmRhinoPriorFrame& prior) -> void {
     CRhinoDisplayEngine* const engine = pipeline.Engine();
     CDisplayPipelineAttributes* const attributes = pipeline.m_pDisplayAttrs;
     if (engine == nullptr || attributes == nullptr) {
         return;
     }
-    if (prior->depth) {
+    if (prior.depth) {
         pipeline.RestoreDepthBuffer();
     }
-    reset(pipeline, *engine, *attributes, *prior);
+    reset(pipeline, *engine, *attributes, prior);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

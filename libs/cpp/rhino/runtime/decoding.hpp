@@ -97,12 +97,17 @@ auto decode_each(std::span<const Element> elements, Decode decode) -> std::expec
 
 // --- [AGGREGATES]
 
+template <typename... Values>
+auto all(const std::expected<Values, Refusal>&... checks) -> std::expected<void, Refusal> {
+    const std::array<std::optional<Refusal>, sizeof...(Values)> refusals{(checks ? std::optional<Refusal>{} : std::optional{checks.error()})...};
+    const auto refused = std::ranges::find_if(refusals, [](const std::optional<Refusal>& refusal) { return refusal.has_value(); });
+    return refused == refusals.end() ? std::expected<void, Refusal>{} : std::unexpected{**refused};
+}
+
 template <typename Build, typename... Values, typename Built = OutcomeOf<std::invoke_result_t<Build&, Values...>>>
     requires std::invocable<Build&, Values...>
 auto build_from(Build build, std::expected<Values, Refusal>... parts) -> Built {
-    const std::array<std::optional<Refusal>, sizeof...(Values)> refusals{(parts ? std::optional<Refusal>{} : std::optional{parts.error()})...};
-    const auto refused = std::ranges::find_if(refusals, [](const std::optional<Refusal>& refusal) { return refusal.has_value(); });
-    return refused == refusals.end() ? Built{std::invoke(build, *std::move(parts)...)} : std::unexpected{**refused};
+    return all(parts...).and_then([&] { return Built{std::invoke(build, *std::move(parts)...)}; });
 }
 
 // --- [ENUMERATIONS]

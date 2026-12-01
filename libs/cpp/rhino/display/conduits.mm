@@ -128,12 +128,7 @@ public:
         }
         if (state != nullptr && draw_channel != draw_channels.end()) {
             if (const auto found = state->lists.find(list())) {
-                List& list = *found->get();
-                draw(list,
-                     *state,
-                     pipeline,
-                     {.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = draw_channel->depth},
-                     now);
+                draw(*found->get(), *state, pipeline, Selection{.depth = draw_channel->depth}, now);
             }
         }
         return true;
@@ -162,9 +157,7 @@ public:
         const auto bounds_channel = std::ranges::find(bounds_channels, channel, &BoundsChannel::channel);
         if (state != nullptr && viewport != nullptr && m_pChannelAttrs != nullptr && bounds_channel != bounds_channels.end()) {
             m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(state->lists.entries() | std::views::filter([&](const auto entry) {
-                                                                            return std::ranges::any_of(hosts_of(*state, entry.handle), [&](const auto host) {
-                                                                                return std::invoke(bounds_channel->shows, *host.value.get(), *viewport);
-                                                                            });
+                                                                            return hosted(*state, entry.handle, *viewport, bounds_channel->shows);
                                                                         }) | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }),
                                                                         ON_BoundingBox::EmptyBoundingBox,
                                                                         [viewport, now](ON_BoundingBox joined, List& list) {

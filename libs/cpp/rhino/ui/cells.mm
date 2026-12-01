@@ -241,7 +241,7 @@ public:
                 }
                 const std::uint32_t component = list->rows.parts[typed.part.part].step.first;
                 const RasmRhinoFormat& format = list->rows.formats[list->rows.components[component].format];
-                const std::expected<double, input::ParseError> parsed = input::parse(*list, format, Text(), *document);
+                const std::expected<double, display::ParseError> parsed = display::parse(*list, format, Text(), *document);
                 refused_ = !parsed;
                 if (parsed) {
                     commit(*overlay,
@@ -253,7 +253,7 @@ public:
                                         {.point = ON_3dPoint::Origin, .ray = {}, .pixel = {}, .snap = {}, .typed = *parsed, .pressure = {}, .at = now, .modifiers = modifiers()},
                                         document->RuntimeSerialNumber()),
                            component,
-                           input::typed_value(format, *parsed),
+                           display::typed_value(format, *parsed),
                            now);
                     end(*overlay);
                 }

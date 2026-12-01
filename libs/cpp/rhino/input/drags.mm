@@ -277,8 +277,6 @@ auto DefinedDrag::DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&
 
 namespace {
 
-auto parts_of(const display::List& list) -> RasmRhinoRange { return {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}; }
-
 auto format_of(const display::List& list [[clang::lifetimebound]], std::uint32_t component) -> const RasmRhinoFormat& { return list.rows.formats[list.rows.components[component].format]; }
 
 auto step_of(const display::List& list, std::uint32_t part) -> std::optional<std::uint32_t> {
@@ -287,7 +285,8 @@ auto step_of(const display::List& list, std::uint32_t part) -> std::optional<std
 }
 
 auto fallback_of(const display::List& list) -> std::optional<std::uint32_t> {
-    auto holds = std::views::iota(0U, parts_of(list).count) | std::views::filter([&list](std::uint32_t part) { return list.rows.parts[part].input.kind == RasmRhinoInputKindHold; });
+    auto holds = std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size()))
+                 | std::views::filter([&list](std::uint32_t part) { return list.rows.parts[part].input.kind == RasmRhinoInputKindHold; });
     return list.interaction.focused.or_else([&holds] -> std::optional<std::uint32_t> {
         const auto first = std::ranges::begin(holds);
         return first != std::ranges::end(holds) && std::ranges::next(first) == std::ranges::end(holds) ? std::optional{*first} : std::nullopt;
@@ -343,7 +342,7 @@ public:
 
     auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, display::Clock::time_point now) -> void override {
         if (drawing_) {
-            display::draw(*list_, *drawing_, pipeline, display::Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = parts_of(*list_), .depth = display::Depth::Every}, now);
+            display::draw(*list_, *drawing_, pipeline, display::Selection{}, now);
         }
         if (held_ && held_->capture) {
             draw_capture(pipeline, *held_, *held_->capture, now);
@@ -357,7 +356,7 @@ public:
         return held_.and_then([this](const Hold& held) { return held.part.and_then([&](std::uint32_t part) { return component_of(held, part); }); }).transform([this](std::uint32_t component) {
             const RasmRhinoFormat& format = format_of(*list_, component);
             return Pane{
-                .value = list_->values[component].current / input::typed_value(format, 1.0),
+                .value = list_->values[component].current / display::typed_value(format, 1.0),
                 .distance = format.kind == RasmRhinoFormatKindLength,
                 .drawn = list_->rows.parts[*held_->part].readout.count != 0U,
             };
@@ -374,12 +373,7 @@ public:
 private:
     auto pick_part(const CRhinoViewport& viewport, const Pointer& pointer) const -> std::optional<std::uint32_t> {
         return dpi_of(viewport)
-            .and_then([&](double dpi) {
-                return display::pick(*list_,
-                                     viewport,
-                                     ON_2dPoint{pointer.pixel.x * dpi, pointer.pixel.y * dpi},
-                                     display::Selection{.port = std::nullopt, .inputs = hold_inputs, .parts = parts_of(*list_), .depth = display::Depth::Every});
-            })
+            .and_then([&](double dpi) { return display::pick(*list_, viewport, ON_2dPoint{pointer.pixel.x * dpi, pointer.pixel.y * dpi}, display::Selection{.inputs = hold_inputs}); })
             .transform([](const display::Hit& hit) { return hit.part; });
     }
 
@@ -389,7 +383,7 @@ private:
 
     auto with_typed(Pointer pointer) const -> Pointer {
         const std::optional<std::uint32_t> component = held_->part.and_then([this](std::uint32_t part) { return component_of(*held_, part); });
-        pointer.typed = component.and_then([this, &pointer](std::uint32_t at) { return pointer.typed.transform([&](double number) { return input::typed_value(format_of(*list_, at), number); }); });
+        pointer.typed = component.and_then([this, &pointer](std::uint32_t at) { return pointer.typed.transform([&](double number) { return display::typed_value(format_of(*list_, at), number); }); });
         return pointer;
     }
 
@@ -475,7 +469,7 @@ public:
             pipeline.DrawObject(object, nullptr, display::style_look_of(list_, evaluation, input().candidate_style, RasmRhinoStyleStateHover).stroke);
         }
         pipeline.PushModelTransform(pipeline.ModelTransform() * ON_Xform::TranslationTransformation(point - evaluation.placements[part_].origin));
-        display::draw(list_, state_, pipeline, display::Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = part_, .count = 1U}, .depth = display::Depth::Every}, now);
+        display::draw(list_, state_, pipeline, display::Selection{.parts = RasmRhinoRange{.first = part_, .count = 1U}}, now);
         pipeline.PopModelTransform();
         CRhinoGetPoint::DynamicDraw(pipeline, point);
     }
@@ -935,7 +929,7 @@ auto enter_number(const std::shared_ptr<display::List>& list, double number, std
     const std::optional<std::uint32_t> component = fallback_of(*list).and_then([&list](std::uint32_t part) { return step_of(*list, part); });
     const std::array<std::uint32_t, 1> components{component.value_or(0U)};
     std::expected<Hold, Refusal> pressed = component ? press(list, components, document) : std::unexpected{Refusal::Declined};
-    if (pressed && apply_move(*list, *pressed, *component, input::typed_value(format_of(*list, *component), number), now)) {
+    if (pressed && apply_move(*list, *pressed, *component, display::typed_value(format_of(*list, *component), number), now)) {
         std::array dropped{*std::move(pressed)};
         drop(*list, dropped, now);
     } else if (pressed) {

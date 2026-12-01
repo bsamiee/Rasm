@@ -33,8 +33,6 @@ using Record = auto (*)(const CRhinoWidgetGeometry& source, IRhWidgetDrawCache& 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr std::array<ON_Arrowhead::arrow_type, 2> open_ends{ON_Arrowhead::arrow_type::None, ON_Arrowhead::arrow_type::None};
-
 constexpr std::array<std::array<CRhinoWidgetGeometry::eDrawNormal, 2>, 2> normals{
     {
         {CRhinoWidgetGeometry::dn_none, CRhinoWidgetGeometry::dn_backward},
@@ -123,7 +121,7 @@ public:
 
 private:
     auto add(std::unique_ptr<ON_Curve> curve, ON_Arrowhead::arrow_type head) -> void {
-        strokes_.push_back(Stroke{.curve = std::move(curve), .cache = {}, .color = attribute_.m_col, .heads = {ON_Arrowhead::arrow_type::None, head}});
+        strokes_.push_back(Stroke{.curve = std::move(curve), .heads = {ON_Arrowhead::arrow_type::None, head}, .inked = !ON_Color{attribute_.m_col}.IsUnset()});
     }
 
     std::vector<Stroke> strokes_;
@@ -181,52 +179,61 @@ auto object_of(std::optional<const CRhinoDoc&> document, const RasmRhinoUuid& id
 
 // --- [DIGESTS]
 
-auto crc_of(ON__UINT32 crc, double value) noexcept -> ON__UINT32 { return ON_CRC32(crc, sizeof value, &value); }
-
-auto digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> std::uint64_t {
+auto cache_digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> std::uint64_t {
     const Rows& rows = list.rows;
     const RasmRhinoPrimitive& row = rows.primitives[primitive];
-    const auto read = [&](ON__UINT32 crc, const RasmRhinoScalar& scalar) noexcept { return crc_of(crc, scalar_of(list, evaluation, part, scalar, source)); };
-    const auto run = [&](ON__UINT32 crc, RasmRhinoRange range) noexcept { return std::ranges::fold_left(slice(rows.scalars, range), crc, read); };
-    const auto place = [&](ON__UINT32 crc, const RasmRhinoPlace& at) noexcept { return read(read(read(crc, at.x), at.y), at.z); };
-    const ON__UINT32 kind = crc_of(0U, static_cast<double>(row.kind));
-    const ON__UINT32 filled = row.fill.count == 0U ? kind : [&](const RasmRhinoGradient& gradient) {
-        return std::ranges::fold_left(slice(rows.stops, gradient.stops), read(place(place(kind, gradient.from), gradient.to), gradient.repeat), [&](ON__UINT32 held, const RasmRhinoStop& stop) {
-            return run(read(held, stop.position), stop.color_components);
-        });
-    }(rows.gradients[row.fill.first]);
-    const auto digest = [&list](ON__UINT32 crc) noexcept { return (std::uint64_t{list.defined} << 32U) | crc; };
+    ON_SHA1 sha1;
+    const auto read = [&](const RasmRhinoScalar& scalar) { sha1.AccumulateDouble(scalar_of(list, evaluation, part, scalar, source)); };
+    const auto run = [&](RasmRhinoRange range) { std::ranges::for_each(slice(rows.scalars, range), read); };
+    const auto place = [&](const RasmRhinoPlace& at) { std::ranges::for_each(std::array{at.x, at.y, at.z}, read); };
+    sha1.AccumulateUnsigned64(list.defined);
+    sha1.AccumulateUnsigned32(std::to_underlying(row.kind));
+    for (const RasmRhinoGradient& gradient : slice(rows.gradients, row.fill)) {
+        place(gradient.from);
+        place(gradient.to);
+        read(gradient.repeat);
+        for (const RasmRhinoStop& stop : slice(rows.stops, gradient.stops)) {
+            read(stop.position);
+            run(stop.color_components);
+        }
+    }
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
     case RasmRhinoPrimitiveKindPoint:
     case RasmRhinoPrimitiveKindShape:
     case RasmRhinoPrimitiveKindImage:
     case RasmRhinoPrimitiveKindObject:
-        return digest(filled);
+        break;
     case RasmRhinoPrimitiveKindSector:
-        return digest(place(read(read(read(read(filled, row.data.sector.inner), row.data.sector.outer), row.data.sector.from), row.data.sector.to), row.data.sector.origin));
+        std::ranges::for_each(std::array{row.data.sector.inner, row.data.sector.outer, row.data.sector.from, row.data.sector.to}, read);
+        place(row.data.sector.origin);
+        break;
     case RasmRhinoPrimitiveKindPath:
-        return digest(run(run(run(filled, row.data.path.places), row.data.path.samples), row.data.path.spans));
+        std::ranges::for_each(std::array{row.data.path.places, row.data.path.samples, row.data.path.spans}, run);
+        break;
     case RasmRhinoPrimitiveKindRuler: {
         const RasmRhinoRail& rail = rows.rails[row.data.ruler.rail];
-        return digest(run(read(read(read(read(filled, row.data.ruler.drawn_from), row.data.ruler.drawn_to), rail.from), rail.to), rail.places));
+        std::ranges::for_each(std::array{row.data.ruler.drawn_from, row.data.ruler.drawn_to, rail.from, rail.to}, read);
+        run(rail.places);
+        break;
     }
     case RasmRhinoPrimitiveKindLabel: {
         const RasmRhinoStyleState state = evaluation.placements[part].state;
         const std::span<const RasmRhinoReadoutRun> runs = slice(rows.readout_runs, row.data.label.readout);
-        const ON__UINT32 read_runs =
-            std::ranges::fold_left(runs,
-                                   read(crc_of(crc_of(filled, static_cast<double>(state)), evaluation.dpi), std::span{style_of(list, evaluation, rows.parts[part].style).states}[state].font_size),
-                                   [&](ON__UINT32 held, const RasmRhinoReadoutRun& readout_run) { return read(held, readout_run.value); });
-        const std::span<const std::uint32_t> moved =
-            std::ranges::contains(runs, RasmRhinoReadoutKindDisplacement, &RasmRhinoReadoutRun::kind)
-                ? list.interaction.pressed.transform([&rows](const Press& press) { return std::span<const std::uint32_t>{rows.writes[press.part]}; }).value_or(std::span<const std::uint32_t>{})
-                : std::span<const std::uint32_t>{};
-        return digest(std::ranges::fold_left(
-            moved, read_runs, [&list](ON__UINT32 held, std::uint32_t component) { return crc_of(crc_of(held, list.values[component].current), list.values[component].initial); }));
+        sha1.AccumulateUnsigned32(std::to_underlying(state));
+        sha1.AccumulateDouble(evaluation.dpi);
+        read(std::span{style_of(list, evaluation, rows.parts[part].style).states}[state].font_size);
+        std::ranges::for_each(runs, read, &RasmRhinoReadoutRun::value);
+        const std::optional<Press>& press = list.interaction.pressed;
+        const bool displaced = press && std::ranges::contains(runs, RasmRhinoReadoutKindDisplacement, &RasmRhinoReadoutRun::kind);
+        for (const std::uint32_t component : displaced ? std::span<const std::uint32_t>{rows.facts[press->part].writes} : std::span<const std::uint32_t>{}) {
+            sha1.AccumulateDouble(list.values[component].current);
+            sha1.AccumulateDouble(list.values[component].initial);
+        }
+        break;
     }
     }
-    unreachable_enumerator();
+    return digest_of(sha1);
 }
 
 // --- [CURVES]
@@ -254,7 +261,7 @@ auto stroke_of(std::unique_ptr<ON_Curve> curve, std::array<ON_Arrowhead::arrow_t
     std::vector<Stroke> strokes;
     if (curve) {
         const bool open = !curve->IsClosed();
-        strokes.push_back(Stroke{.curve = std::move(curve), .cache = {}, .color = ON_Color::UnsetColor, .heads = open ? heads : open_ends});
+        strokes.push_back(Stroke{.curve = std::move(curve), .heads = open ? heads : std::array<ON_Arrowhead::arrow_type, 2>{}});
     }
     return strokes;
 }
@@ -439,38 +446,16 @@ struct BuildVisit {
     std::reference_wrapper<const RasmRhinoPrimitive> row;
 
     auto operator()(const ON_Curve& curve) const -> PrimitiveCache {
-        std::vector<Stroke> strokes = stroke_of(std::unique_ptr<ON_Curve>{curve.DuplicateCurve()}, open_ends);
+        std::vector<Stroke> strokes = stroke_of(std::unique_ptr<ON_Curve>{curve.DuplicateCurve()}, {});
         std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([this](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.get().fill, hatch); });
-        return PrimitiveCache{
-            .strokes = std::move(strokes),
-            .runs = {},
-            .fill = std::move(fill),
-            .body = nullptr,
-            .subd = {},
-            .material = std::nullopt,
-            .filled = {},
-            .wires = {},
-            .digest = 0U,
-        };
+        return PrimitiveCache{.strokes = std::move(strokes), .fill = std::move(fill)};
     }
 
     auto operator()(const ON_Hatch& hatch) const -> PrimitiveCache {
-        std::vector<Stroke> strokes =
-            std::views::iota(0, hatch.LoopCount())
-            | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch.LoopCurve3d(loop)}, .cache = {}, .color = ON_Color::UnsetColor, .heads = open_ends}; })
-            | std::ranges::to<std::vector>();
+        std::vector<Stroke> strokes = std::views::iota(0, hatch.LoopCount()) | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch.LoopCurve3d(loop)}}; })
+                                      | std::ranges::to<std::vector>();
         std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
-        return PrimitiveCache{
-            .strokes = std::move(strokes),
-            .runs = {},
-            .fill = grade(list, evaluation, part, row.get().fill, hatch),
-            .body = nullptr,
-            .subd = {},
-            .material = std::nullopt,
-            .filled = {},
-            .wires = {},
-            .digest = 0U,
-        };
+        return PrimitiveCache{.strokes = std::move(strokes), .fill = grade(list, evaluation, part, row.get().fill, hatch)};
     }
 
     auto operator()(const ON_Mesh&) const -> PrimitiveCache { return build_shaded(nullptr, {}); }
@@ -481,19 +466,7 @@ struct BuildVisit {
 
     auto operator()(const ON_SubD& subd) const -> PrimitiveCache { return build_shaded(nullptr, CRhinoSubDDisplay::Create(subd)); }
 
-    auto operator()(const ON_Annotation& annotation) const -> PrimitiveCache {
-        return PrimitiveCache{
-            .strokes = {},
-            .runs = {},
-            .fill = std::nullopt,
-            .body = std::unique_ptr<ON_Geometry>{annotation.Duplicate()},
-            .subd = {},
-            .material = std::nullopt,
-            .filled = {},
-            .wires = {},
-            .digest = 0U,
-        };
-    }
+    auto operator()(const ON_Annotation& annotation) const -> PrimitiveCache { return PrimitiveCache{.body = std::unique_ptr<ON_Geometry>{annotation.Duplicate()}}; }
 
     auto operator()(const ON_PointCloud&) const -> PrimitiveCache { return PrimitiveCache{}; }
 
@@ -511,17 +484,7 @@ struct BuildVisit {
             material.SetDisableLighting(true);
             material.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture);
         }
-        return PrimitiveCache{
-            .strokes = {},
-            .runs = {},
-            .fill = std::nullopt,
-            .body = std::move(body),
-            .subd = std::move(subd),
-            .material = CDisplayPipelineMaterial{material},
-            .filled = {},
-            .wires = {},
-            .digest = 0U,
-        };
+        return PrimitiveCache{.body = std::move(body), .subd = std::move(subd), .material = CDisplayPipelineMaterial{material}};
     }
 };
 
@@ -602,7 +565,7 @@ struct DrawVisit {
 
     auto operator()(const ON_NurbsCage& cage) const -> bool {
         pipeline.get().PushObjectColor(stroke);
-        pipeline.get().DrawNurbsCage(cage, 1);
+        pipeline.get().DrawNurbsCage(cage);
         pipeline.get().PopObjectColor();
         return true;
     }
@@ -710,23 +673,13 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
         if (from > to) {
             arc->Reverse();
         }
-        return PrimitiveCache{
-            .strokes = stroke_of(std::move(arc), heads_of(sector.start_arrow, sector.end_arrow)),
-            .runs = {},
-            .fill = std::nullopt,
-            .body = nullptr,
-            .subd = {},
-            .material = std::nullopt,
-            .filled = {},
-            .wires = {},
-            .digest = 0U,
-        };
+        return PrimitiveCache{.strokes = stroke_of(std::move(arc), heads_of(sector.start_arrow, sector.end_arrow))};
     }
     std::vector<Stroke> loops;
     if (full) {
-        loops.push_back(Stroke{.curve = arc_at(outer), .cache = {}, .color = ON_Color::UnsetColor, .heads = open_ends});
+        loops.push_back(Stroke{.curve = arc_at(outer)});
         if (inner > 0.0) {
-            loops.push_back(Stroke{.curve = arc_at(inner), .cache = {}, .color = ON_Color::UnsetColor, .heads = open_ends});
+            loops.push_back(Stroke{.curve = arc_at(inner)});
         }
     } else {
         std::unique_ptr<ON_ArcCurve> rim = arc_at(outer);
@@ -746,20 +699,10 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
             boundary->Append(std::make_unique<ON_LineCurve>(rim_end, plane.origin).release());
             boundary->Append(std::make_unique<ON_LineCurve>(plane.origin, rim_start).release());
         }
-        loops.push_back(Stroke{.curve = std::move(boundary), .cache = {}, .color = ON_Color::UnsetColor, .heads = open_ends});
+        loops.push_back(Stroke{.curve = std::move(boundary)});
     }
     std::optional<ON_Hatch> fill = fill_of(plane, loops).transform([&](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.fill, hatch); });
-    return PrimitiveCache{
-        .strokes = std::move(loops),
-        .runs = {},
-        .fill = std::move(fill),
-        .body = nullptr,
-        .subd = {},
-        .material = std::nullopt,
-        .filled = {},
-        .wires = {},
-        .digest = 0U,
-    };
+    return PrimitiveCache{.strokes = std::move(loops), .fill = std::move(fill)};
 }
 
 auto build_path(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row, Source source) -> PrimitiveCache {
@@ -768,31 +711,11 @@ auto build_path(const List& list, Evaluation& evaluation, std::uint32_t part, co
                                                              : curve_through(samples_of(list, evaluation, part, path, source), path.degree, path.flags);
     std::vector<Stroke> strokes = stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow));
     std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([&](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.fill, hatch); });
-    return PrimitiveCache{
-        .strokes = std::move(strokes),
-        .runs = {},
-        .fill = std::move(fill),
-        .body = nullptr,
-        .subd = {},
-        .material = std::nullopt,
-        .filled = {},
-        .wires = {},
-        .digest = 0U,
-    };
+    return PrimitiveCache{.strokes = std::move(strokes), .fill = std::move(fill)};
 }
 
 auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> PrimitiveCache {
-    return PrimitiveCache{
-        .strokes = stroke_of(ruler_curve_of(list, evaluation, part, row.data.ruler), open_ends),
-        .runs = {},
-        .fill = std::nullopt,
-        .body = nullptr,
-        .subd = {},
-        .material = std::nullopt,
-        .filled = {},
-        .wires = {},
-        .digest = 0U,
-    };
+    return PrimitiveCache{.strokes = stroke_of(ruler_curve_of(list, evaluation, part, row.data.ruler), {})};
 }
 
 auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> PrimitiveCache {
@@ -804,17 +727,7 @@ auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, c
                            height,
                            static_cast<double>(style.tracking) * evaluation.dpi,
                            style.flags));
-    return PrimitiveCache{
-        .strokes = {},
-        .runs = std::move(runs),
-        .fill = std::nullopt,
-        .body = nullptr,
-        .subd = {},
-        .material = std::nullopt,
-        .filled = {},
-        .wires = {},
-        .digest = 0U,
-    };
+    return PrimitiveCache{.runs = std::move(runs)};
 }
 
 auto cache_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> PrimitiveCache {
@@ -829,17 +742,7 @@ auto cache_of(const List& list, Evaluation& evaluation, std::uint32_t part, std:
     case RasmRhinoPrimitiveKindRuler:
         return build_ruler(list, evaluation, part, row);
     case RasmRhinoPrimitiveKindShape:
-        return PrimitiveCache{
-            .strokes = record_shape(row.data.shape),
-            .runs = {},
-            .fill = std::nullopt,
-            .body = nullptr,
-            .subd = {},
-            .material = std::nullopt,
-            .filled = {},
-            .wires = {},
-            .digest = 0U,
-        };
+        return PrimitiveCache{.strokes = record_shape(row.data.shape)};
     case RasmRhinoPrimitiveKindLabel:
         return build_label(list, evaluation, part, row);
     case RasmRhinoPrimitiveKindPoint:
@@ -943,7 +846,7 @@ auto draw_fill(CRhinoDisplayPipeline& pipeline, const ON_Hatch& hatch, ON_Color 
 }
 
 auto draw_stroke(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Look& look, const Pen& pen) -> void {
-    const ON_Color color = with_opacity(stroke.color.IsUnset() ? look.stroke : look.ink, look.opacity);
+    const ON_Color color = with_opacity(stroke.inked ? look.ink : look.stroke, look.opacity);
     const std::array<std::optional<Head>, 2> heads{
         head_at(pipeline, *stroke.curve, stroke.heads[0], 0U, look.extent, look.dpi),
         head_at(pipeline, *stroke.curve, stroke.heads[1], 1U, look.extent, look.dpi),
@@ -972,13 +875,13 @@ auto draw_stroke(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Look& lo
     }
 }
 
-auto draw_cache(const List& list, Evaluation& evaluation, std::uint32_t primitive, PrimitiveCache& built, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_cache(const List& list, Evaluation& evaluation, std::uint32_t primitive, PrimitiveCache& built, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     const Pen pen = pen_of(look);
     if (const ON_Color fill = with_opacity(look.fill, look.opacity); built.fill && visible(fill)) {
         draw_fill(pipeline, *built.fill, fill, look.opacity, built.filled);
     }
     if (pen.dashed || list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
-        const Marks& marks = marks_of(list, evaluation, primitive, look, pipeline);
+        const Marks& marks = marks_of(list, evaluation, primitive, look, view, pipeline);
         for (const std::span<const ON_Line> lines : std::array<std::span<const ON_Line>, 2>{marks.lines, pen.dashed ? std::span<const ON_Line>{marks.dashes} : std::span<const ON_Line>{}}) {
             if (pen.spread > 0.0F) {
                 draw_lines(pipeline, lines, pen.halo, pen.width + pen.spread);
@@ -1033,20 +936,20 @@ auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
 
 auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, PrimitiveCache& built) -> void {
     const std::uint32_t part = list.rows.owners[primitive];
-    const std::uint64_t digest = digest_of(list, evaluation, part, primitive, source);
+    const std::uint64_t digest = cache_digest_of(list, evaluation, part, primitive, source);
     if (built.digest != digest) {
         built = cache_of(list, evaluation, part, primitive, source);
         built.digest = digest;
     }
 }
 
-auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     PrimitiveCache& built = source == Source::Initial ? evaluation.ghosted[primitive] : evaluation.built[primitive];
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        draw_cache(list, evaluation, primitive, built, look, pipeline);
+        draw_cache(list, evaluation, primitive, built, look, view, pipeline);
         if (!dispatch(*list.rows.geometries[row.data.geometry.geometry],
                       false,
                       DrawVisit{
@@ -1070,7 +973,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
     case RasmRhinoPrimitiveKindShape:
-        draw_cache(list, evaluation, primitive, built, look, pipeline);
+        draw_cache(list, evaluation, primitive, built, look, view, pipeline);
         return;
     case RasmRhinoPrimitiveKindLabel: {
         const auto accepted = [primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; };

@@ -32,15 +32,13 @@ auto bitmap_of(const RasmRhinoBitmap& bitmap) -> std::expected<Image, Refusal> {
                           .width = bitmap.width,
                           .height = bitmap.height,
                           .row_stride = static_cast<int>(stride),
-                          .cache = {},
-                          .slices = {},
                       }}
                     : std::unexpected{Refusal::Invalid};
     });
 }
 
 auto svg_of(const ON_wString& text) -> std::expected<Image, Refusal> {
-    return require(!text.IsEmpty(), Refusal::Invalid).transform([&text] { return Image{Svg{.text = text, .rasters = {}}}; });
+    return require(!text.IsEmpty(), Refusal::Invalid).transform([&text] { return Image{Svg{.text = text}}; });
 }
 
 auto raster_of(Svg& svg, unsigned int viewport, const RasmRhinoViewportRectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {

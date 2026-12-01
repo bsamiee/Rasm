@@ -5,12 +5,15 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <initializer_list>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "rhino/display/display.h"
 #include "rhino/display/lists.h"
@@ -26,6 +29,12 @@ namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+struct LineMetrics {
+    Line line;
+    ON_2dPoint min;
+    ON_2dPoint max;
+};
+
 struct Band {
     int source;
     int source_size;
@@ -34,6 +43,43 @@ struct Band {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto measure_line(ON_wString text, const ON_Font& font, double scale, double spacing, double baseline) -> LineMetrics {
+    ON_TextBox box;
+    ON_TextBox listed;
+    ON_SimpleArray<const ON_FontGlyph*> found;
+    const bool laid = !text.IsEmpty() && ON_FontGlyph::GetGlyphListBoundingBox(text.Array(), &font, true, 1.0, box) > 0 && box.IsSet();
+    const bool lined = laid && ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, false, 1.0, listed) == 1;
+    const std::span<const ON_FontGlyph* const> glyphs =
+        lined ? elements_of(found.Array(), found.UnsignedCount()).value_or(std::span<const ON_FontGlyph* const>{}) : std::span<const ON_FontGlyph* const>{};
+    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::filter([&font](ON__UINT32 point) { return font.CodePointGlyph(point) != nullptr; })
+                                      | std::views::transform([&font](ON__UINT32 point) { return font.CodePointGlyph(point)->GlyphBox().m_advance.i; }) | std::ranges::to<std::vector>();
+    const int tabular = numerals.empty() ? 0 : std::ranges::max(numerals);
+    const bool proportional = !numerals.empty() && std::ranges::min(numerals) != tabular;
+    const auto numeral = [proportional](const ON_FontGlyph* glyph) { return proportional && glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
+    const bool placed = std::cmp_equal(glyphs.size(), text.Length()) && (std::fabs(spacing) > 0.0 || std::ranges::any_of(glyphs, numeral));
+    const std::vector<double> cells =
+        placed ? glyphs | std::views::transform([&](const ON_FontGlyph* glyph) { return scale * (numeral(glyph) ? tabular : glyph->GlyphBox().m_advance.i); }) | std::ranges::to<std::vector>()
+               : std::vector<double>{};
+    std::vector<double> starts(cells.size());
+    std::exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0);
+    const double left = laid ? scale * box.m_bbmin.i : 0.0;
+    const double right = placed ? starts.back() + cells.back() + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
+    return LineMetrics{
+        .line =
+            Line{
+                .text = std::move(text),
+                .positions = std::views::zip(std::views::indices(cells.size()), glyphs, starts) | std::views::transform([&](const auto& glyph) {
+                                 const auto& [index, held, start] = glyph;
+                                 return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (numeral(held) ? 0.5 * scale * (tabular - held->GlyphBox().m_advance.i) : 0.0), 0.0};
+                             })
+                             | std::ranges::to<std::vector>(),
+                .origin = ON_2dVector{0.0, -baseline},
+            },
+        .min = ON_2dPoint{std::min(left, 0.0), (laid ? scale * box.m_bbmin.j : 0.0) - baseline},
+        .max = ON_2dPoint{right, (laid ? scale * box.m_bbmax.j : 0.0) - baseline},
+    };
+}
 
 auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
     const auto dpi = static_cast<float>(look.dpi);
@@ -46,7 +92,7 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const bool stroked = visible(stroke) && width > 0.0F;
     if (visible(halo) && halo_width > 0.0F) {
-        pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, halo, width + (2.0F * halo_width), ON_Color::UnsetColor);
+        pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, halo, width + (2.0F * halo_width));
     }
     if (stroked || visible(fill_color)) {
         pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, stroke, stroked ? width : 0.0F, visible(fill_color) ? fill_color : ON_Color::UnsetColor);
@@ -87,6 +133,34 @@ auto draw_nine_slice(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRec
     }
 }
 
+}
+
+auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run {
+    const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
+    const double leading = scale * static_cast<double>(font.FontMetrics().LineSpace());
+    ON_wString cased = has_flag(flags, RasmRhinoStyleFlagBitsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
+    for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
+        static_cast<void>(cased.Replace(breaking, L"\n"));
+    }
+    const std::wstring_view whole{cased.Array(), static_cast<std::size_t>(cased.Length())};
+    const std::vector<LineMetrics> measured =
+        std::views::zip(std::views::iota(0UZ), whole | std::views::split(L'\n')) | std::views::transform([&](const auto& row) {
+            const auto& [index, line] = row;
+            return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, scale, tracking, static_cast<double>(index) * leading);
+        })
+        | std::ranges::to<std::vector>();
+    const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const LineMetrics& line) {
+        static_cast<void>(held.Set(line.min, true));
+        static_cast<void>(held.Set(line.max, true));
+        return held;
+    });
+    return Run{
+        .lines = measured | std::views::transform(&LineMetrics::line) | std::ranges::to<std::vector>(),
+        .font = font,
+        .min = box.IsValid() ? ON_2dPoint{box.m_min} : ON_2dPoint::Origin,
+        .max = box.IsValid() ? ON_2dPoint{box.m_max} : ON_2dPoint::Origin,
+        .height = height,
+    };
 }
 
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
@@ -157,9 +231,8 @@ auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeli
     const RasmRhinoImage& image = list.rows.primitives[primitive].data.image;
     const ON_4iRect pixels = pixels_of(rectangle);
     const RasmRhinoViewportRectangle destination{.left = pixels.left, .top = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
-    const std::expected<void, Refusal> drawn = image.svg.count != 0U
-                                                   ? draw(list.images.try_emplace(key_of(image.svg), Svg{.text = text_of(list.rows, image.svg), .rasters = {}}).first->second, pipeline, destination)
-                                                   : state.images.find(image.image).and_then([&](Image& found) { return draw(found, pipeline, destination); });
+    const std::expected<void, Refusal> drawn = image.svg.count != 0U ? draw(list.images.try_emplace(key_of(image.svg), Svg{.text = text_of(list.rows, image.svg)}).first->second, pipeline, destination)
+                                                                     : state.images.find(image.image).and_then([&](Image& found) { return draw(found, pipeline, destination); });
     if (!drawn) {
         outline(pipeline, rectangle, look);
     }
