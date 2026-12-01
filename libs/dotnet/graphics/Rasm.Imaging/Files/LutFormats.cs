@@ -79,7 +79,7 @@ public sealed partial class LutFormat {
                 static error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>(),
                 error => IO.fail<ColorTransform>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
-    public static Fin<Lut1D> ParseSpi1d(string text) =>
+    private static Fin<Lut1D> ParseSpi1d(string text) =>
         from scan in Scan.Of(text, [Version, From, Length, Components, "{", "}"])
         from stated in (scan.Stated(Version, static value => value is "1" ? Some(unit) : None), scan.Stated(From, Interval), scan.Stated(Length, Single<int>), scan.Stated(Components, static value => Single<int>(value).Filter(static width => width is 1 or 2 or 3)))
             .Apply(static (_, domain, length, width) => (Domain: domain.IfNone(UnitDomain), Length: length, Width: width))
