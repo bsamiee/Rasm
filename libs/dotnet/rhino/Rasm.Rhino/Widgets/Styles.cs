@@ -468,21 +468,21 @@ internal static class Styles {
 
     // --- [ROWS]
 
-    extension(DisplayPools pools) {
+    extension(DisplayList list) {
         internal Fin<RasmRhinoStyle> Style(WidgetStyle style, StyleEnvironment environment, Unicolour on) =>
             (style with { States = HashMap<WidgetStyleState, WidgetStyle>() }) switch {
                 var idle => (
                     (State: RasmRhinoStyleState.Idle, Style: idle).Cons(toSeq(WidgetStyleState.Items).Map(state => (State: state.Face, Style: idle.Combine(style.States.Find(state).IfNone(WidgetStyle.Empty)))))
-                        .Traverse(entered => pools.Surface(idle, entered.Style, entered.State, environment, on).Map(surface => (entered.State, Surface: surface)))
+                        .Traverse(entered => list.Surface(idle, entered.Style, entered.State, environment, on).Map(surface => (entered.State, Surface: surface)))
                         .As(),
-                    pools.Paint(style.Preview, None, environment, on, Floor(environment, 4.5d), opaque: false))
+                    list.Paint(style.Preview, None, environment, on, Floor(environment, 4.5d), opaque: false))
                     .Apply((surfaces, preview) => {
                         RasmRhinoStyle lowered = new() {
                             preview = preview,
                             shadow = style.Shadow.Bind(cast => environment.Shadows.Find((cast.Blur, cast.Alpha, CornerOf(style))).Map(image =>
                                 new RasmRhinoShadow { image = image, offset = new(cast.X, cast.Y), blur = cast.Blur })).IfNone(new RasmRhinoShadow()),
-                            font = pools.Fonts.Interned(new RasmRhinoFont {
-                                family = pools.Lowered(style.Face.IfNone(environment.Face)),
+                            font = list.Fonts.Interned(new RasmRhinoFont {
+                                family = list.Lowered(style.Face.IfNone(environment.Face)),
                                 weight = style.Weight.IfNone(Font.FontWeight.Normal),
                                 style = style.Slant.IfNone(Font.FontStyle.Upright),
                                 stretch = style.Stretch.IfNone(Font.FontStretch.Medium),
@@ -509,10 +509,10 @@ internal static class Styles {
             };
 
         internal Fin<RasmRhinoGradient> Fill(Gradient gradient, StyleEnvironment environment, Unicolour on) =>
-            pools.StopRows(gradient.Stops, environment, on, Floor(environment, 4.5d), opaque: false).Map(stops => new RasmRhinoGradient {
-                from = pools.Lowered(gradient.From),
-                to = pools.Lowered(gradient.To),
-                repeat = pools.Lowered(gradient.Repeat),
+            list.StopRows(gradient.Stops, environment, on, Floor(environment, 4.5d), opaque: false).Map(stops => new RasmRhinoGradient {
+                from = list.Lowered(gradient.From),
+                to = list.Lowered(gradient.To),
+                repeat = list.Lowered(gradient.Repeat),
                 stops = stops,
                 type = gradient.Type,
             });
@@ -520,24 +520,24 @@ internal static class Styles {
         private Fin<RasmRhinoSurface> Surface(WidgetStyle idle, WidgetStyle state, RasmRhinoStyleState entered, StyleEnvironment environment, Unicolour on) =>
             (environment.Accessibility.DifferentiateWithoutColor && entered is RasmRhinoStyleState.Hover or RasmRhinoStyleState.Pressed or RasmRhinoStyleState.Selected) switch {
                 var marked => (
-                        pools.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), (environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast) && state.Ink.IsSome),
-                        pools.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false),
-                        pools.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false),
-                        pools.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false))
+                        list.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), (environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast) && state.Ink.IsSome),
+                        list.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false),
+                        list.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false),
+                        list.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false))
                     .Apply((fill, stroke, ink, halo) => new RasmRhinoSurface {
                         fill = fill,
                         stroke = stroke,
                         ink = ink,
                         halo = halo,
-                        width = pools.Lowered(Plus(Times(state.Width.IfNone(0d), marked ? Math.Max(state.WidthFactor.IfNone(1d), 1.5d) : state.WidthFactor.IfNone(1d)), environment.Accessibility.IncreaseContrast ? 0.5d : 0d)),
-                        scale = pools.Lowered(state.Scale.IfNone(1d)),
-                        opacity = pools.Lowered(state.Opacity.IfNone(1d) switch {
+                        width = list.Lowered(Plus(Times(state.Width.IfNone(0d), marked ? Math.Max(state.WidthFactor.IfNone(1d), 1.5d) : state.WidthFactor.IfNone(1d)), environment.Accessibility.IncreaseContrast ? 0.5d : 0d)),
+                        scale = list.Lowered(state.Scale.IfNone(1d)),
+                        opacity = list.Lowered(state.Opacity.IfNone(1d) switch {
                             var stated => stated is Scalar.Constant(> 0d and < 1d) && (environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast) ? 1d : stated,
                         }),
-                        extent = pools.Lowered(state.Extent.IfNone(0d)),
-                        inner = pools.Lowered(state.Inner.IfNone(0d)),
-                        corner = pools.Lowered(state.Corner.IfNone(0d)),
-                        font_size = pools.Lowered(state.FontSize.IfNone(0d)),
+                        extent = list.Lowered(state.Extent.IfNone(0d)),
+                        inner = list.Lowered(state.Inner.IfNone(0d)),
+                        corner = list.Lowered(state.Corner.IfNone(0d)),
+                        font_size = list.Lowered(state.FontSize.IfNone(0d)),
                         transition = state.Transition.Map(timing => Transition(timing, environment)).IfNone(new RasmRhinoTransition()),
                         halo_width = state.HaloWidth.IfNone(marked ? 1f : 0f) + (environment.Accessibility.IncreaseContrast ? 0.5f : 0f),
                         dash_on = state.Dash.Map(static dash => dash.On).IfNone(0f),
@@ -549,22 +549,22 @@ internal static class Styles {
         private Fin<RasmRhinoPaint> Paint(Option<WidgetPaint> paint, Option<WidgetPaint> idle, StyleEnvironment environment, Unicolour on, double floor, bool opaque) =>
             paint.Match(
                 Some: held => held.Switch(
-                    (Pools: pools, Idle: idle, StyleEnvironment: environment, On: on, Floor: floor, Opaque: opaque),
+                    (List: list, Idle: idle, StyleEnvironment: environment, On: on, Floor: floor, Opaque: opaque),
                     @fixed: static (state, painted) => state.StyleEnvironment.Color(painted.Color, state.On, state.Floor, state.Opaque).Map(static color => new RasmRhinoPaint { color = color }),
-                    hsv: static (state, painted) => new RasmRhinoPaint { color_components = state.Pools.Hued(painted) },
-                    ramp: static (state, painted) => state.Pools.StopRows(painted.Stops, state.StyleEnvironment, state.On, state.Floor, state.Opaque).Map(stops => new RasmRhinoPaint { at = state.Pools.Lowered(painted.At), stops = stops }),
-                    shifted: static (state, painted) => state.Pools.Paint(
+                    hsv: static (state, painted) => new RasmRhinoPaint { color_components = state.List.Hued(painted) },
+                    ramp: static (state, painted) => state.List.StopRows(painted.Stops, state.StyleEnvironment, state.On, state.Floor, state.Opaque).Map(stops => new RasmRhinoPaint { at = state.List.Lowered(painted.At), stops = stops }),
+                    shifted: static (state, painted) => state.List.Paint(
                         state.Idle.Map(prior => prior is WidgetPaint.Fixed(var color) ? new WidgetPaint.Fixed(color.With(painted.By)) : prior), None, state.StyleEnvironment, state.On, state.Floor, state.Opaque)),
                 None: static () => new RasmRhinoPaint());
 
         private Fin<RasmRhinoRange> StopRows(Seq<GradientStop> stops, StyleEnvironment environment, Unicolour on, double floor, bool opaque) =>
             stops.Traverse(stop => stop.Color.Match(
-                    Left: binding => environment.Color(binding, on, floor, opaque).Map(color => new RasmRhinoStop { position = pools.Lowered(stop.Position), color = color }),
-                    Right: hsv => new RasmRhinoStop { position = pools.Lowered(stop.Position), color_components = pools.Hued(hsv) }))
+                    Left: binding => environment.Color(binding, on, floor, opaque).Map(color => new RasmRhinoStop { position = list.Lowered(stop.Position), color = color }),
+                    Right: hsv => new RasmRhinoStop { position = list.Lowered(stop.Position), color_components = list.Hued(hsv) }))
                 .As()
-                .Map(rows => pools.Stops.Add(rows, static row => row));
+                .Map(rows => list.Stops.Add(rows, static row => row));
 
-        private RasmRhinoRange Hued(WidgetPaint.Hsv paint) => pools.Scalars.Add(Seq(paint.Hue, paint.Saturation, paint.Value, paint.Alpha), pools.Lowered);
+        private RasmRhinoRange Hued(WidgetPaint.Hsv paint) => list.Scalars.Add(Seq(paint.Hue, paint.Saturation, paint.Value, paint.Alpha), list.Lowered);
     }
 
     private static double Floor(StyleEnvironment environment, double raised) => environment.Accessibility.IncreaseContrast ? raised : 0d;

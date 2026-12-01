@@ -196,8 +196,8 @@ internal sealed unsafe class WidgetPeer<T>(
     // --- [STATE]
 
     private readonly Ref<Option<Owned<RasmRhinoHandle>>> attached = Ref(Option<Owned<RasmRhinoHandle>>.None);
-    private DisplayPools accepted = new(images);
-    private DisplayPools candidate = new(images);
+    private DisplayList accepted = new(images);
+    private DisplayList candidate = new(images);
     private double refresh = rate;
     private Option<Accepted> shown;
     private Option<T> pressed;
