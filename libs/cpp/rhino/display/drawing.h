@@ -389,6 +389,7 @@ typedef struct RasmRhinoSurface {
 
 typedef struct RasmRhinoStyle {
     RasmRhinoSurface states[RasmRhinoStyleStateCount];
+    RasmRhinoPaint preview;
     RasmRhinoHandle shadow;
     uint32_t font;
     float halo_width;

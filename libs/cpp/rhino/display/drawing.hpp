@@ -236,6 +236,7 @@ struct List {
     std::vector<Evaluation> evaluations;
     std::flat_map<std::uint64_t, Image> images;
     std::vector<std::unique_ptr<Host>> hosts;
+    std::optional<Rows> pending;
     Interaction interaction;
     std::uint64_t revision;
 };
@@ -287,6 +288,8 @@ auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_
 auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Built& built) -> void;
 
 auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> void;
+
+auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 
 auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive) -> ON_BoundingBox;
 
