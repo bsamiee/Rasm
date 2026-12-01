@@ -34,12 +34,12 @@ static_assert(LS_NONE == 0 && LS_DEFAULT_LIGHTING == 1 && LS_SCENE_LIGHTING == 2
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Stage {
+struct DrawChannel {
     UINT channel;
     Depth depth;
 };
 
-struct Join {
+struct BoundsChannel {
     UINT channel;
     Showing shows;
 };
@@ -51,12 +51,12 @@ struct Lighting {
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-constexpr auto stages = std::to_array<Stage>({
+constexpr auto draw_channels = std::to_array<DrawChannel>({
     {.channel = CSupportChannels::SC_POSTDRAWOBJECTS, .depth = Depth::Tested},
     {.channel = CSupportChannels::SC_DRAWFOREGROUND, .depth = Depth::Front},
 });
 
-constexpr auto joins = std::to_array<Join>({
+constexpr auto bounds_channels = std::to_array<BoundsChannel>({
     {.channel = CSupportChannels::SC_CALCBOUNDINGBOX, .shows = &Host::shows},
     {.channel = CSupportChannels::SC_VIEWEXTENTS, .shows = &Host::extends},
 });
@@ -75,7 +75,7 @@ public:
             ON::active_space space,
             bool exclusive,
             bool extends)
-        : CRhinoDisplayConduit{std::ranges::fold_left(stages, lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U, [](UINT channels, const Stage& stage) { return channels | stage.channel; })},
+        : CRhinoDisplayConduit{std::ranges::fold_left(draw_channels, lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U, [](UINT channels, const DrawChannel& row) { return channels | row.channel; })},
           Host{list},
           state_{std::move(state)},
           lighting_{std::move(lighting)},
@@ -118,7 +118,7 @@ public:
         const Clock::time_point now = Clock::now();
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
         const std::shared_ptr<State> state = state_.lock();
-        const auto stage = std::ranges::find(stages, channel, &Stage::channel);
+        const auto draw_channel = std::ranges::find(draw_channels, channel, &DrawChannel::channel);
         if (viewport == nullptr || !shows(*viewport)) {
             return true;
         }
@@ -126,13 +126,13 @@ public:
             m_pChannelAttrs->m_eLightingScheme = lighting_->scheme;
             m_pChannelAttrs->m_Lights = lighting_->lights;
         }
-        if (state != nullptr && stage != stages.end()) {
+        if (state != nullptr && draw_channel != draw_channels.end()) {
             if (const auto found = state->lists.find(list())) {
                 List& list = *found->get();
                 draw(list,
                      *state,
                      pipeline,
-                     {.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = stage->depth},
+                     {.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = draw_channel->depth},
                      now);
             }
         }
@@ -145,7 +145,7 @@ public:
     // --- [LIFETIME]
 
     explicit Extents(std::weak_ptr<State> state)
-        : CRhinoDisplayConduit{std::ranges::fold_left(joins, 0U, [](UINT channels, const Join& join) { return channels | join.channel; })}, state_{std::move(state)} {
+        : CRhinoDisplayConduit{std::ranges::fold_left(bounds_channels, 0U, [](UINT channels, const BoundsChannel& row) { return channels | row.channel; })}, state_{std::move(state)} {
         Enable();
     }
 
@@ -159,11 +159,12 @@ public:
         const Clock::time_point now = Clock::now();
         const std::shared_ptr<State> state = state_.lock();
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-        const auto join = std::ranges::find(joins, channel, &Join::channel);
-        if (state != nullptr && viewport != nullptr && m_pChannelAttrs != nullptr && join != joins.end()) {
+        const auto bounds_channel = std::ranges::find(bounds_channels, channel, &BoundsChannel::channel);
+        if (state != nullptr && viewport != nullptr && m_pChannelAttrs != nullptr && bounds_channel != bounds_channels.end()) {
             m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(state->lists.entries() | std::views::filter([&](const auto entry) {
-                                                                            return std::ranges::any_of(hosts_of(*state, entry.handle),
-                                                                                                       [&](const auto host) { return std::invoke(join->shows, *host.value.get(), *viewport); });
+                                                                            return std::ranges::any_of(hosts_of(*state, entry.handle), [&](const auto host) {
+                                                                                return std::invoke(bounds_channel->shows, *host.value.get(), *viewport);
+                                                                            });
                                                                         }) | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }),
                                                                         ON_BoundingBox::EmptyBoundingBox,
                                                                         [viewport, now](ON_BoundingBox joined, List& list) {
