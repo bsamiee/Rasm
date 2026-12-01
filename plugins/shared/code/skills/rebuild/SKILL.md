@@ -5,7 +5,7 @@ description: "Use when building, rebuilding, or restructuring files of code or c
 
 # [CODE_REBUILD]
 
-Rebuilds replace a file's approach, never its spelling: each job written by hand moves to the member performing it, each declaration stating no fact of its own goes, each remaining member states each decision once at one level, and every consumer follows in one change. Code, configuration, build, rule, and checker files take the same steps.
+Rebuilds replace a file's approach, never its spelling: a job the goal does not need goes, each remaining job written by hand moves to the member performing it, each declaration stating no fact of its own goes, each remaining member states each decision once at one level, and every consumer follows in one change. Code, configuration, build, rule, and checker files take the same steps.
 
 [REFERENCES]:
 - [01]-[OWNERS](references/owners.md): Read order and commands listing each language's owners and ranking them by a job's words
@@ -50,12 +50,13 @@ Reading ends in statements editing starts from:
 
 ## [03]-[EDITING]
 
-Large removals come from deleting hand copies of what an owner performs, and small edits around a hand copy leave it standing:
-1. Owners: each hand copy replaced by its owner member, largest first, as one member call deletes declarations later steps rebuild
-2. Removal: each declaration meeting its `[05]` criterion deleted, every consumer rebuilt, a file whose deletions reshape it written whole
-3. Findings: each defect a removed guard or fold reveals fixed at its site in the same change, wherever the site sits
-4. Logic: each member a pass writes or keeps taken through `[06]` steps 2 to 4 at any depth, members past the limit or ragged through all five
-5. Names: each wrong name renamed in the same change, verbs for functions and nouns for values
+Large removals come from deleting jobs the goal does not need and hand copies of what an owner performs, and small edits around either leave it standing:
+1. Purpose: each job the goal does not need (a gate, a copy of a stated value, a second manager) deleted with its consumers, never moved
+2. Owners: each hand copy replaced by its owner member, largest first, as one member call deletes declarations later steps rebuild
+3. Removal: each declaration meeting its `[05]` criterion deleted, every consumer rebuilt, a file whose deletions reshape it written whole
+4. Findings: each defect a removed guard or fold reveals fixed at its site in the same change, wherever the site sits
+5. Logic: each member a pass writes or keeps taken through `[06]` steps 2 to 4 at any depth, members past the limit or ragged through all five
+6. Names: each wrong name renamed in the same change, verbs for functions and nouns for values
 
 Each edit takes its rebuild over its bad form:
 
@@ -76,6 +77,8 @@ Each edit takes its rebuild over its bad form:
 |  [13]   | Lock, shared reference, or text match tying a call to its own hook   | Result read from the call, the state deleted                  |
 |  [14]   | Private symbol or key bound where read (`@_silgen_name`, literal)    | One declaration in the module stating private host API        |
 |  [15]   | Connection, watch, or handle opened beside a sibling owning one      | Sibling's member extended and called                          |
+|  [16]   | Job moved unchanged to a new package, module, or helper              | Job deleted, or fixed where it stood                          |
+|  [17]   | Consumer working around a value its producer could state             | Producer states the value, the workaround deleted             |
 
 ## [04]-[OWNERS]
 
@@ -100,7 +103,7 @@ Package depth counts as much as deletion:
 |  [04]   | Weaker version of a capability a repository library holds | Repository library extended in general form, each copy's reader rebuilt |
 |  [05]   | Private module reached by a hand path                     | Public inference path reaching it                                       |
 
-Kept hand-written jobs name the owner groups read and why none fits, and a job naming neither goes back to `[03]` step 1.
+Kept hand-written jobs name the owner groups read and why none fits, and a job naming neither goes back to `[03]` step 2.
 
 Hosts (applications, runtimes, build systems, checkers, generators) perform behavior and state values, and code calls a host member for each behavior and reads host state or a host declaration for each value:
 
