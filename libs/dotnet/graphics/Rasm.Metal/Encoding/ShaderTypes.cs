@@ -15,7 +15,7 @@ namespace Rasm.Metal.Encoding;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Codes {
+public static class ShaderTypes {
 
     // --- [FLAGS]
 
