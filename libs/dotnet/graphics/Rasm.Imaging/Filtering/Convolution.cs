@@ -1,6 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using MathNet.Numerics.Distributions;
+using MathNet.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -38,44 +38,43 @@ public abstract partial record ImageFilter {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PointSpread {
+
+    // --- [CONVOLUTION]
+
     public Fin<PixelPass> Convolved(PixelPass light, PixelExtent frame, WrapMode border) =>
         Switch(frame,
-                veiling: static (frame, _) => Spanning(frame),
-                diffraction: static (frame, _) => Spanning(frame),
+                veiling: static (extent, _) => Support(extent),
+                diffraction: static (extent, _) => Support(extent),
                 bokeh: static (_, bokeh) => Gaussian.Taps(float.Max(float.Max(bokeh.Radii.X, bokeh.Radii.Y), float.Max(bokeh.Radii.Z, bokeh.Radii.W)) * bokeh.Iris.Circumradius / double.Min(bokeh.Iris.Squeeze, 1d))
                     .Bind(static side => PixelExtent.Validated(side, side)))
-            .Map(PixelPass (extent) => new PixelPass.Convolved(light, new PixelPass.Generated(extent, new ProceduralField.Spread(this)), border));
+            .Map(PixelPass (spread) => new PixelPass.Convolved(light, new PixelPass.Generated(spread, new ProceduralField.Spread(this)), border));
+
+    private static Fin<PixelExtent> Support(PixelExtent frame) => PixelExtent.Validated((2 * frame.Width) - 1, (2 * frame.Height) - 1);
+
+    // --- [CASES]
 
     public sealed record Veiling(double DegreesPerPixel) : PointSpread;
     public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working) : PointSpread;
     public sealed record Bokeh(Iris Iris, double Fringe, Vector4 Radii) : PointSpread;
-
-    private static Fin<PixelExtent> Spanning(PixelExtent frame) => PixelExtent.Validated((2 * frame.Width) - 1, (2 * frame.Height) - 1);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Gaussian {
     public static Fin<int> Taps(double radius) =>
-        double.Ceiling(radius) switch {
-            var reach when double.IsFinite(reach) && reach >= 0d && (2d * reach) + 1d <= int.MaxValue => (2 * (int)reach) + 1,
-            _ => Fault.Of(ImagingReason.Range, radius),
-        };
+        Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => (2 * (int)double.Ceiling(radius)) + 1);
 
     public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d) =>
         Taps(3d * sigma).Map(taps => sigma > 0d
-            ? ImmutableCollectionsMarshal.AsImmutableArray(MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(taps, tap => Normal.PDF(0d, sigma, tap - (taps / 2))).Normalize(norm).ToArray())
+            ? ImmutableCollectionsMarshal.AsImmutableArray(MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(Window.Gauss(taps, 2d * sigma / (taps - 1))).Normalize(norm).AsArray())
             : [1d]);
 }
 
 public static class Glare {
     public static Fin<Option<PixelPass>> Spread(PixelPass input, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> spread, BlendingMode mode, float weight, Seq<Mask> masks) =>
-        weight is 0f ? Option<PixelPass>.None
-            : spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee))).Map(light => Some(input.Recolored(mode.Composite(input.Straight,
-                BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], PixelAlphaCompositionMode.SrcAtop).Straight,
-                weight, masks.Map(mask => mask with { Matte = mask.Matte | Some(input) })))));
+        spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee)))
+            .Map(light => mode.Mixed(input, BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], PixelAlphaCompositionMode.SrcAtop), weight, masks));
 
     public static PixelPass Dirt(PixelPass light, PixelPass soil, float gain) =>
-        BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(soil.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, [],
-            PixelAlphaCompositionMode.SrcAtop);
+        BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(soil.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
 }
