@@ -41,3 +41,213 @@ typedef struct CameraTerms {
     packed_float4x4 ViewToWorld;
     ProjectionTerms Lens;
 } CameraTerms;
+
+typedef struct FittedEdges {
+    ProjectionTerms Lens;
+} FittedEdges;
+
+#ifdef __METAL_VERSION__
+struct Window {
+    float2 Center;
+    float2 Size;
+};
+
+struct Ray {
+    float3 Origin;
+    float3 Direction;
+};
+
+struct Projected {
+    float2 Point;
+    float Depth;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto extent_of(const ProjectionTerms lens) -> float2 { return float2(float(lens.Width), float(lens.Height)); }
+
+inline auto window_of(const ProjectionTerms lens) -> Window { return {float2(lens.Center), float2(lens.Size)}; }
+
+inline auto to_window(const ProjectionTerms lens, const Window window, const float2 pixel) -> float2 {
+    return (pixel - 0.5f * extent_of(lens)) * window.Size / (extent_of(lens) * float2(1.0f, -1.0f)) + window.Center;
+}
+
+inline auto from_window(const ProjectionTerms lens, const Window window, const float2 plane) -> float2 {
+    return (plane - window.Center) * (extent_of(lens) * float2(1.0f, -1.0f)) / window.Size + 0.5f * extent_of(lens);
+}
+
+inline auto centered(const ProjectionTerms lens, const float2 pixel) -> float2 { return (pixel - 0.5f * extent_of(lens)) * float2(1.0f, -1.0f) / float(lens.Width); }
+
+inline auto uncentered(const ProjectionTerms lens, const float2 point) -> float2 { return point * float2(1.0f, -1.0f) * float(lens.Width) + 0.5f * extent_of(lens); }
+
+inline auto circle(const ProjectionTerms lens) -> float { return float(metal::min(lens.Width, lens.Height)) / float(lens.Width); }
+
+inline auto distorting(const ProjectionTerms lens) -> bool { return lens.Kind == ProjectionCodeRectilinear && lens.HasDistortion != 0; }
+
+inline auto fitted_window(const ProjectionTerms lens, const device TableTexture& edges) -> Optional<Window> {
+    const float4 left = edges.read(uint2(0, 0));
+    const float4 right = edges.read(uint2(0, 1));
+    const float4 top = edges.read(uint2(0, 2));
+    const float4 bottom = edges.read(uint2(0, 3));
+    const float2 lowest = metal::min(metal::min(left.xy, right.xy), metal::min(top.xy, bottom.xy));
+    const float2 highest = -metal::min(metal::min(left.zw, right.zw), metal::min(top.zw, bottom.zw));
+    const float2 low = metal::mix(float2(-left.z, -top.w), lowest, lens.Alpha);
+    const float2 high = metal::mix(float2(right.x, bottom.y), highest, lens.Alpha);
+    const Window window = {(low + high) / float2(2.0f, -2.0f), high - low};
+    return {window, metal::all(metal::isfinite(window.Center)) && metal::all(metal::isfinite(window.Size)) && metal::all(window.Size > 0.0f)};
+}
+
+inline auto rotated(const packed_quaternion turn, const float3 vector) -> float3 {
+    const float3 twice = 2.0f * float3(turn.x, turn.y, turn.z);
+    const float3 spin = turn.w * twice;
+    const float3 square = float3(turn.x, turn.y, turn.z) * twice;
+    const float3 paired = float3(turn.x * twice.y, turn.x * twice.z, turn.y * twice.z);
+    return float3(vector.x * (1.0f - square.y - square.z) + vector.y * (paired.x - spin.z) + vector.z * (paired.y + spin.y),
+                  vector.x * (paired.x + spin.z) + vector.y * (1.0f - square.x - square.z) + vector.z * (paired.z - spin.x),
+                  vector.x * (paired.y - spin.y) + vector.y * (paired.z + spin.x) + vector.z * (1.0f - square.x - square.y));
+}
+
+inline auto radial_direction(const ProjectionTerms lens, const float2 pixel, const float cut, const float theta) -> Optional<float3> {
+    const float2 point = centered(lens, pixel);
+    const float azimuth = metal::atan2(point.y, point.x);
+    return {float3(metal::cos(azimuth) * metal::sin(theta), metal::sin(azimuth) * metal::sin(theta), -metal::cos(theta)), theta <= cut};
+}
+
+inline auto radial_located(const ProjectionTerms lens, const float3 view, const float cut, const float scale, const ProjectionCode kind) -> Optional<float2> {
+    const float theta = metal::atan2(metal::length(view.xy), -view.z);
+    const float azimuth = metal::atan2(view.y, view.x);
+    const float reach = kind == ProjectionCodeEquidistant ? theta / scale : kind == ProjectionCodeEquisolid ? scale * metal::sin(theta / 2.0f) : metal::tan(theta / 2.0f) / scale;
+    return {uncentered(lens, float2(metal::cos(azimuth), metal::sin(azimuth)) * reach), theta <= cut};
+}
+
+inline auto panini_gain(const ProjectionTerms lens) -> float { return (lens.Panini.x + metal::cos(lens.Sweep / 2.0f)) / (2.0f * metal::sin(lens.Sweep / 2.0f)); }
+
+inline auto panini_covers(const ProjectionTerms lens, const float cosine) -> bool { return lens.Panini.x + cosine > 0.0f && (lens.Panini.y == 0.0f || cosine > 0.0f); }
+
+inline auto panini_vertical(const ProjectionTerms lens, const float cosine) -> float { return 1.0f - lens.Panini.y + lens.Panini.y / cosine; }
+
+inline auto direction(const ProjectionTerms lens, const Window window, const float2 pixel) -> Optional<float3> {
+    switch (lens.Kind) {
+    case ProjectionCodeRectilinear:
+    case ProjectionCodeFitted: {
+        const float2 plane = to_window(lens, window, pixel);
+        const Optional<float2> straight = distorting(lens) ? ideal(lens.Distortion, plane * float2(1.0f, -1.0f)) : Optional<float2>{plane * float2(1.0f, -1.0f), true};
+        return {metal::normalize(float3(straight.Value * float2(1.0f, -1.0f), -1.0f)), straight.HasValue};
+    }
+    case ProjectionCodeOrthographic:
+        return {float3(0.0f, 0.0f, -1.0f), true};
+    case ProjectionCodeEquirectangular: {
+        const float longitude = (metal::fmod(pixel.x, extent_of(lens).x) / extent_of(lens).x - 0.5f) * 2.0f * M_PI_F;
+        const float latitude = (0.5f - metal::fmod(pixel.y, 2.0f * extent_of(lens).y) / extent_of(lens).y) * M_PI_F;
+        return {float3(metal::sin(longitude) * metal::cos(latitude), metal::sin(latitude), -metal::cos(longitude) * metal::cos(latitude)), true};
+    }
+    case ProjectionCodeCylindrical: {
+        const float2 plane = to_window(lens, window, pixel);
+        const float latitude = metal::atan(plane.y);
+        return {float3(metal::sin(plane.x) * metal::cos(latitude), metal::sin(latitude), -metal::cos(plane.x) * metal::cos(latitude)), true};
+    }
+    case ProjectionCodeEquidistant:
+        return radial_direction(lens, pixel, lens.Sweep / 2.0f, metal::length(centered(lens, pixel)) * lens.Sweep / circle(lens));
+    case ProjectionCodeEquisolid:
+        return radial_direction(lens, pixel, lens.Sweep / 2.0f, 2.0f * metal::asin(metal::length(centered(lens, pixel)) / (2.0f * lens.FocalRatio)));
+    case ProjectionCodeStereographic:
+        return radial_direction(lens, pixel, M_PI_F, 2.0f * metal::atan(metal::length(centered(lens, pixel)) * 2.0f * metal::tan(lens.Sweep / 4.0f)));
+    case ProjectionCodePanini: {
+        const float2 point = centered(lens, pixel);
+        const float gain = panini_gain(lens);
+        const float reach = point.x * lens.Panini.x / metal::length(float2(gain, point.x));
+        const float turn = metal::atan2(point.x, gain) + metal::asin(reach);
+        const float cosine = metal::cos(turn);
+        return {metal::normalize(float3(metal::sin(turn), point.y * (lens.Panini.x + cosine) / (gain * panini_vertical(lens, cosine)), -cosine)),
+                metal::abs(reach) <= 1.0f && panini_covers(lens, cosine)};
+    }
+    }
+}
+
+inline auto located(const ProjectionTerms lens, const Window window, const float3 view) -> Optional<float2> {
+    switch (lens.Kind) {
+    case ProjectionCodeRectilinear:
+    case ProjectionCodeFitted: {
+        const float2 pinhole = view.xy / -view.z;
+        const Optional<float2> plane = distorting(lens) ? distorted(lens.Distortion, pinhole * float2(1.0f, -1.0f)) : Optional<float2>{pinhole * float2(1.0f, -1.0f), true};
+        return {from_window(lens, window, plane.Value * float2(1.0f, -1.0f)), -view.z > 0.0f && plane.HasValue};
+    }
+    case ProjectionCodeOrthographic:
+        return {from_window(lens, window, view.xy), -view.z > 0.0f};
+    case ProjectionCodeEquirectangular:
+        return {float2((metal::atan2(view.x, -view.z) / (2.0f * M_PI_F) + 0.5f) * extent_of(lens).x, (0.5f - metal::atan2(view.y, metal::length(view.xz)) / M_PI_F) * extent_of(lens).y), true};
+    case ProjectionCodeCylindrical: {
+        const float radius = metal::length(view.xz);
+        return {from_window(lens, window, float2(metal::atan2(view.x, -view.z), view.y / radius)), radius > 0.0f};
+    }
+    case ProjectionCodeEquidistant:
+        return radial_located(lens, view, lens.Sweep / 2.0f, lens.Sweep / circle(lens), lens.Kind);
+    case ProjectionCodeEquisolid:
+        return radial_located(lens, view, lens.Sweep / 2.0f, 2.0f * lens.FocalRatio, lens.Kind);
+    case ProjectionCodeStereographic:
+        return radial_located(lens, view, metal::nextafter(M_PI_F, 0.0f), 2.0f * metal::tan(lens.Sweep / 4.0f), lens.Kind);
+    case ProjectionCodePanini: {
+        const float radius = metal::length(view.xz);
+        const float cosine = -view.z / radius;
+        const float gain = panini_gain(lens) / (lens.Panini.x + cosine);
+        return {uncentered(lens, float2(view.x / radius * gain, view.y / radius * panini_vertical(lens, cosine) * gain)), radius > 0.0f && panini_covers(lens, cosine)};
+    }
+    }
+}
+
+inline auto view_depth(const ProjectionTerms lens, const float3 view) -> float {
+    return lens.Kind == ProjectionCodeRectilinear || lens.Kind == ProjectionCodeFitted || lens.Kind == ProjectionCodeOrthographic ? -view.z : metal::length(view);
+}
+
+inline auto ray(const ProjectionTerms lens, const Window window, const float2 pixel) -> Optional<Ray> {
+    const Optional<float3> heading = direction(lens, window, pixel);
+    const float3 origin = lens.Kind == ProjectionCodeOrthographic ? float3(to_window(lens, window, pixel), 0.0f) : float3(0.0f);
+    return {{origin, heading.Value}, metal::all(metal::isfinite(pixel)) && heading.HasValue};
+}
+
+inline auto projected(const ProjectionTerms lens, const Window window, const float3 view) -> Optional<Projected> {
+    const Optional<float2> point = located(lens, window, view);
+    return {{point.Value, view_depth(lens, view)}, metal::all(metal::isfinite(view)) && metal::any(view != 0.0f) && point.HasValue};
+}
+
+inline auto projection_point(const ProjectionTerms lens, const float2 pixel, const float depth) -> float3 {
+    const Optional<Ray> traced = ray(lens, window_of(lens), pixel);
+    return traced.HasValue ? traced.Value.Origin + traced.Value.Direction * (depth / view_depth(lens, traced.Value.Direction)) : float3(metal::numeric_limits<float>::quiet_NaN());
+}
+
+inline auto reprojected(const ProjectionTerms output, const Window from, const ProjectionTerms input, const Window into, const packed_quaternion turn, const float2 pixel) -> Optional<float2> {
+    const Optional<float3> heading = direction(output, from, pixel);
+    const Optional<float2> point = located(input, into, rotated(turn, heading.Value));
+    return {point.Value, metal::all(metal::isfinite(pixel)) && heading.HasValue && point.HasValue};
+}
+
+inline auto illumination(const ProjectionTerms lens, const float2 pixel) -> Optional<float> {
+    const Optional<Ray> traced = ray(lens, window_of(lens), pixel);
+    const float squared = traced.Value.Direction.z * traced.Value.Direction.z;
+    return {squared * squared, traced.HasValue};
+}
+
+inline auto world_ray(const CameraTerms camera, const float2 pixel) -> Optional<Ray> {
+    const metal::float4x4 placed = transform(camera.ViewToWorld);
+    const Optional<Ray> traced = ray(camera.Lens, window_of(camera.Lens), pixel);
+    return {{(placed * float4(traced.Value.Origin, 1.0f)).xyz, (placed * float4(traced.Value.Direction, 0.0f)).xyz}, traced.HasValue};
+}
+
+inline auto world_point(const CameraTerms camera, const float2 pixel, const float depth) -> float3 {
+    return (transform(camera.ViewToWorld) * float4(projection_point(camera.Lens, pixel, depth), 1.0f)).xyz;
+}
+
+inline auto viewed(const CameraTerms camera, const float3 offset) -> float3 {
+    const metal::float4x4 placed = transform(camera.ViewToWorld);
+    return float3(metal::dot(offset, placed[0].xyz), metal::dot(offset, placed[1].xyz), metal::dot(offset, placed[2].xyz));
+}
+
+inline auto camera_pixel(const CameraTerms camera, const float3 world) -> Optional<Projected> {
+    return projected(camera.Lens, window_of(camera.Lens), viewed(camera, world - transform(camera.ViewToWorld)[3].xyz));
+}
+
+inline auto distant(const CameraTerms camera, const float3 heading) -> Optional<Projected> {
+    const Optional<Projected> seen = projected(camera.Lens, window_of(camera.Lens), viewed(camera, heading));
+    return {{seen.Value.Point, INFINITY}, camera.Lens.Kind != ProjectionCodeOrthographic && seen.HasValue};
+}
+#endif
