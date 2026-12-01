@@ -68,7 +68,7 @@
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.Rhino.Tests.Host" />
         <NxRuntimeInput Include="xcrun clang --version" /> <!-- Release whose sanitizer runtime and Main Thread Checker the host inserts -->
-        <NxTag Include="host:rhino" /> <!-- Runs where a licensed Rhino is installed, which CI provides on Windows runners alone -->
+        <NxTag Include="host:rhino" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == ''">
@@ -89,7 +89,7 @@
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
         <Compile Remove="Host/Darwin.cs" />
-        <NxEnvironmentInput Include="RHINO_INSTALLER" /> <!-- Installer URL naming the Rhino build CI installs, known before any install -->
+        <NxEnvironmentInput Include="RHINO_INSTALLER" />
         <PackageReference Include="Rhino.Inside" />
     </ItemGroup>
 

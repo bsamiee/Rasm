@@ -26,7 +26,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
-        <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Runtime Rhino 9 ships, which every library a Rhino product loads targets -->
+        <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Runtime the RhinoVersion release ships, which every library a Rhino product loads targets -->
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
         <RollForward>Major</RollForward>
         <LangVersion>preview</LangVersion>
