@@ -67,4 +67,22 @@ auto ask(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, c
     return registration && std::invoke(read, *held, handle) ? status : RasmRhinoStatusMissing;
 }
 
+template <typename Owner, typename Read, typename Event>
+    requires Reading<Read, Owner, Event>
+auto tell(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, const Event& event) -> void {
+    const std::shared_ptr<Owner> held = owner.lock();
+    if (const auto registration = held == nullptr ? std::nullopt : std::invoke(read, *held, handle)) {
+        registration->tell(event);
+    }
+}
+
+template <typename Owner, typename Read, typename Event>
+    requires Reading<Read, Owner, Event>
+auto tell(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, const Event& event) -> void {
+    const std::shared_ptr<Owner> held = owner.lock();
+    if (const auto registration = held == nullptr ? std::nullopt : std::invoke(read, *held, handle)) {
+        registration->tell(event);
+    }
+}
+
 }
