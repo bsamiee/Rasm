@@ -276,8 +276,8 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                     caption = row.Caption.Map(Lowered).IfNone(default(RasmRhinoRange)),
                     style = Requested(sheet[row.Fields.IsEmpty ? row.Role : WidgetRole.Caption, None], panel: true),
                 }
-                    .Cons(row.Fields.Map((field, column) => Lay(field, chain, over) with { column = (uint)column + 1u, style = style }))),
-        }));
+                    .Cons(row.Fields.Map((field, column) => Lay(field, chain, over) with { column = (uint)column + 1u, style = style }).Strict())),
+        }).Strict());
 
     private RasmRhinoCell Lay(PanelField field, WidgetSheet chain, WidgetSheet over) =>
         field.Switch(
