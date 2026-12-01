@@ -1,14 +1,22 @@
+cmake_policy(SET CMP0124 NEW)
+
 # --- [TOOLCHAIN] ------------------------------------------------------------------------
 
 # --- [APPLE]
 
-if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_CXX_COMPILER)
-    set(CMAKE_C_COMPILER /usr/bin/clang)
-    set(CMAKE_CXX_COMPILER /usr/bin/clang++)
-endif()
-if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
-    file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../xcode.xcconfig" deployment REGEX "^MACOSX_DEPLOYMENT_TARGET *=")
-    string(REGEX REPLACE "^[^=]*= *" "" CMAKE_OSX_DEPLOYMENT_TARGET "${deployment}")
+if(CMAKE_HOST_APPLE)
+    if(NOT DEFINED CMAKE_C_COMPILER)
+        set(CMAKE_C_COMPILER /usr/bin/clang)
+    endif()
+    if(NOT DEFINED CMAKE_CXX_COMPILER)
+        set(CMAKE_CXX_COMPILER /usr/bin/clang++)
+    endif()
+    if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+        block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_OSX_DEPLOYMENT_TARGET)
+            file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../xcode.xcconfig" deployment REGEX "^MACOSX_DEPLOYMENT_TARGET *=")
+            string(REGEX REPLACE "^[^=]*= *" "" CMAKE_OSX_DEPLOYMENT_TARGET "${deployment}")
+        endblock()
+    endif()
 endif()
 
 # --- [HARDENING]

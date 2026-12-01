@@ -52,12 +52,14 @@ Each family builds what its toolchain serves:
 Toolchain files set standard library, hardening, and sanitizer flags through `CMAKE_<LANG>_*_INIT` variables, which reach every unit, every `try_compile`, and each vcpkg port a family's triplet builds static and release with that toolchain:
 - `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, with `-nostdlib++`, linking `libc++.a` through `-Wl,-load_hidden,` beside `-lc++abi` on macOS
 - `llvm` links `libc++.a` and `libc++abi.a` through LLD, compiler-rt, and libunwind on Linux, building position-independent code and exporting neither archive's symbols
-- Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang++` and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS where its family names neither, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
+- Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang`, `/usr/bin/clang++`, and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS, each where its family names none, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
+- Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)` and loop names through `CMP0124`, which vcpkg's policy version 3.16 leaves `OLD`
 - `xcode` runs `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib` for the host architecture, as macOS 27 runs on arm64 alone
 - `unreal` runs `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
 - On Linux, `unreal` runs clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`, linking that SDK's `libc++.a` and `libc++abi.a`
 - `unreal` compiles `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, and `-fno-exceptions` on Linux, as Unreal Build Tool compiles modules
-- `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family, `_MSVC_STL_HARDENING` beside each libc++ hardening mode
+- `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family
+- Hardening defines libc++ modes on macOS and Linux and `_MSVC_STL_HARDENING` on Windows, where `llvm` compiles against the MSVC STL
 - `_FORTIFY_SOURCE=3` joins Linux builds outside `Debug` alone, and `-Wl,-dead_strip_dylibs` drops each Apple framework a binary binds no symbol of
 - Members name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
 

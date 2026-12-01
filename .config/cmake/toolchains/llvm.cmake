@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+cmake_policy(SET CMP0124 NEW)
 
 # --- [LLVM_TOOLCHAIN] -------------------------------------------------------------------
 
@@ -10,14 +11,7 @@ execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=clang-scan-deps
 
 # --- [RUNTIME_FLAGS]
 
-if(CMAKE_HOST_APPLE)
-    set(loaded "-Wl,-load_hidden,")
-    set(archives libc++.a)
-    set(system -lc++abi)
-elseif(NOT CMAKE_HOST_WIN32)
-    set(loaded "")
-    set(archives libc++.a libc++abi.a)
-    set(system "")
+if(NOT CMAKE_HOST_APPLE AND NOT CMAKE_HOST_WIN32)
     set(CMAKE_LINKER_TYPE LLD)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     string(APPEND CMAKE_CXX_FLAGS_INIT " -stdlib=libc++")
@@ -29,14 +23,25 @@ endif()
 # --- [STANDARD_LIBRARIES]
 
 if(NOT CMAKE_HOST_WIN32)
-    set(standard -nostdlib++)
-    foreach(archive IN LISTS archives)
-        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=${archive} OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-        cmake_path(NORMAL_PATH path)
-        list(APPEND standard "${loaded}${path}")
-    endforeach()
-    list(APPEND standard ${system})
-    list(JOIN standard " " CMAKE_CXX_STANDARD_LIBRARIES_INIT)
+    block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_CXX_STANDARD_LIBRARIES_INIT)
+        if(CMAKE_HOST_APPLE)
+            set(loaded "-Wl,-load_hidden,")
+            set(archives libc++.a)
+            set(system -lc++abi)
+        else()
+            set(loaded "")
+            set(archives libc++.a libc++abi.a)
+            set(system "")
+        endif()
+        set(standard -nostdlib++)
+        foreach(archive IN LISTS archives)
+            execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=${archive} OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+            cmake_path(NORMAL_PATH path)
+            list(APPEND standard "${loaded}${path}")
+        endforeach()
+        list(APPEND standard ${system})
+        list(JOIN standard " " CMAKE_CXX_STANDARD_LIBRARIES_INIT)
+    endblock()
 endif()
 
 # --- [COMMON_SETTINGS]
