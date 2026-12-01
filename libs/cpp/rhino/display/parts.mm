@@ -198,8 +198,10 @@ auto frame_of(const RasmRhinoPlane& face) -> ON_Plane {
     return *std::move(plane);
 }
 
+auto contains(RasmRhinoRange range, std::uint32_t index) noexcept -> bool { return index >= range.first && index - range.first < range.count; }
+
 auto held_by_cell(const Rows& rows, std::uint32_t part) noexcept -> bool {
-    return std::ranges::any_of(rows.cells, [part](const RasmRhinoCell& cell) noexcept { return part >= cell.parts.first && part - cell.parts.first < cell.parts.count; });
+    return std::ranges::any_of(rows.cells, [part](const RasmRhinoCell& cell) noexcept { return contains(cell.parts, part); });
 }
 
 // --- [SCALARS]
@@ -313,10 +315,12 @@ auto locked(const Rows& rows, const RasmRhinoInput& input) -> bool {
 
 auto writes(const Rows& rows, std::uint32_t held, std::uint32_t component) -> bool {
     const RasmRhinoInput& input = rows.parts[held].input;
-    const auto within = [component](RasmRhinoRange range) { return component >= range.first && component - range.first < range.count; };
-    return input.kind == RasmRhinoInputKindHold
-           && (std::ranges::any_of(slice(rows.motions, rows.drags[input.drag].motions), [&within](const RasmRhinoMotion& motion) { return within(motion.components); })
-               || std::ranges::any_of(slice(rows.joins, rows.drags[input.drag].joins), [component](const RasmRhinoJoin& join) { return join.component == component; }));
+    if (input.kind != RasmRhinoInputKindHold) {
+        return false;
+    }
+    const RasmRhinoDrag& drag = rows.drags[input.drag];
+    return contains(drag.pressure, component) || std::ranges::any_of(slice(rows.motions, drag.motions), [component](const RasmRhinoMotion& motion) { return contains(motion.components, component); })
+           || std::ranges::any_of(slice(rows.joins, drag.joins), [component](const RasmRhinoJoin& join) { return join.component == component; });
 }
 
 auto state_of(const List& list, std::uint32_t part, const Interaction& interaction) -> RasmRhinoStyleState {
@@ -1359,7 +1363,7 @@ auto write_label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidat
 }
 
 auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, const Selection& selection, Clock::time_point now) -> void {
-    const auto chosen = [&](std::uint32_t index) { return index >= selection.parts.first && index - selection.parts.first < selection.parts.count && selected(list, evaluation, selection, index); };
+    const auto chosen = [&](std::uint32_t index) { return contains(selection.parts, index) && selected(list, evaluation, selection, index); };
     for (const Candidate& candidate : evaluation.candidates | std::views::filter([&chosen](const Candidate& held) { return held.accepted && chosen(held.part); })) {
         const RasmRhinoStyleState state = evaluation.placements[candidate.part].state;
         switch (candidate.claim) {
