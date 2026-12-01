@@ -86,7 +86,7 @@ public static class Layers {
         static (doc, row) => doc.Layers.Add(row),
         static (doc, row, index) => doc.Layers.Modify(row, index, quiet: true),
         static doc => doc.Layers.GetUnusedLayerName()) {
-        Listing = Some<Func<RhinoDoc, Seq<Layer>>>(static doc => toSeq(doc.Layers.GetSorted()).Map(index => doc.Layers[index]).Filter(static row => !row.IsDeleted).Strict()),
+        Live = static doc => toSeq(doc.Layers.GetSorted()).Map(index => doc.Layers[index]).Filter(static row => !row.IsDeleted).Strict(),
         Key = static row => row.FullPath,
         Names = StringComparer.OrdinalIgnoreCase,
         Parent = static row => Conversions.Present(row.ParentLayerId),
@@ -110,19 +110,14 @@ public static class Layers {
         (Layer.GetLeafName(key), Layer.GetParentName(key)) switch {
             var (leaf, parent) =>
                 from named in Fault.Unless(ModelComponent.IsValidComponentName(leaf), RhinoReason.Unqualified, leaf)
-                from above in parent.Length is 0
-                    ? Option<Layer>.None
-                    : Conversions.Present(doc.Layers.FindByFullPath(parent, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index)))
-                        .ToFin(Fault.Of(RhinoReason.Missing, parent))
-                        .Map(Some)
-                from acyclic in Fault.Unless(!above.Exists(held => live.Exists(row => row.Id == held.Id || Below(row, held.Id))), RhinoReason.Invalid, key)
+                from above in Conversions.Present(parent).Traverse(path => Found(doc, path)).As()
+                from acyclic in Fault.Unless(!above.Exists(held => live.Exists(row => Holds(row, held))), RhinoReason.Invalid, key)
                 select Seq(
                     Rows.Set<Layer, string>(static row => row.Name, static (row, name) => row.Name = name, leaf),
                     Rows.Set<Layer, Guid>(static row => row.ParentLayerId, static (row, id) => row.ParentLayerId = id, Conversions.Unset(above.Map(static held => held.Id)))),
         };
 
-    private static bool Below(Layer layer, Guid candidate) =>
-        Conversions.Rows(layer.GetChildren(allChildren: true)).Exists(child => child.Id == candidate);
+    private static bool Holds(Layer layer, Layer candidate) => layer.Id == candidate.Id || layer.IsParentOf(candidate);
 
     // --- [RESOLUTION]
 
@@ -130,10 +125,11 @@ public static class Layers {
         address.Switch(
             doc,
             row: static (document, row) => Rows.Find(document.Layers, row.Address),
-            path: static (document, path) => IO.lift(() =>
-                Conversions.Present(document.Layers.FindByFullPath(path.FullPath, RhinoMath.UnsetIntIndex)).Bind(index => Optional(document.Layers.FindIndex(index)))
-                    .ToFin(Fault.Of(RhinoReason.Missing, path.FullPath))),
+            path: static (document, path) => IO.lift(() => Found(document, path.FullPath)),
             current: static (document, _) => IO.lift(() => document.Layers.CurrentLayer));
+
+    private static Fin<Layer> Found(RhinoDoc doc, string path) =>
+        Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index))).ToFin(Fault.Of(RhinoReason.Missing, path));
 
     public static IO<Option<Seq<Guid>>> Selected(RhinoDoc doc) =>
         IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), toSeq(indices).Map(index => doc.Layers[index].Id).Strict()));
@@ -144,7 +140,7 @@ public static class Layers {
         Commits.Commit(doc, name, redraw,
         from merged in Resolve(doc, source)
         from kept in Resolve(doc, target)
-        from acyclic in IO.lift(Fault.Unless(merged.Id != kept.Id && !Below(merged, kept.Id), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
+        from acyclic in IO.lift(() => Fault.Unless(!Holds(merged, kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
         from moved in new ObjectTarget.Lookup(table => table.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, IncludeLights = true, LayerIndexFilter = merged.Index }))
             .Each(doc, found => {
                 using ObjectAttributes staged = found.Attributes.Duplicate();
