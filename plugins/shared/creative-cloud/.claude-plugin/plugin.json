@@ -1,12 +1,12 @@
 {
     "name": "creative-cloud",
-    "description": "Adobe application code and app control through Atelier and Adobe MCP servers",
+    "description": "Adobe application code, app control through Atelier and Adobe MCP servers, and debugging inside Adobe applications",
     "author": {
         "name": "Bardia Samiee"
     },
     "interface": {
         "displayName": "Creative Cloud",
-        "shortDescription": "Adobe application code and app control through Atelier and Adobe MCP servers",
+        "shortDescription": "Adobe application code, app control through Atelier and Adobe MCP servers, and debugging inside Adobe applications",
         "brandColor": "#090909"
     }
 }

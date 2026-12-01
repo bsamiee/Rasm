@@ -1,6 +1,6 @@
 {
     "name": "typescript",
-    "description": "TypeScript design with Effect, Schema, and algebraic data types, and tests through Vitest, @effect/vitest, and Playwright",
+    "description": "TypeScript design with Effect, Schema, and algebraic data types, tests through Vitest, @effect/vitest, and Playwright, and debugging",
     "author": {
         "name": "Bardia Samiee"
     },

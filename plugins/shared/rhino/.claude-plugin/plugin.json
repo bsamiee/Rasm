@@ -1,12 +1,12 @@
 {
     "name": "rhino",
-    "description": "Rhino sessions, Grasshopper 2 canvases, tests over RhinoCommon and Grasshopper, and the C++ SDK",
+    "description": "Rhino sessions, Grasshopper 2 canvases, tests over RhinoCommon and Grasshopper, the C++ SDK, and debugging inside Rhino",
     "author": {
         "name": "Bardia Samiee"
     },
     "interface": {
         "displayName": "Rhino",
-        "shortDescription": "Rhino sessions, Grasshopper 2 canvases, tests over RhinoCommon and Grasshopper, and the C++ SDK",
+        "shortDescription": "Rhino sessions, Grasshopper 2 canvases, tests over RhinoCommon and Grasshopper, the C++ SDK, and debugging inside Rhino",
         "brandColor": "#090909"
     }
 }

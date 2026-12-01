@@ -1,12 +1,12 @@
 {
     "name": "swift",
-    "description": "Swift typed throws, value types, structured concurrency, and tests through Swift Testing and XCTest",
+    "description": "Swift typed throws, value types, structured concurrency, tests through Swift Testing and XCTest, and debugging",
     "author": {
         "name": "Bardia Samiee"
     },
     "interface": {
         "displayName": "Swift",
-        "shortDescription": "Swift typed throws, value types, structured concurrency, and tests through Swift Testing and XCTest",
+        "shortDescription": "Swift typed throws, value types, structured concurrency, tests through Swift Testing and XCTest, and debugging",
         "brandColor": "#090909"
     }
 }
