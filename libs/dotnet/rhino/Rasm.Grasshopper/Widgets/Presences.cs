@@ -15,7 +15,7 @@ internal static class Presences {
 
     // --- [RULES]
 
-    public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<Held<TState>> held, Seq<Declared<TState>> declared, WidgetPresence stated, Option<Color> tint) =>
+    public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<Held<TState>> held, Seq<DeclaredParameter<TState>> declared, WidgetPresence stated, Option<Color> tint) =>
         (owner.Document?.Display.Guises ?? Defaults.UserDefault) switch {
             var guises => stated with {
                 Visible = stated.Visible && Drawn(owner),
@@ -34,7 +34,7 @@ internal static class Presences {
         && (display.DrawWires || display.DrawMeshes)
         && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
 
-    private static bool Moves<TState>(Declared<TState> parameter, Held<TState> port) =>
+    private static bool Moves<TState>(DeclaredParameter<TState> parameter, Held<TState> port) =>
         parameter.Set(parameter.State, parameter.Measure.Components.Map((component, at) => parameter.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
             .Match(Succ: next => !port.Same(parameter.State, next), Fail: static _ => false);
 

@@ -16,6 +16,7 @@ using Rasm.Rhino.UI.Rows;
 using Rasm.Rhino.UI.Styling;
 using Rasm.Rhino.Viewport;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
@@ -24,7 +25,34 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Declared<T>(string Caption, Measure Measure, T State, Seq<double> Values, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
+[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record WidgetHost {
+    public sealed record Overlay : WidgetHost {
+        public Option<RhinoDoc> Document { get; init; }
+        public Option<Guid> Viewport { get; init; }
+        public Option<Guid> Owner { get; init; }
+    }
+
+    public sealed record Resident(RhinoDoc Document, string Singular, string Plural) : WidgetHost {
+        public Seq<Guid> Associated { get; init; }
+        public bool Follows { get; init; }
+    }
+
+    public sealed record Phantom(RhinoDoc Document, string Singular, string Plural) : WidgetHost {
+        public Seq<Guid> Associated { get; init; }
+        public bool Follows { get; init; }
+    }
+}
+
+public sealed record ShownWidget(IO<BoundingBox> Bounds) {
+    internal RasmRhinoHandle Handle { get; init; }
+
+    [SupportedOSPlatform("macos27.0")]
+    public unsafe IO<Unit> Draw(DisplayPipeline pipeline) =>
+        Native.Call<Unit>(this, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline)));
+}
+
+public sealed record DeclaredParameter<T>(string Caption, Measure Measure, T State, Seq<double> Values, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
     public string Captioned(int component) =>
         Measure.Components.Count is 1 ? Caption : string.Create(CultureInfo.InvariantCulture, $"{Caption} {component + 1}");
 
@@ -44,8 +72,8 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 
     public int Width => parameters.Sum(static held => held.Measure.Components.Count);
 
-    public Seq<Declared<T>> Parameters =>
-        toSeq(parameters).Map(held => new Declared<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Set)).Strict();
+    public Seq<DeclaredParameter<T>> Parameters =>
+        toSeq(parameters).Map(held => new DeclaredParameter<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Set)).Strict();
 
     private bool Held() {
         Reads = true;
@@ -111,7 +139,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 }
 
 [SupportedOSPlatform("macos27.0")]
-internal abstract unsafe class Shown : IDisposable {
+internal abstract unsafe class WidgetPeer : IDisposable {
 
     // --- [EVENTS]
 
@@ -119,7 +147,7 @@ internal abstract unsafe class Shown : IDisposable {
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     protected static RasmRhinoStatus Raised(void* context, RasmRhinoDisplayEvent* raised) =>
-        Native.Dispatch<Shown>(context, shown => shown.On(*raised));
+        Native.Dispatch<WidgetPeer>(context, peer => peer.On(*raised));
 
     protected static double[] ValuesOf(RasmRhinoDisplayEvent raised) =>
         raised.values is null ? [] : new ReadOnlySpan<double>(raised.values, (int)raised.value_count).ToArray();
@@ -155,7 +183,7 @@ internal abstract unsafe class Shown : IDisposable {
 }
 
 [SupportedOSPlatform("macos27.0")]
-internal sealed unsafe class Shown<T>(
+internal sealed unsafe class WidgetPeer<T>(
     WidgetBinding<T> binding,
     Func<Declarations<T>, Widget> lower,
     WidgetHost host,
@@ -163,7 +191,7 @@ internal sealed unsafe class Shown<T>(
     Option<Func<T, IO<RhinoObject>>> shell,
     EnvIO scope,
     double rate,
-    AtomHashMap<DisplayImage.Pixels, RasmRhinoHandle> images) : Shown where T : notnull {
+    AtomHashMap<DisplayImage.Pixels, RasmRhinoHandle> images) : WidgetPeer where T : notnull {
 
     // --- [STATE]
 
@@ -360,22 +388,22 @@ public static unsafe class Hosts {
         Option<Func<T, IO<RhinoObject>>> shell) where T : notnull =>
         from owned in Products.Owned(
             from scope in IO.env
-            from refresh in Shown.Refresh(host)
+            from refresh in WidgetPeer.Refresh(host)
             from initial in binding.Read
-            from shown in IO.lift(() => new Shown<T>(binding, lower, host, attach, shell, scope, refresh, AtomHashMap<DisplayImage.Pixels, RasmRhinoHandle>()))
-            from widget in shown.Added(initial)
-            from hosted in shown.Attached
-            from changed in binding.Changed.Traverse(signal => signal.Attach(_ => shown.Refreshed)).As()
-            from themed in HostTheme.Changed.Attach(_ => shown.Refreshed)
-            from properties in Documents.PropertiesChanged.Attach(_ => shown.Refreshed)
+            from peer in IO.lift(() => new WidgetPeer<T>(binding, lower, host, attach, shell, scope, refresh, AtomHashMap<DisplayImage.Pixels, RasmRhinoHandle>()))
+            from widget in peer.Added(initial)
+            from hosted in peer.Attached
+            from changed in binding.Changed.Traverse(signal => signal.Attach(_ => peer.Refreshed)).As()
+            from themed in HostTheme.Changed.Attach(_ => peer.Refreshed)
+            from properties in Documents.PropertiesChanged.Attach(_ => peer.Refreshed)
             from recreated in host.Switch(
-                shown,
+                peer,
                 overlay: static (_, _) => IO.pure(unit),
                 resident: static (held, resident) => Opened(resident.Document).Attach(_ => held.Detached),
                 phantom: static (held, phantom) => Subscriptions.Merged(Opened(phantom.Document), Scaled(phantom.Document)).Attach(_ => held.Detached))
-            select (Shown: shown, Widget: widget))
-        from ending in IO.lift(() => owned.Value.Shown.Ending(owned.Release))
-        select (owned.Value.Widget, owned.Value.Shown.Refreshed);
+            select (Peer: peer, Widget: widget))
+        from ending in IO.lift(() => owned.Value.Peer.Ending(owned.Release))
+        select (owned.Value.Widget, owned.Value.Peer.Refreshed);
 
     private static HostEvent<Unit> Opened(RhinoDoc doc) =>
         Subscriptions.On<DocumentOpenEventArgs>(static h => RhinoDoc.EndOpenDocument += h, static h => RhinoDoc.EndOpenDocument -= h)
@@ -483,7 +511,7 @@ public static unsafe class Hosts {
                         static selection => selection.Map(static held => held.State),
                         static (selection, states) => selection.Zip(states).Map(static pair => (pair.Item1.Id, pair.Item2)))
                     .Map(definition)
-                    .IfNone(Widget.Empty) with { Parts = [], },
+                    .IfNone(Widget.Empty) with { Parts = [] },
                 host,
                 shown => Attached(shown, host),
                 None),
@@ -532,7 +560,7 @@ public static unsafe class Hosts {
             Signals = _ => IO.pure(binding.Changed.ToSeq()),
         };
 
-    private static Row Field<T>(WidgetBinding<T> binding, Declared<T> parameter, MeasureComponent component, int at, UnitsAndTolerances units) where T : notnull =>
+    private static Row Field<T>(WidgetBinding<T> binding, DeclaredParameter<T> parameter, MeasureComponent component, int at, UnitsAndTolerances units) where T : notnull =>
         component.Format.Switch(
             (Binding: binding, Parameter: parameter, Component: component, At: at, Units: units),
             length: static (held, _) => Row.Of(held.Parameter.Captioned(held.At), Values.Distance(
@@ -546,7 +574,7 @@ public static unsafe class Hosts {
             split: static (held, _) => Numbered(held.Binding, held.Parameter, held.Component, held.At),
             item: static (held, item) => Listed(held.Binding, held.Parameter, item, held.At));
 
-    private static Row Listed<T>(WidgetBinding<T> binding, Declared<T> parameter, ValueFormat.Item item, int at) where T : notnull =>
+    private static Row Listed<T>(WidgetBinding<T> binding, DeclaredParameter<T> parameter, ValueFormat.Item item, int at) where T : notnull =>
         parameter.Measure is Measure<bool> && item.Labels.Count is 2
             ? Row.Of(parameter.Captioned(at), Values.Check(Some(parameter.Values[at] is not 0d), edit => Sent(binding, parameter, at, edit.Mapped(static flag => flag ? 1d : 0d))))
             : Row.Of(parameter.Captioned(at), Values.Choice(
@@ -554,12 +582,12 @@ public static unsafe class Hosts {
                 item.Labels.Map(static (label, index) => new ChoiceItem<int>(index, label)),
                 edit => Sent(binding, parameter, at, edit.Mapped(static index => (double)index))));
 
-    private static Row Numbered<T>(WidgetBinding<T> binding, Declared<T> parameter, MeasureComponent component, int at) where T : notnull =>
+    private static Row Numbered<T>(WidgetBinding<T> binding, DeclaredParameter<T> parameter, MeasureComponent component, int at) where T : notnull =>
         component.Displayed switch {
             var (range, shown, held) => Row.Of(parameter.Captioned(at), Values.Number(Some(shown(parameter.Values[at])), range, edit => Sent(binding, parameter, at, edit.Mapped(held)))),
         };
 
-    private static IO<Unit> Sent<T>(WidgetBinding<T> binding, Declared<T> parameter, int at, Edit<double> edit) where T : notnull =>
+    private static IO<Unit> Sent<T>(WidgetBinding<T> binding, DeclaredParameter<T> parameter, int at, Edit<double> edit) where T : notnull =>
         edit.Switch(
             (Binding: binding, Parameter: parameter, At: at),
             changed: static (held, changed) => IO.lift(held.Parameter.With(held.At, changed.Value)).Bind(next => held.Binding.Edited(new Edit<T>.Changed(changed.Applies, next))),
@@ -607,7 +635,7 @@ public static unsafe class Hosts {
 
     // --- [DECLARATIONS]
 
-    public static IO<Seq<Declared<T>>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull =>
+    public static IO<Seq<DeclaredParameter<T>>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         (from values in use(static () => new Pool<double>())
          let declarations = new Declarations<T>(state, tolerances, held: false, refused: None, values, _ => (uint)values.Rows.Length)
          from widget in IO.lift(() => definition(declarations.State))

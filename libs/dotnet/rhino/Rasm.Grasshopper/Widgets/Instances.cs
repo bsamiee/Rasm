@@ -188,21 +188,21 @@ internal sealed class WidgetInstances<TState>(
 
     // --- [DECLARATIONS]
 
-    private readonly ConditionalWeakTable<Instance<TState>, StrongBox<Seq<Declared<TState>>>> declarations = new();
+    private readonly ConditionalWeakTable<Instance<TState>, StrongBox<Seq<DeclaredParameter<TState>>>> declarations = new();
 
-    private IO<Seq<Declared<TState>>> Declarations(Instance<TState> row) =>
-        from known in IO.lift(() => declarations.TryGetValue(row, out StrongBox<Seq<Declared<TState>>>? kept) ? Some(kept.Value) : None)
+    private IO<Seq<DeclaredParameter<TState>>> Declarations(Instance<TState> row) =>
+        from known in IO.lift(() => declarations.TryGetValue(row, out StrongBox<Seq<DeclaredParameter<TState>>>? kept) ? Some(kept.Value) : None)
         from declared in known.Match(Some: static found => IO.pure(found), None: () =>
             from document in IO.lift(Conversions.Required(RhinoDoc.ActiveDoc))
             from fresh in Hosts.Declare(row.State, Space.Model.Read(document), definition)
-            from kept in IO.lift(() => declarations.AddOrUpdate(row, new StrongBox<Seq<Declared<TState>>>(fresh)))
+            from kept in IO.lift(() => declarations.AddOrUpdate(row, new StrongBox<Seq<DeclaredParameter<TState>>>(fresh)))
             select fresh)
         select declared;
 
     private IO<Instance<TState>> Presented(Instance<TState> row) =>
         from declared in Declarations(row)
         let dressed = row with { Presence = Presences.Of(owner, held, declared, presence(row.State), row.Tint) }
-        from kept in IO.lift(() => declarations.AddOrUpdate(dressed, new StrongBox<Seq<Declared<TState>>>(declared)))
+        from kept in IO.lift(() => declarations.AddOrUpdate(dressed, new StrongBox<Seq<DeclaredParameter<TState>>>(declared)))
         select dressed;
 
     private IO<Unit> Dressed =>
