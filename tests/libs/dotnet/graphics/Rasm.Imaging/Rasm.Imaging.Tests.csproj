@@ -5,6 +5,10 @@
         <Description>Tests of Rasm.Imaging</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Test Applications">
+        <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments> <!-- Exit code of a run that ran no test, as the project holds none -->
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
