@@ -79,7 +79,7 @@ public sealed partial class ExrCompression {
 public abstract partial record ImageFile {
     public static Fin<PixelPass> Matte(PixelPass ids, Map<ushort, Vector3> colors) =>
         PixelExtent.Validated(colors.Max.Map(static entry => entry.Key + 1).IfNone(1), 1).Map(size => (PixelPass)new PixelPass.Positional(ids, new PositionalOperation.Matte(
-            new PixelPass.Image(new ImageSource.Frame(new PixelFrame(Point.Empty, size, size, block => {
+            new PixelPass.Data(new ImageSource.Frame(new PixelFrame(Point.Empty, size, size, block => {
                 Span<Vector4> table = MemoryMarshal.Cast<float, Vector4>(block);
                 table.Clear();
                 foreach ((ushort id, Vector3 color) in colors)
