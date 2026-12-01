@@ -39,21 +39,26 @@ public static class Environments {
     // --- [LIGHTING]
 
     public static IO<UInt128> LightingKey(RhinoDoc doc) =>
-        from lights in IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Map(static row => (row.Id, Crc: row.LightGeometry.DataCRC(0))).Strict())
+        from lights in IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Map(static row => row.LightGeometry switch {
+            var light => (row.Id, Key: ContentKeys.Of<Light>(stream => stream
+                .Integer((int)light.LightStyle)
+                .Integer(light.IsEnabled ? 1 : 0)
+                .Integer(light.Diffuse.ToArgb())
+                .Rows(Seq(new Vector3d(light.Location), light.Direction, light.Length, light.Width, light.AttenuationVector), static (held, axis) => held.Number(axis.X).Number(axis.Y).Number(axis.Z))
+                .Rows(Seq(light.Intensity, light.PowerWatts, light.SpotAngleRadians, light.HotSpot, light.ShadowIntensity), static (held, scalar) => held.Number(scalar)))),
+        }).Strict())
         from sky in RenderSettingsSources.Read(doc, static scope =>
             (from sun in use(() => scope.Settings.Sun)
              from skylight in use(() => scope.Settings.Skylight)
-             select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity)).Bracket())
-        from environment in Current(doc, RenderSettings.EnvironmentUsage.Skylighting).Map(static held => held.Map(static lit => lit.RenderHash))
+             from environment in IO.lift(() => Optional(scope.Settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
+                 .Map(static lit => lit.RenderHash))
+             select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
         select ContentKeys.Of<RenderEnvironment>(stream => stream
-            .Rows(lights, static (row, light) => row.Id(light.Id).Integer(light.Crc))
+            .Rows(lights, static (row, light) => row.Id(light.Id).Integer(light.Key))
             .Integer(sky.Sun)
             .Integer(sky.Skylight ? 1 : 0)
             .Number(sky.Shadow)
-            .Integer(Conversions.Unset(environment)));
-
-    private static IO<Option<RenderEnvironment>> Current(RhinoDoc doc, RenderSettings.EnvironmentUsage usage) =>
-        RenderSettingsSources.Read(doc, scope => IO.lift(() => Optional(scope.Settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering))));
+            .Rows(sky.Environment.ToSeq(), static (row, hash) => row.Integer(hash)));
 
     // --- [PHYSICAL_SKY]
 
