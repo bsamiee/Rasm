@@ -109,6 +109,6 @@ Expressions on `chrome://extensions` and on an extension's own pages change inst
 ## [07]-[LIMITS]
 
 Changes stay inside the owner's setup:
-- Changes write no row to domain `com.google.Chrome`, as any policy row marks Chrome managed and disables auto browse
+- Changes write no policy row to domain `com.google.Chrome`, as any policy row marks Chrome managed and disables auto browse
 - Chrome's password, passkey, autofill, card, wallet, and sign-in features stay disabled under a password manager, flags included
 - Owner signs in to Google and answers each permission grant

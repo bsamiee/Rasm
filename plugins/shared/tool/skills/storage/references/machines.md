@@ -62,7 +62,7 @@ Each item takes its owner's call, and a call with no dry run lists what it remov
 - Containers `buildx_buildkit_*` and their `_state` volumes with no deploy running -> `docker rm -f` and `docker volume rm` of each
 - Stopped containers -> `docker container prune -f` once `docker ps -a -f status=exited` lists no service container a stack names
 - Anonymous volumes -> a `ruling` row per `docker volume ls -f dangling=true` volume with its size and `CreatedAt`, as an image's unnamed `VOLUME` holds service data
-- Object store volume under a lifecycle rule -> stays, as the store expires each object after the rule's age
+- Object store volume under an S3 lifecycle rule -> stays, as the store expires each object after the rule's age, rounded up to the next UTC midnight
 - Objects older than that age in the per-day sums of the store peak walk -> report the lifecycle fault
 - Store peak -> `projection` row of age + 1 write-days times daily bytes, `find <bucket> -type f -printf '%TY-%Tm-%Td %s\n'` summing each day in one walk
 - Journal -> stays under `SystemMaxUse`, and `journalctl --disk-usage` past it is a journald fault to report

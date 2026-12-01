@@ -35,7 +35,7 @@ Errors naming a missing token or `gog auth add` have causes other than an expire
 |  [05]   | Policy writes                                                 | `gog -a <workspace> api call` | GAM OAuth holds read-only policy scope  |
 |  [06]   | Any Google API without a command                              | `gog api call`                | Discovery methods with `cloud-platform` |
 |  [07]   | Reading a Drive file's bytes                                  | CloudStorage mount            | No API call                             |
-|  [08]   | Visual check of a slide                                       | Slides connector thumbnail    | Personal account files alone            |
+|  [08]   | Visual check of a slide                                       | Slides connector thumbnail    | Connector account's files alone         |
 |  [09]   | YouTube download, transcript                                  | `yt-dlp`, NotebookLM          | `gog youtube` holds no media            |
 |  [10]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP         | Superhuman state Gmail lacks            |
 |  [11]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`             | Owner's profile and `chrome://` pages   |

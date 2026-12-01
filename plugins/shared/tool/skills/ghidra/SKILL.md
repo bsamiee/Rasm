@@ -29,7 +29,7 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - Run: Runs exit 0 after a script error, `REPORT SCRIPT ERROR` in output and a missing `<out>` mark failure
 - Run: Decompilers that cannot open the program fail `Decompile.java` and `CallSites.java` with their message, one function's failure stays a row
 - Install: Releases ship no decompiler for some platforms, `<decompiler>` being `$GHIDRA_INSTALL_DIR/Ghidra/Features/Decompiler`
-- Install: `make -C <decompiler>/src/decompile/cpp ARCH_TYPE= ghidra_opt` builds one, moved to `<decompiler>/os/<os>_<arch>/decompile`
+- Install: `make -C <decompiler>/src/decompile/cpp ARCH_TYPE= ghidra_opt` builds one as `ghidra_opt`, moved to `<decompiler>/os/<platform>/decompile` with `<platform>` the folder Ghidra reads (`mac_arm_64`, `mac_x86_64`, `linux_x86_64`)
 - Help: `$GHIDRA_INSTALL_DIR/support/analyzeHeadlessREADME.md` lists every headless flag
 - Project: `$GHIDRA_PROJECT_DIR` names a folder in the per-user cache of the platform, as Ghidra rejects a project path with a dot-prefixed component
 - Project: Imports abort on a missing project folder
