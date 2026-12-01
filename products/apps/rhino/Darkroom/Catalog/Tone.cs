@@ -62,7 +62,7 @@ internal sealed partial class AgXBase {
 
     public ColorEncoding Signal { get; }
 
-    public ColorTransform Table => new ColorTransform.Cube(FormationTables.Lattice(resource), LutInterpolation.Tetrahedral);
+    public ColorTransform Table => FormationTables.Table((resource, LutFormat.Cube));
 }
 
 [SmartEnum<string>]
@@ -240,12 +240,6 @@ internal static class FormationTables {
             return source.Format.Decode(bytes.ToArray());
         }).ThrowIfFail());
 
-    public static Func<string, Lut3D> Lattice { get; } = memoUnsafe(static (string resource) =>
-        Embedded(resource).Map(static stream => {
-            using StreamReader reader = new(stream);
-            return Lut3D.ParseCube(reader.ReadToEnd());
-        }).ThrowIfFail());
-
     public static LutSpace AgXLog { get; } = LutSpace.AgX(Lattice("luminance_compensation_bt2020.cube"));
 
     public static Func<string, Lut1D> Curve { get; } = memoUnsafe(static (string resource) =>
@@ -253,6 +247,9 @@ internal static class FormationTables {
             using StreamReader reader = new(stream);
             return LutFormat.ParseSpi1d(reader.ReadToEnd());
         }).ThrowIfFail());
+
+    public static Lut3D Lattice(string resource) =>
+        (Table((resource, LutFormat.Cube)).Steps is [ColorTransform.Cube cube] ? Fin.Succ(cube.Lattice) : Fault.Of(DarkroomReason.Invalid, resource)).ThrowIfFail();
 
     private static Fin<Stream> Embedded(string resource) =>
         Optional(typeof(FormationTables).Assembly.GetManifestResourceStream(resource)).ToFin(Fault.Of(DarkroomReason.Missing, resource));
