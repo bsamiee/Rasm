@@ -177,10 +177,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [MOTIONS]
-
-auto transform_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform;
-
 // --- [VALUES]
 
 auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Held, Refusal>;

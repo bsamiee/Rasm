@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -75,26 +74,6 @@ struct Magnet {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ROWS]
-
-template <typename Face>
-auto identical(const Face& left, const Face& right) -> bool {
-    using Bytes = std::array<std::byte, sizeof(Face)>;
-    return std::bit_cast<Bytes>(left) == std::bit_cast<Bytes>(right);
-}
-
-auto same(const display::Rows& rows, const RasmRhinoScalar& left, const RasmRhinoScalar& right) -> bool {
-    return identical(left.constant, right.constant)
-           && std::ranges::equal(display::slice(rows.operations, left.program), display::slice(rows.operations, right.program), [](const RasmRhinoOperation& from, const RasmRhinoOperation& to) {
-                  return from.kind == to.kind && from.component == to.component && from.axis == to.axis && identical(from.constant, to.constant);
-              });
-}
-
-auto same(const display::Rows& rows, const RasmRhinoMotion& left, const RasmRhinoMotion& right) -> bool {
-    return left.kind == right.kind && left.axes == right.axes && left.flags == right.flags && left.rail == right.rail && identical(left.components, right.components)
-           && identical(left.plane, right.plane)
-           && std::ranges::equal(
-               display::slice(rows.scalars, left.spans), display::slice(rows.scalars, right.spans), [&rows](const RasmRhinoScalar& from, const RasmRhinoScalar& to) { return same(rows, from, to); });
-}
 
 auto drag_of(const display::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const RasmRhinoDrag&> {
     return part.and_then([&rows](std::uint32_t index) {
@@ -178,25 +157,15 @@ auto unmapped(const display::List& list, display::Evaluation& evaluation, std::u
     return std::isnormal(reach.Length()) && std::isnormal(scaled_of(component).Length()) ? value_at(component, reach.NormalizedParameterAt(placed)) : current;
 }
 
-auto along(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_Plane& plane, double value) -> ON_Xform {
-    const std::array<double, 1> values{value};
-    std::array<ON_3dPoint, 1> points{};
-    std::array<ON_3dVector, 1> tangents{};
-    display::sample(list, evaluation, part, list.rows.rails[motion.rail], values, points, tangents);
-    const ON_Xform turned = [&] {
-        ON_Xform rotation = ON_Xform::IdentityTransformation;
-        if (has_flag(motion.flags, RasmRhinoMotionFlagBitsTurns) && tangents[0].IsNotZero()) {
-            rotation.Rotation(plane.xaxis, tangents[0], plane.origin);
-        }
-        return rotation;
-    }();
-    return ON_Xform::TranslationTransformation(points[0] - plane.origin) * turned;
+template <std::ranges::input_range Motions>
+auto product_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, Motions&& motions, std::span<const double> values) -> ON_Xform {
+    return std::ranges::fold_left(std::forward<Motions>(motions), ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const RasmRhinoMotion& motion) {
+        return ON_Xform{product * display::motion_of(list, evaluation, part, motion, run_of(values, motion))};
+    });
 }
 
 auto placement_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, std::span<const double> values) -> ON_Xform {
-    return std::ranges::fold_left(display::slice(list.rows.motions, list.rows.parts[part].motions), ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const RasmRhinoMotion& motion) {
-        return ON_Xform{product * transform_of(list, evaluation, part, motion, run_of(values, motion))};
-    });
+    return product_of(list, evaluation, part, display::slice(list.rows.motions, list.rows.parts[part].motions), values);
 }
 
 auto outer_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, std::span<const double> values) -> ON_Xform {
@@ -204,18 +173,10 @@ auto outer_of(const display::List& list, display::Evaluation& evaluation, std::u
     const std::span<const RasmRhinoMotion> listed = motions_of(rows, part);
     const std::span<const std::uint32_t> written = rows.writes[part];
     const auto outside = [&](const RasmRhinoMotion& motion) {
-        return std::ranges::none_of(listed, [&](const RasmRhinoMotion& held) { return same(rows, motion, held); })
+        return std::ranges::none_of(listed, [&](const RasmRhinoMotion& held) { return display::same(rows, motion, rows, held); })
                && std::ranges::none_of(display::indices_of(motion.components), [written](std::uint32_t component) { return std::ranges::contains(written, component); });
     };
-    return std::ranges::fold_left(display::slice(rows.motions, rows.parts[part].motions) | std::views::filter(outside),
-                                  ON_Xform::IdentityTransformation,
-                                  [&](const ON_Xform& product, const RasmRhinoMotion& motion) { return ON_Xform{product * transform_of(list, evaluation, part, motion, run_of(values, motion))}; });
-}
-
-auto framing_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part) -> ON_Xform {
-    const RasmRhinoPart& row = list.rows.parts[part];
-    const ON_Plane axes = display::frame_of(row.frame);
-    return ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{display::place_of(list, evaluation, part, row.origin, display::Source::Current), axes.xaxis, axes.yaxis});
+    return product_of(list, evaluation, part, display::slice(rows.motions, rows.parts[part].motions) | std::views::filter(outside), values);
 }
 
 // --- [CONSTRAINTS]
@@ -690,7 +651,7 @@ auto solved(const display::List& list,
     }
     case RasmRhinoMotionKindTurn: {
         if (axes.size() == 1U) {
-            const ON_Xform moved = transform_of(list, evaluation, part, motion, current) * transform_of(list, evaluation, part, motion, initial).Inverse();
+            const ON_Xform moved = display::motion_of(list, evaluation, part, motion, current) * display::motion_of(list, evaluation, part, motion, initial).Inverse();
             return each([&](std::size_t index, std::size_t axis) {
                 return turned_between((moved * start) - plane.origin, pointer - plane.origin, directions[axis])
                     .transform([&](double delta) { return valued(index, placed(index, current[index]) + delta); })
@@ -703,7 +664,7 @@ auto solved(const display::List& list,
         ON_Xform rolled;
         rolled.Rotation(carry.pointer * (*sample.trackball)[0], carry.pointer * (*sample.trackball)[1], plane.origin);
         const ON_Xform basis = ON_Xform::RotationTransformation(ON_Plane::World_xy, plane);
-        const ON_Xform local = basis.Inverse() * rolled * transform_of(list, evaluation, part, motion, current) * basis;
+        const ON_Xform local = basis.Inverse() * rolled * display::motion_of(list, evaluation, part, motion, current) * basis;
         ON_3dVector translation;
         ON_Xform rotation;
         double yaw = 0.0;
@@ -750,8 +711,8 @@ auto inverted(const display::List& list, display::Evaluation& evaluation, const 
         const std::vector<double> next = solved(list, evaluation, part, motion, run_of(initials, motion), run_of(currents, motion), sample, carry);
         std::ranges::copy(next, std::ranges::next(requested.begin(), static_cast<std::ptrdiff_t>(motion.components.first)));
         carry = Carry{
-            .pointer = transform_of(list, evaluation, part, motion, next).Inverse() * carry.pointer,
-            .start = transform_of(list, evaluation, part, motion, run_of(initials, motion)).Inverse() * carry.start,
+            .pointer = display::motion_of(list, evaluation, part, motion, next).Inverse() * carry.pointer,
+            .start = display::motion_of(list, evaluation, part, motion, run_of(initials, motion)).Inverse() * carry.start,
         };
     }
     return requested;
@@ -791,24 +752,22 @@ auto step_of(const display::Rows& rows, std::uint32_t component, double value) -
 
 // --- [MAGNETS]
 
+auto tick_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t owner, const RasmRhinoGraduation& graduation, double start, double value) -> std::optional<double> {
+    const std::span<const RasmRhinoScalar> marks = display::slice(list.rows.scalars, graduation.marks);
+    const auto marked = std::ranges::find_if(marks, [&](const RasmRhinoScalar& mark) { return display::equal(display::evaluate(list, evaluation, owner, mark), value); });
+    return !marks.empty() ? (marked == marks.end() ? std::nullopt : std::optional{static_cast<double>(std::ranges::distance(marks.begin(), marked))})
+           : graduation.step > 0.0 && display::equal(std::remainder(value, graduation.step), 0.0) ? std::optional{std::round((value - start) / graduation.step)}
+                                                                                                  : std::nullopt;
+}
+
 auto ruler_label(const display::List& list, display::Evaluation& evaluation, std::uint32_t owner, const RasmRhinoRuler& ruler, double value, std::optional<const CRhinoDoc&> document)
     -> std::optional<ON_wString> {
-    const display::Rows& rows = list.rows;
-    const double start = display::evaluate(list, evaluation, owner, rows.rails[ruler.rail].from);
-    for (const RasmRhinoGraduation& graduation : display::slice(rows.graduations, ruler.graduations) | std::views::reverse) {
-        const RasmRhinoFormat& format = rows.formats[graduation.format];
-        const double items = static_cast<double>(format.items.count);
-        const std::span<const RasmRhinoScalar> marks = display::slice(rows.scalars, graduation.marks);
-        const auto marked = std::ranges::find_if(marks, [&](const RasmRhinoScalar& mark) { return display::equal(display::evaluate(list, evaluation, owner, mark), value); });
-        if (graduation.marks.count != 0U && marked != marks.end()) {
-            return display::format(list, format, format.kind == RasmRhinoFormatKindItem ? static_cast<double>(std::ranges::distance(marks.begin(), marked)) : value, document);
-        }
-        if (graduation.marks.count == 0U && graduation.step > 0.0 && display::equal(std::remainder(value, graduation.step), 0.0)) {
-            const double ordinal = std::round((value - start) / graduation.step);
-            return display::format(list, format, format.kind == RasmRhinoFormatKindItem && items > 0.0 ? std::fmod(std::fmod(ordinal, items) + items, items) : value, document);
-        }
-    }
-    return std::nullopt;
+    const double start = display::evaluate(list, evaluation, owner, list.rows.rails[ruler.rail].from);
+    auto labels = display::slice(list.rows.graduations, ruler.graduations) | std::views::reverse | std::views::transform([&](const RasmRhinoGraduation& graduation) {
+                      return tick_of(list, evaluation, owner, graduation, start, value).transform([&](double index) { return display::tick_label_of(list, graduation, value, index, document); });
+                  })
+                  | std::views::filter([](const std::optional<ON_wString>& label) { return label.has_value(); });
+    return labels.empty() ? std::nullopt : labels.front();
 }
 
 auto over_ticks(const display::Marks& marks, const ON_Xform& sized, const ON_Xform& gauge, ON_2dPoint pointer, double reach) -> bool {
@@ -1097,39 +1056,6 @@ auto item_of(const display::List& list, const RasmRhinoFormat& format, const ON_
 
 }
 
-// --- [MOTIONS]
-
-auto transform_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform {
-    const ON_Plane plane = display::frame_of(motion.plane);
-    const std::array<ON_3dVector, coordinates> directions = directions_of(plane);
-    const auto placed = [&](std::size_t index) { return mapped(list, evaluation, part, motion, index, values[index]); };
-    const auto axes = std::views::zip(std::views::iota(0UZ), masked(motion.axes));
-    switch (motion.kind) {
-    case RasmRhinoMotionKindTranslate:
-        return values.size() >= frame_values ? ON_Xform::RotationTransformation(plane, plane_from(values))
-                                             : ON_Xform::TranslationTransformation(std::ranges::fold_left(axes, ON_3dVector::ZeroVector, [&](const ON_3dVector& sum, const auto& pair) {
-                                                   const auto [index, axis] = pair;
-                                                   return sum + (placed(index) * directions[axis]);
-                                               }));
-    case RasmRhinoMotionKindTurn:
-        return std::ranges::fold_left(axes, ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const auto& pair) {
-            const auto [index, axis] = pair;
-            return ON_Xform{product * ON_Xform::RotationTransformationFromAngleRadians(placed(index), directions[axis], plane.origin)};
-        });
-    case RasmRhinoMotionKindScale: {
-        const std::array<double, coordinates> factors = std::ranges::fold_left(axes, std::array{1.0, 1.0, 1.0}, [&](std::array<double, coordinates> held, const auto& pair) {
-            const auto [index, axis] = pair;
-            held[axis] = placed(values.size() == 1U ? 0U : index);
-            return held;
-        });
-        return ON_Xform::ScaleTransformation(plane, factors[0], factors[1], factors[2]);
-    }
-    case RasmRhinoMotionKindAlong:
-        return along(list, evaluation, part, motion, plane, values[0]);
-    }
-    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a drag switch");
-}
-
 // --- [VALUES]
 
 auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Held, Refusal> {
@@ -1144,7 +1070,7 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
         .and_then([&](display::Evaluation& evaluation) {
             const std::vector<double> currents = values_of(held, &display::Value::current);
             const ON_Xform motions = outer_of(held, evaluation, part, currents);
-            const ON_Xform outer = motions * framing_of(held, evaluation, part);
+            const ON_Xform outer = motions * display::framing_of(held, evaluation, part, display::Source::Current);
             return settings_of(held, evaluation, part, outer, motions, pointer.point, document).transform([&](Settings settings) {
                 std::vector<double> increments = increments_of(held, evaluation, part, components, gauge_of(viewport, row, evaluation.dpi));
                 display::hold(held);
