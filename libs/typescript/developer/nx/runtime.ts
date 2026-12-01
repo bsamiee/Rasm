@@ -8,7 +8,7 @@ import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type TaskGraph } from '@nx/devkit';
 import { killChildOnHostExit } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, Predicate, References, Schema, Scope, Stream, String, Struct, Tuple } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, PlatformError, Predicate, References, Schema, Scope, Sink, Stream, String, Struct, Tuple } from 'effect';
 import { Toml } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
@@ -120,14 +120,15 @@ const located = ({ variable, home, segments = [] }: typeof Folder.Type) =>
         ),
     );
 
-const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { within = Duration.infinity, ...options }: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined } = {}) {
+const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { within = Duration.infinity, tee, ...options }: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined; readonly tee?: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError> | undefined } = {}) {
     const [command, deadline] = [CommandLine.display(argv), Duration.fromInputUnsafe(within)];
     const bounded = Duration.isFinite(deadline);
     const handle = yield* ChildProcess.make(Array.headNonEmpty(argv), Array.tailNonEmpty(argv), { extendEnv: true, stdin: 'ignore', forceKillAfter: bounded ? '100 millis' : undefined, ...options, detached: bounded ? undefined : false });
-    const [stdout, stderr, code] = yield* Effect.all([handle.stdout.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' }).pipe(
+    const printed = tee === undefined ? handle.stdout : Stream.tapSink(handle.stdout, tee);
+    const [stdout, stderr, code] = yield* Effect.all([printed.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' }).pipe(
         Effect.timeoutOrElse({ duration: deadline, orElse: () => new Cause.TimeoutError(`${command} ran past ${Duration.format(deadline)}`) }),
     );
-    return code === 0 ? stdout : yield* NxError.of({ _tag: 'Exited', code, stdout: stdout.trim(), stderr: stderr.trim() }, command)();
+    return code === 0 ? stdout : yield* NxError.of({ _tag: 'Exited', code, stdout: tee === undefined ? stdout.trim() : '', stderr: stderr.trim() }, command)();
 }, Effect.scoped);
 
 const toml = (text: string, subject: string) => Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new Cause.UnknownError(cause, `${subject} does not read as TOML`));
