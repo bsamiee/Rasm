@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using MathNet.Numerics.Interpolation;
 using Rasm.Imaging.Color;
@@ -52,18 +51,12 @@ internal static class RampLight {
     public static SignalLight Light(Unicolour color, PassContext context) => new(Lights([color], context.Working)[0], context.Signal.Encode);
 
     public static Fin<PixelPass> Table(ImmutableArray<Vector4> lights, PassContext context) =>
-        Texels(lights).Map(PixelPass (texels) => new PixelPass.Data(texels) switch {
-            var straight => new PixelPass.Positional(
-                new PixelPass.Point(straight.Opaque, context.Signal.Encode),
-                new PositionalOperation.Channels(straight, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha)),
+        PixelFrame.Row(lights.AsSpan()).Map(PixelPass (row) => new PixelPass.Data(new ImageSource.Frame(row)) switch {
+            var straight => new PixelPass.Point(straight.Opaque, context.Signal.Encode).WithAlpha(straight),
         });
 
     public static Fin<PixelPass> Associated(ImmutableArray<Vector4> lights, PassContext context) =>
-        Texels(lights).Map(PixelPass (texels) => new PixelPass.Point(new PixelPass.Image(texels), context.Signal.Encode));
-
-    private static Fin<ImageSource> Texels(ImmutableArray<Vector4> lights) =>
-        PixelExtent.Validated(lights.Length, 1).Map(ImageSource (extent) =>
-            new ImageSource.Frame(new PixelFrame(default, extent, extent, block => MemoryMarshal.Cast<Vector4, float>(lights.AsSpan()).CopyTo(block))));
+        PixelFrame.Row(lights.AsSpan()).Map(PixelPass (row) => new PixelPass.Point(new PixelPass.Image(new ImageSource.Frame(row)), context.Signal.Encode));
 
     private static Fin<ColorRamp> Sampled(Seq<RampStop> ramp, RampSampling sampling, int samples, Gamut working) =>
         sampling.Positions(samples).Bind(positions => ColorRamp.From(sampling, Lights(positions.Choose(position => RampStop.At(ramp, position)), working)));

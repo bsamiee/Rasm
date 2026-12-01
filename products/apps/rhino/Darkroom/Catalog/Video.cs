@@ -214,9 +214,7 @@ internal sealed record AnalogVideo(
         new PixelPass.Filtered(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
 
     private static PixelPass Added(PixelPass plane, PixelPass other, float weight) =>
-        new PixelPass.Positional(
-            BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))), 1f, []),
-            new PositionalOperation.Channels(plane, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+        BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))), 1f, []).WithAlpha(plane);
 
     // --- [SNOW]
 

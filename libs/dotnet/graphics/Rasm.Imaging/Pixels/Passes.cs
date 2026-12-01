@@ -354,9 +354,9 @@ public static class Opacity {
 
         public PixelPass Straight => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()).Opaque;
 
-        public PixelPass Recolored(PixelPass color) =>
-            new PixelPass.Positional(
-                new PixelPass.Positional(color, new PositionalOperation.Channels(pass, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha)),
-                new PositionalOperation.Premultiply());
+        public PixelPass WithAlpha(PixelPass source) =>
+            new PixelPass.Positional(pass, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+
+        public PixelPass Recolored(PixelPass color) => new PixelPass.Positional(color.WithAlpha(pass), new PositionalOperation.Premultiply());
     }
 }

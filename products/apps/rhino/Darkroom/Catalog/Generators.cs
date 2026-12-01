@@ -109,9 +109,7 @@ internal readonly record struct NoiseTerms(Vector4 Source, Vector4 Octaves, Vect
 
 internal static class LayerPasses {
     extension(PixelPass pass) {
-        public PixelPass Times(PixelPass light) =>
-            new PixelPass.Positional(BlendingMode.Multiply.Composite(pass.Opaque, light.Opaque, 1f, []),
-                new PositionalOperation.Channels(pass, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+        public PixelPass Times(PixelPass light) => BlendingMode.Multiply.Composite(pass.Opaque, light.Opaque, 1f, []).WithAlpha(pass);
     }
 }
 
@@ -142,7 +140,5 @@ internal static class CameraWindows {
 }
 
 internal static class KernelTables {
-    public static Fin<PixelPass> Data(Seq<Vector4> texels) =>
-        PixelExtent.Validated(texels.Count, 1).Map(PixelPass (extent) => new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, extent, extent,
-            block => texels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))))));
+    public static Fin<PixelPass> Data(Seq<Vector4> texels) => PixelFrame.Row(texels.AsSpan()).Map(PixelPass (row) => new PixelPass.Data(new ImageSource.Frame(row)));
 }
