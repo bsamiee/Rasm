@@ -56,9 +56,9 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 | :-----: | :----------- | :------- | :--------------- | :-------------------------------------------- |
 |  [01]   | `default`    | `llvm`   | `Debug`          | `ctest` suites                                |
 |  [02]   | `release`    | `llvm`   | `Release`        | Suites, `bench` benchmarks, `TXZ` package     |
-|  [03]   | `asan`       | `llvm`   | `RelWithDebInfo` | `address;undefined`, four more UBSan groups   |
+|  [03]   | `asan`       | `llvm`   | `RelWithDebInfo` | `address;undefined`, five more UBSan groups   |
 |  [04]   | `tsan`       | `llvm`   | `RelWithDebInfo` | Sanitizer `thread`, Darwin and Linux alone    |
-|  [05]   | `fuzz`       | `llvm`   | `RelWithDebInfo` | Sanitizers `fuzzer-no-link;address;undefined` |
+|  [05]   | `fuzz`       | `llvm`   | `RelWithDebInfo` | `fuzzer-no-link` and `asan` sanitizers        |
 |  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers, header-set checks     |
 |  [07]   | `unreal`     | `unreal` | `Release`        | C++20, a build folder per engine root         |
 |  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Package `rhino_sdk_cpp`, consumer tests       |
@@ -92,7 +92,7 @@ Each family builds what its toolchain serves:
 - `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
 - Members take `package.cmake`'s warning set as target options, so a member's CMake names no warning flag
 - `package.cmake` exports the prefix `rasm_` from each shared member, through the version script `exports.map` it writes on Linux
-- `package.cmake` removes `<library>.dSYM` and runs the compiler's `dsymutil` after each shared or module library links under `Debug` or `RelWithDebInfo` on macOS, lint builds aside
+- `package.cmake` removes `<library>.dSYM` and runs the compiler's `dsymutil` after each shared or module library links on macOS, in every configuration, lint builds aside
 - `build--cmake` caches the artifacts CMake's codemodel names, so a cache hit restores no dSYM
 - `.clangd` reads database `.artifacts/cmake/lint` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++ and whose faces parse as C17
 - `.clangd` parses Metal files as C++17 and reports none of their diagnostics
@@ -101,12 +101,16 @@ Each family builds what its toolchain serves:
 
 Toolchain files decide the compiler and standard library of a family's members, and of the vcpkg ports its triplet builds static and release:
 - `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, and links that release's libc++ privately on macOS and Linux
+- `llvm` compiles Linux builds with `-glldb`, as Clang's Linux default tunes DWARF for GDB and writes a class definition beside its constructor alone
 - `xcode` is `.config/cmake/toolchain.cmake` alone, which gives it Apple clang, the system libc++, and the host architecture, as the deployment target's macOS runs on arm64 alone
 - `unreal` compiles for the engine at `UNREAL_ENGINE_ROOT` as that engine compiles its modules
 - Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang`, `/usr/bin/clang++`, and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS where its family names no compiler or deployment target, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
 - `toolchain.cmake` records source paths relative to the source tree (`-ffile-prefix-map`, `-ffile-compilation-dir`), so a dSYM binds a checkout path on every machine
+- `toolchain.cmake` adds `-g` to `Release`, and every preset writes debug info
+- `toolchain.cmake` adds `-gkey-instructions`, off in Apple clang, to macOS `Release` and `RelWithDebInfo`, and steps skip interleaved instructions
 - Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)`, and those holding loops set policy version 4.5, as vcpkg includes them under 3.16
 - `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family, `-ffp-contract=off` among them
+- Sanitizer builds take `-fno-omit-frame-pointer` for Linux x86_64's AddressSanitizer unwinder and `-fno-optimize-sibling-calls` for each caller in a report's stack
 - Hardening defines `_MSVC_STL_HARDENING` on Windows, where `llvm` compiles against the MSVC STL, and a libc++ mode on every other host
 - Nx hashes into a project `CMAKE_SYSTEM_ENVIRONMENT_ID` and the toolchains, triplets, and other workspace files its workflows' configures read, as CMake's File API lists them
 - Mise `[env]` sets `CMAKE_SYSTEM_ENVIRONMENT_ACTION` to `REFRESH` and `CMAKE_SYSTEM_ENVIRONMENT_ID` to a hash of `SDKROOT` and cmake, ninja, LLVM, vcpkg, and `rhino_sdk_cpp` releases
@@ -236,7 +240,7 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 `tests/support/cpp/tests.cmake` declares the test kinds a suite adds:
 - `add_catch_tests` links a suite's units to Catch2 and registers each test case with CTest under label `catch`
 - `add_reject_tests` compiles each case expecting a refusal, reading its object's command from `compile_commands.json` in `reject.cmake` under `cmake -P`
-- `add_fuzz_test` links a harness against libFuzzer under `fuzz` alone, running it over its corpus for `RUNS` inputs
+- `add_fuzz_test` links a harness against libFuzzer under `fuzz` alone, running it over its corpus for `RUNS` inputs and writing each failing input under `.artifacts/crashes`
 - Other workflows compile a harness's sources as an object library, which `lint` reads
 - `add_mach_o_tests` reads a built dylib through `otool`, `lipo`, `nm`, and `codesign`, and tests what its toolchain and link options state
 - Dylib facts are install name, deployment target, no `LC_RPATH`, architectures, `_rasm_*` exports, library paths, the family's libc++, and an ad hoc signature
@@ -282,8 +286,8 @@ Work both configurations leave to another tool:
 ## [10]-[DEBUGGING]
 
 Native code a product loads into Rhino:
-- `nx install <product> -c debug` compiles C# unoptimized and copies the `xcode` dylib, which stays `RelWithDebInfo`, so native frames are optimized
-- Breakpoints take a unit's checkout path (`libs/cpp/rhino/runtime/library.mm`) or an exported `rasm_rhino_*` entry, in a session skill `rhino:host` describes
+- `nx install <product> -c debug` compiles C# unoptimized and copies the `xcode` dylib with its dSYM, and native frames stay optimized, as `Debug` and `Release` load one `RelWithDebInfo` build
+- Breakpoints take a unit's checkout path (`libs/cpp/rhino/runtime/library.mm`) or an exported `rasm_rhino_*` entry
 - `rasm_rhino_open` runs once per product, as `Session.Bind` runs in its plug-in's load, and `rasm_rhino_close` as Rhino quits
 
 ## [11]-[CI]

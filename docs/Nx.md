@@ -47,6 +47,9 @@ How `nx affected` reaches tasks:
 - `nx affected` learns of moved external packages from JavaScript lock files alone
 - `nx show projects --affected --withTarget=<target>` lists projects owning an affected task of that target, and without the flag every touched project
 - `nx affected --explain --verbose` prints each task's selection reason
+- Changes to a root uv member or a package root `package.json` names select project `rasm` and its workspace-wide checks (jscpd, knip, cargo-deny)
+- In a working tree other sessions edit, `nx affected -t check --files=<paths> --exclude=rasm` checks one change, as their uncommitted work fails workspace-wide checks
+- Manifest and lock changes keep `rasm` in the run, and `nx run rasm:check--ty` types root uv members `--exclude=rasm` leaves out
 
 ## [04]-[EXECUTION]
 

@@ -42,7 +42,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows start on every run and end after tool setup where `nx affected` selects no task, as a listing job would add a machine and a graph to each row's wait
 - Row `Linux` runs every Linux project but Rust crates and `host:rhino`, `host:browser`, `host:unreal`, and `host:claude-code` projects
 - Rows `Rust check` and `Rust test` run Linux projects tagged `technology:rust`, target `check` apart from `test,build`, as both builds share no compile unit
-- Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, so every `cfg(windows)` branch compiles
+- Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, as `rust-toolchain.toml` names no `targets` and no other machine compiles a `cfg(windows)` branch
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
 - Plugin `@rasm/nx-cmake` tags each building C++ project `technology:cmake` and none by OS, and rows `macOS` and `Windows` add each tagged project their graph holds
 - Row `Linux` runs `test--ctest` once more per sanitizer workflow its `sanitizers` field lists, on the machine holding the toolchain and ports
@@ -178,6 +178,8 @@ Sources of run, job, and task times and cache hits:
 - Rows upload `project-graph.json` beside it, and a task machines hash apart differs in an input or in its project's configuration there
 - Row `macOS` uploads each `test--xcodebuild` result bundle, holding attachments and window captures of failing tests
 - Rows upload each CMake build tree's `CMakeConfigureLog.yaml` and `LastTest.log`, where a failed configure and a failed suite write their detail
+- Rows upload `.artifacts/crashes`, where fuzz harnesses write each failing input and row `macOS` copies every `.ips` crash report of the run
+- Rows upload each .NET crash dump, and failed rows the managed stacks `dotnet-dump analyze` prints for every thread
 - `duckdb` reads the task database through `ATTACH '<file>' (TYPE sqlite)`, times in milliseconds
 - Batch executors stamp each task with its own start and end, and the critical path of a batch holds task times
 - First `nx` commands of a job create the project graph, and their time holds graph creation, longest after a plugin change
