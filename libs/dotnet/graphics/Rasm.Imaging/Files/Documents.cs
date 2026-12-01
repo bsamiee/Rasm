@@ -3,9 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO.Compression;
-using System.Numerics;
-using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
 using System.Text;
 using BitMiracle.LibTiff.Classic;
 using CommunityToolkit.HighPerformance;
@@ -29,7 +26,7 @@ public abstract partial record DocumentLayer {
     public bool Visible { get; }
 
     public sealed record Raster(string Name, PixelFrame Frame, BlendingMode Mode, float Opacity, bool Visible) : DocumentLayer(Name, Opacity, Visible) {
-        public Option<Mask> Mask { get; init; }
+        public Option<PixelFrame> Mask { get; init; }
     }
 
     public sealed record Folder(string Name, Option<BlendingMode> Mode, float Opacity, bool Visible, bool Open, Seq<DocumentLayer> Children) : DocumentLayer(Name, Opacity, Visible);
@@ -53,9 +50,10 @@ public abstract partial record ImageFile {
         private static readonly Seq<(short Id, ReadOnlyMemory<byte> Data)> GroupChannels = ColorChannels.Map(static channel => (channel.Id, new ReadOnlyMemory<byte>(new byte[sizeof(ushort)]))).Strict();
 
         private readonly PixelFrame canvas;
+        private readonly PixelFrame merged;
 
-        private Document(OutputDepth depth, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers, PixelFrame canvas) =>
-            (Depth, Encoding, Layers, this.canvas) = (depth, encoding, layers, canvas);
+        private Document(OutputDepth depth, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers, PixelFrame canvas, PixelFrame merged) =>
+            (Depth, Encoding, Layers, this.canvas, this.merged) = (depth, encoding, layers, canvas, merged);
 
         public OutputDepth Depth { get; }
         public Option<ColorEncoding> Encoding { get; }
@@ -65,43 +63,44 @@ public abstract partial record ImageFile {
 
         private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
 
-        public static Fin<Document> From(OutputDepth depth, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers) =>
+        public static Fin<Document> From(OutputDepth depth, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers, PixelFrame composite) =>
             from known in Fault.Unless(Keys.ContainsKey(depth), ImagingReason.Unsupported, depth)
-            from canvas in Canvas(Rasters(layers).Bind(static raster => raster.Frame.Cons(raster.Mask.Bind(static mask => mask.Matte).ToSeq())), windowed: true)
-            select new Document(depth, encoding, layers, canvas);
+            from canvas in Canvas(layers)
+            from matched in Fault.Unless(composite.Extent == canvas.Extent, ImagingReason.Mismatch, (composite.Extent, canvas.Extent))
+            select new Document(depth, encoding, layers, canvas, composite);
 
-        public PixelFrame Composite() => Isolated(Layers);
+        public static Fin<PixelPass> Composite(Seq<DocumentLayer> layers) =>
+            Canvas(layers).Map(canvas => new PixelPass.Image(new ImageSource.Frame(new PixelFrame(canvas.Origin, canvas.Size, canvas.Extent, static cleared => cleared.Clear()))) switch {
+                var clear => Flatten(layers, clear, clear),
+            });
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream, Option<SixLabors.ImageSharp.Configuration> configuration = default) =>
             from block in IO.lift(SourceData)
-            from written in Scanlines(stream, Composite(), Depth, alpha: true, metadata, [.. Rgb(Depth, Encoding, metadata), (ImageSourceData, [block.Length, block])], SourceField)
+            from written in Scanlines(stream, merged, Depth, alpha: true, metadata, [.. Rgb(Depth, Encoding, metadata), (ImageSourceData, [block.Length, block])], SourceField)
             select written;
+
+        private static Fin<PixelFrame> Canvas(Seq<DocumentLayer> layers) =>
+            ImageFile.Canvas(Rasters(layers).Bind(static raster => raster.Frame.Cons(raster.Mask.ToSeq())), windowed: true);
 
         private static Seq<DocumentLayer.Raster> Rasters(Seq<DocumentLayer> layers) =>
             layers.Bind(static layer => layer.Switch(raster: static raster => Seq(raster), folder: static folder => Rasters(folder.Children)));
 
-        private PixelFrame Isolated(Seq<DocumentLayer> layers) => Flatten(layers, new PixelFrame(canvas.Origin, canvas.Size, canvas.Extent, static cleared => cleared.Clear()));
-
-        private PixelFrame Flatten(Seq<DocumentLayer> layers, PixelFrame backdrop) =>
-            layers.Filter(static layer => layer.Visible && layer.Opacity is not 0f).Fold(backdrop, Over);
-
-        private PixelFrame Over(PixelFrame under, DocumentLayer layer) =>
-            layer.Switch(
-                (Document: this, Under: under),
-                raster: static (state, raster) => raster.Mode.Composite(state.Under, raster.Frame, raster.Opacity, raster.Mask.ToSeq(), PixelAlphaRepresentation.Unassociated),
+        private static PixelPass Flatten(Seq<DocumentLayer> layers, PixelPass backdrop, PixelPass clear) =>
+            layers.Filter(static layer => layer.Visible && layer.Opacity is not 0f).Fold(backdrop, (under, layer) => layer.Switch(
+                (Under: under, Clear: clear),
+                raster: static (state, raster) => new PixelPass.Composited(
+                    state.Under,
+                    new PixelPass.Image(new ImageSource.Frame(raster.Frame)),
+                    new Compositing(raster.Mode, raster.Opacity, raster.Mask.Map(static plane => new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(new PixelPass.Image(new ImageSource.Frame(plane))), Inverted: false)).ToSeq(), PixelAlphaCompositionMode.SrcOver)),
                 folder: static (state, folder) => folder.Mode.Match(
-                    Some: mode => mode.Composite(state.Under, state.Document.Isolated(folder.Children), folder.Opacity, [], PixelAlphaRepresentation.Unassociated),
-                    None: () => state.Document.Flatten(folder.Children, state.Under) switch {
+                    Some: mode => new PixelPass.Composited(state.Under, Flatten(folder.Children, state.Clear, state.Clear), new Compositing(mode, folder.Opacity, [], PixelAlphaCompositionMode.SrcOver)),
+                    None: () => Flatten(folder.Children, state.Under, state.Clear) switch {
                         var passed when folder.Opacity is 1f => passed,
-                        var passed => new PixelFrame(passed.Origin, passed.Size, passed.Extent, block => {
-                            Span<Vector4> mixed = MemoryMarshal.Cast<float, Vector4>(block);
-                            using SpanOwner<Vector4> below = SpanOwner<Vector4>.Allocate(mixed.Length);
-                            PixelFrame.Associated(MemoryMarshal.Cast<float, Vector4>(state.Under.Block), below.Span);
-                            PixelFrame.Associated(MemoryMarshal.Cast<float, Vector4>(passed.Block), mixed);
-                            TensorPrimitives.Lerp(MemoryMarshal.Cast<Vector4, float>(below.Span), block, folder.Opacity, block);
-                            PixelFrame.Unassociated(mixed);
-                        }),
-                    }));
+                        var passed => new PixelPass.Composited(
+                            new PixelPass.Composited(state.Clear, state.Under, new Compositing(BlendingMode.Normal, 1f - folder.Opacity, [], PixelAlphaCompositionMode.SrcOver)),
+                            passed,
+                            new Compositing(BlendingMode.Normal, folder.Opacity, [], PixelAlphaCompositionMode.Plus)),
+                    })));
 
         private Fin<byte[]> SourceData() {
             Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> records = Records(Layers).Strict();
@@ -139,38 +138,28 @@ public abstract partial record ImageFile {
                 }));
 
         private Seq<(short Id, ReadOnlyMemory<byte> Data)> Channels(DocumentLayer.Raster raster) {
-            byte[][] planes = [.. Planar(raster.Frame, ColorChannels.Count), .. raster.Mask.Map(mask => Planar(Weighed(mask, raster.Frame), 1)[0]).ToSeq()];
+            byte[][] planes = [.. Planar(raster.Frame, ..ColorChannels.Count), .. raster.Mask.Map(mask => Planar(mask, 3..)[0]).ToSeq()];
             ParallelHelper.For(0, planes.Length, new ChannelAction(planes));
             return (ColorChannels + raster.Mask.Map(static _ => (Id: (short)-2, Plane: ColorChannels.Count)).ToSeq())
                 .Map(channel => (channel.Id, new ReadOnlyMemory<byte>(planes[channel.Plane])))
                 .Strict();
         }
 
-        private byte[][] Planar(PixelFrame frame, int channels) {
+        private byte[][] Planar(PixelFrame frame, System.Range channels) {
             (int width, int height, int bytes) = (frame.Size.Width, frame.Size.Height, Depth.SampleBytes);
-            byte[][] planes = [.. Enumerable.Range(0, channels).Select(_ => new byte[width * height * bytes])];
+            (int first, int count) = channels.GetOffsetAndLength(4);
+            byte[][] planes = [.. Enumerable.Range(0, count).Select(_ => new byte[width * height * bytes])];
             using SpanOwner<byte> encoded = SpanOwner<byte>.Allocate((int)Depth.RowBytes(width, alpha: true));
             for (int y = 0; y < height; y++) {
                 Depth.Encode(frame.View.Span.GetRowSpan(y), alpha: true, encoded.Span);
                 Span2D<byte> samples = encoded.Span.AsSpan2D(width, 4 * bytes);
-                for (int channel = 0; channel < channels; channel++)
-                    samples.Slice(0, channel * bytes, width, bytes).CopyTo(planes[channel].AsSpan().AsSpan2D(height, width * bytes).GetRowSpan(y));
+                for (int plane = 0; plane < count; plane++)
+                    samples.Slice(0, (first + plane) * bytes, width, bytes).CopyTo(planes[plane].AsSpan().AsSpan2D(height, width * bytes).GetRowSpan(y));
             }
             foreach (byte[] plane in planes)
                 Depth.ToBigEndian(plane);
             return planes;
         }
-
-        private static PixelFrame Weighed(Mask mask, PixelFrame frame) =>
-            new(frame.Origin, frame.Size, frame.Extent, block => {
-                Span2D<Vector4> weighed = MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(frame.Size.Height, frame.Size.Width);
-                using SpanOwner<float> weights = SpanOwner<float>.Allocate(frame.Size.Width);
-                for (int y = 0; y < weighed.Height; y++) {
-                    Mask.Weights([mask], frame.View.Span.GetRowSpan(y), frame.Origin.X, frame.Origin.Y + y, weights.Span);
-                    for (int x = 0; x < weighed.Width; x++)
-                        weighed[y, x] = new Vector4(weights.Span[x]);
-                }
-            });
 
         private static (byte[] Fields, Seq<ReadOnlyMemory<byte>> Data) Record(
             Rectangle bounds, Seq<(short Id, ReadOnlyMemory<byte> Data)> channels, uint mode, float opacity, bool visible, string name, Seq<uint> section, Option<Rectangle> mask) {

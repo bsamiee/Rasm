@@ -1,13 +1,12 @@
 using System.Numerics;
-using System.Numerics.Tensors;
-using Emgu.CV;
-using Emgu.CV.CvEnum;
-using Emgu.CV.Util;
+using System.Text.Json.Serialization;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using SixLabors.ImageSharp.PixelFormats;
+using UnitsNet;
 
 namespace Rasm.Imaging.Warping;
 
@@ -19,120 +18,88 @@ public sealed partial class MapReading {
     public static readonly MapReading Luma = new("luma");
     public static readonly MapReading Offsets = new("offsets");
 
-    public PixelPass.Frame Pass(Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation, Vector3 luminance, float exposure, Sampling sampling, WrapMode wrap) =>
-        new((frame, progress) =>
-            from source in map.Match(Some: image => Fitted(image, tile, frame), None: () => frame)
-            from offsets in Try.lift(() => Read(source, frame, softness.Pixels(frame.Extent), amount * frame.Extent.ShortSide, rotation, luminance, exposure)).Run()
-            from applied in new CoordinateMap.Offsets(offsets, sampling, (wrap, wrap)).Apply(frame, progress)
-            select applied);
+    public Fin<PixelPass> Pass(
+        PixelPass input, PixelExtent extent, Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation, Vector3 luminance, float exposure,
+        Sampling sampling, WrapMode wrap) =>
+        from source in map.Match(Some: image => Fit(image, tile, extent), None: () => Fin.Succ(input))
+        let reach = amount * extent.ShortSide
+        let turn = float.SinCos(-rotation)
+        let gain = new Matrix3x2(-reach.X * turn.Cos, -reach.X * turn.Sin, reach.Y * turn.Sin, -reach.Y * turn.Cos, 0f, 0f)
+        let read = Switch(
+            (Source: source, Sigma: softness.Pixels(extent), Gain: gain, Luminance: luminance, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
+            gradient: static state => (CoordinateMap)new CoordinateMap.Gradient(
+                Relief(state.Source, state.Sigma, state.Luminance, state.Exposure), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d), None, state.Sampling, state.Wrap),
+            luma: static state => new CoordinateMap.Offsets(new PixelPass.Point(Relief(state.Source, state.Sigma, state.Luminance, state.Exposure), Offset(state.Gain, 1f)), state.Sampling, state.Wrap),
+            offsets: static state => new CoordinateMap.Offsets(new PixelPass.Point(state.Source, Offset(state.Gain, -1f)), state.Sampling, state.Wrap))
+        select (PixelPass)new PixelPass.Warped(input, [new WarpSample(read, Vector4.One)]);
 
-    internal static void Slope(Mat level, Mat plane, double scale) {
-        using Mat across = new();
-        using Mat down = new();
-        CvInvoke.Sobel(level, across, DepthType.Cv32F, 1, 0, 3, scale, 0d, BorderType.Replicate);
-        CvInvoke.Sobel(level, down, DepthType.Cv32F, 0, 1, 3, scale, 0d, BorderType.Replicate);
-        using VectorOfMat pair = new(across, down);
-        CvInvoke.Merge(pair, plane);
-    }
+    private static PixelPass Relief(PixelPass source, double sigma, Vector3 luminance, float exposure) =>
+        (luminance / (Metering.MiddleGray * float.Exp2(-exposure))) switch {
+            var weights => new PixelPass.Filtered(
+                new PixelPass.Point(source, ColorTransform.Of([
+                    new ColorTransform.Affine(new Matrix4x4(weights.X, weights.X, weights.X, 0f, weights.Y, weights.Y, weights.Y, 0f, weights.Z, weights.Z, weights.Z, 0f, 0f, 0f, 0f, 1f)),
+                    new ColorTransform.Range(Some((0f, 0f)), None, Clamps: true),
+                    new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0f),
+                ])),
+                new ImageFilter.Gaussian(sigma, WrapMode.Clamp)),
+        };
 
-    private PixelFrame Read(PixelFrame source, PixelFrame frame, double softness, Vector2 reach, float rotation, Vector3 luminance, float exposure) {
-        using Mat map = source.Header();
-        using Mat plane = new();
-        Switch((Map: map, Plane: plane, Softness: softness, Luminance: luminance, Exposure: exposure),
-            gradient: static state => Slope(Relief(state.Map, state.Plane, state.Softness, state.Luminance, state.Exposure), state.Plane, -double.Sqrt(double.Tau) * state.Softness / 8d),
-            luma: static state => Transformed(Relief(state.Map, state.Plane, state.Softness, state.Luminance, state.Exposure), state.Plane, 2, 2d, -1d, 2d, -1d),
-            offsets: static state => Transformed(state.Map, state.Plane, 2, 2d, 0d, 0d, 0d, -1d, 0d, -2d, 0d, 0d, 1d));
-        PixelFrame offsets = new(frame.Origin, frame.Size, frame.Extent);
-        using Mat header = offsets.Header();
-        (float sin, float cos) = float.SinCos(-rotation);
-        Transformed(plane, header, 4, -reach.X * cos, reach.Y * sin, 0d, -reach.X * sin, -reach.Y * cos, 0d, 0d, 0d, 0d, 0d, 0d, 1d);
-        return offsets;
-    }
+    private static ColorTransform Offset(Matrix3x2 gain, float down) =>
+        ColorTransform.Of([
+            new ColorTransform.Range(Some((0f, -1f)), Some((1f, 1f)), Clamps: false),
+            new ColorTransform.Affine(new Matrix4x4(gain.M11, gain.M12, 0f, 0f, down * gain.M21, down * gain.M22, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)),
+        ]);
 
-    private static Mat Relief(Mat map, Mat height, double softness, Vector3 luminance, float exposure) {
-        Transformed(map, height, 1, luminance.X, luminance.Y, luminance.Z, 0d);
-        Span<float> levels = height.GetSpan<float>();
-        float gray = Metering.MiddleGray * float.Exp2(-exposure);
-        TensorPrimitives.Max(levels, 0f, levels);
-        TensorPrimitives.Add(levels, gray, levels);
-        TensorPrimitives.Divide(gray, levels, levels);
-        TensorPrimitives.Subtract(1f, levels, levels);
-        height.Blur(height, softness);
-        return height;
-    }
-
-    private static void Transformed(Mat source, Mat target, int rows, params double[] weights) {
-        using Mat matrix = new(rows, weights.Length / rows, DepthType.Cv64F, 1);
-        matrix.SetTo(weights);
-        CvInvoke.Transform(source, target, matrix);
-    }
-
-    private static Fin<PixelFrame> Fitted(PixelFrame image, Option<ShortSideLength> tile, PixelFrame frame) =>
+    private static Fin<PixelPass> Fit(PixelFrame image, Option<ShortSideLength> tile, PixelExtent extent) =>
         tile.Match(
-            Some: length => (Scale: new Vector2((float)(image.Extent.Height / length.Pixels(frame.Extent))), Edge: WrapMode.Periodic),
-            None: () => (Scale: new Vector2(image.Extent.Width, image.Extent.Height) / new Vector2(frame.Extent.Width, frame.Extent.Height), Edge: WrapMode.Clamp)) switch {
-                var (scale, edge) => new CoordinateMap.Planar(Matrix3x2.CreateTranslation(frame.Origin.X, frame.Origin.Y) * Matrix3x2.CreateScale(scale), Sampling.Linear, (edge, edge)).Resample(image, frame.Size),
-            };
+            Some: length => length.Pixels(extent) switch {
+                var height => PixelExtent.Validated(int.Max(1, (int)double.Round(image.Extent.Width * height / image.Extent.Height, MidpointRounding.ToEven)), int.Max(1, (int)double.Round(height, MidpointRounding.ToEven)))
+                    .Map(size => (PixelPass)new PixelPass.Generated(extent, new ProceduralField.Tiled(Resize(image, size), None))),
+            },
+            None: () => Fin.Succ(Resize(image, extent)));
+
+    private static PixelPass Resize(PixelFrame image, PixelExtent extent) =>
+        new PixelPass.Filtered(new PixelPass.Image(new ImageSource.Frame(image)), new ImageFilter.Scale(extent, Sampling.Linear));
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[JsonPolymorphic]
+[JsonDerivedType(typeof(Raindrops), nameof(Raindrops))]
+[JsonDerivedType(typeof(Blocks), nameof(Blocks))]
+[JsonDerivedType(typeof(Canvas), nameof(Canvas))]
+[JsonDerivedType(typeof(Frosted), nameof(Frosted))]
+[JsonDerivedType(typeof(TinyLens), nameof(TinyLens))]
+public abstract partial record GlassSurface {
 
-public static class Refraction {
-    public static Func<Vector2, Vector4> Blocks { get; } = Glass(static cell =>
-        Vector2.Abs((2f * Fraction(cell)) - Vector2.One) switch { var edge => (Vector2.One - (edge * edge * edge * edge)) switch { var bevel => bevel.X * bevel.Y } });
-    public static Func<Vector2, Vector4> Canvas { get; } = Glass(static cell => 0.5f + (0.5f * float.SinPi(2f * cell.X) * float.SinPi(2f * cell.Y)));
-    public static Func<Vector2, Vector4> TinyLens { get; } = Glass(static cell => float.Sqrt(float.Max(0f, 1f - (4f * (Fraction(cell) - new Vector2(0.5f)).LengthSquared()))));
+    // --- [REFRACTION]
 
-    public static Func<Vector2, Vector4> Frosted(Octaves octaves, uint field) =>
-        Glass(cell => 0.5f + (0.5f * Fractal.Fbm.Sample(NoiseDimensions.Two, new Vector4(cell, 0f, 0f), octaves, 0f, 0f, CoordinateHash.Branch(field, 2u))));
-
-    public static Func<Vector2, Vector4> Raindrops(float density, float size, float variation, float softness, float lens, float trails, float direction, float fall, uint field) {
-        (Matrix3x2 down, Matrix3x2 up) = (Matrix3x2.CreateRotation(direction + (float.Pi / 2f)), Matrix3x2.CreateRotation(-direction - (float.Pi / 2f)));
-        return cell => {
-            Vector2 at = Vector2.Transform(cell, down) - new Vector2(0f, fall);
-            Vector4 draw = NoiseDimensions.Two.White(new Vector4(at, 0f, 0f), field);
-            Vector2 off = Fraction(at) - new Vector2(0.25f) - (0.5f * new Vector2(draw.Y, draw.Z));
-            (float radius, float lag) = (0.5f * size * (1f - (variation * draw.W)), off.Y <= 0f ? trails * (1f + (off.Y / (0.25f + (0.5f * draw.Z)))) : 0f);
-            float drop = DistanceField.SmoothStep(0f, radius * softness, radius - off.Length());
-            float trail = DistanceField.SmoothStep(0f, 0.5f * radius * softness, (0.5f * radius) - float.Abs(off.X));
-            return draw.X < density
-                ? new Vector4(drop > 0f ? -(1f + lens) * Vector2.Transform(off, up) : Vector2.Zero,
-                    lag * (1f - drop) * float.Sqrt(float.Max(0f, 1f - float.Pow(off.X / (0.5f * radius), 2f))), float.Max(drop, lag * trail))
-                : Vector4.Zero;
+    public PixelPass Pass(
+        PixelPass input, PixelExtent extent, ShortSideLength scale, float strength, ShortSideLength smoothness, Option<ShortSideLength> blur, float held, HashSeed seed, Sampling sampling, WrapMode wrap) =>
+        new PixelPass.Generated(extent, new ProceduralField.Surface(this, scale, held, seed)) switch {
+            var surface => new PixelPass.Composited(
+                input,
+                new PixelPass.Warped(
+                    blur.Match(Some: length => new PixelPass.Filtered(input, new ImageFilter.Gaussian(length.Pixels(extent), WrapMode.Clamp)), None: () => input),
+                    [new WarpSample(
+                        new CoordinateMap.Gradient(
+                            new PixelPass.Filtered(surface, new ImageFilter.Gaussian(smoothness.Pixels(extent), WrapMode.Clamp)),
+                            Matrix3x2.CreateScale((float)(-strength * scale.Pixels(extent) * extent.ShortSide / 8d)),
+                            Some<PixelPass>(surface),
+                            sampling,
+                            (wrap, wrap)),
+                        Vector4.One)]),
+                new Compositing(BlendingMode.Normal, 1f, [], PixelAlphaCompositionMode.SrcOver)),
         };
-    }
 
-    public static PixelPass.Frame Pass(Func<Vector2, Vector4> surface, ShortSideLength scale, float strength, ShortSideLength smoothness, Option<ShortSideLength> blur, Sampling sampling, WrapMode wrap) =>
-        new((frame, progress) => {
-            (PixelExtent extent, PixelFrame plane, PixelFrame refracted, float reach) = (frame.Extent, new PixelFrame(frame.Origin, frame.Size, frame.Extent), frame.Copy(), frame.Extent.ShortSide * (float)scale);
-            Vector2 center = extent.Point(new Vector2(0.5f));
-            plane.Rows((row, x, y) => {
-                for (int i = 0; i < row.Length; i++) row[i] = new Vector4(reach, reach, 1f, 1f) * surface((new Vector2(x + i + 0.5f, y + 0.5f) - center) / reach);
-            });
-            Fin<Unit> bent = plane.Filter(header => {
-                using Mat level = new();
-                using Mat slope = new();
-                CvInvoke.ExtractChannel(header, level, 2);
-                level.Blur(level, smoothness.Pixels(extent));
-                MapReading.Slope(level, slope, strength * reach * extent.ShortSide / 8d);
-                Span<Vector4> drops = header.GetSpan<Vector4>();
-                ReadOnlySpan<Vector2> bend = slope.GetSpan<Vector2>();
-                for (int pixel = 0; pixel < drops.Length; pixel++)
-                    drops[pixel] -= new Vector4(bend[pixel], 0f, 0f);
-                return unit;
-            });
-            Fin<PixelFrame> composed =
-                from slope in bent
-                from blurred in refracted.Filter(header => blur.Iter(length => header.Blur(header, length.Pixels(extent))))
-                from applied in new CoordinateMap.Offsets(plane, sampling, (wrap, wrap)).Apply(refracted, progress)
-                select BlendingMode.Normal.Composite(frame, refracted, 1f, Seq<Mask>(), PixelAlphaRepresentation.Unassociated);
-            return composed.Map(composite => {
-                composite.View.Span.CopyTo(frame.View.Span);
-                return unit;
-            });
-        });
+    // --- [CASES]
 
-    private static Func<Vector2, Vector4> Glass(Func<Vector2, float> height) => cell => new Vector4(Vector2.Zero, height(cell), 1f);
+    public sealed record Raindrops(float Density, float Size, float Variation, float Softness, float Lens, float Trails, Angle Direction, float Fall) : GlassSurface;
 
-    private static Vector2 Fraction(Vector2 cell) => cell - Vector2.Round(cell, MidpointRounding.ToNegativeInfinity);
+    public sealed record Blocks : GlassSurface;
+
+    public sealed record Canvas : GlassSurface;
+
+    public sealed record Frosted(Octaves Octaves) : GlassSurface;
+
+    public sealed record TinyLens : GlassSurface;
 }

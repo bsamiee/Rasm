@@ -8,6 +8,7 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using SixLabors.ImageSharp.PixelFormats;
 using TinyEXR;
 
 namespace Rasm.Imaging.Files;
@@ -37,26 +38,24 @@ public abstract partial class ExrChannels {
     }
 }
 
-public sealed record ExrLayer(Option<string> Name, PixelFrame Frame, ExrChannels Channels) {
-    public static ExrLayer Reciprocal(string name, PixelFrame distance) => new(name, ImageFile.Mapped(distance, static (depth, _) => new Vector4(1f / depth.X)), ExrChannels.Standard.Z);
-}
+public sealed record ExrLayer<TPixels>(Option<string> Name, TPixels Pixels, ExrChannels Channels) where TPixels : notnull;
 
 public sealed record ChannelNaming(string BeautyLayer, string DepthLayer, string PositionLayer, Matrix4x4 FromZUp, Matrix4x4 ViewAxes) {
     public static ChannelNaming Blender { get; } = new("Combined", "Depth", "Position", Matrix4x4.Identity, Matrix4x4.Identity);
     public static ChannelNaming Nuke { get; } =
         new("rgba", "z", "Pworld", new Matrix4x4(1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f), Matrix4x4.CreateScale(1f, 1f, -1f));
 
-    public ExrLayer Beauty(PixelFrame frame, bool alpha) => new(BeautyLayer, frame, alpha ? ExrChannels.Standard.Rgba : ExrChannels.Standard.Rgb);
+    public ExrLayer<TPixels> Beauty<TPixels>(TPixels beauty, bool alpha) where TPixels : notnull => new(BeautyLayer, beauty, alpha ? ExrChannels.Standard.Rgba : ExrChannels.Standard.Rgb);
 
-    public ExrLayer Depth(PixelFrame distance) => new(DepthLayer, distance, ExrChannels.Standard.Z);
+    public ExrLayer<TPixels> Depth<TPixels>(TPixels distance) where TPixels : notnull => new(DepthLayer, distance, ExrChannels.Standard.Z);
 
-    public ExrLayer Position(PixelFrame distance, Camera camera) =>
-        new(PositionLayer, ImageFile.Mapped(distance, (pixel, point) => new Vector4(camera.WorldPoint(point, pixel.X).Map(at => Vector3.Transform(at, FromZUp)).IfNone(new Vector3(float.NaN)), 1f)), ExrChannels.Standard.Xyz);
+    public ExrLayer<PixelPass> Position(PixelPass distance, Camera camera) =>
+        new(PositionLayer, new PixelPass.Positional(distance, new PositionalOperation.WorldPosition(camera, FromZUp)), ExrChannels.Standard.Xyz);
 
-    public ExrLayer Normals(string name, PixelFrame normals, Option<Camera> view = default) =>
-        view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * ViewAxes).IfNone(FromZUp) switch {
-            var turn => new(name, ImageFile.Mapped(normals, (pixel, _) => new Vector4(Vector3.TransformNormal(pixel.AsVector3(), turn), 1f)), ExrChannels.Standard.Xyz),
-        };
+    public ExrLayer<PixelPass> Normals(string name, PixelPass normals, Option<Camera> view = default) =>
+        new(name, new PixelPass.Point(normals, new ColorTransform.Affine(view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * ViewAxes).IfNone(FromZUp))), ExrChannels.Standard.Xyz);
+
+    public static ExrLayer<PixelPass> Reciprocal(string name, PixelPass distance) => new(name, new PixelPass.Positional(distance, new PositionalOperation.Reciprocal()), ExrChannels.Standard.Z);
 }
 
 [SmartEnum<string>]
@@ -78,25 +77,19 @@ public sealed partial class ExrCompression {
 }
 
 public abstract partial record ImageFile {
-    public static PixelFrame Matte(PixelFrame ids, Map<ushort, Vector3> colors) {
-        FrozenDictionary<float, Vector4> keyed = colors.AsEnumerable().ToFrozenDictionary(static entry => (float)entry.Key, static entry => new Vector4(entry.Value, 1f));
-        return Mapped(ids, (pixel, _) => keyed.TryGetValue(pixel.X, out Vector4 color) ? color : Vector4.Zero);
-    }
+    public static Fin<PixelPass> Matte(PixelPass ids, Map<ushort, Vector3> colors) =>
+        PixelExtent.Validated(colors.Max.Map(static entry => entry.Key + 1).IfNone(1), 1).Map(size => (PixelPass)new PixelPass.Positional(ids, new PositionalOperation.Matte(
+            new PixelPass.Image(new ImageSource.Frame(new PixelFrame(Point.Empty, size, size, block => {
+                Span<Vector4> table = MemoryMarshal.Cast<float, Vector4>(block);
+                table.Clear();
+                foreach ((ushort id, Vector3 color) in colors)
+                    table[id] = new Vector4(color, 1f);
+            }))))));
 
-    internal static PixelFrame Mapped(PixelFrame source, Func<Vector4, Vector2, Vector4> map) {
-        PixelFrame mapped = new(source.Origin, source.Size, source.Extent);
-        mapped.Rows((row, x, y) => {
-            ReadOnlySpan<Vector4> input = source.View.Span.GetRowSpan(y - source.Origin.Y);
-            for (int column = 0; column < row.Length; column++)
-                row[column] = map(input[column], new Vector2(x + column + 0.5f, y + 0.5f));
-        });
-        return mapped;
-    }
-
-    public sealed record Exr(Seq<ExrLayer> Layers, OutputDepth Depth, ExrCompression Codec, Option<Gamut> Gamut, bool Multipart) : ImageFile {
+    public sealed record Exr(Seq<ExrLayer<PixelFrame>> Layers, OutputDepth Depth, ExrCompression Codec, Option<Gamut> Gamut, bool Multipart) : ImageFile {
         public override IO<Unit> Write(FileMetadata metadata, Stream stream, Option<SixLabors.ImageSharp.Configuration> configuration = default) =>
             from floating in IO.lift(Fault.Unless(Depth.Levels.IsNone, ImagingReason.Unsupported, Depth))
-            from canvas in IO.lift(Canvas(Layers.Map(static layer => layer.Frame), windowed: !Multipart))
+            from canvas in IO.lift(Canvas(Layers.Map(static layer => layer.Pixels), windowed: !Multipart))
             let attributes = (Seq((Name: "capDate", Text: metadata.Stamp), (Name: "Software", Text: metadata.Software))
                     + Gamut.Bind(static held => held.InteropId).Map(static id => (Name: FileMetadata.InteropId, Text: id)).ToSeq()
                     + metadata.Fields.ToSeq().Map(static field => (Name: field.Key, Text: field.Value)))
@@ -107,8 +100,8 @@ public abstract partial record ImageFile {
             from written in IO.lift(result.IsSuccess ? Fin.Succ(unit) : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New)))
             select written;
 
-        private Part Assembled(Option<string> name, Seq<ExrLayer> layers, PixelFrame canvas, Seq<HeaderAttribute> attributes, FileMetadata metadata) {
-            Rectangle window = layers.Head.Map(static layer => layer.Frame.Window).IfNone(canvas.Window);
+        private Part Assembled(Option<string> name, Seq<ExrLayer<PixelFrame>> layers, PixelFrame canvas, Seq<HeaderAttribute> attributes, FileMetadata metadata) {
+            Rectangle window = layers.Head.Map(static layer => layer.Pixels.Window).IfNone(canvas.Window);
             Seq<ChannelBuffer> buffers = layers.Bind(Buffers).Strict();
             Header header = new Header(
                 PartType.Scanline,
@@ -126,13 +119,13 @@ public abstract partial record ImageFile {
             return new Part(header, [new FlatLevel(0, 0, header.DataWindow, buffers)], isComplete: true);
         }
 
-        private Seq<ChannelBuffer> Buffers(ExrLayer layer) {
-            int count = layer.Frame.Size.Width * layer.Frame.Size.Height;
+        private Seq<ChannelBuffer> Buffers(ExrLayer<PixelFrame> layer) {
+            int count = layer.Pixels.Size.Width * layer.Pixels.Size.Height;
             bool colored = layer.Channels.Color;
             using SpanOwner<Vector4> associated = colored ? SpanOwner<Vector4>.Allocate(count) : default;
-            ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(layer.Frame.Block);
+            ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block);
             if (colored) {
-                PixelFrame.Associated(pixels, associated.Span);
+                PixelOperations<RgbaVector>.Instance.ToVector4(SixLabors.ImageSharp.Configuration.Default, MemoryMarshal.Cast<Vector4, RgbaVector>(pixels), associated.Span, PixelConversionModifiers.Premultiply);
                 pixels = associated.Span;
             }
             ReadOnlySpan2D<float> samples = MemoryMarshal.Cast<Vector4, float>(pixels).AsSpan2D(count, 4);

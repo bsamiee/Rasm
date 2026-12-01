@@ -2,9 +2,8 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance;
-using Emgu.CV;
-using Emgu.CV.CvEnum;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp.Formats;
@@ -45,7 +44,8 @@ public abstract partial record ImageFile {
         from exr in IO.lift(() => Claimed(stream, start))
         from read in exr
             ? Loaded(stream, layer)
-            : Decoded(stream, start, configuration) | @catch(static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>(), _ => Imdecoded(stream, start))
+            : Decoded(stream, start, configuration)
+                | @catch(static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>(), error => IO.fail<(PixelFrame, Option<ColorEncoding>)>(Fault.Of(ImagingReason.UnknownFormat, stream.Length - start, inner: error)))
         select read;
 
     private static bool Claimed(Stream stream, long start) {
@@ -74,30 +74,6 @@ public abstract partial record ImageFile {
             .Bracket()
         select (frame, Some(encoding));
 
-    private static IO<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Imdecoded(Stream stream, long start) =>
-        (from rewound in IO.lift(() => stream.Seek(start, SeekOrigin.Begin))
-         from image in use(IO.lift(() => {
-             Mat decoded = new();
-             CvInvoke.Imdecode(stream, ImreadModes.Unchanged, decoded);
-             return decoded;
-         }))
-         from claimed in IO.lift(Fault.Unless(!image.IsEmpty, ImagingReason.UnknownFormat, stream.Length - start))
-         from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
-         from code in IO.lift(image.NumberOfChannels switch {
-             1 => Fin.Succ(ColorConversion.Gray2Rgba),
-             3 => ColorConversion.Bgr2Rgba,
-             4 => ColorConversion.Bgra2Rgba,
-             var channels => Fault.Of(ImagingReason.Unsupported, channels),
-         })
-         let scale = image.Depth switch { DepthType.Cv8U => Some(1d / byte.MaxValue), DepthType.Cv16U => Some(1d / ushort.MaxValue), _ => Option<double>.None }
-         let frame = new PixelFrame(Point.Empty, size, size)
-         from filled in IO.lift(frame.Filter(header => {
-             CvInvoke.CvtColor(image, image, code);
-             image.ConvertTo(header, DepthType.Cv32F, scale.IfNone(1d));
-             return unit;
-         }))
-         select (frame, scale.Map(static _ => Untagged))).Bracket();
-
     private static Fin<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Layer(Seq<Part> parts, Option<string> layer) =>
         from part in (layer.Bind(named => parts.Find(candidate => string.Equals(candidate.Header.Name, named, StringComparison.Ordinal))) | parts.Find(static candidate => candidate.Header.Name.Length is 0))
             .ToFin(Fault.Of(ImagingReason.Empty, layer))
@@ -123,7 +99,7 @@ public abstract partial record ImageFile {
                 foreach ((int component, int channel) in header.Layout.Rows)
                     source.GetColumn(channel).CopyTo(block.AsSpan2D(pixels.Length, 4).GetColumn(component));
                 if (header.Layout.Associated)
-                    PixelFrame.Unassociated(pixels);
+                    Unassociated(pixels);
             }), primaries.Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear())));
 
     private static Fin<((int Component, int Channel)[] Rows, bool Associated)> Components(IReadOnlyList<string> names, Option<string> layer) =>
@@ -150,6 +126,15 @@ public abstract partial record ImageFile {
                 None: () => Optional(header.Chromaticities).Traverse(static stated => Gamut.Of(
                     new Chromaticity(stated.RedX, stated.RedY), new Chromaticity(stated.GreenX, stated.GreenY), new Chromaticity(stated.BlueX, stated.BlueY),
                     new WhitePoint(stated.WhiteX, stated.WhiteY))).As());
+
+    private static void Unassociated(Span<Vector4> pixels) {
+        foreach (ref Vector4 pixel in pixels) {
+            Vector128<float> lanes = pixel.AsVector128();
+            Vector128<float> alpha = Vector128.Shuffle(lanes, Vector128.Create(3));
+            Vector128<float> color = Vector128.ConditionalSelect(Vector128.GreaterThan(alpha, Vector128<float>.Zero), lanes / alpha, Vector128<float>.Zero);
+            pixel = Vector128.ConditionalSelect(Vector128.Create(-1, -1, -1, 0).AsSingle(), color, lanes).AsVector4();
+        }
+    }
 
     private static DecoderOptions Decoding(ColorProfileHandling handling, Option<SixLabors.ImageSharp.Configuration> configuration) =>
         new() { Configuration = configuration.IfNone(SixLabors.ImageSharp.Configuration.Default), MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
