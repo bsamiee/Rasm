@@ -905,7 +905,7 @@ extension InterfaceModel {
                 actions: actions.isEmpty ? nil : actions,
                 alternateUIVisible: element.actions.contains(.showAlternateUI) ? element.flag(.alternateUIVisible) : nil,
                 disclosedBy: element.facts[.disclosedByRow]?.element.flatMap { row in refs[row] },
-                total: kind == .multi ? rowCount ?? element.facts[.rows]?.list?.count : nil,
+                total: kind == .multi ? rowCount ?? element.rows : nil,
                 sort: Control.Sort(element.text(.sortDirection).map(NSAccessibility.SortDirectionValue.init(rawValue:))),
                 column: columned[element.id],
                 scroll: area.map { area in Control.Scroll(contentSize: area.facts[.contentSize]?.size, horizontalScrollBar: bars[0], verticalScrollBar: bars[1]) },

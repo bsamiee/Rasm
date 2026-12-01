@@ -718,7 +718,7 @@ extension ActStep {
                 let children: [AXUIElement] = held.element.facts[.children]?.elements.map { (id: Int) -> AXUIElement in held.handles[id] } ?? []
                 (queue, cursor, list) = (
                     queue + (rows.isEmpty && held.element.role.map(holders.contains) == true ? children : []), cursor + 1,
-                    rows.isEmpty ? nil : (rows: rows, total: held.element.facts[.rows]?.list?.count),
+                    rows.isEmpty ? nil : (rows: rows, total: held.element.rows),
                 )
             }
             let rows: [Delivery.Scrolled.Row] = try (list?.rows ?? []).map { (row: AXUIElement) throws(ApplicationFailure) -> Delivery.Scrolled.Row? in

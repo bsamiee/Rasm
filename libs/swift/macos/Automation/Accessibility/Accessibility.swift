@@ -102,6 +102,7 @@ struct Element: Hashable, Sendable {
     var window: CGWindowID?
     var descriptions: [NSAccessibility.Action: String] = [:]
     var settable: Bool?
+    var rows: Int?
 
     func text(_ attribute: NSAccessibility.Attribute) -> String? { facts[attribute]?.text.flatMap { text in text.isEmpty ? nil : text } }
 
@@ -237,7 +238,7 @@ extension AXUIElement {
         var names: CFArray?
         var values: CFArray?
         let listed: AXError = unsafe AXUIElementCopyAttributeNames(self, &names)
-        let attributes: [NSAccessibility.Attribute] = (names as? [String] ?? []).map(NSAccessibility.Attribute.init(rawValue:))
+        let attributes: [NSAccessibility.Attribute] = (names as? [String] ?? []).map(NSAccessibility.Attribute.init(rawValue:)).filter { attribute in attribute != .rows }
         let answer: AXError = listed == .success ? unsafe AXUIElementCopyMultipleAttributeValues(self, attributes.map(\.rawValue) as CFArray, [], &values) : listed
         let facts = zip(attributes, values as? [AnyObject] ?? []).compactMap { attribute, slot in Fact(slot, interning: intern).map { fact in (attribute, fact) } }
         return (answer, Dictionary(facts) { first, _ in first })
@@ -247,6 +248,7 @@ extension AXUIElement {
         let answered: [AXError] = [.success, .failure, .attributeUnsupported, .actionUnsupported]
         var names: CFArray?
         var writable: DarwinBoolean = false
+        var total: CFIndex = 0
         let (answer, facts) = copy(interning: intern)
         let acted: AXError = answer == .success ? unsafe AXUIElementCopyActionNames(self, &names) : answer
         var read = Element(id: id, facts: facts, actions: (names as? [String] ?? []).map(NSAccessibility.Action.init(rawValue:)), window: nil)
@@ -260,10 +262,14 @@ extension AXUIElement {
         let settable: AXError? =
             reading && Control.Kind(read, measured: false) == .text
             ? unsafe AXUIElementIsAttributeSettable(self, NSAccessibility.Attribute.value.rawValue as CFString, &writable) : nil
-        let unanswered: AXError? = (descriptions.map(\.answer) + [settable].compactMap(\.self)).first { (error: AXError) -> Bool in error == .cannotComplete }
+        let counted: AXError? =
+            reading && Control.Kind(read, measured: false) == .multi
+            ? unsafe AXUIElementGetAttributeValueCount(self, NSAccessibility.Attribute.rows.rawValue as CFString, &total) : nil
+        let unanswered: AXError? = (descriptions.map(\.answer) + [settable, counted].compactMap(\.self)).first { (error: AXError) -> Bool in error == .cannotComplete }
         read.window = answer == .success && read.role.map(windowRoles.contains) == true ? window : nil
         read.descriptions = Dictionary(descriptions.compactMap(\.row)) { first, _ in first }
         read.settable = settable == .success ? writable.boolValue : nil
+        read.rows = counted == .success ? total : nil
         return ((reading ? nil : acted) ?? unanswered ?? answer, read)
     }
 
