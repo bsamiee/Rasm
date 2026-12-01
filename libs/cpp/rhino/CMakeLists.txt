@@ -9,9 +9,6 @@ project(rasm-rhino VERSION 0.1.0 SPDX_LICENSE MIT DESCRIPTION "Rhino SDK capabil
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(rhino_sdk_cpp CONFIG REQUIRED)
-find_library(appkit AppKit REQUIRED NO_CACHE)
-add_library(Apple::AppKit SHARED IMPORTED)
-set_target_properties(Apple::AppKit PROPERTIES IMPORTED_LOCATION "${appkit}")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -31,7 +28,8 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/diges
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${faces} digest.cmake)
 set_source_files_properties(runtime/library.mm PROPERTIES COMPILE_DEFINITIONS "RASM_RHINO_FACE_DIGEST=0x${digest}ULL")
 target_compile_definitions(rasm-rhino INTERFACE "RASM_RHINO_FACE_DIGEST=0x${digest}ULL")
-target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor Apple::AppKit)
+target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor)
+target_link_options(rasm-rhino PRIVATE "LINKER:-framework,AppKit")
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
