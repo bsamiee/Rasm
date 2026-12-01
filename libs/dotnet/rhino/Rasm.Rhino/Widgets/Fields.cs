@@ -15,7 +15,7 @@ public static class Fields {
 
     private static Place Middle(CellSize cell, Scalar from, Scalar to) => new((from + to) * 0.5d, cell.Height * 0.5d, 0d);
 
-    private static Part Held(CellSize cell, Drag drag) => Handles.Grip(drag) with { Primitives = [new Primitive.Path(new Place(0d, cell.Height * 0.5d, 0d))] };
+    private static Part Grip(CellSize cell, Drag drag) => Handles.Grip(drag) with { Primitives = [new Primitive.Path(new Place(0d, cell.Height * 0.5d, 0d))] };
 
     private static Scalar Fraction(Parameter value) =>
         (value.Measure.Components[0].Visible, value.Measure.Components[0].Range.Scale) switch {
@@ -38,8 +38,8 @@ public static class Fields {
             var (low, high, limits) =>
                 new Part(cell.Outline(0d, cell.Width)) { Role = WidgetRole.Track }
                 + new Part(cell.Outline(cell.Width * Fraction(low), cell.Width * Fraction(high))) { Role = WidgetRole.Span }
-                + Held(cell, new Drag(new Motion.Translate(low, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(limits.Low, span[1])] })
-                + Held(cell, new Drag(new Motion.Translate(high, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(span[0], limits.High)] }),
+                + Grip(cell, new Drag(new Motion.Translate(low, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(limits.Low, span[1])] })
+                + Grip(cell, new Drag(new Motion.Translate(high, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(span[0], limits.High)] }),
         });
 
     public static PanelField Pad(Parameter at) =>
@@ -62,7 +62,7 @@ public static class Fields {
     public static PanelField Check(Parameter flag) =>
         new PanelField.Drawn(cell => Choices(flag) switch {
             var states => Grouped(states.Map((state, index) =>
-                new Part(Marked(cell, index, states.Count)) {
+                new Part(Box(cell, index, states.Count)) {
                     Role = index == 0 ? WidgetRole.Field : WidgetRole.Span,
                     Input = new PartInput.Choose(flag, states[(index + 1) % states.Count].Value),
                     Shown = Some(flag[0].Is(state.Value)),
@@ -97,7 +97,7 @@ public static class Fields {
     private static Widget Grouped(Seq<Part> parts) =>
         parts.Head.Match(Some: first => parts.Tail.Fold((Widget)first, (held, part) => held + (part with { Group = Some(first) })), None: static () => Widget.Empty);
 
-    private static Seq<Primitive> Marked(CellSize cell, int state, int count) =>
+    private static Seq<Primitive> Box(CellSize cell, int state, int count) =>
         cell.Outline(0d, cell.Height).Cons(
             state == 0 ? Seq<Primitive>()
             : state == count - 1 ? Seq<Primitive>(new Primitive.Path(new Place(cell.Height * 0.25d, cell.Height * 0.5d, 0d), new Place(cell.Height * 0.45d, cell.Height * 0.7d, 0d), new Place(cell.Height * 0.75d, cell.Height * 0.3d, 0d)))
@@ -118,14 +118,14 @@ public static class Fields {
                     Fill = new Gradient(new Place(cell.Height, 0d, 0d), new Place(cell.Width, 0d, 0d), GradientType.Linear,
                         toSeq(Enumerable.Range(0, 7)).Map(sixth => new GradientStop(sixth / 6d, new WidgetPaint.Hsv(sixth * Math.Tau / 6d, color[1], color[2], 1d)))),
                 }) { Role = WidgetRole.Track, Input = new PartInput.Hold(hue) }
-                + Held(cell, hue),
+                + Grip(cell, hue),
         });
 
     public static PanelField Gradient(Seq<GradientStop> stops) =>
         new PanelField.Drawn(cell =>
             new Part(cell.Outline(0d, cell.Width) with { Fill = new Gradient(new Place(0d, 0d, 0d), new Place(cell.Width, 0d, 0d), GradientType.Linear, stops) }) { Role = WidgetRole.Track }
             + stops.Choose(stop => stop.Position is Scalar.Read { Kind: RasmRhinoOperationKind.Component, Of: var parameter, At: var at }
-                    ? Some(Held(cell, new Motion.Translate(parameter.Slice(at, 1), Screen, Axes.X) { Spans = [(0d, cell.Width)] }) with {
+                    ? Some(Grip(cell, new Motion.Translate(parameter.Slice(at, 1), Screen, Axes.X) { Spans = [(0d, cell.Width)] }) with {
                         Look = new WidgetLook { Fill = Some(stop.Color.Match(Left: static binding => (WidgetPaint)binding, Right: static hsv => hsv)) },
                     })
                     : None)
@@ -146,8 +146,8 @@ public static class Fields {
                         var grips => points.Head.Match(
                             Some: first =>
                                 (Widget)new Part(new Primitive.Path(low, new Place(wide.X, high.Y, 0d))) { Role = WidgetRole.Trace, Look = new WidgetLook { Opacity = Some<Scalar>(0.15d) } }
-                                + Ruled(new Primitive.Path(low, wide), first.Measure.Components[0], RulerSide.Left)
-                                + Ruled(new Primitive.Path(low, high), first.Measure.Components[1], RulerSide.Right)
+                                + Edge(new Primitive.Path(low, wide), first.Measure.Components[0], RulerSide.Left)
+                                + Edge(new Primitive.Path(low, high), first.Measure.Components[1], RulerSide.Right)
                                 + (points.Count > 2 ? new Part(new Primitive.Path(grips.Map(Place.Of))) { Role = WidgetRole.Guide } : Widget.Empty)
                                 + new Part(new Primitive.Path(grips.Map(Place.Of)) { Degree = int.Min(3, points.Count - 1) }) { Role = WidgetRole.Line }
                                 + grips.Fold(Widget.Empty, static (held, next) => held + next),
@@ -158,7 +158,7 @@ public static class Fields {
     public static PanelField Spark(Seq<double> values) =>
         new PanelField.Drawn(cell => new Part(new Primitive.Samples(values, (0d, cell.Width), (cell.Height, 0d))) { Role = WidgetRole.Line });
 
-    private static Part Ruled(Primitive.Path along, MeasureComponent component, RulerSide side) =>
+    private static Part Edge(Primitive.Path along, MeasureComponent component, RulerSide side) =>
         new(new Primitive.Ruler(new Rail(along, component.Visible.T0, component.Visible.T1) { Scale = component.Range.Scale }, component.Format switch {
             ValueFormat.Angle { Display: var display } => Graduations.Angular(display),
             var format => Graduations.Number(
