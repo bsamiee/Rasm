@@ -88,7 +88,7 @@ typedef struct RasmRhinoCylinder {
 } RasmRhinoCylinder;
 
 typedef struct RasmRhinoXform {
-    double xform[4][4];
+    double xform[16];
 } RasmRhinoXform;
 
 typedef struct RasmRhinoColor {
