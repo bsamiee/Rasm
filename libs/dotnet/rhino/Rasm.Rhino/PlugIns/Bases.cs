@@ -10,6 +10,8 @@ using Rasm.Rhino.UI;
 using Rasm.Telemetry;
 using Rhino;
 using Rhino.Commands;
+using Rhino.DocObjects;
+using Rhino.DocObjects.Custom;
 using Rhino.FileIO;
 using Rhino.PlugIns;
 using Rhino.Render;
@@ -134,6 +136,7 @@ internal sealed class PlugInBody {
         from modes in definition.Modes.Traverse(DisplayModes.Declared).As()
         from themes in when(!definition.Themes.IsEmpty, RhinoTheme.Following(definition.Themes)).As()
         from rendering in Rendering
+        from objects in CustomObjectRegistration
         from loaded in definition.Load.TraverseM(identity).As()
         select unit;
 
@@ -144,6 +147,14 @@ internal sealed class PlugInBody {
             IO.lift(() => RenderMeshProvider.RegisterProviders(scanned, host)),
             IO.lift(() => RealtimeDisplayMode.RegisterDisplayModes(scanned, host.Id)).Map(unit),
             IO.lift(() => LightManagerSupport.RegisterProviders(scanned, host.Id))))).Map(unit);
+
+    private static readonly Seq<Type> CustomObjectBases = [typeof(CustomCurveObject), typeof(CustomMeshObject), typeof(CustomBrepObject), typeof(CustomPointObject)];
+
+    private IO<Unit> CustomObjectRegistration =>
+        Products.Each(PlugInRegistry.Types(assembly)
+                .Filter(static type => type is { IsAbstract: false, ContainsGenericParameters: false } && CustomObjectBases.Exists(type.IsSubclassOf))
+                .Map(static type => use(IO.lift(() => Conversions.Required(Activator.CreateInstance(type) as RhinoObject, subject: type))).Bracket()))
+            .Map(unit);
 
     private Unit Commands() =>
         Session.Run(Products.Each(definition.Commands.Map((row, index) =>
