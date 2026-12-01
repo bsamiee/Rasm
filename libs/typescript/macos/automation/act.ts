@@ -50,7 +50,7 @@ const Step = Schema.Union([
     Schema.TaggedStruct('pointer', { ...input(Schema.Union([Element.Ref, Sample])).fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }).check(pointed),
     Schema.TaggedStruct('press', {
         at: Element.Ref,
-        action: Schema.optionalKey(Schema.String.check(Schema.makeFilter((named: string) => named !== 'AXRaise', { expected: 'an action other than AXRaise, which takes focus from the frontmost application' }))),
+        action: Schema.optionalKey(Schema.String),
         to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])),
         range: Schema.optionalKey(Schema.Union([Schema.Tuple([Schema.Natural, Schema.Natural]), Schema.String])),
         from,
