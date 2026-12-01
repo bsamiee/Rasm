@@ -38,7 +38,7 @@ public abstract partial record ImageFile {
         private const TiffTag ImageSourceData = (TiffTag)37724;
         private static readonly uint Signature = BinaryPrimitives.ReadUInt32BigEndian("8BIM"u8);
         private static readonly uint PassThrough = BinaryPrimitives.ReadUInt32BigEndian("pass"u8);
-        private static readonly Encoding MacRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("The code page provider carries Mac Roman");
+        private static readonly Encoding MacRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("Mac Roman missing from CodePagesEncodingProvider");
         private static readonly FrozenDictionary<OutputDepth, (uint Layers, uint Transparency)> Keys = new Dictionary<OutputDepth, (uint Layers, uint Transparency)> {
             [OutputDepth.UInt8] = (BinaryPrimitives.ReadUInt32BigEndian("Layr"u8), BinaryPrimitives.ReadUInt32BigEndian("MTrn"u8)),
             [OutputDepth.UInt16] = (BinaryPrimitives.ReadUInt32BigEndian("Lr16"u8), BinaryPrimitives.ReadUInt32BigEndian("Mt16"u8)),

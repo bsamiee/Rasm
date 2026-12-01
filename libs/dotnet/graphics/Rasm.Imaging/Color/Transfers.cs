@@ -57,7 +57,7 @@ public abstract partial record Transfer : IConvertible<string> {
                 [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As().Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
                 [PqForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
                 [HlgForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from hlg in Hlg.Of(range) select (Transfer)hlg,
-                _ => Fault.Of(ImagingReason.UnknownFormat, value),
+                _ => Fault.Of(ImagingReason.Missing, value),
             };
 
     public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out Transfer? item) => TextValidation.Parsed(value, Read, out item);
@@ -188,8 +188,8 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     public static Fin<ColorEncoding> Of(CicpProfile cicp) =>
         (Fault.Unless(cicp is { MatrixCoefficients: CicpMatrixCoefficients.Identity, FullRange: true }, ImagingReason.Unsupported, (cicp.MatrixCoefficients, cicp.FullRange)),
-         Gamut.Known.Find(gamut => gamut.Cicp == Some(cicp.ColorPrimaries)).ToFin(Fault.Of(ImagingReason.UnknownFormat, cicp.ColorPrimaries)),
-         Characteristics.Find(row => row.Code == cicp.TransferCharacteristics).ToFin(Fault.Of(ImagingReason.UnknownFormat, cicp.TransferCharacteristics)))
+         Gamut.Known.Find(gamut => gamut.Cicp == Some(cicp.ColorPrimaries)).ToFin(Fault.Of(ImagingReason.Missing, cicp.ColorPrimaries)),
+         Characteristics.Find(row => row.Code == cicp.TransferCharacteristics).ToFin(Fault.Of(ImagingReason.Missing, cicp.TransferCharacteristics)))
             .Apply(static (_, gamut, row) => new ColorEncoding(gamut, row.Function)).As();
 
     // --- [TRANSFORMS]

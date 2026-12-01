@@ -120,7 +120,7 @@ public sealed partial record Gamut : IConvertible<string> {
             [PrimariesForm, .. { Length: 8 } stated] => toSeq(stated)
                 .Traverse(static text => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double coordinate) ? Fin.Succ(coordinate) : Fault.Of(ImagingReason.Malformed, text)).As()
                 .Bind(static at => Of(new(at[0], at[1]), new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]))),
-            _ => Known.Find(known => known.Key == Some(value)).ToFin(Fault.Of(ImagingReason.UnknownFormat, value)),
+            _ => Known.Find(known => known.Key == Some(value)).ToFin(Fault.Of(ImagingReason.Missing, value)),
         };
 
     // --- [CONVERSION]
