@@ -37,6 +37,11 @@ public abstract partial record WidgetHost {
         public Seq<Guid> Associated { get; init; }
         public bool Follows { get; init; }
     }
+
+    public sealed record Phantom(RhinoDoc Document, string Singular, string Plural) : WidgetHost {
+        public Seq<Guid> Associated { get; init; }
+        public bool Follows { get; init; }
+    }
 }
 
 public sealed record ShownWidget(IO<BoundingBox> Bounds) {
