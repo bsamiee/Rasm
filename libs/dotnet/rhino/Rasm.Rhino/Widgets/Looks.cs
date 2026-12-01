@@ -196,7 +196,7 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
     internal static ColorBinding Ground { get; } = new ColorBinding.Inherit(new ThemeKey.Ground(), []);
     internal static ColorBinding GroundHalo { get; } = Ground.With(Alpha(0.7d));
     internal static ColorBinding PanelGround { get; } = new ColorBinding.Inherit(PanelBackground, []);
-    internal static ColorBinding Ink { get; } = Text(new ColorModifier.Legible(new ThemeKey.Ground(), 4.5d));
+    internal static ColorBinding Ink { get; } = Text(Legible(4.5d));
     internal static ColorBinding PanelInk { get; } = Text(new ColorModifier.Legible(PanelBackground, 4.5d));
     internal static ColorBinding Accent { get; } = Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectedObjectColor));
     internal static ColorBinding Feedback { get; } = Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.FeedbackColor));
@@ -280,8 +280,6 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
     private static WidgetMotion Over(double milliseconds) => new(Duration.FromMilliseconds(milliseconds));
 
     private static Option<WidgetPaint> Toward(ColorBinding target, double amount) => Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(target, amount)));
-
-    private static Option<WidgetPaint> Tint(ColorBinding paint, double alpha) => Some<WidgetPaint>(paint.With(Alpha(alpha)));
 
     // --- [SHEETS]
 
@@ -368,6 +366,8 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
     private static ((WidgetRole Role, Option<uint> Series) Key, WidgetLook Look) Row(WidgetRole role, Option<uint> series, WidgetLook look) => ((role, series), look);
 
     private static ((WidgetRole Role, Option<uint> Series) Key, WidgetLook Look) Row(WidgetRole role, WidgetLook look) => Row(role, Option<uint>.None, look);
+
+    private static Option<WidgetPaint> Tint(ColorBinding paint, double alpha) => Some<WidgetPaint>(paint.With(Alpha(alpha)));
 }
 
 internal sealed record Backdrop(
@@ -464,17 +464,15 @@ internal static class Looks {
         internal Fin<RasmRhinoStyle> Style(WidgetLook look, Backdrop backdrop, Unicolour on) =>
             (look with { When = HashMap<WidgetCondition, WidgetLook>() }) switch {
                 var idle => (
-                    (RasmRhinoStyleState.Idle, idle).Cons(toSeq(WidgetCondition.Items).Map(condition => (condition.State, idle.Combine(look.When.Find(condition).IfNone(WidgetLook.Empty)))))
-                        .Traverse(state => pools.Surface(idle, state.Item2, state.Item1, backdrop, on).Map(surface => (State: state.Item1, Surface: surface)))
+                    (State: RasmRhinoStyleState.Idle, Look: idle).Cons(toSeq(WidgetCondition.Items).Map(condition => (condition.State, Look: idle.Combine(look.When.Find(condition).IfNone(WidgetLook.Empty)))))
+                        .Traverse(entered => pools.Surface(idle, entered.Look, entered.State, backdrop, on).Map(surface => (entered.State, Surface: surface)))
                         .As(),
                     pools.Paint(look.Preview, None, backdrop, on, Floor(backdrop, 4.5d), opaque: false))
                     .Apply((surfaces, preview) => {
                         RasmRhinoStyle style = new() {
                             preview = preview,
-                            shadow = backdrop.Accessibility.ReduceTransparency
-                                ? new RasmRhinoShadow()
-                                : look.Shadow.Bind(cast => backdrop.Shadows.Find((cast.Blur, cast.Alpha, CornerOf(look))).Map(image =>
-                                    new RasmRhinoShadow { image = image, offset = new(cast.X, cast.Y), blur = cast.Blur })).IfNone(new RasmRhinoShadow()),
+                            shadow = look.Shadow.Bind(cast => backdrop.Shadows.Find((cast.Blur, cast.Alpha, CornerOf(look))).Map(image =>
+                                new RasmRhinoShadow { image = image, offset = new(cast.X, cast.Y), blur = cast.Blur })).IfNone(new RasmRhinoShadow()),
                             font = pools.Fonts.Interned(new RasmRhinoFont {
                                 family = pools.Lowered(look.Face.IfNone(backdrop.Face)),
                                 weight = look.Weight.IfNone(Font.FontWeight.Normal),
@@ -524,7 +522,10 @@ internal static class Looks {
                         halo = halo,
                         width = pools.Lowered(Plus(Times(state.Width.IfNone(0d), marked ? Math.Max(state.WidthFactor.IfNone(1d), 1.5d) : state.WidthFactor.IfNone(1d)), backdrop.Accessibility.IncreaseContrast ? 0.5d : 0d)),
                         scale = pools.Lowered(state.Scale.IfNone(1d)),
-                        opacity = pools.Lowered((backdrop.Accessibility.ReduceTransparency || backdrop.Accessibility.IncreaseContrast) && state.Opacity.IfNone(1d) is Scalar.Constant(> 0d and < 1d) ? 1d : state.Opacity.IfNone(1d)),
+                        opacity = pools.Lowered(state.Opacity.IfNone(1d) switch {
+                            Scalar.Constant(> 0d and < 1d) when backdrop.Accessibility.ReduceTransparency || backdrop.Accessibility.IncreaseContrast => new Scalar.Constant(1d),
+                            var stated => stated,
+                        }),
                         extent = pools.Lowered(state.Extent.IfNone(0d)),
                         inner = pools.Lowered(state.Inner.IfNone(0d)),
                         corner = pools.Lowered(state.Corner.IfNone(0d)),
