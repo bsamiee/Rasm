@@ -114,20 +114,51 @@ internal sealed record ProgressRecord(Option<string> Job, int ProcessId, Instant
     internal sealed record Entry(UInt128 Key, Option<SequenceNumber> Last, Seq<Duration> Times, Seq<Version> Versions);
 
     internal sealed record Version(Seq<NamePart> Scope, OutputVersion Number);
-
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal static partial class SafeNativeMethods {
-    [LibraryImport("/usr/lib/libSystem.B.dylib", SetLastError = true)]
-    private static partial int getrusage(int who, Span<long> usage);
 
-    internal static Fin<long> PeakResident() {
-        Span<long> usage = stackalloc long[18];
-        (int status, long peak) = (getrusage(0, usage), usage[4]);
-        return Fault.Unless(status is 0, DarkroomReason.SystemCall, (nameof(getrusage), Marshal.GetLastPInvokeError())).Map(_ => peak);
+    // --- [LAYOUTS]
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct TimeValue {
+        public readonly CLong Seconds;
+        public readonly int Microseconds;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct ResourceUsage {
+        public readonly TimeValue UserTime;
+        public readonly TimeValue SystemTime;
+        public readonly CLong MaxResidentSetSize;
+        public readonly CLong IntegralSharedMemorySize;
+        public readonly CLong IntegralUnsharedDataSize;
+        public readonly CLong IntegralUnsharedStackSize;
+        public readonly CLong PageReclaims;
+        public readonly CLong PageFaults;
+        public readonly CLong Swaps;
+        public readonly CLong BlockInputs;
+        public readonly CLong BlockOutputs;
+        public readonly CLong MessagesSent;
+        public readonly CLong MessagesReceived;
+        public readonly CLong SignalsReceived;
+        public readonly CLong VoluntaryContextSwitches;
+        public readonly CLong InvoluntaryContextSwitches;
+    }
+
+    // --- [IMPORTS]
+
+    private const int UsageOfSelf = 0;
+
+    [LibraryImport("/usr/lib/libSystem.B.dylib", SetLastError = true)]
+    private static partial int getrusage(int who, out ResourceUsage usage);
+
+    internal static Fin<long> MaxResidentSetSize() =>
+        getrusage(UsageOfSelf, out ResourceUsage usage) is 0
+            ? (long)usage.MaxResidentSetSize.Value
+            : Fault.Of(DarkroomReason.SystemCall, (nameof(getrusage), Marshal.GetLastPInvokeError()));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -308,8 +339,8 @@ internal static partial class QueueRuns {
                          select unit).Bracket()
         from closed in Documents.RunScript(scope.Doc, "_CloseRenderWindow", echo: false, display: None)
         from finished in IO.lift(scope.Context.Clock.GetTimestamp)
-        from peak in IO.lift(SafeNativeMethods.PeakResident)
-        from recorded in Recorded(scope, new FrameTiming(entry.Key, frame, started, began, saved.At, finished, peak))
+        from resident in IO.lift(SafeNativeMethods.MaxResidentSetSize)
+        from recorded in Recorded(scope, new FrameTiming(entry.Key, frame, started, began, saved.At, finished, resident))
         select unit;
 
     private static IO<Unit> Recorded(RunScope scope, FrameTiming timing) =>
@@ -324,7 +355,7 @@ internal static partial class QueueRuns {
         from estimate in IO.lift(() => QueueEstimate.Running(scope.Batch, record, now).Description(scope.Context.Clock.ToZonedClock().Zone))
         let stages = string.Join(", ", toSeq(FrameStage.Items).Map(stage => string.Create(CultureInfo.InvariantCulture, $"{stage.Key} {stage.Of(timing, scope.Context.Clock):-H:mm:ss.fff}")))
         let frame = (int)timing.Frame
-        from logged in IO.lift(() => Rendered(Session.Logger, frame, stages, timing.PeakWorkingSet, estimate))
+        from logged in IO.lift(() => Rendered(Session.Logger, frame, stages, timing.MaxResidentSetSize, estimate))
         select unit;
 
     // --- [RESUMPTION]
@@ -344,6 +375,6 @@ internal static partial class QueueRuns {
 
     // --- [LOGS]
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Render queue frame {Frame}: {Stages}, peak working set {Peak} bytes, {Estimate}")]
-    private static partial void Rendered(ILogger logger, int frame, string stages, long peak, string estimate);
+    [LoggerMessage(Level = LogLevel.Information, Message = "render queue frame {Frame}: {Stages}, max resident set size {Resident} bytes, {Estimate}")]
+    private static partial void Rendered(ILogger logger, int frame, string stages, long resident, string estimate);
 }
