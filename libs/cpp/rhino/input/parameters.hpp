@@ -1,0 +1,213 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <variant>
+#include <vector>
+
+#include "rhino/display/drawing.h"
+#include "rhino/display/drawing.hpp"
+#include "rhino/runtime/status.hpp"
+
+namespace rasm::rhino::input {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Unparsed : std::uint8_t {
+    Invalid,
+    DivideByZero,
+    Overflow,
+};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+// --- [CONSTRAINTS]
+
+struct Geometric {
+    std::shared_ptr<const ON_Geometry> geometry;
+    double offset;
+    int wire_density;
+    int face;
+};
+
+struct ConstructionPlane {};
+
+struct TargetPlane {};
+
+struct VirtualPlane {
+    ON_Plane plane;
+};
+
+using Constraint = std::variant<std::monostate, ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere, ON_Cylinder, Geometric, ConstructionPlane, TargetPlane, VirtualPlane>;
+
+struct Settings {
+    Constraint constraint;
+    std::optional<ON_3dPoint> base;
+    std::optional<CRhinoObjRef> base_object;
+    std::optional<double> distance;
+    std::vector<ON_3dPoint> snap_points;
+    std::vector<ON_3dPoint> construction_points;
+    std::vector<ON_UUID> previews;
+    RasmRhinoDragFlags flags;
+    int elevator;
+};
+
+// --- [POINTERS]
+
+struct Pointer {
+    ON_3dPoint point;
+    ON_Line ray;
+    ON_2dPoint pixel;
+    std::optional<CRhinoSnapEvent> snap;
+    std::optional<double> typed;
+    std::optional<double> pressure;
+    std::uint32_t modifiers;
+};
+
+struct Capture {
+    ON_3dPoint at;
+    ON_wString name;
+};
+
+struct Pane {
+    double value;
+    bool distance;
+    bool drawn;
+};
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+// --- [LOWERING]
+
+class Lowering {
+public:
+    explicit Lowering(std::weak_ptr<display::List> list);
+    Lowering(const Lowering&) = delete("one loop serves one held drag");
+    Lowering(Lowering&&) noexcept = default;
+    auto operator=(const Lowering&) -> Lowering& = delete("one loop serves one held drag");
+    auto operator=(Lowering&&) -> Lowering& = delete("a replaced loop would leave its posted block running");
+    ~Lowering();
+
+    auto mark() -> void;
+
+private:
+    struct Loop;
+    std::shared_ptr<Loop> loop_;
+};
+
+// --- [HOLDING]
+
+struct Held {
+    Settings settings;
+    Lowering lowering;
+    ON_Xform outer;
+    std::vector<std::uint32_t> components;
+    std::vector<double> increments;
+    std::optional<Capture> capture;
+    ON_3dPoint start;
+    ON_3dPoint sampled;
+    ON_3dPoint geared;
+    std::array<double, 2> gears;
+    std::uint32_t part;
+    std::uint32_t document;
+    std::uint32_t modifiers;
+    bool clamped;
+};
+
+// --- [GESTURES]
+
+class Gestures {
+public:
+    Gestures(std::weak_ptr<display::List> list, std::uint32_t document, std::function<void(std::uint32_t part)> entered);
+    Gestures(const Gestures&) = delete("its AppKit monitor calls back through the state it captured");
+    Gestures(Gestures&&) = delete("its AppKit monitor calls back through the state it captured");
+    auto operator=(const Gestures&) -> Gestures& = delete("its AppKit monitor calls back through the state it captured");
+    auto operator=(Gestures&&) -> Gestures& = delete("its AppKit monitor calls back through the state it captured");
+    ~Gestures();
+
+private:
+    struct Monitor;
+    std::unique_ptr<Monitor> monitor_;
+};
+
+// --- [GETTERS]
+
+class Subject {
+public:
+    Subject() = default;
+    Subject(const Subject&) = delete("a getter holds its subject by reference");
+    Subject(Subject&&) = delete("a getter holds its subject by reference");
+    auto operator=(const Subject&) -> Subject& = delete("a getter holds its subject by reference");
+    auto operator=(Subject&&) -> Subject& = delete("a getter holds its subject by reference");
+    virtual ~Subject() = default;
+
+    [[nodiscard]] virtual auto moved(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
+
+    virtual auto drawn(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void = 0;
+
+    [[nodiscard]] virtual auto pane() const -> std::optional<Pane> = 0;
+
+    [[nodiscard]] virtual auto prompt() const -> ON_wString = 0;
+};
+
+class DefinedDrag final : public CRhinoGetXform {
+public:
+    DefinedDrag(Subject& subject, const Settings& settings);
+
+    auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
+
+    auto OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void override;
+
+    auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override;
+
+private:
+    Subject& subject_;
+    std::optional<Pointer> pointer_;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [MOTIONS]
+
+auto transform_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform;
+
+// --- [VALUES]
+
+auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Held, Refusal>;
+
+auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
+
+auto stepped(const display::List& list, std::uint32_t component, double value, double steps) -> double;
+
+auto rest_of(const display::List& list, std::uint32_t component) -> std::optional<double>;
+
+// --- [TEXT]
+
+auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Unparsed>;
+
+auto typed(const RasmRhinoFormat& format, double number) -> double;
+
+// --- [GETTERS]
+
+auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void;
+
+auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> void;
+
+// --- [EVENTS]
+
+auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoStatus;
+
+auto drop(display::List& list, Held held) -> RasmRhinoStatus;
+
+auto cancel(display::List& list, Held held) -> void;
+
+// --- [ROUTES]
+
+auto drag(const std::shared_ptr<display::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse) -> CRhinoCommand::result;
+
+}
