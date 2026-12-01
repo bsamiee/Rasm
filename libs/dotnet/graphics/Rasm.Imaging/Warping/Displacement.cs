@@ -62,8 +62,8 @@ public abstract partial record GlassSurface {
     // --- [REFRACTION]
 
     public PixelPass Pass(
-        PixelPass input, PixelExtent extent, ShortSideLength scale, float strength, ShortSideLength smoothness, Option<ShortSideLength> blur, float held, HashSeed seed, Sampling sampling, WrapMode wrap) =>
-        new PixelPass.Generated(extent, new ProceduralField.Surface(this, scale, this is Raindrops { Fall: not 0f } ? held : 0f, seed)) switch {
+        PixelPass input, PixelExtent extent, ShortSideLength scale, float strength, ShortSideLength smoothness, Option<ShortSideLength> blur, float time, HashSeed seed, Sampling sampling, WrapMode wrap) =>
+        new PixelPass.Generated(extent, new ProceduralField.Surface(this, scale, this is Raindrops { Fall: not 0f } ? time : 0f, seed)) switch {
             var surface => BlendingMode.Normal.Composite(
                 input,
                 new PixelPass.Warped(

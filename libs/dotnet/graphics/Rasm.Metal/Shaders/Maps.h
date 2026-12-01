@@ -155,7 +155,7 @@ typedef struct STMapTerms {
 
 typedef struct SurfaceTerms {
     float Scale;
-    float Held;
+    float Time;
     SeedTerms Seed;
 } SurfaceTerms;
 

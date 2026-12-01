@@ -75,6 +75,6 @@ public static class Glare {
         spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee)))
             .Map(light => mode.Mixed(input, BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], PixelAlphaCompositionMode.SrcAtop), weight, masks));
 
-    public static PixelPass Dirt(PixelPass light, PixelPass soil, float gain) =>
-        BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(soil.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
+    public static PixelPass Dirt(PixelPass light, PixelPass texture, float gain) =>
+        BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
 }

@@ -471,15 +471,15 @@ public static class Calls {
                 veiling: static (_, _) => None,
                 diffraction: static (_, _) => None,
                 bokeh: static (owner, bokeh) => Terms.Of(new SpreadBokehTerms { Iris = bokeh.Iris.Terms, Fringe = (float)bokeh.Fringe, Radii = bokeh.Radii }).Called(Named(owner, bokeh))),
-            surface: static surface => surface.Glass.Switch(new SurfaceTerms { Scale = surface.Scale, Held = surface.Held, Seed = surface.Seed.Terms },
-                raindrops: static (held, drops) => Terms.Of(new SurfaceRaindropsTerms {
-                    Surface = held, Density = drops.Density, Size = drops.Size, Variation = drops.Variation, Softness = drops.Softness, Lens = drops.Lens, Trails = drops.Trails,
+            surface: static surface => surface.Glass.Switch(new SurfaceTerms { Scale = surface.Scale, Time = surface.Time, Seed = surface.Seed.Terms },
+                raindrops: static (terms, drops) => Terms.Of(new SurfaceRaindropsTerms {
+                    Surface = terms, Density = drops.Density, Size = drops.Size, Variation = drops.Variation, Softness = drops.Softness, Lens = drops.Lens, Trails = drops.Trails,
                     Direction = (float)drops.Direction.Radians, Fall = drops.Fall,
                 }),
-                blocks: static (held, _) => Terms.Of(held),
-                canvas: static (held, _) => Terms.Of(held),
-                frosted: static (held, frosted) => Terms.Of(new SurfaceFrostedTerms { Surface = held, Octaves = frosted.Octaves.Terms }),
-                tinyLens: static (held, _) => Terms.Of(held)).Called(Named(surface, surface.Glass)),
+                blocks: static (terms, _) => Terms.Of(terms),
+                canvas: static (terms, _) => Terms.Of(terms),
+                frosted: static (terms, frosted) => Terms.Of(new SurfaceFrostedTerms { Surface = terms, Octaves = frosted.Octaves.Terms }),
+                tinyLens: static (terms, _) => Terms.Of(terms)).Called(Named(surface, surface.Glass)),
             glyphs: static _ => None,
             noise: static noise => Terms.Of(new NoiseTerms { Source = noise.Source.Terms(noise.Time), Frame = noise.Frame, Seed = noise.Seed.Terms }).Called(Named(noise)),
             stMap: static stMap => Terms.Of(new STMapTerms { Width = (uint)stMap.Source.Width, Height = (uint)stMap.Source.Height }).Record(Mapped(Terms.Empty, stMap.Map))

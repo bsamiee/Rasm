@@ -213,7 +213,7 @@ public abstract partial record ProceduralField {
 
     public sealed record Spread(PointSpread Function) : ProceduralField;
 
-    public sealed record Surface(GlassSurface Glass, float Scale, float Held, HashSeed Seed) : ProceduralField;
+    public sealed record Surface(GlassSurface Glass, float Scale, float Time, HashSeed Seed) : ProceduralField;
 
     public sealed record Glyphs : ProceduralField {
         private Glyphs(string characters, Seq<string> elements, string font, double cell) => (Characters, Elements, Font, Cell) = (characters, elements, font, cell);

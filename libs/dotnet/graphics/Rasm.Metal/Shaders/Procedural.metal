@@ -52,7 +52,7 @@ inline auto glass_height(const SurfaceTerms surface, const float2 extent, const 
 [[kernel]] void
 surface_raindrops(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device SurfaceRaindropsTerms& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
-    const float2 at = turned(glass_cell(terms.Surface, position, extent), terms.Direction + M_PI_F / 2.0f) - float2(0.0f, terms.Fall * terms.Surface.Held);
+    const float2 at = turned(glass_cell(terms.Surface, position, extent), terms.Direction + M_PI_F / 2.0f) - float2(0.0f, terms.Fall * terms.Surface.Time);
     const float4 draw = white(2, float4(at, 0.0f, 0.0f), seeded(terms.Surface.Seed));
     const float2 off = metal::fract(at) - 0.25f - 0.5f * draw.yz;
     const float radius = 0.5f * terms.Size * (1.0f - terms.Variation * draw.w);
