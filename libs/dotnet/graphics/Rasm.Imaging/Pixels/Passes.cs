@@ -316,6 +316,7 @@ public static class PassEdges {
                 metering: static _ => [],
                 scope: static _ => [],
                 clipping: static _ => [],
+                range: static _ => [],
                 palette: static _ => [],
                 lighting: static _ => [],
                 patches: static _ => [],
