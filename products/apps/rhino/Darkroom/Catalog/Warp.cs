@@ -165,7 +165,7 @@ internal abstract partial record PanoramaProjection {
     public sealed record Equidistant(Angle Sweep) : PanoramaProjection {
         public static Equidistant Default { get; } = new(Angle.FromDegrees(180d));
 
-        public override Fin<Projection> Of(Projection.Rectilinear rendering) => new Projection.Equidistant(rendering.Extent, Sweep);
+        public override Fin<Projection> Of(Projection.Rectilinear rendering) => Projection.Equidistant.Validated(rendering.Extent, Sweep).Map(static Projection (projection) => projection);
     }
 
     public sealed record Equisolid(Angle Sweep, float FullTurn) : PanoramaProjection {
@@ -184,13 +184,14 @@ internal abstract partial record PanoramaProjection {
     public sealed record Stereographic(Angle Sweep) : PanoramaProjection {
         public static Stereographic Default { get; } = new(Angle.FromDegrees(180d));
 
-        public override Fin<Projection> Of(Projection.Rectilinear rendering) => new Projection.Stereographic(rendering.Extent, Sweep);
+        public override Fin<Projection> Of(Projection.Rectilinear rendering) => Projection.Stereographic.Validated(rendering.Extent, Sweep).Map(static Projection (projection) => projection);
     }
 
     public sealed record Panini(Angle Field, float Distance, float Compression) : PanoramaProjection {
         public static Panini Default { get; } = new(Angle.FromDegrees(60d), 1f, 0f);
 
-        public override Fin<Projection> Of(Projection.Rectilinear rendering) => new Projection.Panini(rendering.Extent, Field, Distance, Compression);
+        public override Fin<Projection> Of(Projection.Rectilinear rendering) =>
+            Projection.Panini.Validated(rendering.Extent, Field, Distance, Compression).Map(static Projection (projection) => projection);
     }
 }
 
