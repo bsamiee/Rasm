@@ -19,7 +19,7 @@ public static class LocalContrast {
 
     public static PixelPass Sharpened(PixelPass input, float amount, double exposure, Gamut working) {
         Vector3 luma = working.Luminance;
-        PixelPass levels = new PixelPass.Point(input, new ColorTransform.Affine(new Matrix4x4(luma.X, -luma.X, 0f, 0f, luma.Y, -luma.Y, 0f, 0f, luma.Z, -luma.Z, 0f, 0f, 0f, 0f, 0f, 1f))).Stored;
+        PixelPass levels = new PixelPass.Point(input, new ColorTransform.Affine(new Matrix4x4(luma.X, -luma.X, 0f, 0f, luma.Y, -luma.Y, 0f, 0f, luma.Z, -luma.Z, 0f, 0f, 0f, 0f, 0f, 1f))).Opaque;
         return new PixelPass.Positional(input, new PositionalOperation.Sharpen(
             new PixelPass.Filtered(input, new ImageFilter.Laplacian()),
             BlendingMode.Subtract.Composite(new PixelPass.Filtered(levels, new ImageFilter.Dilate(3, 3, Cross)), levels, 1f, [], PixelAlphaCompositionMode.Src),
@@ -44,4 +44,12 @@ public static class GrainNoise {
             new PositionalOperation.PhotonNoise(shot * shot / (float.Exp2((float)exposure) * Metering.MiddleGray), read * read / float.Exp2(2f * (float)exposure), Mix(chroma), working, seed));
 
     private static Vector4 Mix(float chroma) => new(new Vector3(float.Sqrt(chroma)), float.Sqrt(1f - chroma));
+}
+
+public static class Kuwahara {
+    public static PixelPass Quadrants(PixelPass input, double radius) => input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius)));
+
+    public static Fin<PixelPass> Sectors(PixelPass input, double radius, double uniformity, float sharpness, float eccentricity) =>
+        Fault.Unless(double.Ceiling((1d + eccentricity) * radius) + 1d <= int.MaxValue, ImagingReason.Oversize, (radius, eccentricity))
+            .Map(_ => input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity))));
 }

@@ -58,24 +58,22 @@ public static class Video {
 
     public static Fin<PixelPass> Decomposed(PixelPass input, YbrConfiguration ybr, Transfer encoding, Func<PixelPass, Fin<PixelPass>> planes) {
         Configuration signal = new(ybrConfig: ybr);
-        return planes(new PixelPass.Point(input, ColorTransform.Of([encoding.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))])))
-            .Map(PixelPass (processed) => new PixelPass.Point(processed, ColorTransform.Of([new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Ypbpr, signal, ColourSpace.Rgb)), encoding.Decode])));
+        return planes(new PixelPass.Point(input.Straight, ColorTransform.Of([encoding.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))])))
+            .Map(processed => input.Recolored(new PixelPass.Point(processed.Opaque, ColorTransform.Of([new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Ypbpr, signal, ColourSpace.Rgb)), encoding.Decode]))));
     }
 
     public static Fin<PixelPass> Halation(PixelPass input, Seq<(Vector2 Sigma, float Weight)> lobes) =>
         from blurred in lobes.Traverse(lobe =>
             from row in Gaussian.Kernel(lobe.Sigma.X)
             from column in Gaussian.Kernel(lobe.Sigma.Y)
-            select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.Separable([.. row.Select(tap => tap * lobe.Weight)], column, WrapMode.Clamp))).As()
+            select (PixelPass)new PixelPass.Filtered(input.Straight, new ImageFilter.Separable([.. row.Select(tap => tap * lobe.Weight)], column, WrapMode.Clamp))).As()
         from first in blurred.Head.ToFin(Fault.Of(ImagingReason.Empty, lobes))
-        select (PixelPass)new PixelPass.Positional(input, new PositionalOperation.Channels(
-            blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], PixelAlphaCompositionMode.Plus)),
-            ChannelSource.SourceRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha));
+        select input.Recolored(blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], PixelAlphaCompositionMode.Plus)));
 
     public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed) =>
         Gaussian.Kernel(length, 2d).Map(PixelPass (taps) => new PixelPass.Positional(signal, new PositionalOperation.Channels(
             Some<PixelPass>(BlendingMode.Normal.Composite(signal,
-                new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)).Stored,
+                new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)).Opaque,
                     new ColorTransform.Affine(Matrix4x4.CreateScale(lumaLevel, chromaLevel, chromaLevel))),
                 1f, [], PixelAlphaCompositionMode.Plus)),
             ChannelSource.SourceRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha)));

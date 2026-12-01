@@ -43,7 +43,7 @@ public abstract partial record ThresholdMap {
             using Stream owned = stream;
             using Image<RgbaVector> image = Image.Load<RgbaVector>(owned);
             return PixelExtent.Validated(image.Width, image.Height).Map(PixelPass (extent) =>
-                new PixelPass.Image(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block))))));
+                new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block))))));
         }
     }
 

@@ -67,7 +67,7 @@ public sealed partial class EdgeOperator {
     ]);
 
     public PixelPass Detected(PixelPass input, EdgeSource source, double sigma) {
-        PixelPass plane = new PixelPass.Positional(input, new PositionalOperation.EdgeSource(source));
+        PixelPass plane = new PixelPass.Positional(new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;
         PixelPass response = new PixelPass.Filtered(sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane, new ImageFilter.EdgeResponse(this));
         return source.Switch<PixelPass, PixelPass>(response,
             color: static (edges, _) => edges,

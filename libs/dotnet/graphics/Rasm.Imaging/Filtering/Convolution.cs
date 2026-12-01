@@ -103,16 +103,19 @@ public static class Gaussian {
 public static class Glare {
     public static Fin<Option<PixelPass>> Spread(PixelPass input, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> spread, BlendingMode mode, float weight, Seq<Mask> masks) =>
         weight is 0f ? Option<PixelPass>.None
-            : spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee)))
-                .Map(layer => Some<PixelPass>(mode.Composite(input, layer.Stored, weight, masks, PixelAlphaCompositionMode.SrcAtop)));
+            : spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee))).Map(light => Some(input.Recolored(mode.Composite(input.Straight,
+                new PixelPass.Positional(light, new PositionalOperation.Channels(input, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha)).Straight,
+                weight, masks.Map(mask => mask with { Matte = mask.Matte | Some(input) }), PixelAlphaCompositionMode.SrcAtop))));
 
     public static PixelPass Dirt(PixelPass light, PixelPass soil, float gain) =>
-        BlendingMode.Multiply.Composite(light.Stored, new PixelPass.Point(soil.Stored, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, [],
+        BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(soil.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, [],
             PixelAlphaCompositionMode.SrcAtop);
 }
 
-internal static class Samples {
+internal static class Coverage {
     extension(PixelPass pass) {
-        internal PixelPass Stored => new PixelPass.Positional(pass, new PositionalOperation.Channels(pass, ChannelSource.SourceRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.One));
+        internal PixelPass Straight => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()).Opaque;
+
+        internal PixelPass Recolored(PixelPass color) => BlendingMode.Normal.Composite(pass, color.Opaque, 1f, [], PixelAlphaCompositionMode.SrcAtop);
     }
 }
