@@ -756,14 +756,14 @@ auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform {
     return ON_Xform::TranslationTransformation(times * placement.offset) * ON_Xform::RotationTransformationFromAngleRadians(times * placement.turn, ON_3dVector::ZAxis, ON_3dPoint::Origin);
 }
 
-auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t index, Clock::time_point now, double elapsed) -> void {
+auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t index, Clock::time_point now) -> void {
     const RasmRhinoPart& part = list.rows.parts[index];
     evaluation.placements[index].sized = ON_Xform::IdentityTransformation;
     evaluation.placements[index].inverse = ON_Xform::IdentityTransformation;
     const Framed framed = framed_of(list, evaluation, view, index, Source::Current);
     const double target = std::clamp(evaluate(list, evaluation, index, part.shown), 0.0, 1.0);
     const double seconds = surface_of(style_of(list, evaluation, part.style), evaluation.placements[index].state).transition.seconds;
-    const double step = seconds > 0.0 ? elapsed / seconds : std::numeric_limits<double>::infinity();
+    const double step = seconds > 0.0 ? elapsed_of(std::max({evaluation.at, list.changes[index].at, latest_of(list, index)}), now) / seconds : std::numeric_limits<double>::infinity();
     const ON_3dVector offset = place_of(list, evaluation, index, part.repeat_offset, Source::Current) - ON_3dPoint::Origin;
     const double turn = evaluate(list, evaluation, index, part.repeat_turn);
     const std::uint32_t copies = copies_of(evaluate(list, evaluation, index, part.repeat));
@@ -800,7 +800,7 @@ auto readout_of(const List& list, Evaluation& evaluation, const View& view, std:
                                                        static_cast<float>(static_cast<double>(row.tracking) * view.dpi))};
 }
 
-auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, double elapsed, bool settled) -> void {
+auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, bool settled) -> void {
     for (const std::uint32_t part : every(list.rows.parts.size())) {
         const RasmRhinoStyleState state = state_of(list, part, list.interaction);
         if (settled) {
@@ -809,7 +809,7 @@ auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         evaluation.placements[part].state = state;
     }
     for (const std::uint32_t part : list.rows.order) {
-        place(list, evaluation, view, part, now, elapsed);
+        place(list, evaluation, view, part, now);
     }
     for (const std::uint32_t part : every(list.rows.parts.size())) {
         evaluation.readouts[part] = readout_of(list, evaluation, view, part, now);
@@ -917,7 +917,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         const bool settled = evaluation.revision != 0U;
         evaluation.revision = digest;
         evaluation.screen = view.screen;
-        resolve(list, evaluation, view, now, elapsed_of(evaluation.at, now), settled);
+        resolve(list, evaluation, view, now, settled);
         evaluation.at = now;
     }
 }
