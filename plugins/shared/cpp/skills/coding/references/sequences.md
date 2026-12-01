@@ -199,7 +199,7 @@ constexpr auto batches(std::span<const std::uint32_t> materials) -> std::vector<
 - `pairwise` and `pairwise_transform` read consecutive pairs, and `adjacent<N>` and `adjacent_transform<N>` read windows of compile-time width in place of `slide`, as both libraries lack `slide` and `chunk`
 - Closed `ON_Polyline`s repeat their start point at the end (`ON_Polyline::IsClosed`), so `pairwise` over one yields its closing segment with the rest
 - `chunk_by` splits between neighbors its predicate rejects, so one run per key reads input grouped by that key
-- Ranges of one type concatenate as a `std::array` of views under `std::views::join`, where `concat` builds under LLVM 23 alone
+- Ranges of one type concatenate as a `std::array` of views under `std::views::join`, where `concat` builds under LLVM alone
 - Code LLVM alone builds takes `std::views::enumerate`, whose index is the signed `range_difference_t`, and `std::views::stride`
 
 ## [05]-[MOVES]

@@ -233,7 +233,7 @@ private:
 }
 ```
 
-`Grip` is a handle of an Arches span. Each override calls its base first, so Rhino keeps its own handling (`rhinoSdkUserInterfaceObject.h` states that the base `OnDrag` calls `SetGripLocation`), and then decodes its event into an `Input` for `receive`. Grips commit a drag once, on release, through the `Commit` callback their definition supplies:
+`Grip` is a handle of an arch span. Each override calls its base first, so Rhino keeps its own handling (`rhinoSdkUserInterfaceObject.h` states that the base `OnDrag` calls `SetGripLocation`), and then decodes its event into an `Input` for `receive`. Grips commit a drag once, on release, through the `Commit` callback their definition supplies:
 - Engines store their successor before an output, and the output ends the host call, as a commit can call back into its engine or remove it
 - State changes through one transition per host call, never a field per callback, and every state a draw reads is a value `step` returned
 - Definitions arrive whole through the constructor, and facts Rhino reads per event (which events reach the grip) derive from them there

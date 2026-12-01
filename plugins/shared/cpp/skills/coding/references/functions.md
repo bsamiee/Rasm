@@ -12,7 +12,7 @@ Standard function objects build a callable from callables, `Both` marking a memb
 |  [02]   | Negate a function or member pointer | `std::not_fn<f>()`                 | Both     |
 |  [03]   | Negate a callable object            | `std::not_fn(f)`                   | Both     |
 |  [04]   | Fix leading arguments               | `std::bind_front(f, args...)`      | Both     |
-|  [05]   | Fix leading arguments of a function | `std::bind_front<f>(args...)`      | LLVM 23  |
+|  [05]   | Fix leading arguments of a function | `std::bind_front<f>(args...)`      | LLVM     |
 |  [06]   | Fix trailing arguments              | `std::bind_back(f, args...)`       | Both     |
 |  [07]   | Pass a value through                | `std::identity`                    | Both     |
 |  [08]   | Name an operator                    | `std::plus<>`, `std::ranges::less` | Both     |
@@ -184,7 +184,7 @@ inline auto max_error(std::span<const float> rendered, std::span<const float> re
 
 ## [05]-[COMPOSITION_ROOT]
 
-Consumers take each dependency as the narrowest callable they call, and an entry point (`main`, a C face's opening entry, a gesture's first event) builds each once and passes it:
+Consumers take each dependency as the narrowest callable they call, and an entry point (`main`, a C face entry, a gesture's first event) builds each once and passes it:
 
 ```cpp
 #include <concepts>

@@ -99,7 +99,7 @@ inline auto mirror_drag(WidgetDefinition& definition, std::uint32_t dragged, con
 - `const` fixes which object a borrow names and leaves its referent writable, as `*` and `->` are `const` members returning `T&` and `T*`
 - Construction from a temporary is deleted (`reference_constructs_from_temporary_v`), and `std::optional{element}` deduces `std::optional<T>`, a copy
 - `value_or` returns a copy of its referent, and `*` on an empty borrow traps under every hardening mode
-- `transform` takes a callable returning an object, as Xcode's libc++ refuses a reference result that LLVM 23's accepts
+- `transform` takes a callable returning an object, as Xcode's libc++ refuses a reference result that LLVM's accepts
 - Iteration over an optional needs `-fexperimental-library` in both releases, which no build passes, so an effect binds a borrow in an `if`
 - Lookups refusing with a reason return `std::expected<std::reference_wrapper<T>, Refusal>`, as `std::expected` refuses a reference type
 

@@ -177,7 +177,7 @@ inline auto parse_samples(std::span<const std::string_view> lines) -> std::expec
 
 One-component `.spi1d` LUTs hold one sample per line. `std::from_chars` allocates nothing and reads no locale, and it accepts `inf` and `nan`, which `parse_sample` refuses as `Range` beside magnitudes outside `float`. Each `fold_left` step parses one line and sorts its outcome into the `Partition`, so no container of outcomes exists.
 
-Xcode's libc++ refuses a container or view of a non-void `std::expected` under C++26: its `operator==(const expected&, const T2&)` takes the outcome without deducing it, so `==` or `!=` between iterators whose type names `std::expected<T, E>` (`ranges::to` building a `std::vector`, `zip` or `transform` over one) checks a constraint that depends on itself. LLVM 23's libc++ deduces that parameter (LLVM issue 160431), and `std::expected<void, E>` declares no such operator, so the array of rule outcomes `validate` holds builds under both.
+Xcode's libc++ refuses a container or view of a non-void `std::expected` under C++26: its `operator==(const expected&, const T2&)` takes the outcome without deducing it, so `==` or `!=` between iterators whose type names `std::expected<T, E>` (`ranges::to` building a `std::vector`, `zip` or `transform` over one) checks a constraint that depends on itself. LLVM's libc++ deduces that parameter (LLVM issue 160431), and `std::expected<void, E>` declares no such operator, so the array of rule outcomes `validate` holds builds under both.
 
 - Shared packages hold no non-void `std::expected` in a container or view until Xcode's libc++ deduces that parameter, and a fold sorts each outcome as it arrives
 - Callers continuing past faulty elements read both vectors of the partition, and callers needing every element take `std::expected<std::vector<T>, std::vector<Fault>>`
@@ -295,7 +295,7 @@ struct std::formatter<imaging::Fault> {
 - Refusal formatters inherit `std::formatter<std::string_view>`, so width and fill apply to the label
 - Fault formatters define `parse` to accept an empty spec alone, so `std::format`'s compile-time check refuses a spec its formatter ignores
 - Fields print through their type's formatter, `std::error_code` through `message()` and `std::filesystem::path` through `string()`, as libc++ formats neither
-- Packages whose failures cross a C face declare no formatter, as a status carries no text and the managed side writes each message
+- Packages whose failures cross a C face declare no formatter, as the face carries no text and its caller's language writes each message
 
 ## [06]-[ENTRY_POINTS]
 
@@ -413,77 +413,5 @@ auto main(int count, char** values) -> int try {
 
 - Entry points test an outcome once and read its value through `*` or `->` after that test, where a step inside a workflow binds
 - Processes define their workflow, refusal, and fault in an anonymous namespace, which `std::formatter` specializations name through `imaging`
-
-C face entries return their workflow's outcome through `status_of`, and `Refusal` gives each enumerator the value of its status enumerator:
-
-```cpp rhino
-#include <bit>
-#include <cstdint>
-#include <expected>
-#include <optional>
-#include <type_traits>
-
-extern "C" {
-
-typedef struct NativeUuid {
-    uint32_t data1;
-    uint16_t data2;
-    uint16_t data3;
-    uint8_t data4[8];
-} NativeUuid;
-
-typedef enum NativeStatus {
-    NativeStatusDone,
-    NativeStatusDeclined,
-    NativeStatusMissing,
-    NativeStatusInvalid,
-    NativeStatusOutside,
-    NativeStatusMismatched,
-    NativeStatusUnsupported,
-} NativeStatus;
-
-__attribute__((nothrow)) NativeStatus native_render_session_document_read(NativeUuid render_session, uint32_t* _Nonnull document);
-}
-
-namespace native {
-
-namespace {
-
-enum class Refusal : std::uint8_t {
-    Declined = NativeStatusDeclined,
-    Missing = NativeStatusMissing,
-    Invalid = NativeStatusInvalid,
-    Outside = NativeStatusOutside,
-    Mismatched = NativeStatusMismatched,
-    Unsupported = NativeStatusUnsupported,
-};
-
-constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> NativeStatus { return result ? NativeStatusDone : static_cast<NativeStatus>(result.error()); }
-
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value>
-auto status_of(const std::expected<Value, Refusal>& result, Value& out) noexcept -> NativeStatus {
-    return status_of(result.transform([&out](const Value& value) noexcept { out = value; }));
-}
-
-auto render_session_document(const ON_UUID& render_session) -> std::expected<std::uint32_t, Refusal> {
-    const IRhRdkRenderSession* const found = ::RhRdkFindRenderSession(render_session);
-    const std::optional<unsigned int> document = found == nullptr ? std::nullopt : std::optional{found->RhinoDocSerialNumber()};
-    return document && *document != CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::uint32_t, Refusal>{*document} : std::unexpected{Refusal::Missing};
-}
-
-}
-
-extern "C" NativeStatus native_render_session_document_read(NativeUuid render_session, uint32_t* _Nonnull document) noexcept {
-    return status_of(render_session_document(std::bit_cast<ON_UUID>(render_session)), *document);
-}
-
-}
-```
-
-`RhRdkFindRenderSession` answers null for an id no render session holds, and `RhRdkPlugIn.h` has callers keep the id in place of its pointer, so `render_session_document` reads the document serial at the call and refuses `Missing` for a missing session or `CRhinoDoc::NullRuntimeSerialNumber`, which `rhinoSdkDoc.h` states names no document. The entry writes that serial through `status_of`, which lowers each outcome shape onto the status:
-- Conversion is one `static_cast`, and `Done` exists in the status alone, as no refusal means success
-- Out parameters are references an entry binds through its `_Nonnull` pointer, written on success alone, so a refusal leaves that storage as it was
-- Owned results take the overload releasing their `std::unique_ptr` into the out parameter, so the caller owns the object from `Done` on
-- Values convert to their C aggregate through `transform` before `status_of`, and no text crosses, as the managed side adds a subject to the reason it maps each status to
-- Use `references/c-abi.md` for the face these entries export
+- C face entries lower their workflow's outcome onto the result form their face takes, so no refusal type crosses one
+- Use `references/c-abi.md` for a status enumeration and the functions lowering an outcome onto it

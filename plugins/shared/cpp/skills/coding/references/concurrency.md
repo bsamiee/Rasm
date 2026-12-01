@@ -108,7 +108,7 @@ private:
 ```
 
 Metal's driver calls each command buffer's completion handler once the GPU finishes it, and each handler records `GPUEndTime - GPUStartTime` while a Rhino command reads `current()` on its main thread. Pass count, total, and slowest change in one critical section, so no reader sees a pass counted without its time, where an atomic per field tears them apart and neither library declares `std::atomic::fetch_max`. `-Wthread-safety` reports a read of `timing_` outside a lock and a call to `record` or `current` from a member holding `mutex_`, a self-deadlock on `std::mutex`. `current` returns a copy, as a reference into guarded state outlives its lock:
-- Fields locked together share one mutex, as Xcode's libc++ leaves `std::scoped_lock` over more than one mutex unannotated, where LLVM 23 annotates it
+- Fields locked together share one mutex, as Xcode's libc++ leaves `std::scoped_lock` over more than one mutex unannotated, where LLVM's annotates it
 - Read-mostly state is an `immer::atom` snapshot in place of a `std::shared_mutex`, as `std::shared_lock` carries no annotation in either library
 - Critical sections read and replace guarded fields and call no callback or host function, as a call entering the type again deadlocks on `std::mutex`
 - Use `references/attributes.md` for `requires_capability`, `pt_guarded_by`, and lock types libc++ leaves unannotated

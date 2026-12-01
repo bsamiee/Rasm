@@ -233,7 +233,7 @@ auto resize(Planes& planes, std::size_t texels) -> void {
 - Binding packs bind aggregates alone, as `clang-analyzer-core.NullDereference` misreads one over a tuple-like type
 - `std::index_sequence` and recursive pack templates stay out, and a query check reports them
 
-Expansion statements give each member a statement body and compile under LLVM 23 alone:
+Expansion statements give each member a statement body and compile under LLVM alone:
 
 ```cpp llvm
 #include <cstddef>
@@ -248,4 +248,4 @@ auto resize(Planes& planes, std::size_t texels) -> void {
 }
 ```
 
-`template for` destructures a tuple or aggregate and enumerates a brace list, and LLVM 23 refuses an iterating expansion over a constant range.
+`template for` destructures a tuple or aggregate and enumerates a brace list, and LLVM refuses an iterating expansion over a constant range.

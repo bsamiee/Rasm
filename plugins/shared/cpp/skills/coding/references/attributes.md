@@ -5,7 +5,7 @@ Covers attributes declarations take and keep out, each with the check, pass, or 
 ## [01]-[RULES]
 
 Declarations carry each required attribute wherever its case holds, and an attribute neither table names stays off every declaration:
-- Rows hold attributes Apple clang 21.0.0 and LLVM 23.1.6 both implement in one spelling, as shared packages build under both
+- Rows hold attributes Apple clang and LLVM's clang both implement in one spelling, as shared packages build under both
 - Standard attributes take `[[...]]`, and Clang and GCC attributes take `[[clang::...]]` and `[[gnu::...]]`
 - Thread-safety attributes take the GNU spelling `__attribute__((...))`, as `guarded_by`, `pt_guarded_by`, and `locks_excluded` have no other
 - Clang parses a class member's GNU attributes after the class body and `[[...]]` in place, so a GNU argument alone names a member declared below
@@ -79,7 +79,7 @@ Banned forms take the form beside them, and a query check reports each one a mat
 |  [24]   | `[[no_unique_address]]`, `msvc::no_unique_address`                                    | Plain member                                    |
 |  [25]   | `[[carries_dependency]]`                                                              | `memory_order_acquire`                          |
 |  [26]   | `gnu::packed`                                                                         | Fields in descending alignment                  |
-|  [27]   | `gnu::constructor`, `gnu::destructor`                                                 | Face's opening entry                            |
+|  [27]   | `gnu::constructor`, `gnu::destructor`                                                 | First entry a caller calls                      |
 
 - `[[nodiscard]]`: `bugprone-unused-return-value` reports each discarded result of a project function or outcome type, where the attribute lets `(void)` discard
 - `[[maybe_unused]]`: it silences `-Wunused-*` over a declaration that goes, and `_` names a discarded binding on both compilers
@@ -93,11 +93,11 @@ Banned forms take the form beside them, and a query check reports each one a mat
 - `gnu::nonnull`: a null argument becomes undefined behavior the optimizer reads, where Clang emits no `nonnull` for a `_Nonnull` pointer
 - `_Null_unspecified` leaves a pointer undecided, `_Nullable_result` serves Swift's importer alone, and `assume_nonnull` makes each unqualified pointer `_Nonnull` silently
 - `enum_extensibility`: Clang treats an enumeration without it as closed, `closed` restating that default
-- `visibility`: the link step's export list (`-exported_symbol,_<prefix>_*`, an ELF version script) states exports
+- `visibility`: the link step's export list states exports
 - `nothrow` outside a face: `noexcept` states the same exception specification in the language
 - Suppressions: each silences a check over the code it flags, and `unsafe_buffer_usage` on a function silences `-Wunsafe-buffer-usage` inside it
 - `clang::uninitialized`: it reopens reads of indeterminate stack values the toolchain's `-ftrivial-auto-var-init` closes, and neither compiler implements `[[indeterminate]]`
-- `lifetime_capture_by` special entities: Apple clang 21 spells them as arguments alone, and LLVM 23 reports that form under `-Wdeprecated-attributes`
+- `lifetime_capture_by` special entities: Apple clang spells them as arguments alone, and LLVM reports that form under `-Wdeprecated-attributes`
 - `clang::noescape`: ownership's parameter forms state that a reference or view parameter is read before return, and marking some implies the rest escape
 - `clang::nonallocating`: a `std::mutex` lock is a call to a function defined elsewhere, which it refuses as `nonblocking` does, leaving function-local `static` variables its one difference
 - `clang::blocking`, `clang::allocating`: they disable inference alone, and an unconstrained function states nothing

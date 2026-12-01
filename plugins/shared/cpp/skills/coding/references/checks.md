@@ -50,6 +50,7 @@ Each concern has one owner, and a published check restating another owner stays 
 - `clang-analyzer-core.NullDereference` reads a binding pack over a tuple-like type as undefined pointers, so binding packs bind aggregates alone
 - `bugprone-exception-escape` reports each exception type its `IgnoredExceptions` leaves out, and `bad_alloc` ends a `noexcept` call as storage exhaustion
 - Findings are fixed at their cause, so `NOLINT` comments and `#pragma clang diagnostic` suppressions stay out
+- Headers outside a system include directory report under clang-tidy's default header filter, and each compiler warning as `clang-diagnostic-<flag>`
 - `readability-qualified-auto` stops at the first type alias, as libc++ declares array and string view iterators as pointers and Microsoft's STL as classes
 - Use `references/attributes.md` for the warning each attribute feeds
 
@@ -58,7 +59,18 @@ Each concern has one owner, and a published check restating another owner stays 
 Rules no published check reads take a clang-tidy query check under `CustomChecks`, which runs with `--experimental-custom-checks` and reports as `custom-<name>`:
 - Query checks read what their rule forbids and skip what it permits, each exemption (a C declaration, an override) a matcher of its own
 - Checks reading signatures skip overrides, whose base states the signature, and read a template's pattern alone
-- Reviews refuse each form no registered matcher reads (`#pragma clang assume_nonnull`, `if constexpr (std::same_as<T, U>)`, `std::ignore = f()`)
+
+Reviews refuse each form no check tells from a permitted one:
+- `_Null_unspecified`, `_Nullable_result`, `clang::blocking`, `clang::allocating`, and `clang::nonallocating`, type attributes no registered matcher reads
+- `#pragma clang assume_nonnull`, which leaves no node and makes each unqualified pointer in its region `_Nonnull`
+- `lifetime_capture_by` naming `this`, `global`, or `unknown` in either spelling, one attribute kind with a required `lifetime_capture_by(p)`
+- `nothrow` outside a C face header, which the tree holds as the exception specification `noexcept` writes
+- `if constexpr (std::same_as<T, U>)`, as no registered matcher names a concept specialization
+- `[[likely]]` or `[[unlikely]]` on `return f(x)`, an attributed statement like the one `[[clang::musttail]]` marks
+- Clock, environment, or random reads in an override of a template whose base parameter a project class fills, which read as a host callback's
+- `std::ignore = f()`, which `bugprone-unused-return-value` reads as a use of its result
+- `const_cast` in a system header function's argument over an object the project itself holds `const`, which reads as an SDK lookup's result
+- Accumulation through a reference capture in an algorithm's lambda, or into a member
 
 Closures consuming a capture take an explicit object parameter in place of `mutable`:
 
@@ -97,6 +109,7 @@ Sanitizer builds compile `RelWithDebInfo` with debug libc++ hardening, one sanit
 
 - `undefined` reports signed overflow, a misaligned load, and a load of an invalid `bool` or enumerator
 - Each sanitizer ends its process at the first report under `-fno-sanitize-recover=all` and `halt_on_error=1`
+- `LSAN_OPTIONS=detect_leaks=1` enables leak detection, as `detect_leaks=1` in `ASAN_OPTIONS` ends every process on Windows
 - Fuzz harnesses link libFuzzer through `-fsanitize=fuzzer` in a fuzz build alone and compile as an object library elsewhere, so lint reads them
 - Hardened libc++ traps a subscript past a container's bound in every hardened build, sanitized or not
 

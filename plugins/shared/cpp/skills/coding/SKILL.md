@@ -25,7 +25,7 @@ Covers C++ and Objective-C++ design from signature shape to host and C boundarie
 - [15]-[CONCURRENCY](references/concurrency.md): Parallel loops, guarded state, workers, and atomics
 - [16]-[MODULES](references/modules.md): Module units, partitions, the global module fragment, and a header face
 - [17]-[HOSTS](references/hosts.md): Toolchains, Objective-C++, the Rhino dialect, and the Unreal dialect
-- [18]-[C_ABI](references/c-abi.md): Exports, layout asserts, status, callbacks, generation handles, text and spans, and threads
+- [18]-[C_ABI](references/c-abi.md): C faces from header and bindings to the choices and decisions of a design
 - [19]-[CHECKS](references/checks.md): Custom clang-tidy query checks, limits, warnings, and sanitizers
 
 [EXAMPLES]:
@@ -35,13 +35,13 @@ Covers C++ and Objective-C++ design from signature shape to host and C boundarie
 
 ## [01]-[CURRENT_FORMS]
 
-Forms recalled from an older standard take the member that replaced them, and `Both` marks a form Apple clang 21.0.0 with libc++ 22.1.6 and LLVM 23.1.6 with its libc++ each compile:
+Forms recalled from an older standard take the member that replaced them, and `Both` marks a form Apple clang and LLVM's clang, each with its own libc++, compile (checked on Apple clang 21 and LLVM 23):
 
 | [INDEX] | [OLDER_FORM]                                          | [CURRENT_FORM]                                                  | [BUILDS] |
 | :-----: | :---------------------------------------------------- | :-------------------------------------------------------------- | :------- |
 |  [01]   | CRTP base, one overload per `const` or `&&` qualifier | `this Self&& self` parameter, `std::forward_like`               | Both     |
 |  [02]   | Recursive pack template, `std::index_sequence`        | Pack indexing `Ts...[0]`, binding pack `auto [... xs]`, fold    | Both     |
-|  [03]   | Tuple or brace list walked by an index sequence       | `template for` over a tuple, aggregate, or brace list           | LLVM 23  |
+|  [03]   | Tuple or brace list walked by an index sequence       | `template for` over a tuple, aggregate, or brace list           | LLVM     |
 |  [04]   | Tag dispatch, `static_assert` over a trait in a body  | Concept, `requires`, `if constexpr (requires { ... })`          | Both     |
 |  [05]   | Output parameter, `std::pair<T, bool>`, sentinel      | `std::optional`, `std::expected`, aggregate return              | Both     |
 |  [06]   | Nullable `T*` parameter or return                     | `std::optional<T&>`                                             | Both     |
@@ -52,26 +52,26 @@ Forms recalled from an older standard take the member that replaced them, and `B
 |  [11]   | Pointer with a length, row and column arithmetic      | `std::span`, `std::mdspan` indexed `[row, column]`              | Both     |
 |  [12]   | `= delete` beside a comment                           | `= delete("<reason>")`                                          | Both     |
 |  [13]   | `std::bind` and its placeholders                      | `std::bind_front`, `std::bind_back`                             | Both     |
-|  [14]   | Binder storing a function pointer                     | `std::bind_front<f>(args...)`                                   | LLVM 23  |
+|  [14]   | Binder storing a function pointer                     | `std::bind_front<f>(args...)`                                   | LLVM     |
 |  [15]   | Loop pushing into a container, `std::accumulate`      | `std::ranges::to`, `append_range`, `std::ranges::fold_left`     | Both     |
-|  [16]   | Fold seeded by an element or run from the back        | `std::ranges::fold_left_first`, `fold_right`                    | LLVM 23  |
+|  [16]   | Fold seeded by an element or run from the back        | `std::ranges::fold_left_first`, `fold_right`                    | LLVM     |
 |  [17]   | `std::views::iota` from a zero typed as its count     | `std::views::indices(count)`                                    | Both     |
-|  [18]   | Counter beside a range                                | `std::views::enumerate`                                         | LLVM 23  |
+|  [18]   | Counter beside a range                                | `std::views::enumerate`                                         | LLVM     |
 |  [19]   | Index loop over neighbors or parallel arrays          | `std::views::pairwise`, `adjacent`, `zip`, `chunk_by`           | Both     |
-|  [20]   | Ranges copied into one, every nth element by index    | `std::views::concat`, `stride`                                  | LLVM 23  |
+|  [20]   | Ranges copied into one, every nth element by index    | `std::views::concat`, `stride`                                  | LLVM     |
 
-- Code both compilers build uses `Both` rows, and an `LLVM 23` member stays in code LLVM alone builds
+- Code both compilers build uses `Both` rows, and an `LLVM` member stays in code LLVM alone builds
 - Code an Unreal module includes holds C++20 members alone, the engine's standard
 - Shared code tests no feature-test macro, as Xcode's libc++ leaves `__cpp_lib_ranges_fold` undefined beside its `fold_left`
 - Xcode's libc++ defines `__cpp_lib_bind_front` as `202306L` and declares no `bind_front<f>` overload, and neither library declares `bind_back<f>`
-- Shared code holds no non-void `std::expected` in a container or view, where Xcode's libc++ recurses in its `operator==` constraint and LLVM 23's does not (PR160431)
+- Shared code holds no non-void `std::expected` in a container or view, where Xcode's libc++ recurses in its `operator==` constraint and LLVM's does not (PR160431)
 - Iterating a `std::optional` needs `-fexperimental-library` in both libraries, which no build passes
 - Both libraries lack `function_ref`, `move_only_function`, `copyable_function`, `inplace_vector`, `generator`, `std::indirect`, and `<stacktrace>`
 - Both libraries lack `submdspan`, `start_lifetime_as`, `std::atomic<std::shared_ptr>`, `<stdfloat>`, `std::simd`, and `std::execution` senders
 - Both libraries lack `views::chunk`, `slide`, `cartesian_product`, and `as_const`, and neither compiler has contracts or `<meta>` reflection
 - Absent members come from the package implementing their proposal (`stdexec` for `std::execution`), never a weaker stand-in or a hand copy
 - `std::span` from a braced list builds under Apple's libc++ alone, and a list passes as `std::array`
-- `trivially_relocatable_if_eligible` parses under Apple clang alone, as LLVM 23 lacks it, and no declaration spells it
+- `trivially_relocatable_if_eligible` parses under Apple clang alone, as LLVM lacks it, and no declaration spells it
 - Use `references/language-features.md` for declarations replacing a family of members
 - Use `references/checks.md` for the check, warning, or sanitizer enforcing each rule
 
@@ -342,7 +342,7 @@ Functions a constant expression can evaluate are `constexpr`, and a value that m
 - Tables a formula fills are `constexpr` values built by a lambda called in place
 - Objects with static storage are `constexpr`, `constinit` where they change
 - Packs index by position, bind through a structured binding pack, and reduce through a fold expression, `std::index_sequence` staying out
-- Shared packages expand a tuple through `std::apply` over a fold, as `template for` builds under LLVM 23 alone
+- Shared packages expand a tuple through `std::apply` over a fold, as `template for` builds under LLVM alone
 - `<cmath>` computations (`std::sqrt`, `std::fma`, `std::round`) are not `constexpr` in either library, and a table needing one fills at run time
 - Use `references/compile-time.md` for checked literals, computed tables, constraints, and packs
 
@@ -386,7 +386,7 @@ Hot paths change in order: remove work, copies, and allocations, densify layout,
 - Cold work on a hot path (a refusal, a log line, first-use work) is a `[[gnu::cold]]` function the path calls
 - Run-time dispatch takes a batch: a virtual member or stored callable receives a `std::span`, never one element per call
 - Values written by different threads are `alignas(std::hardware_destructive_interference_size)`
-- Interference size is 256 under Apple clang 21 and 128 under LLVM 23, so a type aligned to it keeps one layout per compiler and stays off a C face
+- Interference size differs between Apple clang and LLVM, so a type aligned to it keeps one layout per compiler and stays off a C face
 - Pointer arithmetic and raw subscripts stay out under `-Wunsafe-buffer-usage`, and libc++ hardening traps an index past a `std::span`
 - Object bytes are read through `std::bit_cast` and `std::as_bytes`, wire order through `std::byteswap` against `std::endian`
 - Use `references/memory.md` for layout, columns, handles, buffers, and checked arithmetic
@@ -415,7 +415,7 @@ Shared state has one owner, and work has a scope that joins it:
 
 ## [12]-[MODULES]
 
-Named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, which CMake 4.5 gives `import std` under Ninja with no `CXX_MODULE_STD` property. Such targets hold code LLVM's clang alone builds (suites, fuzz harnesses, tools), as CMake states no scan command for AppleClang and Xcode ships no `clang-scan-deps`. Each kind of unit has one job:
+Named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, which CMake gives `import std` under Ninja with no `CXX_MODULE_STD` property. Such targets hold code LLVM's clang alone builds (suites, fuzz harnesses, tools), as CMake states no scan command for AppleClang and Xcode ships no `clang-scan-deps`. Each kind of unit has one job:
 
 | [INDEX] | [UNIT]                 | [DECLARATION]             | [HOLDS]                                               |
 | :-----: | :--------------------- | :------------------------ | :---------------------------------------------------- |
@@ -441,19 +441,18 @@ Named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, which CMake 4
 
 ## [13]-[HOSTS]
 
-Hosts decide the compiler, library, and standard each unit sees:
+Hosts decide the compiler, library, and standard of each unit they load:
 
-| [INDEX] | [HOST]                 | [COMPILER]         | [LIBRARY]            | [STANDARD] | [BUILDS]                            |
-| :-----: | :--------------------- | :----------------- | :------------------- | :--------- | :---------------------------------- |
-|  [01]   | None                   | LLVM 23.1.6        | Hidden static libc++ | C++26      | Portable code, suites, fuzz         |
-|  [02]   | Rhino, macOS           | Apple clang 21.0.0 | System libc++        | C++26      | Portable code, Rhino and macOS code |
-|  [03]   | Unreal Engine on macOS | Apple clang 21.0.0 | System libc++        | C++20      | Portable code a plug-in names       |
+| [INDEX] | [HOST]                 | [COMPILER]         | [LIBRARY]           | [STANDARD] |
+| :-----: | :--------------------- | :----------------- | :------------------ | :--------- |
+|  [01]   | None                   | Any                | Any, private or not | Any        |
+|  [02]   | Rhino on macOS         | Apple clang        | System libc++       | Any        |
+|  [03]   | Unreal Engine on macOS | Apple clang        | System libc++       | C++20      |
+|  [04]   | Unreal Engine on Linux | Engine SDK's clang | Engine SDK's libc++ | C++20      |
 
-- On Linux, Unreal modules build with the engine SDK's clang and libc++
 - Rhino SDK headers pass `std::shared_ptr` and `std::vector`, so Rhino code links the system libc++ Rhino loads, never a private copy
 - Standard library types cross no boundary between toolchains, each toolchain building its own copy of a package
 - Code inside a host's tree follows that host's dialect: its containers, naming, and macros, with exceptions and RTTI off where it sets them off
-- Metal shading units (`.metal`) take clang-format and the C++ section labels
 - Use `references/hosts.md` for each toolchain and dialect
 
 ### [13.1]-[OBJECTIVE_CPP]
@@ -473,8 +472,7 @@ Objective-C++ units build with Apple clang under ARC (`-fobjc-arc`), follow ever
 Rhino code builds with Apple clang against the C++ SDK of the Rhino version it targets, and runs in that version at the SDK's service release or later:
 - SDK headers enter as system headers through a precompiled header or force-includes, never a wrapper header
 - Units are Objective-C++ with `-fno-operator-names`, which the SDK's `Base.xcconfig` sets to keep `or` from being a reserved word
-- Native code covers what RhinoCommon cannot reach, and a capability C# reaches stays in C#
-- SDK types (`ON_3dPoint`, `ON_wString`, `ON_SimpleArray`) appear at SDK calls and convert to C face aggregates in one unit per concept
+- SDK types (`ON_3dPoint`, `ON_wString`, `ON_SimpleArray`) stay at SDK calls, and a C face takes aggregates of their layout
 - SDK objects downcast through openNURBS `Cast` (`ON_NurbsCurve::Cast`), its null result entering as `std::optional<T&>` at the call
 - Overrides keep the SDK's member names and mark each `override`
 - Classes behind MFC guards stay out, and compute runs on the Metal device, as `CRhinoComputeShader` does nothing on a Mac
@@ -490,66 +488,22 @@ Unreal code follows its engine:
 
 ## [14]-[C_ABI]
 
-C faces are plain C headers, one per concept beside its units (`<concept>/<concept>.h`), as ClangSharp generates C# from them as freestanding C17:
-- Headers include `<stdint.h>`, `<stddef.h>`, or the face header every concept reads alone, and wrap declarations in `extern "C"` under `__cplusplus`
-- One face header holds the status, session, handle, and aggregates every concept reads
-- Headers enter `.mm` units and the generator alone, as a nullability qualifier is a `-Wnullability-extension` finding in a plain C or C++ unit
-- Parameters are fixed-width integers, `double`, SDK `float` fields (`ON_2fPoint`), enumerations, nullability-qualified pointers, and aggregates of them
-- `bool`, `char`, `long`, and `wchar_t` stay out, as their width, signedness, or C# mapping varies
-- Entries carry `__attribute__((nothrow))` and a nullability qualifier on each pointer level, no other attribute, and return the package status
-- Definitions in `.mm` units state `noexcept`, as `-Wmissing-exception-spec` reports a definition dropping the `nothrow` of its declaration
-- Shared libraries export the face prefix alone through the link step (`-exported_symbol,_<prefix>_*` on Darwin, a version script on ELF), so entries keep default visibility
-- Results leave through `_Nonnull` out parameters, and no text crosses, as C# adds the subject
-- Names take one library prefix: `<prefix>_<concept>_<object>_<verb>` for entries, `<Prefix><Kind>` for types, and `<PREFIX>_<NAME>` for macros
-- Queries end in `_read`, objects precede verbs, and an entry creating an SDK object takes the SDK's verb (`make`)
-- Enumerators take their enumeration's name as prefix (`NativeStatusDone`), as C enumerators share one scope
-- Status is one plain enumeration, as Clang treats every enumeration as closed, and each refusal enumerator takes its status enumerator's value
-- Pointer and count pairs become `std::span` values through one function template holding the library's one `#pragma clang unsafe_buffer_usage` region
-- That template refuses `Invalid` for a null pointer with a nonzero count, and every other helper takes the span
-- Aggregates mirroring an SDK type (`ON_3dPoint`, `ON_UUID`, `ON_Xform`) assert size, alignment, and field offsets in the converting unit
-- Engine objects cross as `{uint32_t index; uint32_t generation;}` handles, one struct per kind, into a pool whose generations start at 1
-- Zeroed handles name nothing, and a stale handle returns `Missing`
-- Callbacks are an `on(context, event)` entry and a `released(context)` entry, and `released` runs exactly once per registration answering `Done`
-- Contexts pass to native code only when their registering entry answers `Done`, and a refusal leaves C# owning and freeing its context
-- Pools are read again after each callback, as a callback can remove what its caller held
-- `<PREFIX>_ABI` states the face version, and the opening entry refuses `Unsupported` on a mismatch
-- Entries run on the host's main thread, and a pool another thread reaches stays behind a mutex
-- No C++ or Objective-C exception crosses an entry, and Metal objects cross unretained, valid for the call
-- Use `references/c-abi.md` for exports, layout asserts, status, callbacks, handles, spans, and threads
-
-```c
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-typedef enum NativeStatus {
-    NativeStatusDone,
-    NativeStatusDeclined,
-    NativeStatusMissing,
-    NativeStatusInvalid,
-    NativeStatusOutside,
-    NativeStatusMismatched,
-    NativeStatusUnsupported,
-} NativeStatus;
-
-typedef struct NativeMetal {
-    void* _Nonnull device;
-    void* _Nonnull queue;
-} NativeMetal;
-
-__attribute__((nothrow)) NativeStatus native_display_metal_read(void* _Nonnull pipeline, NativeMetal* _Nonnull metal);
-
-#ifdef __cplusplus
-}
-#endif
-```
-
-Display faces declare `native_display_metal_read`, and the block repeats the shared status to stand alone. The entry writes its pipeline's Metal device and command queue at +0, which exist with or without a frame, and refuses `Unsupported` where the pipeline draws on another technology. Rhino's encoder stays off the face, as no SDK declaration states its pass format, and passes a plug-in encodes on Rhino's device composite into its frame through `CRhinoDisplayEngine::DrawBitmap` with `PixelFormat::RGBA16F` or `RGBA32F`.
+C faces are plain C headers a binding generator and each unit of the library parse alike, whatever design they expose:
+- Headers parse as freestanding C17: each includes `<stddef.h>`, `<stdint.h>`, and one shared face header at most, and wraps its declarations in `extern "C"` under `__cplusplus`
+- Parameters and fields are fixed-width integers, `size_t`, `float`, `double`, enumerations, pointers, and aggregates of them, with no C++ type
+- `bool`, `char`, `long`, and `wchar_t` stay out, as their width, signedness, or managed mapping varies
+- Pointers take `_Nonnull` or `_Nullable` at each level, and entries take `__attribute__((nothrow))` and no other attribute
+- Definitions state `noexcept`, as `-Wmissing-exception-spec` reports one dropping its declaration's `nothrow`, and no C++ or Objective-C exception crosses an entry
+- Enumerations are plain, as Clang treats each as closed, and enumerators take their enumeration's name, as C enumerators share one scope
+- Link options export the library's prefix alone, so entries keep default visibility
+- Pointer parameters each state one transfer of ownership through verb and type, and out parameters are written on success alone
+- Aggregates standing for a C++ or SDK type assert its layout in the header converting them
+- Pointer and count pairs become spans through one function template, which holds the library's one `#pragma clang unsafe_buffer_usage` region
+- Callers of a callback read their state again after it, and a context ends once, after the last call in flight
+- Faces state one thread contract, and a mutex sits beside the state more than one thread reaches
+- Faces state a version, which their bindings compare before a call reads a layout
+- Forms of names, results, handles, callbacks, and versions are choices a library makes once and holds across its entries
+- Use `references/c-abi.md` for the choices with their tradeoffs, bindings, and the decisions a design answers
 
 ## [15]-[NUMERICS]
 
@@ -560,7 +514,7 @@ Numeric facts come from the host, package, or standard header that states them:
 - Tolerances and unit scales come from the document (`CRhinoDoc::AbsoluteTolerance()`), and computed values compare within a tolerance
 - Kernels a host framework computes (MPSGraph FFT, top-k, arg-sort, cumulative sum, gather) are called, never written by hand
 - Arithmetic an input can overflow goes through `ckd_add`, `ckd_sub`, or `ckd_mul` of `<stdckdint.h>` and returns an outcome
-- Saturating members differ by library: Xcode's spells `std::add_sat` and `std::saturate_cast`, LLVM 23's `std::saturating_add` and `saturating_cast`
+- Saturating members differ by library: Xcode's spells `std::add_sat` and `std::saturate_cast`, LLVM's `std::saturating_add` and `saturating_cast`
 - Shared code saturates through `std::clamp` in the wide type before one narrowing, or refuses through `ckd_*`, as neither spelling builds in both
 - Sizes and offsets multiply in their wide type, each operand widened before its operation
 - Narrowing conversions follow a `std::in_range` test, and mixed-sign comparisons go through `std::cmp_less` and its siblings

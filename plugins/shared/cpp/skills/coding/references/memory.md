@@ -442,7 +442,7 @@ auto main() -> int try {
 
 - Floating-point totals take one row per band of a count their caller fixes, summed in band order after the loop, as shares vary with core count
 - One level runs in parallel, the shares or the kernel inside them, as both draw on one machine's cores
-- `std::hardware_destructive_interference_size` is 256 under Apple clang 21 and 128 under LLVM 23 on arm64 macOS, where `hw.cachelinesize` is 128
+- `std::hardware_destructive_interference_size` is 256 under Apple clang and 128 under LLVM on arm64 macOS, where `hw.cachelinesize` is 128
 - Types aligned to `std::hardware_destructive_interference_size` take one layout per compiler, so none crosses a C face or passes between compilers
 - Use `references/concurrency.md` for the loop form each unit takes and the scheduler reaching it
 
