@@ -84,6 +84,10 @@
         <Using Include="Rasm.Telemetry.Api" />
     </ItemGroup>
 
+    <ItemGroup Label="Metal">
+        <MetalCodes Include="Catalog/Codes.h" />
+    </ItemGroup>
+
     <ItemGroup Label="Render Farm">
         <EmbeddedResource Include="Queue/darkroom-render.js" LogicalName="%(Filename)%(Extension)" />
     </ItemGroup>

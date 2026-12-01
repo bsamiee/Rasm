@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Reflection;
@@ -330,18 +329,6 @@ public static class PassEdges {
                 ordered: static _ => [],
                 whiteNoise: static _ => [],
                 blueNoise: static _ => [ThresholdMap.BlueNoise.Texture]);
-    }
-}
-
-public static class KernelCodes {
-    public static uint Ordinal<T>(IReadOnlyList<T> items, T item) where T : class => (uint)items.Index().First(entry => ReferenceEquals(entry.Item, item)).Index;
-
-    public static uint Code<TUnion>(TUnion value) where TUnion : class => Cases<TUnion>.Codes[value.GetType()];
-
-    private static class Cases<TUnion> {
-        internal static readonly FrozenDictionary<Type, uint> Codes =
-            typeof(TUnion).GetNestedTypes().Where(static nested => nested.IsAssignableTo(typeof(TUnion))).OrderBy(static nested => nested.MetadataToken).Index()
-                .ToFrozenDictionary(static entry => entry.Item, static entry => (uint)entry.Index);
     }
 }
 

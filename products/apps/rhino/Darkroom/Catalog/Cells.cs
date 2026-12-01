@@ -34,6 +34,8 @@ internal readonly record struct GlyphTiles(Vector4 Luminance, int Columns, int R
 internal sealed partial class Separation {
     public static readonly Separation Mono = new("mono");
     public static readonly Separation Process = new("process");
+
+    public uint Code => (uint)Map(mono: SeparationCode.Mono, process: SeparationCode.Process);
 }
 
 [SmartEnum<string>]
@@ -58,6 +60,8 @@ internal sealed partial class GlyphColoring {
     public static readonly GlyphColoring Input = new("input");
     public static readonly GlyphColoring Text = new("text");
     public static readonly GlyphColoring PerCell = new("per-cell");
+
+    public uint Code => (uint)Map(input: GlyphColoringCode.Input, text: GlyphColoringCode.Text, perCell: GlyphColoringCode.PerCell);
 }
 
 internal sealed record HalftoneScreen(Angle Angle, float U, float V) {
@@ -88,7 +92,10 @@ internal sealed record Halftone(
             new PixelPass.Kernel(
                 new PixelKernel<HalftonePlates>(new HalftonePlates(
                     state.Cyan.Frame(pitch), state.Magenta.Frame(pitch), state.Yellow.Frame(pitch), state.Key.Frame(pitch), new Vector4(context.Working.Luminance, 0f), state.CrossOnset,
-                    KernelCodes.Ordinal(SpotFunction.Items, state.Shape), KernelCodes.Ordinal(Separation.Items, state.Separation), Convert.ToUInt32(state.Paper.IsSome))),
+                    (uint)state.Shape.Map(
+                        round: SpotFunctionCode.Round, ellipse: SpotFunctionCode.Ellipse, diamond: SpotFunctionCode.Diamond, square: SpotFunctionCode.Square, line: SpotFunctionCode.Line,
+                        wavyLine: SpotFunctionCode.WavyLine, cross: SpotFunctionCode.Cross),
+                    state.Separation.Code, Convert.ToUInt32(state.Paper.IsSome))),
                 [input, inks], context.Extent),
             1f, []);
 }
@@ -134,7 +141,7 @@ internal sealed record GlyphCells(
             input,
             new PixelPass.Kernel(
                 new PixelKernel<GlyphTiles>(new GlyphTiles(
-                    new Vector4(context.Working.Luminance, 0f), (int)grid.Columns, (int)grid.Rows, count, KernelCodes.Ordinal(GlyphColoring.Items, state.Coloring), state.Saturation, state.Jitter,
+                    new Vector4(context.Working.Luminance, 0f), (int)grid.Columns, (int)grid.Rows, count, state.Coloring.Code, state.Saturation, state.Jitter,
                     new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 5u))),
                 [input, atlas, means, ranks, colors], context.Extent),
             1f, []);
