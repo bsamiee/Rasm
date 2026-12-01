@@ -111,6 +111,7 @@ public sealed record WidgetLook : Monoid<WidgetLook> {
     public Option<Scalar> Opacity { get; init; }
     public Option<float> Behind { get; init; }
     public Option<float> Subdued { get; init; }
+    public Option<float> SubduedWidth { get; init; }
     public Option<float> Ghost { get; init; }
     public Option<(float Low, float High)> Fade { get; init; }
 
@@ -159,6 +160,7 @@ public sealed record WidgetLook : Monoid<WidgetLook> {
             Opacity = other.Opacity | Opacity,
             Behind = other.Behind | Behind,
             Subdued = other.Subdued | Subdued,
+            SubduedWidth = other.SubduedWidth | SubduedWidth,
             Ghost = other.Ghost | Ghost,
             Fade = other.Fade | Fade,
             Width = other.Width | Width,
@@ -229,6 +231,7 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
         Halo = Some<WidgetPaint>(GroundHalo),
         HaloWidth = 1f,
         Subdued = 0.32f,
+        SubduedWidth = 0.75f,
         Ghost = 0.40f,
         Motion = Over(150d),
         When = HashMap(
@@ -237,6 +240,7 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
             (WidgetCondition.Selected, new WidgetLook {
                 Stroke = Some<WidgetPaint>(new ColorBinding.Contrasting(Accent, 3d, Accent, Ink)),
                 Halo = Some<WidgetPaint>(new ColorBinding.Contrasting(Accent, 3d, GroundHalo, Accent)),
+                HaloWidth = 2f,
                 Motion = Over(120d),
             }),
             (WidgetCondition.Focused, new WidgetLook { Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Halo = Some<WidgetPaint>(Ground), Motion = Over(100d) }),
@@ -482,13 +486,13 @@ internal static class Looks {
                                 style = look.Slant.IfNone(Font.FontStyle.Upright),
                                 stretch = look.Stretch.IfNone(Font.FontStretch.Medium),
                             }),
-                            halo_width = look.HaloWidth.IfNone(backdrop.Accessibility.DifferentiateWithoutColor ? 1f : 0f) + (backdrop.Accessibility.IncreaseContrast ? 0.5f : 0f),
                             inset_x = look.Inset.Map(static inset => inset.X).IfNone(0f),
                             inset_y = look.Inset.Map(static inset => inset.Y).IfNone(0f),
                             gap = look.Gap.IfNone(0f),
                             reach = look.Reach.IfNone(backdrop.Reach),
                             behind = look.Behind.IfNone(0f),
                             subdued = look.Subdued.IfNone(1f),
+                            subdued_width = look.SubduedWidth.IfNone(1f),
                             ghost = look.Ghost.IfNone(0f),
                             fade_low = look.Fade.Map(static fade => fade.Low).IfNone(0f),
                             fade_high = look.Fade.Map(static fade => fade.High).IfNone(0f),
@@ -533,6 +537,7 @@ internal static class Looks {
                         transition = state.Motion.Map(motion => motion.Curve.IfNone(backdrop.Ease) switch {
                             var (x1, y1, x2, y2) => new RasmRhinoTransition { seconds = backdrop.Accessibility.ReduceMotion ? 0d : motion.Over.TotalSeconds, x1 = x1, y1 = y1, x2 = x2, y2 = y2 },
                         }).IfNone(new RasmRhinoTransition()),
+                        halo_width = state.HaloWidth.IfNone(marked ? 1f : 0f) + (backdrop.Accessibility.IncreaseContrast ? 0.5f : 0f),
                         dash_on = state.Dash.Map(static dash => dash.On).IfNone(0f),
                         dash_off = state.Dash.Map(static dash => dash.Off).IfNone(0f),
                     })
