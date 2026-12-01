@@ -47,7 +47,7 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
     public IO<RhinoObject> Construct(RhinoDoc doc, T state) =>
         from tolerances in Tolerances.Read(doc, Space.Model)
         from built in Build(tolerances, state)
-        from shell in use(() => built).Bind(geometry => IO.lift(Stamp(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
+        from shell in use(() => built).Bind(geometry => IO.lift(Write(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
         select shell;
 
     private static Fin<Unit> Insert(RhinoDoc doc, RhinoObject shell, HistoryRecord? history) =>
@@ -61,15 +61,15 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
 
     // --- [CALLBACKS]
 
-    internal void Restamp(RhinoObject owner, Func<T, Fin<T>> change) =>
+    internal void Update(RhinoObject owner, Func<T, Fin<T>> change) =>
         _ = (from state in State(owner)
              from moved in change(state)
-             from stamped in Stamp(owner.Geometry, moved)
-             select stamped).IfFail(static error => Session.Failed(error));
+             from written in Write(owner.Geometry, moved)
+             select written).IfFail(static error => Session.Failed(error));
 
     internal string Name(bool plural, Func<string> fallback) => Description.Match(Some: names => plural ? names.Plural : names.Singular, None: fallback);
 
-    private Fin<Unit> Stamp(GeometryBase geometry, T state) =>
+    private Fin<Unit> Write(GeometryBase geometry, T state) =>
         Codec.ToDictionary(state).Bind(encoded => Fault.Unless(geometry.UserDictionary.Set(Codec.Name, encoded), RhinoReason.Unwritable, Codec.Name));
 }
 
@@ -83,9 +83,9 @@ public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
 
     public Fin<T> State => TSelf.Definition.State(this);
 
-    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Restamp(this, state => TSelf.Definition.Transformed(state, transform));
+    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Update(this, state => TSelf.Definition.Transformed(state, transform));
 
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Restamp(this, state => morphed(state, morph)));
+    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Update(this, state => morphed(state, morph)));
 
     public sealed override string ShortDescription(bool plural) => TSelf.Definition.Name(plural, () => base.ShortDescription(plural));
 }
@@ -98,9 +98,9 @@ public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject
 
     public Fin<T> State => TSelf.Definition.State(this);
 
-    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Restamp(this, state => TSelf.Definition.Transformed(state, transform));
+    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Update(this, state => TSelf.Definition.Transformed(state, transform));
 
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Restamp(this, state => morphed(state, morph)));
+    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Update(this, state => morphed(state, morph)));
 
     public sealed override string ShortDescription(bool plural) => TSelf.Definition.Name(plural, () => base.ShortDescription(plural));
 }
@@ -113,9 +113,9 @@ public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject
 
     public Fin<T> State => TSelf.Definition.State(this);
 
-    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Restamp(this, state => TSelf.Definition.Transformed(state, transform));
+    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Update(this, state => TSelf.Definition.Transformed(state, transform));
 
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Restamp(this, state => morphed(state, morph)));
+    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Update(this, state => morphed(state, morph)));
 
     public sealed override string ShortDescription(bool plural) => TSelf.Definition.Name(plural, () => base.ShortDescription(plural));
 }
@@ -128,9 +128,9 @@ public abstract class DefinedPointObject<TSelf, T> : CustomPointObject
 
     public Fin<T> State => TSelf.Definition.State(this);
 
-    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Restamp(this, state => TSelf.Definition.Transformed(state, transform));
+    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Update(this, state => TSelf.Definition.Transformed(state, transform));
 
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Restamp(this, state => morphed(state, morph)));
+    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Update(this, state => morphed(state, morph)));
 
     public sealed override string ShortDescription(bool plural) => TSelf.Definition.Name(plural, () => base.ShortDescription(plural));
 }
