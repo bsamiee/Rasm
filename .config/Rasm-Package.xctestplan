@@ -7,13 +7,7 @@
     }
   ],
   "defaultOptions": {
-    "codeCoverage": false,
-    "environmentVariableEntries": [
-      {
-        "key": "SWIFT_BACKTRACE",
-        "value": "enable=yes,interactive=no"
-      }
-    ]
+    "codeCoverage": false
   },
   "testTargets": [
     {

@@ -66,7 +66,7 @@
             "authority=${authority%%/*}",
             "plutil -convert xml1 -o \"$SCRIPT_OUTPUT_FILE_0\" \"$SCRIPT_INPUT_FILE_1\"",
             "plutil -insert 'com\\.apple\\.security\\.cs\\.allow-jit' -bool YES \"$SCRIPT_OUTPUT_FILE_0\"",
-            "[ \"$CONFIGURATION\" != Debug ] || plutil -insert 'com\\.apple\\.security\\.get-task-allow' -bool YES \"$SCRIPT_OUTPUT_FILE_0\"",
+            "[ \"$DEPLOYMENT_POSTPROCESSING\" = YES ] || plutil -insert 'com\\.apple\\.security\\.get-task-allow' -bool YES \"$SCRIPT_OUTPUT_FILE_0\"",
             "codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --identifier \"$label\" --options runtime --entitlements \"$SCRIPT_OUTPUT_FILE_0\" \"$SCRIPT_INPUT_FILE_0\"",
             "mkdir -p \"${SCRIPT_OUTPUT_FILE_1%/*}\"",
             "printf '{\"Label\":\"%s\",\"ProcessType\":\"Interactive\",\"KeepAlive\":true,\"ExitTimeOut\":30,\"Sockets\":{\"Listeners\":{\"SockNodeName\":\"%s\",\"SockServiceName\":%s}},\"BundleProgram\":\"Contents/Helpers/server\",\"SpawnConstraint\":{\"signing-identifier\":\"%s\",\"team-identifier\":\"%s\"}}' \"$label\" \"${authority%:*}\" \"${authority##*:}\" \"$label\" \"$DEVELOPMENT_TEAM\" | plutil -convert xml1 -o \"$SCRIPT_OUTPUT_FILE_1\" -",

@@ -41,8 +41,9 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
         Record.filter(env, (_, name) => name.startsWith('NX_') || name === 'LERNA_PACKAGE_NAME'),
         Function.constUndefined,
     );
-    const stage = yield* (applications.length === 0 && results.length === 0) || dry ? Effect.succeedNone : Effect.asSome(fs.makeTempDirectoryScoped());
-    const archives = Option.filter(stage, () => applications.length > 0 && built === undefined);
+    const archiving = applications.length > 0 && built === undefined;
+    const stage = yield* (!archiving && results.length === 0) || dry ? Effect.succeedNone : Effect.asSome(fs.makeTempDirectoryScoped());
+    const archives = Option.filter(stage, () => archiving);
     const bundles = Option.match(stage, { onNone: () => [], onSome: (at) => results.map((kept, index) => ({ written: join(at, `${index}.xcresult`), kept: resolve(root, kept) })) });
     yield* Effect.forEach(dry ? [] : results, (at) => fs.remove(resolve(root, at), { recursive: true, force: true }), { discard: true });
     const success = yield* Effect.reduce(
@@ -71,7 +72,7 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
         ),
     );
     const products = yield* Effect.forEach(success && !dry ? (built ?? []) : [], (invocation) =>
-        spawned(invocation, { cwd: root, env: { ...cleared, ...stated } }).pipe(
+        spawned([...invocation, ...words], { cwd: root, env: { ...cleared, ...stated } }).pipe(
             Effect.flatMap(Schema.decodeEffect(Products)),
             Effect.map(
                 Array.filterMap(({ buildSettings: { PRODUCT_TYPE, SKIP_INSTALL, TARGET_BUILD_DIR, FULL_PRODUCT_NAME, INSTALL_PATH } }) =>
@@ -81,9 +82,9 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
         ),
     );
     const staged = [...archived, ...products];
-    const running = yield* installed(staged.flat());
     const kept = Option.match(Option.fromUndefinedOr(symbols), { onNone: () => [], onSome: (folder) => archived.flat().map(([from]) => [join(dirname(dirname(dirname(from))), 'dSYMs', `${basename(from)}.dSYM`), join(resolve(root, folder), `${basename(from)}.dSYM`)] as const) });
     yield* Effect.forEach(kept, ([from, to]) => Effect.andThen(fs.remove(to, { recursive: true, force: true }), fs.copy(from, to)), { discard: true });
+    const running = yield* installed(staged.flat());
     const registering = yield* Effect.filter(staged.flat(), ([, to]) => fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents')));
     yield* Effect.forEach(registering, ([, to]) => spawned(['open', '-n', '-g', '-j', '-W', to], { cwd: root }), { discard: true });
     const stale = applications.filter((application) => running.some((executable) => executable.includes(join(sep, application, 'Contents', 'MacOS', sep))));

@@ -8,13 +8,7 @@
   ],
   "defaultOptions": {
     "codeCoverage": false,
-    "threadSanitizerEnabled": true,
-    "environmentVariableEntries": [
-      {
-        "key": "SWIFT_BACKTRACE",
-        "value": "enable=yes,interactive=no"
-      }
-    ]
+    "threadSanitizerEnabled": true
   },
   "testTargets": [
     {

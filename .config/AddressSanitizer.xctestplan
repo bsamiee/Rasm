@@ -11,13 +11,7 @@
     "addressSanitizer": {
       "enabled": true
     },
-    "undefinedBehaviorSanitizerEnabled": true,
-    "environmentVariableEntries": [
-      {
-        "key": "SWIFT_BACKTRACE",
-        "value": "enable=yes,interactive=no"
-      }
-    ]
+    "undefinedBehaviorSanitizerEnabled": true
   },
   "testTargets": [
     {
