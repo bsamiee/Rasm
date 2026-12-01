@@ -37,7 +37,12 @@ public static class RenderWindows {
     // --- [PIXELS]
 
     public static IO<Memory2D<float>> Read(RenderWindow window, RenderWindow.StandardChannels channel) =>
+        from parts in (channel is RenderWindow.StandardChannels.RGBA ? Seq(channel) : Channels.Components(channel)).TraverseM(part => Native(window, part)).As()
+        from pixels in IO.lift(Channels.Widened(parts))
+        select pixels;
+
+    private static IO<(Memory2D<float> Native, int Width)> Native(RenderWindow window, RenderWindow.StandardChannels channel) =>
         (from opened in use(Products.Of(() => window.OpenChannel(channel)))
          from native in IO.lift(Channels.Read(opened, new Rectangle(0, 0, opened.Width, opened.Height)))
-         select channel is RenderWindow.StandardChannels.RGBA ? native : Channels.Widened(native.Span, opened.Width)).Bracket();
+         select (native, opened.Width)).Bracket();
 }

@@ -59,17 +59,12 @@ public static class Channels {
                select Copied(cpu, rect, components, order);
     }
 
-    public static Memory2D<float> Widened(ReadOnlySpan2D<float> native, int width) {
-        float[] rgba = GC.AllocateUninitializedArray<float>(4 * width * native.Height);
-        Span2D<float> rows = new(rgba, native.Height, 4 * width);
-        int components = native.Width / width;
-        for (int y = 0; y < native.Height; y++) {
-            Span2D<float> pixels = rows.GetRowSpan(y).AsSpan2D(width, 4);
-            native.GetRowSpan(y).AsSpan2D(width, components).CopyTo(pixels[.., ..components]);
-            Widen(pixels, components);
-        }
-        return new Memory2D<float>(rgba, native.Height, 4 * width);
-    }
+    public static Fin<Memory2D<float>> Widened(Seq<(Memory2D<float> Native, int Width)> parts) =>
+        from found in Fault.Unless(!parts.IsEmpty, RhinoReason.Missing, parts.Count)
+        from aligned in Fault.Unless(
+            parts.ForAll(part => (part.Native.Height, part.Width) == (parts[0].Native.Height, parts[0].Width)),
+            RhinoReason.Invalid, parts.Map(static part => (part.Native.Height, part.Width)))
+        select parts.Count is 1 && parts[0].Native.Width == 4L * parts[0].Width ? parts[0].Native : Joined(parts, parts[0].Width, parts[0].Native.Height);
 
     internal static void Widen(Span2D<float> pixels, int components) {
         if (components is 1) {
@@ -77,6 +72,22 @@ public static class Channels {
             pixels[.., ..1].CopyTo(pixels[.., 2..3]);
         }
         if (components < 4) pixels[.., 3..].Fill(1f);
+    }
+
+    private static Memory2D<float> Joined(Seq<(Memory2D<float> Native, int Width)> parts, int width, int height) {
+        float[] rgba = GC.AllocateUninitializedArray<float>(4 * width * height);
+        Span2D<float> rows = new(rgba, height, 4 * width);
+        for (int y = 0; y < height; y++) {
+            Span2D<float> pixels = rows.GetRowSpan(y).AsSpan2D(width, 4);
+            int filled = 0;
+            for (int part = 0; part < parts.Count; part++) {
+                int components = parts[part].Native.Width / width;
+                parts[part].Native.Span.GetRowSpan(y).AsSpan2D(width, components).CopyTo(pixels[.., filled..(filled + components)]);
+                filled += components;
+            }
+            Widen(pixels, filled);
+        }
+        return new Memory2D<float>(rgba, height, 4 * width);
     }
 
     private static Memory2D<float> Copied(RenderWindow.Channel cpu, Rectangle rect, int components, ComponentOrders order) {
