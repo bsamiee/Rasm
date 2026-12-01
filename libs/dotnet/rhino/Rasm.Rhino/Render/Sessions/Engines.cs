@@ -23,6 +23,7 @@ public sealed record RenderEngine(
     // --- [ROWS]
 
     public bool HostWireframe { get; init; }
+    public QueuePolicy Queue { get; init; } = QueuePolicy.Render;
     public HashMap<Guid, string> CustomChannels { get; init; }
     public Option<RenderWindow.StandardChannels> InitialChannel { get; init; }
     public Seq<SerializerRow> Serializers { get; init; }
@@ -43,6 +44,6 @@ public sealed record RenderEngine(
     // --- [MATERIALS]
 
     internal static (bool Pressed, Material Material) Pressed(Option<Func<RhinoDoc, Material, IO<Material>>> button, RhinoDoc doc, Material material) =>
-        Session.Run(button.Map(press => press(doc, material).Map(static held => Some(held))).IfNone(IO.pure(Option<Material>.None)), Option<Material>.None)
+        Session.Run(button.Traverse(press => press(doc, material)).As(), Option<Material>.None)
             .Match(Some: static held => (true, held), None: () => (false, material));
 }

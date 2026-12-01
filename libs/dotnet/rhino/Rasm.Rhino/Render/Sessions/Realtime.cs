@@ -13,6 +13,7 @@ public sealed record RealtimeDefinition(string Product, TimeProvider Clock) {
     public bool OpenGl { get; init; }
     public bool FastDraw { get; init; }
     public DisplayTechnology Technology { get; init; } = DisplayTechnology.None;
+    public QueuePolicy Queue { get; init; } = QueuePolicy.Viewport;
     public bool Hud { get; init; } = true;
     public bool HudControls { get; init; } = true;
     public bool CaptureProgress { get; init; } = true;
@@ -27,8 +28,6 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
     public Option<string> Status { get; init; }
     public Option<Instant> PausedAt { get; init; }
     public bool Locked { get; init; }
-
-    public static RealtimeSession Of(RealtimeTarget target, Instant now, Option<int> limit) => new(target, now, 0, limit);
 
     public bool Completed => !Locked && Frame.IsSome && Limit.Match(Some: limit => Pass >= limit, None: () => Target.ForCapture);
 
@@ -177,8 +176,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
              from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
              let passes = MaxPasses
              from attached in Attached
-             from feed in DefinedChangeFeed.Of(doc, view, attributes.Value, target.ForCapture ? QueuePolicy.Capture : QueuePolicy.Viewport, Wake)
-             select new RealtimeRun(Ref(RealtimeSession.Of(target, now, Conversions.Present(target.ForCapture && passes > 0, passes))), feed)).Scoped()
+             from feed in DefinedChangeFeed.Of(doc, view, attributes.Value, TSelf.Definition.Queue with { NotifyChanges = !target.ForCapture }, Wake)
+             select new RealtimeRun(Ref(new RealtimeSession(target, now, Pass: 0, Conversions.Present(target.ForCapture && passes > 0, passes))), feed)).Scoped()
          from world in opened.Feed.World
          from started in Start(new RealtimeStart(opened.Session.Value.Target, doc, view, viewport, opened.Feed))
          select unit)

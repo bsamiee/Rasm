@@ -37,37 +37,34 @@ public sealed class DefinedContentSerializer(SerializerRow row)
 
     public override RenderContent? Read(string pathToFile) =>
         Session.Run(
-            row.Read.Map(read => OnFile(pathToFile, RhinoReason.Unreadable, Products.Transfer(() => read(pathToFile), static created =>
-                IO.lift(() => Fault.Unless(Contents.RuntimeSerialNumber(created) > 0, RhinoReason.Invalid, created.Id).Map(_ => (RenderContent?)Adopted(created))))))
-                .IfNone(IO.pure<RenderContent?>(value: null)),
+            row.Read.Traverse(read => OnFile(pathToFile, RhinoReason.Unreadable, Products.Transfer(() => read(pathToFile), static created =>
+                    IO.lift(() => Fault.Unless(Contents.RuntimeSerialNumber(created) > 0, RhinoReason.Invalid, created.Id).Map(_ => Contents.AutoDeleting(created, autoDelete: false))))))
+                .As().Map(static held => held.ValueUnsafe()),
             failed: null);
 
     public override bool Write(string pathToFile, RenderContent renderContent, CreatePreviewEventArgs? previewArgs) =>
         Session.Run(
-            row.Write.Map(write => OnFile(pathToFile, RhinoReason.Unwritable, write(pathToFile, renderContent, Optional(previewArgs))).Map(static _ => true)).IfNone(IO.pure(value: false)),
+            row.Write.Traverse(write => OnFile(pathToFile, RhinoReason.Unwritable, write(pathToFile, renderContent, Optional(previewArgs)))).As().Map(static written => written.IsSome),
             failed: false);
 
     public override bool CanLoadMultiple() => row.Load.IsSome;
 
-    public override bool LoadMultiple(RhinoDoc? doc, IEnumerable<string> fileNames, RenderContentKind contentKind, LoadMultipleFlags flags) =>
-        Session.Run(
-            row.Load.Map(load => Products.Each(toSeq(fileNames).Map(path => OnFile(path, RhinoReason.Unreadable, Products.Each(load(path, contentKind, Optional(doc)).Map(make =>
-                    Products.Transfer(make, created => IO.lift(() => {
-                        if (flags is LoadMultipleFlags.Preload) ReportDeferredContentAndFile(Adopted(created), path, 0);
-                        else ReportContentAndFile(Adopted(created), path, 0);
-                    }))))))).Map(static _ => true))
-                .IfNone(IO.pure(value: false)),
+    public override bool LoadMultiple(RhinoDoc? doc, IEnumerable<string> fileNames, RenderContentKind contentKind, LoadMultipleFlags flags) {
+        Action<RenderContent, string, int> report = flags switch {
+            LoadMultipleFlags.Preload => ReportDeferredContentAndFile,
+            LoadMultipleFlags.Normal => ReportContentAndFile,
+        };
+        return Session.Run(
+            row.Load.Traverse(load => Products.Each(toSeq(fileNames).Map(path => OnFile(path, RhinoReason.Unreadable, Products.Each(load(path, contentKind, Optional(doc)).Map(make =>
+                    Products.Transfer(make, created => IO.lift(() => report(Contents.AutoDeleting(created, autoDelete: false), path, 0)))))))))
+                .As().Map(static loaded => loaded.IsSome),
             failed: false);
+    }
 
     // --- [STEPS]
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     private static extern void Destroy(RenderContentSerializer serializer);
-
-    private static RenderContent Adopted(RenderContent content) {
-        Contents.AutoDelete(content, autoDelete: false);
-        return content;
-    }
 
     private static IO<T> OnFile<T>(string path, RhinoReason reason, IO<T> run) => run.MapFail(error => Fault.Of(reason, path, inner: error));
 }

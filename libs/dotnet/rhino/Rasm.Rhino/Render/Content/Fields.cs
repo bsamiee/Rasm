@@ -57,9 +57,10 @@ public static class ContentFields {
     private static readonly Type VariantType = Type.GetType(VariantName, throwOnError: true) ?? throw new UnreachableException($"{VariantName} resolves or throws");
 
     internal static IO<Option<T>> Unwrapped<T>(Func<object?> read, string name) where T : notnull =>
-        Products.Maybe(read).Bind(held => IO.lift(held.Bind(static value => VariantType.IsInstanceOfType(value) ? Optional(AsObject(value)) : Some(value))
-                .Traverse(value => Conversions.Cast<T>(value, name)).As()))
-            .Bracket();
+        (from held in Products.Maybe(read)
+         from variant in Products.Acquired(IO.pure(held.Filter(VariantType.IsInstanceOfType).Bind(static lent => Optional(lent as IDisposable))))
+         from value in IO.lift(variant.Match(Some: static lent => Optional(AsObject(lent)), None: () => held).Traverse(found => Conversions.Cast<T>(found, name)).As())
+         select value).Bracket();
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     [return: UnsafeAccessorType(VariantName)]
@@ -77,7 +78,7 @@ public static class ContentFields {
         RenderContent content, string parameter, object value, Option<string> requirement = default,
         RenderContent.ExtraRequirementsSetContexts context = RenderContent.ExtraRequirementsSetContexts.Program) =>
         requirement.Match(
-            Some: extra => Products.Of(() => NewVariant(value))
+            Some: extra => use(Products.Of(() => NewVariant(value) as IDisposable))
                 .Bind(variant => Products.Accepted(() => content.SetExtraRequirementParameter(parameter, extra, variant, context)))
                 .Bracket(),
             None: () => Products.Accepted(() => content.SetParameter(parameter, value)));

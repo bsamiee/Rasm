@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Rasm.Rhino.Render.Content;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -10,10 +11,13 @@ namespace Rasm.Rhino.Render.Sessions;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record QueuePolicy(bool RespectDisplayAttributes, bool NotifyChanges, bool OriginalObjects, Option<ChangeQueue.ChangeQueue.BakingFunctions> Bake) {
-    public static QueuePolicy Viewport { get; } = new(RespectDisplayAttributes: true, NotifyChanges: true, OriginalObjects: false, Bake: None);
-    public static QueuePolicy Capture { get; } = Viewport with { NotifyChanges = false };
-    public static QueuePolicy Render { get; } = Capture with { RespectDisplayAttributes = false };
+public sealed record QueuePolicy(bool RespectDisplayAttributes, bool NotifyChanges) {
+    public static QueuePolicy Viewport { get; } = new(RespectDisplayAttributes: true, NotifyChanges: true);
+    public static QueuePolicy Render { get; } = new(RespectDisplayAttributes: false, NotifyChanges: false);
+
+    public bool OriginalObjects { get; init; }
+    public Option<ChangeQueue.ChangeQueue.BakingFunctions> Bake { get; init; }
+    public Option<Func<Option<RhinoObject>, Option<RenderMaterial>, TextureType, IO<int>>> BakingSize { get; init; }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -44,13 +48,9 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
     public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain;
 
     public IO<SceneBatch> Take =>
-        from prior in atomicIO(() => {
-            Option<SceneFeed> held = feed.Value;
-            feed.Value = held.Map(static current => current with { Pending = SceneBatch.Empty, Published = [] });
-            return held;
-        })
+        from prior in feed.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Empty, Published = [] }))
         from taken in IO.lift(prior.ToFin(Errors.Cancelled))
-        from owned in taken.Published.TraverseM(static scope => use(() => scope)).As()
+        from owned in Products.Acquired(IO.pure(taken.Published))
         select taken.Pending;
 
     private IO<Unit> Drain =>
@@ -63,11 +63,7 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
 
     protected override void Dispose(bool isDisposing) =>
         Session.Run(
-            from prior in atomicIO(() => {
-                Option<SceneFeed> held = feed.Value;
-                feed.Value = None;
-                return held;
-            })
+            from prior in feed.Exchange(static _ => None)
             from released in Products.Each(
                 IO.lift(() => base.Dispose(isDisposing)).Cons(prior.ToSeq().Bind(static current => current.Held + current.Published).Map(static scope => IO.lift(scope.Dispose))))
             select unit);
@@ -104,7 +100,7 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
 
     protected override void ApplyLightChanges(List<ChangeQueue.Light> lightChanges) =>
         Collect(
-            from view in Products.Maybe(GetQueueView).Bind(static found => found.Traverse(static held => use(IO.pure(held))).As())
+            from view in Products.Acquired(Products.Maybe(GetQueueView))
             from rows in toSeq(lightChanges).TraverseM(light => light.ChangeType is ChangeQueue.Light.Event.Deleted
                 ? IO.pure((light.Id, Option<SceneLight>.None))
                 : from data in Products.Of(() => light.Data)
@@ -119,13 +115,11 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
     protected override void ApplyMeshChanges(Guid[] deleted, List<ChangeQueue.Mesh> added) =>
         Collect(toSeq(added).TraverseM(static source =>
                 from meshes in toSeq(source.GetMeshes()).TraverseM(static lent => Products.Copied(lent)).As()
-                from mappings in toSeq(source.Mappings).TraverseM(static channel => Products.Of(() => channel.Mapping).Map(mapping => new SceneMapping(channel.Channel, channel.Local, mapping))).As()
+                from mappings in toSeq(source.Mappings).TraverseM(static channel => Products.Of(() => channel.Mapping).Map(mapping => new ChannelMapping(channel.Channel, channel.Local, mapping))).As()
                 from attributes in Products.Maybe(() => source.Attributes?.Duplicate())
                 from original in Optional(source.Object).TraverseM(static held => Products.Copied(held.Geometry)).As()
-                select (Id: source.Id(), Mesh: new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original))).As()
-            .Map(meshes => new SceneBatch {
-                Meshes = new(toSeq(deleted).Map(static id => (id, Option<SceneMesh>.None)).Concat(meshes.Map(static mesh => (mesh.Id, Some(mesh.Mesh)))), tryAdd: false),
-            }));
+                select (source.Id(), new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original))).As()
+            .Map(meshes => new SceneBatch { Meshes = Changed(deleted, meshes) }));
 
     protected override void ApplyMeshInstanceChanges(List<uint> deleted, List<ChangeQueue.MeshInstance> addedOrChanged) =>
         Collect(toSeq(addedOrChanged).TraverseM(static instance =>
@@ -133,12 +127,12 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
                 from ancestry in toSeq(instance.Ancestry).TraverseM(static record =>
                     Products.Maybe(() => record.ReferenceAttributes?.Duplicate()).Map(copied => new SceneAncestor(record.ReferenceId, record.DefinitionId, copied, record.Transform))
                         .Finally(IO.lift(record.Dispose))).As()
-                select (instance.InstanceId, Some(new SceneInstance(
+                select (instance.InstanceId, new SceneInstance(
                     instance.MeshId, instance.MaterialId, instance.Transform, Conversions.Present(instance.RootId), Conversions.Present(instance.ParentId)) {
                     Attributes = attributes,
                     Ancestry = ancestry,
-                }))).As()
-            .Map(instances => new SceneBatch { Instances = new(toSeq(deleted).Map(static id => (id, Option<SceneInstance>.None)).Concat(in instances), tryAdd: false) }));
+                })).As()
+            .Map(instances => new SceneBatch { Instances = Changed(deleted, instances) }));
 
     protected override void ApplyGroundPlaneChanges(ChangeQueue.GroundPlane gp) =>
         Collect(IO.lift(() => new SceneBatch {
@@ -146,21 +140,23 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
         }));
 
     protected override void ApplyClippingPlaneChanges(Guid[] deleted, List<ChangeQueue.ClippingPlane> addedOrModified) =>
-        Collect(Clipped(addedOrModified).Map(clips => new SceneBatch {
-            ClippingPlanes = new(toSeq(deleted).Map(static id => (id, Option<SceneClip>.None)).Concat(in clips), tryAdd: false),
-        }));
+        Collect(Clipped(deleted, addedOrModified));
 
     protected override void ApplyDynamicClippingPlaneChanges(List<ChangeQueue.ClippingPlane> changed) =>
-        Collect(Clipped(changed).Map(static clips => new SceneBatch { ClippingPlanes = new(clips, tryAdd: false) }));
+        Collect(Clipped([], changed));
 
     protected override void ApplyDisplayPipelineAttributesChanges(DisplayPipelineAttributes displayPipelineAttributes) =>
         Collect(IO.lift(() => new SceneBatch { Display = Some(new SceneDisplay(displayPipelineAttributes.Id, displayPipelineAttributes.RealtimeRenderPasses)) }));
 
     // --- [COPIES]
 
-    private static IO<Seq<(Guid, Option<SceneClip>)>> Clipped(List<ChangeQueue.ClippingPlane> planes) =>
-        toSeq(planes).TraverseM(static plane => Products.Maybe(() => plane.Attributes?.Duplicate())
-            .Map(attributes => (plane.Id, Some(new SceneClip(plane.IsEnabled, plane.Plane, toSeq(plane.ViewIds), attributes))))).As();
+    private static IO<SceneBatch> Clipped(Guid[] deleted, List<ChangeQueue.ClippingPlane> changed) =>
+        toSeq(changed).TraverseM(static plane => Products.Maybe(() => plane.Attributes?.Duplicate())
+                .Map(attributes => (plane.Id, new SceneClip(plane.IsEnabled, plane.Plane, toSeq(plane.ViewIds), attributes)))).As()
+            .Map(clips => new SceneBatch { ClippingPlanes = Changed(deleted, clips) });
+
+    private static HashMap<TKey, Option<T>> Changed<TKey, T>(IEnumerable<TKey> deleted, Seq<(TKey Id, T Row)> changed) =>
+        new(toSeq(deleted).Map(static id => (id, Option<T>.None)).Concat(changed.Map(static held => (held.Id, Some(held.Row)))), tryAdd: false);
 
     // --- [NOTICES]
 
@@ -173,6 +169,11 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
     // --- [POLICIES]
 
     protected override BakingFunctions BakeFor() => policy.Bake.IfNone(base.BakeFor);
+
+    protected override int BakingSize(RhinoObject? ro, RenderMaterial? material, TextureType type) =>
+        policy.BakingSize.Match(
+            Some: size => Session.Run(size(Optional(ro), Optional(material), type), base.BakingSize(ro, material, type)),
+            None: () => base.BakingSize(ro, material, type));
 
     protected override bool ProvideOriginalObject() => policy.OriginalObjects;
 

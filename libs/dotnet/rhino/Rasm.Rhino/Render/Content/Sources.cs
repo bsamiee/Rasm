@@ -9,6 +9,10 @@ using Rhino.Render;
 
 namespace Rasm.Rhino.Render.Content;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record ContentBrowserResult(Utilities.ContentNewExistingResults Choice, Seq<Guid> Contents);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Contents {
@@ -43,31 +47,27 @@ public static class Contents {
                 byName: static (state, byName) => Rows(state.Doc, state.Kinds)
                     .Map(rows => rows.Filter(content => string.Equals(content.Name, byName.Name, StringComparison.Ordinal)))
                     .Bind(named => named.Count > 1
-                        ? IO.fail<Option<RenderContent>>(Fault.Of(RhinoReason.Repeated, $"render content name {byName.Name}"))
+                        ? IO.fail<Option<RenderContent>>(Fault.Of(RhinoReason.Repeated, (state.Kinds, byName.Name)))
                         : IO.pure(named.Head)))
-            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, $"render content {row}"))))
-        from child in IO.lift(slots.Fold(Fin.Succ(top), static (parent, slot) => parent.Bind(content =>
-            Optional(content.FindChild(slot)).ToFin(Fault.Of(RhinoReason.Missing, $"slot {slot} of {content.Id}")))))
+            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (kinds, row)))))
+        from child in IO.lift(slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As())
         select child;
 
     // --- [LIFECYCLE]
 
     public static RenderContent? FromXml([StringSyntax(StringSyntaxAttribute.Xml)] string xml, RhinoDoc? doc) =>
-        RenderContent.FromXml(xml, doc) switch {
-            null => null,
-            var floating => Floating(floating),
-        };
+        RenderContent.FromXml(xml, doc) is { } floating ? AutoDeleting(floating, autoDelete: true) : null;
+
+    internal static RenderContent AutoDeleting(RenderContent content, bool autoDelete) {
+        AutoDelete(content, autoDelete);
+        return content;
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
-    internal static extern void AutoDelete(RenderContent content, bool autoDelete);
+    private static extern void AutoDelete(RenderContent content, bool autoDelete);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field)]
     internal static extern ref int RuntimeSerialNumber(RenderContent content);
-
-    private static RenderContent Floating(RenderContent content) {
-        AutoDelete(content, autoDelete: true);
-        return content;
-    }
 
     // --- [FILES]
 
@@ -115,10 +115,10 @@ public static class Contents {
             return RenderContent.ShowContentInstanceBrowser(doc, ref chosen, kinds, buttons) ? Fin.Succ(chosen) : Errors.Cancelled;
         });
 
-    public static IO<(Utilities.ContentNewExistingResults Choice, Seq<Guid> Contents)> ShowContentNewExistingBrowser(
+    public static IO<ContentBrowserResult> ShowContentNewExistingBrowser(
         RhinoDoc doc, Option<Guid> defaultType, Option<Guid> defaultInstance, RenderContentKind kinds, Utilities.ContentNewExistingFlags flags,
         Option<string> presetCategory, Seq<string> categories, Seq<Guid> types) =>
         IO.lift(() => Utilities.ShowContentNewExistingBrowser(
                 doc, Conversions.Unset(defaultType), Conversions.Unset(defaultInstance), kinds, flags, Conversions.Unset(presetCategory), categories, types, out Guid[] contents)
-            is not Utilities.ContentNewExistingResults.None and var choice ? Fin.Succ((Choice: choice, Contents: toSeq(contents))) : Errors.Cancelled);
+            is not Utilities.ContentNewExistingResults.None and var choice ? Fin.Succ(new ContentBrowserResult(choice, toSeq(contents))) : Errors.Cancelled);
 }

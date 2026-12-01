@@ -138,7 +138,7 @@ internal sealed class BatchPipeline : RenderPipeline {
         from wired in when(engine.HostWireframe, Products.Accepted(() => window.AddWireframeChannel(
             document, view.Viewport, size, start.Switch(size, full: static (whole, _) => new Rectangle(default, whole), region: static (_, region) => region.Rectangle)))).As()
         from added in RenderWindows.AddRequested(window)
-        from feed in DefinedChangeFeed.Of(document, view, None, QueuePolicy.Render, None)
+        from feed in DefinedChangeFeed.Of(document, view, None, engine.Queue, None)
         from built in feed.World
         select feed;
 }

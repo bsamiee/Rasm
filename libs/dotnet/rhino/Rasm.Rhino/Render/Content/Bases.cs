@@ -23,24 +23,24 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, stri
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class ContentBody<TState> where TState : notnull {
+    private readonly RenderContent content;
     private readonly ContentDefinition<TState> definition;
     private readonly Seq<(Field Field, ContentField<TState> Row)> fields;
 
     public ContentBody(RenderContent content, ContentDefinition<TState> definition) {
-        this.definition = definition;
+        (this.content, this.definition) = (content, definition);
         fields = definition.Fields.Map(row => (Field: row.Add(content.Fields, Conversions.Unset(row.Prompt.Map(static prompt => LocalText.Of(prompt).Local)), definition.Default), Row: row)).Strict();
         fields.Iter(bound => content.BindParameterToField(bound.Field.Name, bound.Field, RenderContent.ChangeContexts.UI));
     }
 
     public TState State() => fields.Fold(definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state));
 
-    public IO<RenderContent> Changed(RenderContent content, Func<TState, TState> change) =>
+    public IO<RenderContent> Changed(Func<TState, TState> change) =>
         Contents.Edit(content, RenderContent.ChangeContexts.Program, [
-            Steps.Then<RenderContent>(changed => {
-                TState next = change(State());
-                fields.Iter(bound => changed.SetParameter(bound.Field.Name, bound.Row.Value(next)));
-                return changed;
-            }),
+            Steps.Derived<RenderContent>(changed =>
+                from next in IO.lift(() => change(State()))
+                from written in Products.Each(fields.Map(bound => ContentFields.SetParameter(changed, bound.Field.Name, bound.Row.Value(next))))
+                select changed),
         ]);
 
     public string TypeName => LocalText.Of(definition.Caption).Local;
@@ -50,9 +50,9 @@ internal sealed class ContentBody<TState> where TState : notnull {
     public IEnumerable<string> FilesToEmbed =>
         fields.Filter(static bound => bound.Row.File).Choose(static bound => Conversions.Present(bound.Field.GetValue<string>()));
 
-    public Option<Bitmap> Icon(Size size) => Optional(DrawingUtilities.BitmapFromSvg(definition.Svg, size.Width, size.Height, adjustForDarkMode: true));
+    public bool Icon(Size size, out Bitmap? bitmap) => (bitmap = DrawingUtilities.BitmapFromSvg(definition.Svg, size.Width, size.Height, adjustForDarkMode: true)) is not null;
 
-    public void Sections(RenderContent content) =>
+    public void Sections() =>
         Session.Run(when(definition.Fields.Exists(static field => field.Prompt.IsSome), Products.Accepted(() => content.AddAutomaticUserInterfaceSection(TypeName, 0))).As());
 
     public string[] Excluded(string[] names) => [.. names, .. definition.Fields.Filter(static field => !field.Hashed).Map(static field => field.Key)];
@@ -66,9 +66,9 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial
 
     public TState State => body.State();
 
-    public IO<RenderContent> Change(Func<TState, TState> change) => body.Changed(this, change);
+    public IO<RenderContent> Change(Func<TState, TState> change) => body.Changed(change);
 
-    protected abstract Material Simulated(TState state);
+    protected abstract Material Simulated(TState state, RenderTexture.TextureGeneration generation);
 
     public sealed override string TypeName => body.TypeName;
 
@@ -76,15 +76,15 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial
 
     public sealed override IEnumerable<string> FilesToEmbed => body.FilesToEmbed;
 
-    public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => (bitmap = body.Icon(size).ValueUnsafe()) is not null;
+    public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => body.Icon(size, out bitmap);
 
-    protected sealed override void OnAddUserInterfaceSections() => body.Sections(this);
+    protected sealed override void OnAddUserInterfaceSections() => body.Sections();
 
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, body.Excluded(excludeParameterNames));
 
     public sealed override void SimulateMaterial(ref Material simulation, RenderTexture.TextureGeneration tg) {
         Material target = simulation;
-        if (!Session.Run((from built in Products.Of(() => Simulated(body.State())) from copied in IO.lift(() => target.CopyFrom(built)) select true).Bracket(), failed: false))
+        if (!Session.Run(Products.Of(() => Simulated(body.State(), tg)).Bind(built => IO.lift(() => target.CopyFrom(built))).Map(static _ => true), failed: false))
             base.SimulateMaterial(ref simulation, tg);
     }
 }
@@ -97,7 +97,7 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture
 
     public TState State => body.State();
 
-    public IO<RenderContent> Change(Func<TState, TState> change) => body.Changed(this, change);
+    public IO<RenderContent> Change(Func<TState, TState> change) => body.Changed(change);
 
     protected abstract Color4f Sample(TState state, Point3d uvw, Vector3d duvwdx, Vector3d duvwdy);
 
@@ -107,9 +107,9 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture
 
     public sealed override IEnumerable<string> FilesToEmbed => body.FilesToEmbed;
 
-    public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => (bitmap = body.Icon(size).ValueUnsafe()) is not null;
+    public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => body.Icon(size, out bitmap);
 
-    protected sealed override void OnAddUserInterfaceSections() => body.Sections(this);
+    protected sealed override void OnAddUserInterfaceSections() => body.Sections();
 
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, body.Excluded(excludeParameterNames));
 
@@ -129,7 +129,7 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment
 
     public TState State => body.State();
 
-    public IO<RenderContent> Change(Func<TState, TState> change) => body.Changed(this, change);
+    public IO<RenderContent> Change(Func<TState, TState> change) => body.Changed(change);
 
     protected abstract IO<Unit> Simulated(TState state, SimulatedEnvironment simulation, bool isForDataOnly);
 
@@ -139,9 +139,9 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment
 
     public sealed override IEnumerable<string> FilesToEmbed => body.FilesToEmbed;
 
-    public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => (bitmap = body.Icon(size).ValueUnsafe()) is not null;
+    public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => body.Icon(size, out bitmap);
 
-    protected sealed override void OnAddUserInterfaceSections() => body.Sections(this);
+    protected sealed override void OnAddUserInterfaceSections() => body.Sections();
 
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, body.Excluded(excludeParameterNames));
 
