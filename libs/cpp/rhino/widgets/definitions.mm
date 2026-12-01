@@ -1,6 +1,6 @@
 #include <algorithm>
+#include <array>
 #include <bit>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -24,26 +24,35 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PARTS]
+
+template <typename Build, typename... Values>
+    requires std::invocable<Build&, Values...>
+auto build_from(Build build, std::expected<Values, Refusal>... parts) -> std::expected<std::invoke_result_t<Build&, Values...>, Refusal> {
+    const std::array<std::optional<Refusal>, sizeof...(Values)> refusals{(parts ? std::optional<Refusal>{} : std::optional{parts.error()})...};
+    const auto refused = std::ranges::find_if(refusals, [](const std::optional<Refusal>& refusal) { return refusal.has_value(); });
+    return refused == refusals.end() ? std::expected<std::invoke_result_t<Build&, Values...>, Refusal>{std::invoke(build, *std::move(parts)...)} : std::unexpected{**refused};
+}
+
 // --- [VALUES]
 
 auto validate(bool valid) -> std::expected<void, Refusal> { return valid ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Invalid}; }
 
-auto unit(double value) -> std::expected<double, Refusal> { return std::isfinite(value) && value >= 0.0 && value <= 1.0 ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::Invalid}; }
+auto transparency_of(double value) -> std::expected<double, Refusal> { return value >= 0.0 && value <= 1.0 ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::Invalid}; }
 
-auto positive(double value) -> std::expected<double, Refusal> { return std::isfinite(value) && value > 0.0 ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::Invalid}; }
+auto point_of(const RasmRhinoPoint& face) -> std::expected<ON_3dPoint, Refusal> { return check(std::bit_cast<ON_3dPoint>(face)); }
 
-auto points_of(std::span<const RasmRhinoPoint> points) -> std::expected<std::vector<ON_3dPoint>, Refusal> {
-    std::vector<ON_3dPoint> converted = points | std::views::transform([](const RasmRhinoPoint& point) { return std::bit_cast<ON_3dPoint>(point); }) | std::ranges::to<std::vector>();
-    return std::ranges::all_of(converted, &ON_3dPoint::IsValid) ? std::expected<std::vector<ON_3dPoint>, Refusal>{std::move(converted)} : std::unexpected{Refusal::Invalid};
+auto interval_of(const RasmRhinoInterval& face) -> std::expected<ON_Interval, Refusal> { return check(std::bit_cast<ON_Interval>(face)); }
+
+auto description_of(const RasmRhinoShortDescription& face) -> Description {
+    return {.singular = *static_cast<const ON_wString*>(face.singular), .plural = *static_cast<const ON_wString*>(face.plural)};
 }
-
-auto text_of(const void* const& text) -> ON_wString { return *static_cast<const ON_wString*>(text); }
 
 // --- [TEXTURES]
 
-auto texture_of(const void* const& path) -> ON_Texture {
+auto texture_of(const ON_wString& path) -> ON_Texture {
     ON_Texture texture;
-    texture.m_image_file_reference.SetFullPath(static_cast<const wchar_t*>(text_of(path)), false);
+    texture.m_image_file_reference.SetFullPath(static_cast<const wchar_t*>(path), false);
     return texture;
 }
 
@@ -51,9 +60,10 @@ auto pick(std::span<const ON_Texture> textures, std::uint32_t index) -> std::exp
     return index < textures.size() ? std::expected<ON_Texture, Refusal>{textures[index]} : std::unexpected{Refusal::Outside};
 }
 
-template <typename Face>
-auto picks(std::span<const ON_Texture> textures, const Face& face) -> std::expected<std::vector<ON_Texture>, Refusal> {
-    return elements_of(face.textures, face.texture_count).and_then([textures](std::span<const std::uint32_t> indices) { return decode_each(indices, std::bind_front(pick, textures)); });
+auto unit_of(const RasmRhinoWidgetUnitShape& face, std::span<const ON_Texture> textures) -> std::expected<UnitShape, Refusal> {
+    return build_from([](const ON_Xform& xform, std::vector<ON_Texture> picked) { return UnitShape{.xform = xform, .textures = std::move(picked)}; },
+                      check(std::bit_cast<ON_Xform>(face.xform)),
+                      elements_of(face.textures, face.texture_count).and_then([textures](std::span<const std::uint32_t> indices) { return decode_each(indices, std::bind_front(pick, textures)); }));
 }
 
 // --- [SHAPES]
@@ -72,145 +82,107 @@ auto normal_of(RasmRhinoWidgetNormal normal) -> std::expected<CRhinoWidgetGeomet
     return std::unexpected{Refusal::Invalid};
 }
 
-auto sweep_of(const RasmRhinoWidgetSweep& face) -> std::expected<CRhinoWidgetGeometry::CSweep, Refusal> {
-    return validate(std::isfinite(face.horizontal.t0) && std::isfinite(face.horizontal.t1) && std::isfinite(face.vertical.t0) && std::isfinite(face.vertical.t1) && face.latitudes >= 0
-                    && face.longitudes >= 0 && face.latitude_highlight >= 0 && face.longitude_highlight >= 0)
-        .transform([&face] {
-            CRhinoWidgetGeometry::CSweep sweep;
-            sweep.angles = {.dHorzSweepSta = face.horizontal.t0, .dHorzSweepEnd = face.horizontal.t1, .dVertSweepSta = face.vertical.t0, .dVertSweepEnd = face.vertical.t1};
-            sweep.iNumLat = face.latitudes;
-            sweep.iNumLon = face.longitudes;
-            sweep.iHighlightLatMod = face.latitude_highlight;
-            sweep.iHighlightLonMod = face.longitude_highlight;
-            return sweep;
-        });
-}
-
-auto optional_sweep_of(const RasmRhinoWidgetSweep* _Nullable const& face) -> std::expected<std::optional<CRhinoWidgetGeometry::CSweep>, Refusal> {
-    return face == nullptr ? std::expected<std::optional<CRhinoWidgetGeometry::CSweep>, Refusal>{std::nullopt}
-                           : sweep_of(*face).transform([](const CRhinoWidgetGeometry::CSweep& sweep) { return std::optional{sweep}; });
+auto sweep_of(std::optional<const RasmRhinoWidgetSweep&> face) -> std::expected<std::optional<CRhinoWidgetGeometry::CSweep>, Refusal> {
+    if (!face) {
+        return std::optional<CRhinoWidgetGeometry::CSweep>{};
+    }
+    return validate(face->latitudes >= 0 && face->longitudes >= 0 && face->latitude_highlight >= 0 && face->longitude_highlight >= 0).and_then([&face] {
+        return build_from(
+            [&face](const ON_Interval& horizontal, const ON_Interval& vertical) {
+                CRhinoWidgetGeometry::CSweep sweep;
+                sweep.angles = {.dHorzSweepSta = horizontal[0], .dHorzSweepEnd = horizontal[1], .dVertSweepSta = vertical[0], .dVertSweepEnd = vertical[1]};
+                sweep.iNumLat = face->latitudes;
+                sweep.iNumLon = face->longitudes;
+                sweep.iHighlightLatMod = face->latitude_highlight;
+                sweep.iHighlightLonMod = face->longitude_highlight;
+                return std::optional{sweep};
+            },
+            interval_of(face->horizontal),
+            interval_of(face->vertical));
+    });
 }
 
 auto corners_of(const RasmRhinoWidgetCorners& face) -> std::expected<ClippingPlane, Refusal> {
-    const ClippingPlane plane{
-        .corner_a = std::bit_cast<ON_3dPoint>(face.corner_a),
-        .corner_b = std::bit_cast<ON_3dPoint>(face.corner_b),
-        .corner_c = std::bit_cast<ON_3dPoint>(face.corner_c),
-        .corner_d = std::bit_cast<ON_3dPoint>(face.corner_d),
-    };
-    return validate(plane.corner_a.IsValid() && plane.corner_b.IsValid() && plane.corner_c.IsValid() && plane.corner_d.IsValid()).transform([&plane] { return plane; });
+    return build_from(
+        [](const ON_3dPoint& corner_a, const ON_3dPoint& corner_b, const ON_3dPoint& corner_c, const ON_3dPoint& corner_d) {
+            return ClippingPlane{.corner_a = corner_a, .corner_b = corner_b, .corner_c = corner_c, .corner_d = corner_d};
+        },
+        point_of(face.corner_a),
+        point_of(face.corner_b),
+        point_of(face.corner_c),
+        point_of(face.corner_d));
 }
 
 auto text_shape_of(const RasmRhinoWidgetText& face) -> std::expected<Text, Refusal> {
-    return plane_of(face.plane).and_then([&face](const ON_Plane& plane) {
-        return positive(face.height).transform([&face, &plane](double height) { return Text{.plane = plane, .text = text_of(face.text), .height = height}; });
-    });
+    return build_from([&face](const ON_Plane& plane, double height) { return Text{.plane = plane, .text = *static_cast<const ON_wString*>(face.text), .height = height}; },
+                      plane_of(face.plane),
+                      positive(face.height));
 }
 
 auto plane_texture_of(const RasmRhinoWidgetPlaneTexture& face, std::span<const ON_Texture> textures) -> std::expected<PlaneTexture, Refusal> {
-    const ON_Interval x = std::bit_cast<ON_Interval>(face.x);
-    const ON_Interval y = std::bit_cast<ON_Interval>(face.y);
-    return validate(x.IsValid() && y.IsValid()).and_then([&face] { return plane_of(face.plane); }).and_then([&face, textures, &x, &y](const ON_Plane& plane) {
-        return pick(textures, face.texture).and_then([&face, &plane, &x, &y](const ON_Texture& texture) {
-            return unit(face.transparency).transform([&plane, &texture, &x, &y](double transparency) {
-                return PlaneTexture{.plane = plane, .texture = texture, .x = x, .y = y, .transparency = transparency};
-            });
-        });
-    });
+    return build_from(
+        [](const ON_Plane& plane, const ON_Texture& texture, const ON_Interval& horizontal, const ON_Interval& vertical, double transparency) {
+            return PlaneTexture{.plane = plane, .texture = texture, .x = horizontal, .y = vertical, .transparency = transparency};
+        },
+        plane_of(face.plane),
+        pick(textures, face.texture),
+        interval_of(face.x),
+        interval_of(face.y),
+        transparency_of(face.transparency));
 }
 
 auto sphere_texture_of(const RasmRhinoWidgetSphereTexture& face, std::span<const ON_Texture> textures) -> std::expected<SphereTexture, Refusal> {
-    return validate(std::bit_cast<ON_Interval>(face.horizontal).IsValid() && std::bit_cast<ON_Interval>(face.vertical).IsValid())
-        .and_then([&face] { return sphere_of(face.sphere); })
-        .and_then([&face, textures](const ON_Sphere& sphere) {
-            return pick(textures, face.texture).and_then([&face, &sphere](const ON_Texture& texture) {
-                return unit(face.transparency).transform([&face, &sphere, &texture](double transparency) {
-                    return SphereTexture{.sphere = sphere,
-                                         .texture = texture,
-                                         .horizontal = std::bit_cast<ON_Interval>(face.horizontal),
-                                         .vertical = std::bit_cast<ON_Interval>(face.vertical),
-                                         .transparency = transparency};
-                });
-            });
-        });
+    return build_from(
+        [](const ON_Sphere& sphere, const ON_Texture& texture, const ON_Interval& horizontal, const ON_Interval& vertical, double transparency) {
+            return SphereTexture{.sphere = sphere, .texture = texture, .horizontal = horizontal, .vertical = vertical, .transparency = transparency};
+        },
+        sphere_of(face.sphere),
+        pick(textures, face.texture),
+        interval_of(face.horizontal),
+        interval_of(face.vertical),
+        transparency_of(face.transparency));
 }
 
 auto cylinder_texture_of(const RasmRhinoWidgetCylinderTexture& face, std::span<const ON_Texture> textures) -> std::expected<CylinderTexture, Refusal> {
-    return validate(std::bit_cast<ON_Interval>(face.horizontal).IsValid()).and_then([&face] { return cylinder_of(face.cylinder); }).and_then([&face, textures](const ON_Cylinder& cylinder) {
-        return pick(textures, face.texture).and_then([&face, &cylinder](const ON_Texture& texture) {
-            return unit(face.transparency).transform([&face, &cylinder, &texture](double transparency) {
-                return CylinderTexture{.cylinder = cylinder, .texture = texture, .horizontal = std::bit_cast<ON_Interval>(face.horizontal), .transparency = transparency};
-            });
-        });
-    });
+    return build_from(
+        [](const ON_Cylinder& cylinder, const ON_Texture& texture, const ON_Interval& horizontal, double transparency) {
+            return CylinderTexture{.cylinder = cylinder, .texture = texture, .horizontal = horizontal, .transparency = transparency};
+        },
+        cylinder_of(face.cylinder),
+        pick(textures, face.texture),
+        interval_of(face.horizontal),
+        transparency_of(face.transparency));
 }
 
 auto cylinder_cap_texture_of(const RasmRhinoWidgetCylinderCapTexture& face, std::span<const ON_Texture> textures) -> std::expected<CylinderCapTexture, Refusal> {
-    return cylinder_of(face.cylinder)
-        .and_then([&face, textures](const ON_Cylinder& cylinder) {
-            return pick(textures, face.texture).transform([&cylinder](const ON_Texture& texture) {
-                return CylinderCapTexture{.cylinder = cylinder, .texture = texture, .transparency = 0.0, .top = false};
-            });
-        })
-        .and_then([&face](CylinderCapTexture shape) {
-            return unit(face.transparency).and_then([&face, &shape](double transparency) {
-                return boolean_of<RasmRhinoWidgetEndBottom, RasmRhinoWidgetEndTop>(face.end).transform([&shape, transparency](bool top) {
-                    shape.transparency = transparency;
-                    shape.top = top;
-                    return std::move(shape);
-                });
-            });
-        });
-}
-
-auto box_of(const RasmRhinoWidgetBox& face, std::span<const ON_Texture> textures) -> std::expected<Box, Refusal> {
-    return check(std::bit_cast<ON_Xform>(face.xform)).and_then([&face, textures](const ON_Xform& xform) {
-        return picks(textures, face).transform([&xform](std::vector<ON_Texture> picked) { return Box{.xform = xform, .textures = std::move(picked)}; });
-    });
+    return build_from(
+        [](const ON_Cylinder& cylinder, const ON_Texture& texture, double transparency, bool top) {
+            return CylinderCapTexture{.cylinder = cylinder, .texture = texture, .transparency = transparency, .top = top};
+        },
+        cylinder_of(face.cylinder),
+        pick(textures, face.texture),
+        transparency_of(face.transparency),
+        boolean_of<RasmRhinoWidgetEndBottom, RasmRhinoWidgetEndTop>(face.end));
 }
 
 auto plane_shape_of(const RasmRhinoWidgetPlane& face, std::span<const ON_Texture> textures) -> std::expected<Plane, Refusal> {
-    return normal_of(face.normal)
-        .and_then([&face](CRhinoWidgetGeometry::eDrawNormal normal) {
-            return boolean_of<RasmRhinoWidgetCapOpen, RasmRhinoWidgetCapCapped>(face.cap).transform(
-                [normal](bool capped) { return Plane{.xform = ON_Xform::IdentityTransformation, .textures = {}, .normal = normal, .capped = capped}; });
-        })
-        .and_then([&face, textures](Plane shape) {
-            return check(std::bit_cast<ON_Xform>(face.xform)).and_then([&face, textures, &shape](const ON_Xform& xform) {
-                return picks(textures, face).transform([&shape, &xform](std::vector<ON_Texture> picked) {
-                    shape.xform = xform;
-                    shape.textures = std::move(picked);
-                    return std::move(shape);
-                });
-            });
-        });
+    return build_from([](UnitShape unit, CRhinoWidgetGeometry::eDrawNormal normal, bool capped) { return Plane{.unit = std::move(unit), .normal = normal, .capped = capped}; },
+                      unit_of(face.unit, textures),
+                      normal_of(face.normal),
+                      boolean_of<RasmRhinoWidgetCapOpen, RasmRhinoWidgetCapCapped>(face.cap));
 }
 
 auto cylinder_shape_of(const RasmRhinoWidgetCylinder& face, std::span<const ON_Texture> textures) -> std::expected<Cylinder, Refusal> {
-    return optional_sweep_of(face.sweep)
-        .and_then([&face](std::optional<CRhinoWidgetGeometry::CSweep> sweep) {
-            return boolean_of<RasmRhinoWidgetCapOpen, RasmRhinoWidgetCapCapped>(face.cap).transform(
-                [&sweep](bool capped) { return Cylinder{.xform = ON_Xform::IdentityTransformation, .textures = {}, .sweep = std::move(sweep), .capped = capped}; });
-        })
-        .and_then([&face, textures](Cylinder shape) {
-            return check(std::bit_cast<ON_Xform>(face.xform)).and_then([&face, textures, &shape](const ON_Xform& xform) {
-                return picks(textures, face).transform([&shape, &xform](std::vector<ON_Texture> picked) {
-                    shape.xform = xform;
-                    shape.textures = std::move(picked);
-                    return std::move(shape);
-                });
-            });
-        });
+    return build_from([](UnitShape unit, const std::optional<CRhinoWidgetGeometry::CSweep>& sweep, bool capped) { return Cylinder{.unit = std::move(unit), .sweep = sweep, .capped = capped}; },
+                      unit_of(face.unit, textures),
+                      sweep_of(face.sweep == nullptr ? std::nullopt : std::optional<const RasmRhinoWidgetSweep&>{*face.sweep}),
+                      boolean_of<RasmRhinoWidgetCapOpen, RasmRhinoWidgetCapCapped>(face.cap));
 }
 
 auto ellipsoid_of(const RasmRhinoWidgetEllipsoid& face, std::span<const ON_Texture> textures) -> std::expected<Ellipsoid, Refusal> {
-    return check(std::bit_cast<ON_Xform>(face.xform)).and_then([&face, textures](const ON_Xform& xform) {
-        return picks(textures, face).and_then([&face, &xform](std::vector<ON_Texture> picked) {
-            return optional_sweep_of(face.sweep).transform([&xform, &picked](std::optional<CRhinoWidgetGeometry::CSweep> sweep) {
-                return Ellipsoid{.xform = xform, .textures = std::move(picked), .sweep = std::move(sweep)};
-            });
-        });
-    });
+    return build_from([](UnitShape unit, const std::optional<CRhinoWidgetGeometry::CSweep>& sweep) { return Ellipsoid{.unit = std::move(unit), .sweep = sweep}; },
+                      unit_of(face.unit, textures),
+                      sweep_of(face.sweep == nullptr ? std::nullopt : std::optional<const RasmRhinoWidgetSweep&>{*face.sweep}));
 }
 
 auto shape_of(const RasmRhinoWidgetPrimitive& face, std::span<const ON_Texture> textures) -> std::expected<Shape, Refusal> {
@@ -219,9 +191,9 @@ auto shape_of(const RasmRhinoWidgetPrimitive& face, std::span<const ON_Texture> 
     case RasmRhinoWidgetPrimitiveKindLine:
         return line_of(shape.line);
     case RasmRhinoWidgetPrimitiveKindArrow:
-        return line_of(shape.arrow).transform([](const ON_Line& line) { return Arrow{.line = line}; });
+        return line_of(shape.line).transform([](const ON_Line& line) { return Arrow{.line = line}; });
     case RasmRhinoWidgetPrimitiveKindDottedLine:
-        return line_of(shape.dotted_line).transform([](const ON_Line& line) { return DottedLine{.line = line}; });
+        return line_of(shape.line).transform([](const ON_Line& line) { return DottedLine{.line = line}; });
     case RasmRhinoWidgetPrimitiveKindArc:
         return arc_of(shape.arc);
     case RasmRhinoWidgetPrimitiveKindCircle:
@@ -241,7 +213,7 @@ auto shape_of(const RasmRhinoWidgetPrimitive& face, std::span<const ON_Texture> 
     case RasmRhinoWidgetPrimitiveKindCylinderCapTexture:
         return cylinder_cap_texture_of(shape.cylinder_cap_texture, textures);
     case RasmRhinoWidgetPrimitiveKindBox:
-        return box_of(shape.box, textures);
+        return unit_of(shape.box, textures).transform([](UnitShape unit) { return Box{.unit = std::move(unit)}; });
     case RasmRhinoWidgetPrimitiveKindPlane:
         return plane_shape_of(shape.plane, textures);
     case RasmRhinoWidgetPrimitiveKindCylinder:
@@ -256,27 +228,36 @@ auto shape_of(const RasmRhinoWidgetPrimitive& face, std::span<const ON_Texture> 
 
 // --- [PRIMITIVES]
 
-auto style_of(const RasmRhinoWidgetStyle& face, const ON_UUID& object) -> std::expected<CRhWidgetDrawAttr, Refusal> {
-    return validate(face.thickness > 0).transform([&face, &object] {
+auto style_of(std::optional<const RasmRhinoWidgetStyle&> face) -> std::expected<std::optional<CRhWidgetDrawAttr>, Refusal> {
+    if (!face) {
+        return std::optional<CRhWidgetDrawAttr>{};
+    }
+    return validate(face->thickness > 0).transform([&face] {
         CRhWidgetDrawAttr style;
-        style.m_col = color_of(face.color);
-        style.m_thickness = face.thickness;
-        style.m_pattern = face.pattern;
-        style.m_uuid_object = object;
-        return style;
+        style.m_col = color_of(face->color);
+        style.m_thickness = face->thickness;
+        style.m_pattern = face->pattern;
+        return std::optional{style};
     });
-}
-
-auto optional_style_of(const RasmRhinoWidgetPrimitive& face) -> std::expected<std::optional<CRhWidgetDrawAttr>, Refusal> {
-    return face.style == nullptr ? std::expected<std::optional<CRhWidgetDrawAttr>, Refusal>{std::nullopt}
-                                 : style_of(*face.style, std::bit_cast<ON_UUID>(face.object)).transform([](const CRhWidgetDrawAttr& style) { return std::optional{style}; });
 }
 
 auto primitive_of(std::span<const ON_Texture> textures, const RasmRhinoWidgetPrimitive& face) -> std::expected<Primitive, Refusal> {
-    return shape_of(face, textures).and_then([&face](Shape shape) {
-        return optional_style_of(face).transform(
-            [&face, &shape](std::optional<CRhWidgetDrawAttr> style) { return Primitive{.shape = std::move(shape), .style = std::move(style), .object = std::bit_cast<ON_UUID>(face.object)}; });
-    });
+    return build_from(
+        [&face](Shape shape, const std::optional<CRhWidgetDrawAttr>& style) { return Primitive{.shape = std::move(shape), .style = style, .object = std::bit_cast<ON_UUID>(face.object)}; },
+        shape_of(face, textures),
+        style_of(face.style == nullptr ? std::nullopt : std::optional<const RasmRhinoWidgetStyle&>{*face.style}));
+}
+
+auto primitives_of(const RasmRhinoWidgetDefinition& face) -> std::expected<std::vector<Primitive>, Refusal> {
+    return elements_of(face.textures, face.texture_count)
+        .transform([](std::span<const void* const> paths) {
+            return paths | std::views::transform([](const void* path) { return texture_of(*static_cast<const ON_wString*>(path)); }) | std::ranges::to<std::vector>();
+        })
+        .and_then([&face](const std::vector<ON_Texture>& textures) {
+            return elements_of(face.primitives, face.primitive_count).and_then([&textures](std::span<const RasmRhinoWidgetPrimitive> primitives) {
+                return decode_each(primitives, std::bind_front(primitive_of, std::span{textures}));
+            });
+        });
 }
 
 // --- [GRIPS]
@@ -295,80 +276,31 @@ auto grip_color_of(RasmRhinoWidgetGripKind kind) -> std::expected<ON_Color, Refu
     return std::unexpected{Refusal::Invalid};
 }
 
-auto grip_from(std::size_t count, const RasmRhinoWidgetGrip& face) -> std::expected<Grip, Refusal> {
-    return validate(std::bit_cast<ON_3dPoint>(face.location).IsValid())
-        .and_then([&face, count] { return face.opposite < count ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Outside}; })
-        .and_then([&face] { return grip_color_of(face.kind); })
-        .and_then([&face](const ON_Color& color) {
-            return constraint_of(face.constraint).and_then([&face, &color](Constraint constraint) {
-                return elements_of(face.snap_points, face.snap_point_count).and_then(points_of).transform([&face, &color, &constraint](std::vector<ON_3dPoint> snaps) {
-                    return Grip{
-                        .constraint = std::move(constraint),
-                        .snaps = std::move(snaps),
-                        .location = std::bit_cast<ON_3dPoint>(face.location),
-                        .color = color,
-                        .opposite = static_cast<int>(face.opposite),
-                    };
-                });
-            });
-        });
+auto grip_of(std::size_t count, const RasmRhinoWidgetGrip& face) -> std::expected<Grip, Refusal> {
+    if (face.opposite >= count) {
+        return std::unexpected{Refusal::Outside};
+    }
+    return build_from(
+        [&face](Constraint constraint, std::vector<ON_3dPoint> snaps, const ON_3dPoint& location, const ON_Color& color) {
+            return Grip{.constraint = std::move(constraint), .snaps = std::move(snaps), .location = location, .color = color, .opposite = static_cast<int>(face.opposite)};
+        },
+        constraint_of(face.constraint),
+        elements_of(face.snap_points, face.snap_point_count).and_then(points_of),
+        point_of(face.location),
+        grip_color_of(face.kind));
 }
 
-// --- [DEFINITIONS]
-
-auto uuids_of(std::span<const RasmRhinoUuid> ids) -> std::vector<ON_UUID> {
-    return ids | std::views::transform([](const RasmRhinoUuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
-}
-
-auto base_of(const RasmRhinoWidgetDefinition& face) -> std::expected<WidgetDefinition, Refusal> {
-    return unit(face.transparency).and_then([&face](double transparency) {
-        return boolean_of<RasmRhinoWidgetMotionStays, RasmRhinoWidgetMotionFollows>(face.motion).and_then([&face, transparency](bool follows) {
-            return elements_of(face.associated, face.associated_count).transform([&face, transparency, follows](std::span<const RasmRhinoUuid> ids) {
-                return WidgetDefinition{
-                    .primitives = {},
-                    .grips = {},
-                    .associated = uuids_of(ids),
-                    .description = {.singular = text_of(face.singular), .plural = text_of(face.plural)},
-                    .transparency = transparency,
-                    .origin = 0,
-                    .follows = follows,
-                };
-            });
-        });
+auto grips_of(const RasmRhinoWidgetDefinition& face) -> std::expected<std::vector<Grip>, Refusal> {
+    return elements_of(face.grips, face.grip_count).and_then([&face](std::span<const RasmRhinoWidgetGrip> grips) {
+        return std::in_range<int>(grips.size()) && (grips.empty() ? face.origin == 0 : face.origin < grips.size()) ? decode_each(grips, std::bind_front(grip_of, grips.size()))
+                                                                                                                   : std::unexpected{Refusal::Outside};
     });
-}
-
-auto with_grips(WidgetDefinition definition, const RasmRhinoWidgetDefinition& face) -> std::expected<WidgetDefinition, Refusal> {
-    return elements_of(face.grips, face.grip_count)
-        .and_then([&face](std::span<const RasmRhinoWidgetGrip> grips) {
-            return std::in_range<int>(grips.size()) && (grips.empty() ? face.origin == 0 : face.origin < grips.size()) ? decode_each(grips, std::bind_front(grip_from, grips.size()))
-                                                                                                                       : std::unexpected{Refusal::Outside};
-        })
-        .transform([&definition, &face](std::vector<Grip> grips) {
-            definition.grips = std::move(grips);
-            definition.origin = static_cast<int>(face.origin);
-            return std::move(definition);
-        });
-}
-
-auto with_primitives(WidgetDefinition definition, const RasmRhinoWidgetDefinition& face) -> std::expected<WidgetDefinition, Refusal> {
-    return elements_of(face.textures, face.texture_count)
-        .transform([](std::span<const void* const> paths) { return paths | std::views::transform(texture_of) | std::ranges::to<std::vector>(); })
-        .and_then([&face](const std::vector<ON_Texture>& textures) {
-            return elements_of(face.primitives, face.primitive_count).and_then([&textures](std::span<const RasmRhinoWidgetPrimitive> primitives) {
-                return decode_each(primitives, std::bind_front(primitive_of, std::span<const ON_Texture>{textures}));
-            });
-        })
-        .transform([&definition](std::vector<Primitive> primitives) {
-            definition.primitives = std::move(primitives);
-            return std::move(definition);
-        });
 }
 
 // --- [PHANTOMS]
 
-auto curve_of(const void* const& geometry) -> std::expected<ON_NurbsCurve, Refusal> {
-    return cast<ON_Curve>(*static_cast<const ON_Geometry*>(geometry)).and_then([](const ON_Curve& curve) {
+auto curve_of(const ON_Geometry& geometry) -> std::expected<ON_NurbsCurve, Refusal> {
+    return cast<ON_Curve>(geometry).and_then([](const ON_Curve& curve) {
         ON_NurbsCurve nurbs;
         return curve.GetNurbForm(nurbs) != 0 ? std::expected<ON_NurbsCurve, Refusal>{std::move(nurbs)} : std::unexpected{Refusal::Invalid};
     });
@@ -385,29 +317,43 @@ auto bounds_of(std::span<const ON_NurbsCurve> curves, std::span<const ON_3dPoint
     });
 }
 
-auto description_of(const RasmRhinoPhantomDefinition& face) -> std::expected<std::optional<Description>, Refusal> {
-    return (face.singular == nullptr) != (face.plural == nullptr) ? std::unexpected{Refusal::Invalid}
-           : face.singular == nullptr                             ? std::expected<std::optional<Description>, Refusal>{std::nullopt}
-                                                                  : std::expected<std::optional<Description>, Refusal>{Description{.singular = text_of(face.singular), .plural = text_of(face.plural)}};
-}
-
 }
 
 auto widget_definition_of(const RasmRhinoWidgetDefinition& face) -> std::expected<WidgetDefinition, Refusal> {
-    return base_of(face).and_then([&face](WidgetDefinition definition) { return with_grips(std::move(definition), face); }).and_then([&face](WidgetDefinition definition) {
-        return with_primitives(std::move(definition), face);
-    });
+    return build_from(
+        [&face](std::vector<Primitive> primitives, std::vector<Grip> grips, std::span<const RasmRhinoUuid> associated, double transparency, bool follows) {
+            return WidgetDefinition{
+                .primitives = std::move(primitives),
+                .grips = std::move(grips),
+                .associated = associated | std::views::transform([](const RasmRhinoUuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>(),
+                .description = description_of(face.description),
+                .transparency = transparency,
+                .origin = static_cast<int>(face.origin),
+                .follows = follows,
+            };
+        },
+        primitives_of(face),
+        grips_of(face),
+        elements_of(face.associated, face.associated_count),
+        transparency_of(face.transparency),
+        boolean_of<RasmRhinoWidgetMotionStays, RasmRhinoWidgetMotionFollows>(face.motion));
 }
 
 auto phantom_definition_of(const RasmRhinoPhantomDefinition& face) -> std::expected<PhantomDefinition, Refusal> {
-    return elements_of(face.curves, face.curve_count).and_then([](std::span<const void* const> curves) { return decode_each(curves, curve_of); }).and_then([&face](std::vector<ON_NurbsCurve> curves) {
-        return elements_of(face.points, face.point_count).and_then(points_of).and_then([&face, &curves](std::vector<ON_3dPoint> points) {
-            return description_of(face).transform([&curves, &points](std::optional<Description> description) {
-                const ON_BoundingBox box = bounds_of(curves, points);
-                return PhantomDefinition{.curves = std::move(curves), .points = std::move(points), .description = std::move(description), .box = box};
-            });
-        });
-    });
+    return build_from(
+        [&face](std::vector<ON_NurbsCurve> curves, std::vector<ON_3dPoint> points) {
+            const ON_BoundingBox box = bounds_of(curves, points);
+            return PhantomDefinition{
+                .curves = std::move(curves),
+                .points = std::move(points),
+                .description = face.description == nullptr ? std::nullopt : std::optional{description_of(*face.description)},
+                .box = box,
+            };
+        },
+        elements_of(face.curves, face.curve_count).and_then([](std::span<const void* const> curves) {
+            return decode_each(curves, [](const void* curve) { return curve_of(*static_cast<const ON_Geometry*>(curve)); });
+        }),
+        elements_of(face.points, face.point_count).and_then(points_of));
 }
 
 }

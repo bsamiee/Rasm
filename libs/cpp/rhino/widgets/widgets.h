@@ -97,6 +97,11 @@ typedef struct RasmRhinoWidgetSweep {
     int32_t longitude_highlight;
 } RasmRhinoWidgetSweep;
 
+typedef struct RasmRhinoShortDescription {
+    const void* _Nonnull singular;
+    const void* _Nonnull plural;
+} RasmRhinoShortDescription;
+
 typedef struct RasmRhinoWidgetCorners {
     RasmRhinoPoint corner_a;
     RasmRhinoPoint corner_b;
@@ -140,39 +145,31 @@ typedef struct RasmRhinoWidgetCylinderCapTexture {
     double transparency;
 } RasmRhinoWidgetCylinderCapTexture;
 
-typedef struct RasmRhinoWidgetBox {
+typedef struct RasmRhinoWidgetUnitShape {
     RasmRhinoXform xform;
     const uint32_t* _Nullable textures;
     size_t texture_count;
-} RasmRhinoWidgetBox;
+} RasmRhinoWidgetUnitShape;
 
 typedef struct RasmRhinoWidgetPlane {
-    RasmRhinoXform xform;
+    RasmRhinoWidgetUnitShape unit;
     RasmRhinoWidgetCap cap;
     RasmRhinoWidgetNormal normal;
-    const uint32_t* _Nullable textures;
-    size_t texture_count;
 } RasmRhinoWidgetPlane;
 
 typedef struct RasmRhinoWidgetCylinder {
-    RasmRhinoXform xform;
-    RasmRhinoWidgetCap cap;
+    RasmRhinoWidgetUnitShape unit;
     const RasmRhinoWidgetSweep* _Nullable sweep;
-    const uint32_t* _Nullable textures;
-    size_t texture_count;
+    RasmRhinoWidgetCap cap;
 } RasmRhinoWidgetCylinder;
 
 typedef struct RasmRhinoWidgetEllipsoid {
-    RasmRhinoXform xform;
+    RasmRhinoWidgetUnitShape unit;
     const RasmRhinoWidgetSweep* _Nullable sweep;
-    const uint32_t* _Nullable textures;
-    size_t texture_count;
 } RasmRhinoWidgetEllipsoid;
 
 typedef union RasmRhinoWidgetShape {
     RasmRhinoLine line;
-    RasmRhinoLine arrow;
-    RasmRhinoLine dotted_line;
     RasmRhinoArc arc;
     RasmRhinoCircle circle;
     RasmRhinoEllipse ellipse;
@@ -182,7 +179,7 @@ typedef union RasmRhinoWidgetShape {
     RasmRhinoWidgetSphereTexture sphere_texture;
     RasmRhinoWidgetCylinderTexture cylinder_texture;
     RasmRhinoWidgetCylinderCapTexture cylinder_cap_texture;
-    RasmRhinoWidgetBox box;
+    RasmRhinoWidgetUnitShape box;
     RasmRhinoWidgetPlane plane;
     RasmRhinoWidgetCylinder cylinder;
     RasmRhinoWidgetEllipsoid ellipsoid;
@@ -210,15 +207,14 @@ typedef struct RasmRhinoWidgetDefinition {
     size_t primitive_count;
     const RasmRhinoWidgetGrip* _Nullable grips;
     size_t grip_count;
-    uint32_t origin;
     const void* _Nonnull const* _Nullable textures;
     size_t texture_count;
-    double transparency;
     const RasmRhinoUuid* _Nullable associated;
     size_t associated_count;
+    RasmRhinoShortDescription description;
+    double transparency;
+    uint32_t origin;
     RasmRhinoWidgetMotion motion;
-    const void* _Nonnull singular;
-    const void* _Nonnull plural;
 } RasmRhinoWidgetDefinition;
 
 typedef struct RasmRhinoWidgetDrop {
@@ -250,8 +246,7 @@ typedef struct RasmRhinoPhantomDefinition {
     size_t curve_count;
     const RasmRhinoPoint* _Nullable points;
     size_t point_count;
-    const void* _Nullable singular;
-    const void* _Nullable plural;
+    const RasmRhinoShortDescription* _Nullable description;
 } RasmRhinoPhantomDefinition;
 
 typedef struct RasmRhinoPhantomCallbacks {

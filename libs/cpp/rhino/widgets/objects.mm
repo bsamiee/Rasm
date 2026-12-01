@@ -1,15 +1,17 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 #include "runtime/handles.hpp"
@@ -26,13 +28,35 @@ namespace rasm::rhino::widgets {
 
 namespace {
 
+auto network_order(ON_UUID id) noexcept -> ON_UUID {
+    if constexpr (std::endian::native == std::endian::little) {
+        id.Data1 = std::byteswap(id.Data1);
+        id.Data2 = std::byteswap(id.Data2);
+        id.Data3 = std::byteswap(id.Data3);
+    }
+    return id;
+}
+
 auto class_of(const ON_UUID& product, std::string_view name, const ON_ClassId& base) -> const ON_ClassId& {
-    const ClassIdentity identity = class_identity(product, name);
-    if (const ON_ClassId* const registered = ON_ClassId::ClassId(identity.id); registered != nullptr) {
+    const auto space = std::bit_cast<std::array<std::byte, sizeof(ON_UUID)>>(network_order(product));
+    ON_SHA1 digest;
+    digest.AccumulateBytes(space.data(), space.size());
+    digest.AccumulateBytes(name.data(), name.size());
+    const ON_SHA1_Hash hash = digest.Hash();
+    const ON_UUID id = network_order(std::bit_cast<ON_UUID>([&hash] {
+        std::array<std::uint8_t, sizeof(ON_UUID)> bytes{};
+        std::ranges::copy(std::span{hash.m_digest}.first<sizeof(ON_UUID)>(), bytes.begin());
+        bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0FU) | 0x50U);
+        bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3FU) | 0x80U);
+        return bytes;
+    }()));
+    if (const ON_ClassId* const registered = ON_ClassId::ClassId(id); registered != nullptr) {
         return *registered;
     }
-    ON_String id;
-    return *std::make_unique<ON_ClassId>(identity.name.c_str(), base.ClassName(), nullptr, ON_UuidToString(identity.id, id)).release();
+    ON_String product_text;
+    ON_String id_text;
+    const std::string class_name = std::format("{} {}", name, std::string_view{ON_UuidToString(product, product_text)});
+    return *std::make_unique<ON_ClassId>(class_name.c_str(), base.ClassName(), nullptr, ON_UuidToString(id, id_text)).release();
 }
 
 }
@@ -94,22 +118,11 @@ struct SnapShape {
 };
 
 struct SnapShapes {
-    static auto operator()(const ON_Line&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const Arrow&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const DottedLine&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const ON_Arc&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const ON_Circle&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const ON_Ellipse&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const ClippingPlane&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const Text&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const PlaneTexture&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const SphereTexture&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const CylinderTexture&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const CylinderCapTexture&) -> std::optional<SnapShape> { return std::nullopt; }
-    static auto operator()(const Box& box) -> std::optional<SnapShape> { return SnapShape{.geometry = sng_box, .xform = box.xform}; }
-    static auto operator()(const Plane& plane) -> std::optional<SnapShape> { return SnapShape{.geometry = plane.capped ? sng_plane_uvw : sng_plane_uv, .xform = plane.xform}; }
-    static auto operator()(const Cylinder& cylinder) -> std::optional<SnapShape> { return SnapShape{.geometry = sng_cylinder, .xform = cylinder.xform}; }
-    static auto operator()(const Ellipsoid& ellipsoid) -> std::optional<SnapShape> { return SnapShape{.geometry = sng_sphere, .xform = ellipsoid.xform}; }
+    static auto operator()(const auto&) -> std::optional<SnapShape> { return std::nullopt; }
+    static auto operator()(const Box& box) -> std::optional<SnapShape> { return SnapShape{.geometry = sng_box, .xform = box.unit.xform}; }
+    static auto operator()(const Plane& plane) -> std::optional<SnapShape> { return SnapShape{.geometry = plane.capped ? sng_plane_uvw : sng_plane_uv, .xform = plane.unit.xform}; }
+    static auto operator()(const Cylinder& cylinder) -> std::optional<SnapShape> { return SnapShape{.geometry = sng_cylinder, .xform = cylinder.unit.xform}; }
+    static auto operator()(const Ellipsoid& ellipsoid) -> std::optional<SnapShape> { return SnapShape{.geometry = sng_sphere, .xform = ellipsoid.unit.xform}; }
     static auto operator()(const Axes& axes) -> std::optional<SnapShape> { return SnapShape{.geometry = sng_axes, .xform = axes.xform}; }
 };
 
@@ -169,10 +182,10 @@ auto DefinedWidget::NewGrip(int index) const -> CRhinoWidgetGrip* { return std::
 auto DefinedWidget::GripOriginIndex() const -> int { return engine_->definition().origin; }
 
 auto DefinedWidget::GripOppositeIndex(int index, int count) const -> int {
-    return grip_of(engine_->definition(), index).transform([](const Grip& grip) { return grip.opposite; }).value_or(CRhinoWidget::GripOppositeIndex(index, count));
+    return grip_at(engine_->definition(), index).transform([](const Grip& grip) { return grip.opposite; }).value_or(CRhinoWidget::GripOppositeIndex(index, count));
 }
 
-auto DefinedWidget::GetGripPoints(ON_3dPointArray& points) const -> void { static_cast<ON_SimpleArray<ON_3dPoint>&>(points) = simple_array_of(engine_->definition().grips, &Grip::location); }
+auto DefinedWidget::GetGripPoints(ON_3dPointArray& points) const -> void { assign_range(points, engine_->definition().grips, &Grip::location); }
 
 // --- [ASSOCIATION]
 
@@ -265,17 +278,17 @@ auto DefinedWidget::document_serial() const -> std::optional<unsigned int> {
 
 auto DefinedWidget::notify(RasmRhinoWidgetEventKind kind, RasmRhinoWidgetInput input) const -> void {
     const std::shared_ptr<WidgetEngine> engine = engine_;
-    RasmRhinoXform answer = std::bit_cast<RasmRhinoXform>(frame_);
-    std::ignore = engine->ask(event_of(kind, input, answer));
+    auto answer = std::bit_cast<RasmRhinoXform>(frame_);
+    engine->notify(event_of(kind, input, answer));
 }
 
 auto DefinedWidget::ask(RasmRhinoWidgetEventKind kind, RasmRhinoWidgetInput input) const -> std::optional<ON_Xform> {
     const std::shared_ptr<WidgetEngine> engine = engine_;
-    RasmRhinoXform answer = std::bit_cast<RasmRhinoXform>(frame_);
+    auto answer = std::bit_cast<RasmRhinoXform>(frame_);
     const std::optional<unsigned int> document = document_serial();
     const unsigned int serial = RuntimeSerialNumber();
     const RasmRhinoStatus status = engine->ask(event_of(kind, input, answer));
-    const ON_Xform answered = std::bit_cast<ON_Xform>(answer);
+    const auto answered = std::bit_cast<ON_Xform>(answer);
     const bool present = !document || (CRhinoObject::FromRuntimeSerialNumber(*document, serial) == this && !IsDeleted());
     return status == RasmRhinoStatusDone && present && answered.IsValid() ? std::optional{answered} : std::nullopt;
 }
@@ -284,40 +297,22 @@ auto DefinedWidget::ask(RasmRhinoWidgetEventKind kind, RasmRhinoWidgetInput inpu
 
 namespace {
 
-auto validate(const ON_Xform& frame) -> std::expected<void, Refusal> { return frame.IsValid() ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Invalid}; }
-
-auto insert_widget(CRhinoDoc& document, const ON_Xform& frame, const std::shared_ptr<WidgetEngine>& engine) -> std::expected<ON_UUID, Refusal> {
+auto insert_widget(const ON_Xform& frame, CRhinoDoc& document, const std::shared_ptr<WidgetEngine>& engine) -> std::expected<ON_UUID, Refusal> {
     const ON_UUID id = RhCreateWidget(document, std::make_unique<DefinedWidget>(engine, frame).release());
     return ON_UuidIsNil(id) ? std::unexpected{Refusal::Declined} : std::expected<ON_UUID, Refusal>{id};
 }
 
 auto create_widget(const std::shared_ptr<State>& state, std::uint32_t document, const RasmRhinoWidgetDefinition& face, const ON_Xform& frame, const RasmRhinoWidgetCallbacks& callbacks)
     -> std::expected<Created, Refusal> {
-    return validate(frame).and_then([&face] { return widget_definition_of(face); }).and_then([&state, document, &frame, &callbacks](WidgetDefinition definition) {
-        return document_of(document).and_then([&state, &frame, &callbacks, &definition](CRhinoDoc& target) {
-            return add<WidgetEngine>(state, std::move(definition), callbacks, std::bind_front(insert_widget, std::ref(target), std::cref(frame)));
-        });
+    return check(frame).and_then([&face](const ON_Xform&) { return widget_definition_of(face); }).and_then([&state, document, &frame, &callbacks](WidgetDefinition definition) {
+        return add<WidgetEngine>(state, document, std::move(definition), callbacks, std::bind_front(insert_widget, std::cref(frame)));
     });
-}
-
-auto redefine_engine(WidgetDefinition definition, const std::shared_ptr<WidgetEngine>& engine) -> void {
-    engine->define(std::move(definition));
-    for (const unsigned int serial : engine->live()) {
-        if (const std::optional<DefinedWidget&> widget = engine->object(serial)) {
-            widget->redefine();
-        }
-    }
-}
-
-auto define_widget(State& state, RasmRhinoHandle handle, const RasmRhinoWidgetDefinition& face) -> std::expected<void, Refusal> {
-    return widget_definition_of(face).and_then(
-        [&state, handle](WidgetDefinition definition) { return find<WidgetEngine>(state, handle).transform(std::bind_front(redefine_engine, std::move(definition))); });
 }
 
 auto find_associated(const CRhinoObject& object, ON_SimpleArray<ON_UUID>& ids) -> void {
     ON_SimpleArray<CRhinoWidget*> found;
     RhFindWidgetsAssociatedWithObject(object, found);
-    ids = simple_array_of(found, [](const CRhinoWidget* widget) { return widget->ModelObjectId(); });
+    assign_range(ids, found, [](const CRhinoWidget* widget) { return widget->ModelObjectId(); });
 }
 
 auto frame_of(const RasmRhinoObject& object) -> std::expected<RasmRhinoXform, Refusal> {
@@ -368,7 +363,7 @@ extern "C" RasmRhinoStatus rasm_rhino_widgets_create(RasmRhinoSession* _Nonnull 
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_define(RasmRhinoSession* _Nonnull session, RasmRhinoWidgetHandle widget, const RasmRhinoWidgetDefinition* _Nonnull definition) noexcept {
-    return status_of(define_widget(*session->widgets, widget.handle, *definition));
+    return status_of(widget_definition_of(*definition).and_then(std::bind_front(define<WidgetEngine>, std::ref(*session->widgets), widget.handle)));
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_delete(RasmRhinoSession* _Nonnull session, RasmRhinoWidgetHandle widget) noexcept {

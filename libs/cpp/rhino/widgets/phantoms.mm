@@ -26,9 +26,6 @@ DefinedPhantomObject::DefinedPhantomObject(std::shared_ptr<PhantomEngine> engine
     UpdateBoundingBox();
 }
 
-DefinedPhantomObject::DefinedPhantomObject(const DefinedPhantomObject& other)
-    : CRhinoPhantomObject{other}, engine_{other.engine_} {}
-
 DefinedPhantomObject::~DefinedPhantomObject() { engine_->detach(*this); }
 
 // --- [IDENTITY]
@@ -99,11 +96,12 @@ auto point_hit(const CRhinoPickContext& context, const ON_3dPoint& point) -> std
 }
 
 auto nearest_hit(const CRhinoPickContext& context, const PhantomDefinition& definition) -> std::optional<Hit> {
-    const auto nearer = [](std::optional<Hit> best, std::optional<Hit> candidate) {
-        return candidate && (!best || candidate->distance < best->distance || (!(best->distance < candidate->distance) && candidate->depth > best->depth)) ? candidate : best;
-    };
-    const std::optional<Hit> curved = std::ranges::fold_left(definition.curves | std::views::transform(std::bind_front(curve_hit, std::cref(context))), std::optional<Hit>{}, nearer);
-    return std::ranges::fold_left(definition.points | std::views::transform(std::bind_front(point_hit, std::cref(context))), curved, nearer);
+    const auto present = [](const std::optional<Hit>& hit) { return hit.has_value(); };
+    const auto held = [](const std::optional<Hit>& hit) { return *hit; };
+    std::vector<Hit> hits =
+        definition.curves | std::views::transform(std::bind_front(curve_hit, std::cref(context))) | std::views::filter(present) | std::views::transform(held) | std::ranges::to<std::vector>();
+    hits.append_range(definition.points | std::views::transform(std::bind_front(point_hit, std::cref(context))) | std::views::filter(present) | std::views::transform(held));
+    return hits.empty() ? std::nullopt : std::optional{std::ranges::min(hits, {}, [](const Hit& hit) { return std::pair{hit.distance, -hit.depth}; })};
 }
 
 }
@@ -114,7 +112,7 @@ auto DefinedPhantomObject::Pick(const CRhinoPickContext& context, CRhinoObjRefAr
     if (!context.PickBox(definition.box, &inside)) {
         return 0;
     }
-    const std::optional<CRhinoObjRef> reference = [this, &context, &definition, inside]() -> std::optional<CRhinoObjRef> {
+    const std::optional<CRhinoObjRef> reference = [this, &context, &definition, inside] -> std::optional<CRhinoObjRef> {
         switch (context.m_pick_style) {
         case CRhinoPickContext::no_pick:
             return std::nullopt;
@@ -179,21 +177,6 @@ auto DefinedPhantomObject::redefine() -> void { UpdateBoundingBox(); }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto point_snap(const CRhinoSnapContext& context, const CRhinoObject& object, const ON_3dPoint& point) -> std::optional<CRhinoSnapEvent> {
-    if (!context.SnapToPoint(point, context.m_bCheckVisibility)) {
-        return std::nullopt;
-    }
-    CRhinoSnapEvent event;
-    event.m_objref = CRhinoObjRef{&object};
-    event.m_snap_mode = CRhinoAppSettings::os_point;
-    event.m_near_point = point;
-    event.m_snap___point = point;
-    context.GetSnapDepth(point, &event.m_near_depth, &event.m_near_distance);
-    event.m_snap_depth = event.m_near_depth;
-    event.m_snap_distance = event.m_near_distance;
-    return event;
-}
-
 namespace {
 
 auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<PhantomEngine>& engine) -> std::expected<ON_UUID, Refusal> {
@@ -202,26 +185,6 @@ auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<PhantomEngine>& e
         return std::unexpected{Refusal::Declined};
     }
     return phantom.release()->ModelObjectId();
-}
-
-auto add_phantom(const std::shared_ptr<State>& state, std::uint32_t document, const RasmRhinoPhantomDefinition& face, const RasmRhinoPhantomCallbacks& callbacks) -> std::expected<Created, Refusal> {
-    return phantom_definition_of(face).and_then([&state, document, &callbacks](PhantomDefinition definition) {
-        return document_of(document).and_then(
-            [&state, &callbacks, &definition](CRhinoDoc& target) { return add<PhantomEngine>(state, std::move(definition), callbacks, std::bind_front(insert_phantom, std::ref(target))); });
-    });
-}
-
-auto define_phantom(State& state, RasmRhinoHandle handle, const RasmRhinoPhantomDefinition& face) -> std::expected<void, Refusal> {
-    return phantom_definition_of(face).and_then([&state, handle](PhantomDefinition definition) {
-        return find<PhantomEngine>(state, handle).transform([&definition](const std::shared_ptr<PhantomEngine>& engine) {
-            engine->define(std::move(definition));
-            for (const unsigned int serial : engine->live()) {
-                if (const std::optional<DefinedPhantomObject&> phantom = engine->object(serial)) {
-                    phantom->redefine();
-                }
-            }
-        });
-    });
 }
 
 }
@@ -234,15 +197,17 @@ extern "C" RasmRhinoStatus rasm_rhino_widgets_phantom_object_add(RasmRhinoSessio
                                                                  RasmRhinoPhantomCallbacks callbacks,
                                                                  RasmRhinoPhantomObjectHandle* _Nonnull phantom,
                                                                  RasmRhinoUuid* _Nonnull id) noexcept {
-    return status_of(add_phantom(session->widgets, document, *definition, callbacks).transform([phantom, id](const Created& created) noexcept {
-        *phantom = {.handle = created.handle};
-        *id = std::bit_cast<RasmRhinoUuid>(created.id);
-    }));
+    return status_of(phantom_definition_of(*definition)
+                         .and_then([session, document, callbacks](PhantomDefinition decoded) { return add<PhantomEngine>(session->widgets, document, std::move(decoded), callbacks, insert_phantom); })
+                         .transform([phantom, id](const Created& created) noexcept {
+                             *phantom = {.handle = created.handle};
+                             *id = std::bit_cast<RasmRhinoUuid>(created.id);
+                         }));
 }
 
 extern "C" RasmRhinoStatus
 rasm_rhino_widgets_phantom_object_define(RasmRhinoSession* _Nonnull session, RasmRhinoPhantomObjectHandle phantom, const RasmRhinoPhantomDefinition* _Nonnull definition) noexcept {
-    return status_of(define_phantom(*session->widgets, phantom.handle, *definition));
+    return status_of(phantom_definition_of(*definition).and_then(std::bind_front(define<PhantomEngine>, std::ref(*session->widgets), phantom.handle)));
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_phantom_object_delete(RasmRhinoSession* _Nonnull session, RasmRhinoPhantomObjectHandle phantom) noexcept {

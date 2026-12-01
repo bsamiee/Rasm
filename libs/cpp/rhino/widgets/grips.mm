@@ -19,7 +19,7 @@ namespace rasm::rhino::widgets {
 
 DefinedWidgetGrip::DefinedWidgetGrip(std::shared_ptr<WidgetEngine> engine, int index)
     : engine_{std::move(engine)}, index_{index} {
-    SetGripColor(grip_of(engine_->definition(), index_).transform([](const Grip& grip) { return grip.color; }).value_or(ON_Color::UnsetColor));
+    SetGripColor(grip_at(engine_->definition(), index_).transform([](const Grip& grip) { return grip.color; }).value_or(ON_Color::UnsetColor));
 }
 
 DefinedWidgetGrip::DefinedWidgetGrip(const DefinedWidgetGrip& other)
@@ -69,8 +69,6 @@ auto placement_of(const CRhinoWidget& widget) -> std::optional<Placement> {
     return inverse.Invert() ? std::optional{Placement{.xform = xform, .inverse = inverse}} : std::nullopt;
 }
 
-auto nearer(const ON_3dPoint& origin, const ON_3dPoint& first, const ON_3dPoint& second) -> ON_3dPoint { return origin.DistanceTo(first) <= origin.DistanceTo(second) ? first : second; }
-
 auto closest(const ON_Curve& curve, const ON_3dPoint& point) -> ON_3dPoint {
     double parameter = 0.0;
     return curve.GetClosestPoint(point, &parameter) ? curve.PointAt(parameter) : point;
@@ -114,29 +112,32 @@ struct Along {
         ON_3dPoint first = ON_3dPoint::UnsetPoint;
         ON_3dPoint second = ON_3dPoint::UnsetPoint;
         const int hits = ON_Intersect(ray, sphere, first, second);
-        return hits == 0 ? second : hits == 1 ? first : nearer(ray.from, first, second);
+        return hits == 0 ? second : hits == 1 ? first : std::ranges::min({first, second}, {}, [this](const ON_3dPoint& point) { return ray.from.DistanceTo(point); });
     }
 
     auto operator()(const ON_Cylinder& cylinder) const -> ON_3dPoint {
         ON_3dPoint first = ON_3dPoint::UnsetPoint;
         ON_3dPoint second = ON_3dPoint::UnsetPoint;
         const int hits = ON_Intersect(ray, cylinder, first, second);
-        return hits == 0 ? second : hits == 1 ? first : hits == 2 ? nearer(ray.from, first, second) : cylinder.ClosestPointTo(proposed);
+        return hits == 0   ? second
+               : hits == 1 ? first
+               : hits == 2 ? std::ranges::min({first, second}, {}, [this](const ON_3dPoint& point) { return ray.from.DistanceTo(point); })
+                           : cylinder.ClosestPointTo(proposed);
     }
 
     auto operator()(const std::shared_ptr<const ON_Curve>& curve) const -> ON_3dPoint { return closest(*curve, proposed); }
 };
 
-auto snapped(const CRhinoViewport& viewport, const ON_Line& line, const Placement& placement, std::span<const ON_3dPoint> targets, const CRhinoObject& grip) -> std::optional<ON_3dPoint> {
+auto find_snap(const CRhinoViewport& viewport, const ON_Line& line, const Placement& placement, std::span<const ON_3dPoint> targets, const CRhinoObject& grip) -> std::optional<ON_3dPoint> {
     const CRhinoView* const view = viewport.ParentView();
-    if (view == nullptr || targets.empty()) {
+    const std::optional<ON_Xform> screen = [&viewport] {
+        ON_Xform xform = ON_Xform::IdentityTransformation;
+        return viewport.VP().GetXform(ON::world_cs, ON::screen_cs, xform) ? std::optional{xform} : std::nullopt;
+    }();
+    if (view == nullptr || targets.empty() || !screen) {
         return std::nullopt;
     }
-    ON_Xform screen = ON_Xform::IdentityTransformation;
-    if (!viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen)) {
-        return std::nullopt;
-    }
-    const ON_3dPoint mouse = screen * line.from;
+    const ON_3dPoint mouse = *screen * line.from;
     CRhinoSnapContext context;
     if (!context.SetSnapXform(view, mouse.x, mouse.y)) {
         return std::nullopt;
@@ -156,7 +157,7 @@ auto snapped(const CRhinoViewport& viewport, const ON_Line& line, const Placemen
 
 auto DefinedWidgetGrip::DragGrip(CRhinoViewport& viewport, ON_Line line, ON_3dVector delta) -> void {
     const CRhinoWidget* const owner = CRhinoWidget::Cast(Owner());
-    const std::optional<const Grip&> grip = grip_of(engine_->definition(), index_);
+    const std::optional<const Grip&> grip = grip_at(engine_->definition(), index_);
     const std::optional<Placement> placement = owner == nullptr ? std::nullopt : placement_of(*owner);
     if (!grip || !placement) {
         CRhinoWidgetGrip::DragGrip(viewport, line, delta);
@@ -170,7 +171,7 @@ auto DefinedWidgetGrip::DragGrip(CRhinoViewport& viewport, ON_Line line, ON_3dVe
         return local;
     }();
     const ON_3dPoint along = held.constraint.visit(Along{.ray = ray, .proposed = placed.inverse * (GripBasePoint() + delta)});
-    const ON_3dPoint target = snapped(viewport, line, placed, held.snaps, *this)
+    const ON_3dPoint target = find_snap(viewport, line, placed, held.snaps, *this)
                                   .transform([&held, &placed](const ON_3dPoint& point) { return held.constraint.visit(Nearest{.point = placed.inverse * point}); })
                                   .value_or(along);
     MoveGrip(placed.xform * target);

@@ -56,13 +56,13 @@ auto stretch_of(const ON_Xform& xform, const ON_3dVector& axis) -> double { retu
 
 auto scale(const ON_Interval& interval, double factor) -> ON_Interval { return {interval[0] * factor, interval[1] * factor}; }
 
-auto place(const ON_Xform& xform, ON_Plane plane) -> std::optional<ON_Plane> { return plane.Transform(xform) ? std::optional{plane} : std::nullopt; }
-
-auto place(const ON_Xform& xform, ON_Circle circle) -> std::optional<ON_Circle> { return circle.Transform(xform) ? std::optional{circle} : std::nullopt; }
-
-auto place(const ON_Xform& xform, ON_Arc arc) -> std::optional<ON_Arc> { return arc.Transform(xform) ? std::optional{arc} : std::nullopt; }
-
-auto place(const ON_Xform& xform, ON_Sphere sphere) -> std::optional<ON_Sphere> { return sphere.Transform(xform) ? std::optional{sphere} : std::nullopt; }
+template <typename Shape>
+    requires requires(Shape shape, const ON_Xform& xform) {
+        { shape.Transform(xform) } -> std::convertible_to<bool>;
+    }
+auto place(const ON_Xform& xform, Shape shape) -> std::optional<Shape> {
+    return shape.Transform(xform) ? std::optional{shape} : std::nullopt;
+}
 
 auto place(const ON_Xform& xform, const ON_Ellipse& ellipse) -> std::optional<ON_Ellipse> {
     if (!xform.IsAffine()) {
@@ -101,7 +101,7 @@ struct Emitter {
     ON_UUID object;
 
     template <std::invocable Draw>
-    auto textured(const std::vector<ON_Texture>& textures, Draw draw) const -> void {
+    auto with_textures(const std::vector<ON_Texture>& textures, Draw draw) const -> void {
         geometry.get().SetTexturesForDrawCache(textures);
         std::invoke(draw);
         geometry.get().SetTexturesForDrawCache({});
@@ -121,8 +121,8 @@ struct Emitter {
 
     auto operator()(const ON_Circle& circle) const -> void {
         if (const std::optional<ON_Ellipse> moved = place(placement, ON_Ellipse{circle})) {
-            if (moved->IsCircle()) {
-                cache.get().AddCircle(ON_Circle{moved->plane, moved->radius[0]}, object);
+            if (const auto [radius, _] = moved->radius; moved->IsCircle()) {
+                cache.get().AddCircle(ON_Circle{moved->plane, radius}, object);
             } else {
                 cache.get().AddEllipse(*moved, object);
             }
@@ -176,20 +176,21 @@ struct Emitter {
     }
 
     auto operator()(const Box& box) const -> void {
-        textured(box.textures, [this, &box] { geometry.get().AddBoxToDrawCache(cache, placement * box.xform, object); });
+        with_textures(box.unit.textures, [this, &box] { geometry.get().AddBoxToDrawCache(cache, placement * box.unit.xform, object); });
     }
 
     auto operator()(const Plane& plane) const -> void {
-        textured(plane.textures, [this, &plane] { geometry.get().AddPlaneToDrawCache(cache, placement * plane.xform, object, plane.capped, plane.normal); });
+        with_textures(plane.unit.textures, [this, &plane] { geometry.get().AddPlaneToDrawCache(cache, placement * plane.unit.xform, object, plane.capped, plane.normal); });
     }
 
     auto operator()(const Cylinder& cylinder) const -> void {
-        textured(cylinder.textures,
-                 [this, &cylinder] { geometry.get().AddCylinderToDrawCache(cache, placement * cylinder.xform, object, cylinder.capped, cylinder.sweep ? &*cylinder.sweep : nullptr); });
+        with_textures(cylinder.unit.textures,
+                      [this, &cylinder] { geometry.get().AddCylinderToDrawCache(cache, placement * cylinder.unit.xform, object, cylinder.capped, cylinder.sweep ? &*cylinder.sweep : nullptr); });
     }
 
     auto operator()(const Ellipsoid& ellipsoid) const -> void {
-        textured(ellipsoid.textures, [this, &ellipsoid] { geometry.get().AddEllipsoidToDrawCache(cache, placement * ellipsoid.xform, object, ellipsoid.sweep ? &*ellipsoid.sweep : nullptr); });
+        with_textures(ellipsoid.unit.textures,
+                      [this, &ellipsoid] { geometry.get().AddEllipsoidToDrawCache(cache, placement * ellipsoid.unit.xform, object, ellipsoid.sweep ? &*ellipsoid.sweep : nullptr); });
     }
 
     auto operator()(const Axes& axes) const -> void { geometry.get().AddAxesToDrawCache(cache, placement * axes.xform, object); }
