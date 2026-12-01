@@ -11,23 +11,15 @@ namespace Rasm.Rhino.Persistence;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal delegate bool SettingRead<T>(PersistentSettings settings, string key, out T value, IEnumerable<string> legacyKeyList);
-
-internal delegate bool SettingDefault<T>(PersistentSettings settings, string key, out T value);
+internal delegate bool SettingRead<T>(PersistentSettings settings, string key, out T value);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[Union(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record SettingsRoot {
     internal abstract Fin<PersistentSettings> Settings { get; }
 
     internal abstract Option<PlugIn> Owner { get; }
-
-    public sealed record ApplicationNode : SettingsRoot {
-        internal override Fin<PersistentSettings> Settings => PersistentSettings.RhinoAppSettings;
-
-        internal override Option<PlugIn> Owner => None;
-    }
 
     public sealed record PlugInNode(Guid Id) : SettingsRoot {
         internal override Fin<PersistentSettings> Settings => PersistentSettings.FromPlugInId(Id);
@@ -52,73 +44,83 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     // --- [NODES]
 
-    public static readonly SettingsNode Application = new(new SettingsRoot.ApplicationNode());
+    public static SettingsNode Application => new(new SettingsRoot.PlugInNode(RhinoApp.CurrentRhinoId));
 
-    public static readonly SettingsNode Options = Application.Child("Options");
+    public static SettingsNode Options => Application.Child("Options");
+
+    internal bool OwnedByRhino => Root == Application.Root;
 
     public SettingsNode Child(string key) => this with { Path = Path.Add(key) };
 
     public IO<Option<PersistentSettings>> Existing =>
-        IO.lift(() => Root.Settings.Map(root => Path.Fold(Some(root), static (held, key) => held.Bind(parent => Conversions.Present(parent.TryGetChild(key, out PersistentSettings child), child)))));
+        IO.lift(() => Root.Settings.Map(root => Path.Fold(Some(root), static (held, key) =>
+            held.Filter(parent => parent.ChildKeys.Contains(key)).Map(parent => parent.GetChild(key)))));
 
     public IO<PersistentSettings> Created =>
         IO.lift(() => Root.Settings.Map(root => Path.Fold(root, static (parent, key) => parent.AddChild(key))));
 
     public IO<Unit> Delete(string key) =>
-        Existing.Map(held => held.Iter(node => node.DeleteChild(key)));
+        from found in Existing
+        from deleted in IO.lift(() => found.Filter(node => node.ChildKeys.Contains(key)).Iter(node => node.DeleteChild(key)))
+        select deleted;
 
     // --- [READS]
 
     public IO<Option<T>> Default<T>(string key) where T : notnull =>
-        Existing.Map(held => held.Bind(node => SettingOverloads<T>.Default(node, key)));
+        from found in Existing
+        from value in IO.lift(() => found.Bind(node => SettingOverloads<T>.Default(node, key)))
+        select value;
 
     public IO<Seq<(string Key, Option<Type> Type)>> Keys =>
-        Existing.Map(static held => (from node in held.ToSeq() from key in toSeq(node.Keys) select (Key: key, Type: Typed(node, key))).Strict());
-
-    private static Option<Type> Typed(PersistentSettings node, string key) => Conversions.Present(node.TryGetSettingType(key, out Type type), type);
+        from found in Existing
+        from keys in IO.lift(() => found.ToSeq()
+            .Bind(static node => Names(node).Values.Map(key => (Key: key, Type: Conversions.Present(node.TryGetSettingType(key, out Type type), type))))
+            .Strict())
+        select keys;
 
     public IO<Seq<SettingsNode>> Children =>
-        Existing.Map(held => held.ToSeq().Bind(static node => toSeq(node.ChildKeys)).Map(Child).Strict());
+        from found in Existing
+        from children in IO.lift(() => found.ToSeq().Bind(static node => toSeq(node.ChildKeys)).Map(Child).Strict())
+        select children;
+
+    internal static (Seq<string> Children, Seq<string> Values) Names(PersistentSettings settings) => (toSeq(settings.ChildKeys), toSeq(settings.Keys));
 
     // --- [EVENTS]
 
-    public HostEvent<Unit> Saved =>
-        Root.Switch(
-            applicationNode: static _ => SettingsSaved,
-            plugInNode: static root => root.Id == RhinoApp.CurrentRhinoId ? SettingsSaved : Owned(root).Choose(static _ => Some(unit)),
-            commandNode: static root => Owned(root).Choose(static _ => Some(unit)),
-            windowPositionNode: static root => Owned(root).Choose(static _ => Some(unit)));
+    public HostEvent<Unit> Saved => Saves.Choose(static _ => Some(unit));
 
     public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino =>
-        Owned(Root).Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
+        Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
 
-    private static HostEvent<PersistentSettingsSavedEventArgs> Owned(SettingsRoot root) =>
-        new($"{root}.SettingsSaved", deliver =>
-            IO.lift(() => root.Owner).Bind(found => found.Match(
-                Some: plugIn => Subscriptions.On<PersistentSettingsSavedEventArgs>(h => plugIn.SettingsSaved += h, h => plugIn.SettingsSaved -= h).Attach(deliver),
-                None: static () => IO.pure(unit))));
+    private HostEvent<PersistentSettingsSavedEventArgs> Saves =>
+        OwnedByRhino
+            ? RhinoSaves
+            : new($"{Root}.{nameof(PlugIn.SettingsSaved)}", deliver =>
+                IO.lift(() => Root.Owner).Bind(found => found.Match(
+                    Some: plugIn => Subscriptions.On<PersistentSettingsSavedEventArgs>(h => plugIn.SettingsSaved += h, h => plugIn.SettingsSaved -= h).Attach(deliver),
+                    None: static () => IO.pure(unit))));
+
+    private static readonly HostEvent<PersistentSettingsSavedEventArgs> RhinoSaves =
+        Subscriptions.On<PersistentSettingsSavedEventArgs>(static handler => add_SettingsSaved(owner: null, handler), static handler => remove_SettingsSaved(owner: null, handler));
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern void add_SettingsSaved([UnsafeAccessorType("Rhino.RhinoApp, RhinoCommon")] object? owner, EventHandler<PersistentSettingsSavedEventArgs> value);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern void remove_SettingsSaved([UnsafeAccessorType("Rhino.RhinoApp, RhinoCommon")] object? owner, EventHandler<PersistentSettingsSavedEventArgs> value);
-
-    private static readonly HostEvent<Unit> SettingsSaved =
-        Subscriptions.On<PersistentSettingsSavedEventArgs>(static handler => add_SettingsSaved(owner: null, handler), static handler => remove_SettingsSaved(owner: null, handler))
-            .Choose(static _ => Some(unit));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class PersistentSettingsConfigurationProvider(Func<PersistentSettings> root) : ConfigurationProvider {
-    public override void Load() =>
-        Data = new Dictionary<string, string?>(Rows(root(), []).Map(static row => KeyValuePair.Create(row.Key, (string?)row.Value)), StringComparer.OrdinalIgnoreCase);
+    public override void Load() => Data = new Dictionary<string, string?>(Rows(root(), []), StringComparer.OrdinalIgnoreCase);
 
-    private static Seq<(string Key, string Value)> Rows(PersistentSettings settings, Seq<string> path) =>
-        toSeq(settings.Keys).Choose(key => SettingOverloads<string>.Read(settings, key, []).Map(value => (Key: ConfigurationPath.Combine(path.Add(key)), Value: value)))
-        + toSeq(settings.ChildKeys).Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child)))
-            .Bind(held => Rows(held.Child, path.Add(held.Key)));
+    private static Seq<KeyValuePair<string, string?>> Rows(PersistentSettings settings, Seq<string> path) =>
+        SettingsNode.Names(settings) switch {
+            var (children, values) =>
+                values.Choose(key => SettingOverloads<string>.Read(settings, key).Map(value => KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)value)))
+                + children.Bind(key => Rows(settings.GetChild(key), path.Add(key))),
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -127,77 +129,47 @@ internal static class SettingOverloads<T> where T : notnull {
 
     // --- [OVERLOADS]
 
-    private const BindingFlags Exact = BindingFlags.Public | BindingFlags.Instance | BindingFlags.ExactBinding;
-    private const string Writes = "Set";
-    private const string Reads = "TryGet";
+    private static readonly Option<SettingRead<T>> Reader = Bound<SettingRead<T>>(static name =>
+        name is not (nameof(PersistentSettings.TryGetDefault) or nameof(PersistentSettings.TryGetSettingIsReadOnly) or nameof(PersistentSettings.TryGetSettingIsHiddenFromUserInterface)));
 
-    private static readonly Option<MethodInfo> Writer =
-        toSeq(typeof(PersistentSettings).GetMethods(BindingFlags.Public | BindingFlags.Instance)).Find(static method => !string.Equals(method.Name, nameof(PersistentSettings.SetDefault), StringComparison.Ordinal) && method.Name.StartsWith(Writes, StringComparison.Ordinal) && !method.IsGenericMethod
-            && method.ReturnType == typeof(void) && method.GetParameters() is [{ ParameterType: var key }, { ParameterType: var value }] && key == typeof(string) && value == typeof(T));
+    private static readonly Option<SettingRead<T>> DefaultReader = Bound<SettingRead<T>>(static name => name is nameof(PersistentSettings.TryGetDefault));
 
-    private static readonly Option<SettingRead<T>> Reader =
-        Writer.Bind(static writer => Optional(typeof(PersistentSettings).GetMethod(
-                string.Concat(Reads, writer.Name.AsSpan(Writes.Length)), Exact, [typeof(string), typeof(T).MakeByRefType(), typeof(IEnumerable<string>)])))
-            .Map(static method => method.CreateDelegate<SettingRead<T>>());
+    private static readonly Option<Action<PersistentSettings, string, T>> Writer =
+        Bound<Action<PersistentSettings, string, T>>(static name => name is not nameof(PersistentSettings.SetDefault));
 
-    private static readonly Option<Action<PersistentSettings, string, T>> Typed =
-        Reader.IsSome ? Writer.Map(static method => method.CreateDelegate<Action<PersistentSettings, string, T>>()) : None;
+    private static readonly Option<Action<PersistentSettings, string, T>> DefaultWriter =
+        Bound<Action<PersistentSettings, string, T>>(static name => name is nameof(PersistentSettings.SetDefault))
+        || Bound<Func<PersistentSettings, string, T, T>>(static _ => true)
+            .Map(static Action<PersistentSettings, string, T> (read) => (settings, key, fallback) => read(settings, key, fallback));
 
-    private static readonly Option<Action<PersistentSettings, string, T>> Defaulter =
-        Optional(typeof(PersistentSettings).GetMethod(nameof(PersistentSettings.SetDefault), Exact, [typeof(string), typeof(T)]))
-            .Map(static method => method.CreateDelegate<Action<PersistentSettings, string, T>>());
+    private static Option<TDelegate> Bound<TDelegate>(Func<string, bool> named) where TDelegate : Delegate =>
+        from signature in Optional(typeof(TDelegate).GetMethod(nameof(Action.Invoke)))
+        from method in toSeq(typeof(PersistentSettings).GetMethods(BindingFlags.Public | BindingFlags.Instance))
+            .Filter(method => method.IsGenericMethodDefinition == typeof(T).IsEnum && named(method.Name))
+            .Map(static method => method.IsGenericMethodDefinition ? method.MakeGenericMethod(typeof(T)) : method)
+            .Find(method => method.ReturnType == signature.ReturnType && Types(method).Prepend(typeof(PersistentSettings)).SequenceEqual(Types(signature)))
+        select method.CreateDelegate<TDelegate>();
 
-    private static readonly Option<SettingDefault<T>> DefaultReader =
-        Optional(typeof(PersistentSettings).GetMethod(nameof(PersistentSettings.TryGetDefault), Exact, [typeof(string), typeof(T).MakeByRefType()]))
-            .Map(static method => method.CreateDelegate<SettingDefault<T>>());
+    private static IEnumerable<Type> Types(MethodInfo method) => method.GetParameters().Select(static parameter => parameter.ParameterType);
 
     // --- [VALUES]
 
-    internal static Fin<Unit> Supported => Fault.Unless(typeof(T).IsEnum || Typed.IsSome, RhinoReason.Unsupported, typeof(T));
+    internal static Fin<Unit> Supported => Fault.Unless(Reader.IsSome && Writer.IsSome, RhinoReason.Unsupported, typeof(T));
 
-    internal static Option<T> Read(PersistentSettings settings, string key, Seq<string> legacy) =>
-        typeof(T).IsEnum ? SettingOverloads<int>.Stored(settings, key, legacy).Map(Enumerated) : Stored(settings, key, legacy);
+    internal static Option<T> Read(PersistentSettings settings, string key) => Reader.Bind(read => Present(read, settings, key));
 
     internal static Option<T> Default(PersistentSettings settings, string key) =>
-        typeof(T).IsEnum ? SettingOverloads<int>.Defaulted(settings, key).Map(Enumerated) : Defaulted(settings, key);
-
-    internal static Unit Write(PersistentSettings settings, string key, T value) =>
-        typeof(T).IsEnum ? SettingOverloads<int>.Stored(settings, key, Numbered(value)) : Stored(settings, key, value);
-
-    internal static Unit Registered(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule) =>
         typeof(T).IsEnum
-            ? SettingOverloads<int>.Stored(settings, key, Numbered(fallback), rule.Map(static check => fun((int held) => check(Enumerated(held)))))
-            : Stored(settings, key, fallback, rule);
+            ? Conversions.Present(settings.TryGetDefault(key, out int stored), stored).Map(static held => (T)Enum.ToObject(typeof(T), held))
+            : DefaultReader.Bind(read => Present(read, settings, key));
 
-    // --- [HOSTS]
+    internal static Unit Write(PersistentSettings settings, string key, T value) => Writer.Iter(write => write(settings, key, value));
 
-    private static Option<T> Stored(PersistentSettings settings, string key, Seq<string> legacy) =>
-        Reader.Bind(read => Present(read, settings, key, legacy));
-
-    private static Option<T> Defaulted(PersistentSettings settings, string key) =>
-        DefaultReader.Bind(read => Present(read, settings, key));
-
-    private static Unit Stored(PersistentSettings settings, string key, T value) =>
-        Typed.Iter(write => write(settings, key, value));
-
-    private static Unit Stored(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule) {
-        Defaulter.Iter(write => write(settings, key, fallback));
+    internal static Unit Register(PersistentSettings settings, string key, T fallback, Option<Func<T, bool>> rule) {
+        DefaultWriter.Iter(write => write(settings, key, fallback));
         return rule.Iter(check => settings.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue)));
     }
 
-    // --- [CODECS]
-
-    private static T Enumerated(int value) => (T)Enum.ToObject(typeof(T), value);
-
-    private static int Numbered(T value) => Convert.ToInt32(value, CultureInfo.InvariantCulture);
-
-    // --- [ADAPTERS]
-
-    private static Option<T> Present(SettingRead<T> read, PersistentSettings settings, string key, Seq<string> legacy) =>
-        Held(read(settings, key, out T value, legacy), value);
-
-    private static Option<T> Present(SettingDefault<T> read, PersistentSettings settings, string key) =>
-        Held(read(settings, key, out T value), value);
-
-    private static Option<T> Held(bool found, T value) => found && value is not (null or string { Length: 0 }) ? Some(value) : None;
+    private static Option<T> Present(SettingRead<T> read, PersistentSettings settings, string key) =>
+        read(settings, key, out T value) && value is not (null or string { Length: 0 }) ? Some(value) : None;
 }

@@ -182,7 +182,7 @@ public sealed record RhinoTheme(string Name) {
                 color =>
                     from name in setting
                     from node in Keys.Created
-                    from written in IO.lift(() => color.Match(Some: held => node.SetColor(name, held), None: () => node.DeleteItem(name)))
+                    from written in IO.lift(() => node.SetColor(name, color.ToNullable()))
                     select written,
                 Some(ThemeChanged)),
         };
