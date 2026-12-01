@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -121,7 +122,7 @@ public:
         const display::Clock::time_point now = display::Clock::now();
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
         const ON_4iRect port = pixels_of(rectangle);
-        const double dpi = pipeline.DpiScale();
+        const double dpi = static_cast<double>(pipeline.DpiScale());
         if (row.kind == RasmRhinoCellKindDrawn) {
             const std::array size{static_cast<double>(port.Width()) / dpi, static_cast<double>(port.Height()) / dpi};
             if (!display::equal(list.values[row.component].current, size[0]) || !display::equal(list.values[row.component + 1U].current, size[1])) {
