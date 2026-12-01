@@ -256,16 +256,6 @@ auto locked(const Rows& rows, const RasmRhinoInput& input) -> bool {
     __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
 
-auto writes(const Rows& rows, std::uint32_t held, std::uint32_t component) -> bool {
-    const RasmRhinoInput& input = rows.parts[held].input;
-    if (input.kind != RasmRhinoInputKindHold) {
-        return false;
-    }
-    const RasmRhinoDrag& drag = rows.drags[input.drag];
-    return contains(drag.pressure, component) || std::ranges::any_of(slice(rows.motions, drag.motions), [component](const RasmRhinoMotion& motion) { return contains(motion.components, component); })
-           || std::ranges::any_of(slice(rows.joins, drag.joins), [component](const RasmRhinoJoin& join) { return join.component == component; });
-}
-
 auto state_of(const List& list, std::uint32_t part, const Interaction& interaction) -> RasmRhinoStyleState {
     const Rows& rows = list.rows;
     const std::uint32_t group = rows.parts[part].group;
@@ -405,8 +395,8 @@ auto facing(const List& list, const Evaluation& evaluation, std::uint32_t part, 
 auto subdued_of(const List& list, std::uint32_t part, const RasmRhinoStyle& row, Clock::time_point now) -> double {
     return list.interaction.pressed
         .transform([&](std::uint32_t held) {
-            const bool spared =
-                list.rows.parts[held].group == list.rows.parts[part].group || std::ranges::any_of(list.rows.reads[part], [&](std::uint32_t component) { return writes(list.rows, held, component); });
+            const bool spared = list.rows.parts[held].group == list.rows.parts[part].group
+                                || std::ranges::any_of(list.rows.reads[part], [&](std::uint32_t component) { return std::ranges::binary_search(list.rows.writes[held], component); });
             return spared ? 0.0 : progress(surface_of(row, RasmRhinoStyleStatePressed).transition, list.changes[held].at, now).value_or(1.0);
         })
         .value_or(0.0);
@@ -1385,6 +1375,9 @@ auto evaluate(const List& list, Evaluation& evaluation, std::uint32_t part, cons
         return scalar.constant;
     }
     const std::size_t first = scalar.program.first;
+    if (list.rows.relative[first] != 0U) {
+        return run(list, evaluation, part, scalar.program, Source::Current);
+    }
     if (evaluation.stamps[first] != evaluation.revision) {
         evaluation.results[first] = run(list, evaluation, part, scalar.program, Source::Current);
         evaluation.stamps[first] = evaluation.revision;
@@ -1437,7 +1430,7 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
                        && std::isfinite(transition.y1) && std::isfinite(transition.y2);
     return require(fits, Refusal::Outside).and_then([&] { return require(timed && std::ranges::all_of(values, [](double value) { return std::isfinite(value); }), Refusal::Invalid); }).transform([&] {
         for (const auto [component, target] : std::views::zip(std::views::iota(first), values)) {
-            if (!list.interaction.pressed.transform([&](std::uint32_t held_part) { return writes(list.rows, held_part, component); }).value_or(false)) {
+            if (!list.interaction.pressed.transform([&](std::uint32_t held_part) { return std::ranges::binary_search(list.rows.writes[held_part], component); }).value_or(false)) {
                 Value& value = list.values[component];
                 value = Value{
                     .current = transition.seconds > 0.0 ? value.current : target,

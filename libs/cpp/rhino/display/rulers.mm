@@ -556,9 +556,7 @@ auto rule_labels(const Ruling& ruling, const Rank& rank, bool emerging, std::spa
 auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoDisplayPipeline& pipeline, const View& view, Marks& marks) -> void {
     const RasmRhinoRuler& ruler = list.rows.primitives[primitive].data.ruler;
     const RasmRhinoRail& rail = list.rows.rails[ruler.rail];
-    const std::uint32_t part = static_cast<std::uint32_t>(std::ranges::distance(list.rows.parts.begin(), std::ranges::find_if(list.rows.parts, [primitive](const RasmRhinoPart& held) {
-                                                                                    return primitive >= held.primitives.first && primitive - held.primitives.first < held.primitives.count;
-                                                                                })));
+    const std::uint32_t part = list.rows.owners[primitive];
     const auto value = [&](const RasmRhinoScalar& scalar) { return evaluate(list, evaluation, part, scalar); };
     const auto scalars = [&list](RasmRhinoRange range) { return slice(list.rows.scalars, range); };
     const std::span<const RasmRhinoGraduation> graduations = slice(list.rows.graduations, ruler.graduations);

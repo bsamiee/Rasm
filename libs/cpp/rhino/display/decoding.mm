@@ -425,7 +425,6 @@ auto copy_pools(const RasmRhinoDisplayList& face) -> std::expected<Rows, Refusal
             rows.plural = face.plural;
             rows.presence = face.presence;
             rows.alternate = face.alternate;
-            rows.dark = has_flag(face.presence, RasmRhinoPresenceFlagBitsDark);
             return std::move(rows);
         });
 }
@@ -663,15 +662,25 @@ auto every_scalar(const std::vector<RasmRhinoScalar>& scalars, const Pools&... p
     return every;
 }
 
+auto relative_of(const Rows& rows, std::span<const RasmRhinoScalar> scalars) -> std::vector<std::uint8_t> {
+    std::vector<std::uint8_t> relative(rows.operations.size(), 0U);
+    for (const RasmRhinoScalar& scalar : scalars | std::views::filter([](const RasmRhinoScalar& held) { return held.program.count != 0U; })) {
+        relative[scalar.program.first] = std::ranges::contains(slice(rows.operations, scalar.program), RasmRhinoOperationKindPlaced, &RasmRhinoOperation::kind) ? 1U : 0U;
+    }
+    return relative;
+}
+
 auto measure_programs(Rows rows) -> std::expected<Rows, Refusal> {
-    return std::ranges::fold_left(every_scalar(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readings, rows.rails, rows.joins, rows.primitives, rows.parts, rows.cells),
+    const std::vector<RasmRhinoScalar> every = every_scalar(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readings, rows.rails, rows.joins, rows.primitives, rows.parts, rows.cells);
+    return std::ranges::fold_left(every,
                                   std::expected<std::size_t, Refusal>{0U},
                                   [&rows](std::expected<std::size_t, Refusal> deepest, const RasmRhinoScalar& scalar) {
                                       return deepest.and_then(
                                           [&rows, &scalar](std::size_t held) { return depth_of(rows, scalar).transform([held](std::size_t depth) { return std::max(held, depth); }); });
                                   })
-        .transform([&rows](std::size_t deepest) {
+        .transform([&rows, &every](std::size_t deepest) {
             rows.stack = deepest;
+            rows.relative = relative_of(rows, every);
             return std::move(rows);
         });
 }
@@ -833,22 +842,18 @@ auto reads_of(std::span<const Reads> placements, std::span<const Reads> drawings
            | std::ranges::to<std::vector>();
 }
 
-auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
-    const std::vector<Reads> placements = rows.parts | std::views::transform(std::bind_front(placement_reads, std::cref(rows))) | std::ranges::to<std::vector>();
-    const std::vector<Reads> drawings = rows.parts | std::views::transform(std::bind_front(drawing_reads, std::cref(rows))) | std::ranges::to<std::vector>();
-    return check_frames(rows, placements, drawings).and_then([&placements] { return order_of(placements); }).transform([&rows, &placements, &drawings](std::vector<std::uint32_t> order) {
-        rows.reads = reads_of(placements, drawings, order);
-        rows.order = std::move(order);
+auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
+    const auto range = [&rows](std::uint32_t part) { return rows.parts[part].primitives; };
+    std::vector<std::uint32_t> holding =
+        std::views::indices(static_cast<std::uint32_t>(rows.parts.size())) | std::views::filter([&range](std::uint32_t part) { return range(part).count != 0U; }) | std::ranges::to<std::vector>();
+    std::ranges::sort(holding, {}, [&range](std::uint32_t part) { return range(part).first; });
+    const std::optional<std::uint32_t> end = std::ranges::fold_left(holding, std::optional{0U}, [&range](std::optional<std::uint32_t> next, std::uint32_t part) {
+        return next.and_then([held = range(part)](std::uint32_t at) { return held.first == at ? std::optional{at + held.count} : std::nullopt; });
+    });
+    return require(end.transform([&rows](std::uint32_t at) { return std::cmp_equal(at, rows.primitives.size()); }).value_or(false), Refusal::Invalid).transform([&rows, &range, &holding] {
+        rows.owners = holding | std::views::transform([&range](std::uint32_t part) { return std::views::repeat(part, range(part).count); }) | std::views::join | std::ranges::to<std::vector>();
         return std::move(rows);
     });
-}
-
-// --- [VALUES]
-
-template <typename Face>
-auto identical(const Face& left, const Face& right) noexcept -> bool {
-    using Words = std::array<std::uint64_t, sizeof(Face) / sizeof(std::uint64_t)>;
-    return std::bit_cast<Words>(left) == std::bit_cast<Words>(right);
 }
 
 auto writes_of(const Rows& rows, const RasmRhinoInput& input) -> std::flat_set<std::uint32_t> {
@@ -872,6 +877,25 @@ auto writes_of(const Rows& rows, const RasmRhinoInput& input) -> std::flat_set<s
     }
     }
     __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+}
+
+auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
+    const std::vector<Reads> placements = rows.parts | std::views::transform(std::bind_front(placement_reads, std::cref(rows))) | std::ranges::to<std::vector>();
+    const std::vector<Reads> drawings = rows.parts | std::views::transform(std::bind_front(drawing_reads, std::cref(rows))) | std::ranges::to<std::vector>();
+    return check_frames(rows, placements, drawings).and_then([&placements] { return order_of(placements); }).transform([&rows, &placements, &drawings](std::vector<std::uint32_t> order) {
+        rows.reads = reads_of(placements, drawings, order);
+        rows.writes = rows.parts | std::views::transform([&rows](const RasmRhinoPart& part) { return writes_of(rows, part.input).extract(); }) | std::ranges::to<std::vector>();
+        rows.order = std::move(order);
+        return std::move(rows);
+    });
+}
+
+// --- [VALUES]
+
+template <typename Face>
+auto identical(const Face& left, const Face& right) noexcept -> bool {
+    using Words = std::array<std::uint64_t, sizeof(Face) / sizeof(std::uint64_t)>;
+    return std::bit_cast<Words>(left) == std::bit_cast<Words>(right);
 }
 
 auto keeps(const Rows& live, const Rows& next, std::uint32_t held) -> bool {
@@ -930,21 +954,21 @@ auto keeps(const Rows& live, const Rows& next, std::uint32_t held) -> bool {
     const RasmRhinoPart& part = next.parts[held];
     return prior.input.kind == part.input.kind && prior.frame_kind == part.frame_kind && identical(prior.frame, part.frame)
            && std::ranges::equal(scalars_of(prior.origin), scalars_of(part.origin), scalar) && motions(prior.motions, part.motions)
-           && (prior.input.kind != RasmRhinoInputKindHold || drag(live.drags[prior.input.drag], next.drags[part.input.drag])) && writes_of(live, prior.input) == writes_of(next, part.input);
+           && (prior.input.kind != RasmRhinoInputKindHold || drag(live.drags[prior.input.drag], next.drags[part.input.drag])) && live.writes[held] == next.writes[held];
 }
 
-auto values_of(std::span<const Value> live, std::span<const double> values, const std::optional<std::flat_set<std::uint32_t>>& writes) -> std::vector<Value> {
+auto values_of(std::span<const Value> live, std::span<const double> values, std::optional<std::span<const std::uint32_t>> writes) -> std::vector<Value> {
     const auto rest = [](double value) { return Value{.current = value, .initial = value, .requested = value, .from = value, .changed = {}, .transition = {}}; };
-    const auto defined = [&writes](const auto& row) {
+    const auto defined = [writes](const auto& row) {
         const auto& [index, shown, value] = row;
         const bool targeted = identical(shown.requested, value);
-        return writes && writes->contains(index) ? shown
-                                                 : Value{.current = targeted ? shown.current : value,
-                                                         .initial = writes ? shown.initial : value,
-                                                         .requested = value,
-                                                         .from = targeted ? shown.from : value,
-                                                         .changed = targeted ? shown.changed : Clock::time_point{},
-                                                         .transition = targeted ? shown.transition : RasmRhinoTransition{}};
+        return writes && std::ranges::binary_search(*writes, index) ? shown
+                                                                    : Value{.current = targeted ? shown.current : value,
+                                                                            .initial = writes ? shown.initial : value,
+                                                                            .requested = value,
+                                                                            .from = targeted ? shown.from : value,
+                                                                            .changed = targeted ? shown.changed : Clock::time_point{},
+                                                                            .transition = targeted ? shown.transition : RasmRhinoTransition{}};
     };
     return live.size() != values.size()
                ? values | std::views::transform(rest) | std::ranges::to<std::vector>()
@@ -980,6 +1004,7 @@ auto decode(const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) 
         .and_then([&face, prior](Rows rows) { return adopt_geometries(std::move(rows), face, prior); })
         .and_then([&face](Rows rows) { return decode_text(std::move(rows), face); })
         .and_then(check_rows)
+        .and_then(own_primitives)
         .and_then(measure_programs)
         .and_then(order_parts);
 }
@@ -993,7 +1018,7 @@ auto define(List& list, Rows rows) -> void {
     const auto remaining = [count = rows.parts.size()](std::optional<std::uint32_t> part) {
         return part.and_then([count](std::uint32_t at) { return at < count ? std::optional{at} : std::nullopt; });
     };
-    list.values = values_of(list.values, rows.values, held.transform([&list](std::uint32_t part) { return writes_of(list.rows, list.rows.parts[part].input); }));
+    list.values = values_of(list.values, rows.values, held.transform([&list](std::uint32_t part) { return std::span<const std::uint32_t>{list.rows.writes[part]}; }));
     list.changes.resize(rows.parts.size(), Change{.at = {}, .from = RasmRhinoStyleStateIdle, .to = RasmRhinoStyleStateIdle});
     list.built.resize(rows.primitives.size());
     std::erase_if(list.images, [&rows](const auto& entry) {

@@ -146,11 +146,6 @@ public:
 
 // --- [VALUES]
 
-auto part_of(const Rows& rows, std::uint32_t primitive) noexcept -> std::uint32_t {
-    const auto owner = std::ranges::find_if(rows.parts, [primitive](const RasmRhinoPart& part) noexcept { return primitive - part.primitives.first < part.primitives.count; });
-    return static_cast<std::uint32_t>(std::ranges::distance(rows.parts.begin(), owner));
-}
-
 auto samples_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPath& path) -> ON_3dPointArray {
     const std::span<const RasmRhinoScalar> samples = slice(list.rows.scalars, path.samples);
     const std::span<const RasmRhinoScalar> spans = slice(list.rows.scalars, path.spans);
@@ -911,7 +906,7 @@ auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
 }
 
 auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Built& built) -> void {
-    const std::uint32_t part = part_of(list.rows, primitive);
+    const std::uint32_t part = list.rows.owners[primitive];
     const std::uint64_t digest = digest_of(list, evaluation, part, primitive);
     if (built.digest != digest) {
         built = built_of(list, evaluation, part, primitive);
@@ -920,7 +915,7 @@ auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Bu
 }
 
 auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> std::expected<void, Refusal> {
-    const std::uint32_t part = part_of(list.rows, primitive);
+    const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     Built& built = list.built[primitive];
     switch (row.kind) {
@@ -1007,7 +1002,7 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
 }
 
 auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive) -> ON_BoundingBox {
-    const std::uint32_t part = part_of(list.rows, primitive);
+    const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     const Built& built = list.built[primitive];
     const auto join = [](ON_BoundingBox held, const ON_BoundingBox& next) {
@@ -1038,7 +1033,7 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
 }
 
 auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double> {
-    const std::uint32_t part = part_of(list.rows, primitive);
+    const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     const Built& built = list.built[primitive];
     const Placement& placement = evaluation.placements[part];
@@ -1089,7 +1084,7 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
 }
 
 auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
-    const std::uint32_t part = part_of(list.rows, primitive);
+    const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     const Built& built = list.built[primitive];
     const ON_Xform& placed = evaluation.placements[part].sized;
