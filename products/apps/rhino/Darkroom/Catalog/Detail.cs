@@ -80,7 +80,7 @@ internal sealed record SensorNoise(float Shot, float Read, float Chroma, int See
     public static SensorNoise Default { get; } = new(0.1875f * 0.25f * MathF.Sqrt(Metering.MiddleGray), 0f, 0f, 0, Timing.Default, Hold.MinValue);
 
     public static Fin<Option<PixelPass>> Pass(SensorNoise state, PixelPass input, PassContext context) =>
-        state is { Shot: 0f, Read: 0f } ? None
-            : Some(GrainNoise.Photon(input, state.Shot, state.Read, state.Chroma, context.Exposure, context.Working,
-                new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 1u)));
+        state is { Shot: 0f, Read: 0f } ? Option<PixelPass>.None
+            : GrainNoise.Photon(input, state.Shot, state.Read, state.Chroma, context.Exposure, context.Working,
+                new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 1u)).Map(static pass => Some(pass));
 }
