@@ -61,6 +61,8 @@ inline auto object_of(const RasmRhinoObject& object) -> std::expected<std::refer
     return found == nullptr ? std::unexpected{Refusal::Missing} : std::expected<std::reference_wrapper<const CRhinoObject>, Refusal>{*found};
 }
 
+inline auto identity_of(const CRhinoObject& object) -> RasmRhinoObject { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<RasmRhinoUuid>(object.ModelObjectId())}; }
+
 // --- [ELEMENTS]
 
 template <typename Element>

@@ -28,7 +28,9 @@ concept Answering = Releasing<Callbacks> && requires(const Callbacks& callbacks,
 };
 
 template <typename Read, typename Owner, typename Event>
-concept Reading = std::invocable<Read&, Owner&, RasmRhinoHandle> && Answering<typename std::invoke_result_t<Read&, Owner&, RasmRhinoHandle>::value_type, Event>;
+concept Reading = std::invocable<Read&, Owner&, RasmRhinoHandle> && requires(const std::invoke_result_t<Read&, Owner&, RasmRhinoHandle>& registration, const Event& event) {
+    { registration->ask(event) } -> std::same_as<RasmRhinoStatus>;
+};
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -156,32 +158,40 @@ private:
 };
 
 template <Releasing Callbacks>
-class [[clang::trivial_abi]] Registration {
+class Registration {
 public:
-    explicit Registration(std::optional<Callbacks> callbacks) noexcept
-        : callbacks_{callbacks} {}
+    explicit Registration(Callbacks callbacks)
+        : held_{std::make_shared<Held>(callbacks)} {}
 
-    Registration(Registration&& other) noexcept
-        : callbacks_{std::exchange(other.callbacks_, std::nullopt)} {}
-
-    Registration(const Registration&) = delete("a registration releases its context once");
-    auto operator=(const Registration&) -> Registration& = delete("a registration releases its context once");
-    auto operator=(Registration&&) -> Registration& = delete("pools construct registrations in place and never assign one");
-
-    ~Registration() {
-        if (callbacks_) {
-            callbacks_->released(callbacks_->context);
-        }
+    template <typename Event>
+        requires Answering<Callbacks, Event>
+    auto ask(const Event& event) const -> RasmRhinoStatus {
+        return held_->callbacks.on(held_->callbacks.context, &event);
     }
 
-    auto callbacks() const noexcept -> std::optional<Callbacks> { return callbacks_; }
+    template <typename Event>
+        requires Answering<Callbacks, Event>
+    auto notify(const Event& event) const -> void {
+        held_->callbacks.on(held_->callbacks.context, &event);
+    }
 
 private:
-    std::optional<Callbacks> callbacks_;
-};
+    struct Held {
+        explicit Held(Callbacks registered) noexcept
+            : callbacks{registered} {}
 
-template <Releasing Callbacks>
-Registration(Callbacks) -> Registration<Callbacks>;
+        Held(const Held&) = delete("a held callback set releases its context once");
+        Held(Held&&) = delete("a held callback set releases its context once");
+        auto operator=(const Held&) -> Held& = delete("a held callback set releases its context once");
+        auto operator=(Held&&) -> Held& = delete("a held callback set releases its context once");
+
+        ~Held() { callbacks.released(callbacks.context); }
+
+        Callbacks callbacks;
+    };
+
+    std::shared_ptr<const Held> held_;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -204,8 +214,8 @@ auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) 
 // --- [CALLBACKS]
 
 template <typename Value, std::regular_invocable<const Value&> Projection>
-auto callbacks_of(const Pool<Value>& pool, RasmRhinoHandle handle, Projection projection) {
-    return pool.find(handle).transform([&projection](const Value& value) { return std::invoke(projection, value).callbacks(); }).value_or(std::nullopt);
+auto registration_of(const Pool<Value>& pool, RasmRhinoHandle handle, Projection projection) {
+    return pool.find(handle).transform([&projection](const Value& value) { return std::optional{std::invoke(projection, value)}; }).value_or(std::nullopt);
 }
 
 template <typename Owner, typename Read, typename Event>
@@ -213,8 +223,8 @@ template <typename Owner, typename Read, typename Event>
 auto ask(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, const Event& event) -> RasmRhinoStatus {
     const std::shared_ptr<Owner> held = owner.lock();
     return (held == nullptr ? std::nullopt : std::invoke(read, *held, handle))
-        .transform([&held, &read, handle, &event](const auto& callbacks) {
-            const RasmRhinoStatus status = callbacks.on(callbacks.context, &event);
+        .transform([&held, &read, handle, &event](const auto& registration) {
+            const RasmRhinoStatus status = registration.ask(event);
             return std::invoke(read, *held, handle) ? status : RasmRhinoStatusMissing;
         })
         .value_or(RasmRhinoStatusMissing);
@@ -224,8 +234,8 @@ template <typename Owner, typename Read, typename Event>
     requires Reading<Read, Owner, Event>
 auto notify(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, const Event& event) -> void {
     const std::shared_ptr<Owner> held = owner.lock();
-    if (const auto callbacks = held == nullptr ? std::nullopt : std::invoke(read, *held, handle)) {
-        callbacks->on(callbacks->context, &event);
+    if (const auto registration = held == nullptr ? std::nullopt : std::invoke(read, *held, handle)) {
+        registration->notify(event);
     }
 }
 
