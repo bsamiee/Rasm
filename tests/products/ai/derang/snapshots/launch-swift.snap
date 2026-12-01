@@ -22,7 +22,6 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "handle: [uuid], pass it on later calls",
       "session: 1",
       "state: stopped, breakpoint, breakpoint 1.1, thread [thread]",
       "frame 0: run(), [repo]/tests/products/ai/derang/fixtures/swift/main.swift:28",
@@ -40,7 +39,6 @@ expression: transcript
     "connection": "agent",
     "tool": "read",
     "arguments": {
-      "handle": "[uuid]",
       "of": "scopes"
     },
     "failed": false,
@@ -59,7 +57,6 @@ expression: transcript
     "connection": "agent",
     "tool": "evaluate",
     "arguments": {
-      "handle": "[uuid]",
       "expression": "value * 10"
     },
     "failed": false,
@@ -71,7 +68,6 @@ expression: transcript
     "connection": "agent",
     "tool": "resume",
     "arguments": {
-      "handle": "[uuid]",
       "action": "continue",
       "wait_seconds": 60
     },
@@ -90,7 +86,6 @@ expression: transcript
     "connection": "agent",
     "tool": "session",
     "arguments": {
-      "handle": "[uuid]",
       "action": "detach",
       "terminate": true
     },

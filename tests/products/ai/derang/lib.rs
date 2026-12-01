@@ -277,8 +277,6 @@ pub enum HarnessError {
     Connected { connection: &'static str, source: Box<ClientInitializeError> },
     #[error("{tool} call of connection {connection} went unanswered")]
     Called { connection: &'static str, tool: &'static str, source: Box<ServiceError> },
-    #[error("connection {connection} answered no handle")]
-    Unhanded { connection: &'static str },
     #[error("{} closed its output", program.display())]
     Ended { program: PathBuf },
     #[error("{} wrote no line in {} s", program.display(), waited.as_secs())]
@@ -325,7 +323,7 @@ impl Scene {
         let stderr = fs_err::tokio::File::create(self.root.join(format!("{connection}.stderr"))).await?.into_std().await.into_file();
         let (transport, _) = TokioChildProcess::builder(server).stderr(Stdio::from(stderr)).spawn()?;
         let running = ().serve(transport).await.map_err(|source| HarnessError::Connected { connection, source: Box::new(source) })?;
-        Ok(Conversation { connection, running, handle: None })
+        Ok(Conversation { connection, running })
     }
 
     pub async fn prepare(&self, fixture: &Fixture) -> Result<Program, HarnessError> {
@@ -435,16 +433,11 @@ impl Scene {
 pub struct Conversation {
     connection: &'static str,
     running: RunningService<RoleClient, ()>,
-    handle: Option<String>,
 }
 
 impl Conversation {
-    #[must_use]
-    pub fn handle(&self) -> Option<&str> { self.handle.as_deref() }
-
-    pub async fn call(&mut self, transcript: &mut Vec<Exchange>, call: Call) -> Result<(), HarnessError> {
+    pub async fn call(&self, transcript: &mut Vec<Exchange>, call: Call) -> Result<(), HarnessError> {
         const UNORDERED: &str = "output: [console] warning: This version of LLDB has no plugin for the language \"rust\". Inspection of frame variables will be limited.";
-        let call = Call { handle: call.handle.or_else(|| self.handle.clone()), ..call };
         let tool = <&'static str>::from(&call.request);
         let encoded = serde_json::to_value(&call).map_err(|source| HarnessError::Encoded { tool, source })?;
         let arguments: JsonObject = serde_path_to_error::deserialize(encoded).map_err(|source| HarnessError::Arguments { tool, source })?;
@@ -455,7 +448,6 @@ impl Conversation {
             Err(ServiceError::McpError(refused)) => (true, refused.message.lines().map(str::to_owned).collect()),
             Err(source) => return Err(HarnessError::Called { connection: self.connection, tool, source: Box::new(source) }),
         };
-        self.handle = self.handle.take().or_else(|| answer.iter().find_map(|line| line.strip_prefix("handle: ")?.split(',').next().map(str::to_owned)));
         transcript.push(Exchange { connection: self.connection, tool, arguments: call, failed, answer: answer.into_iter().filter(|line| line != UNORDERED).collect() });
         Ok(())
     }

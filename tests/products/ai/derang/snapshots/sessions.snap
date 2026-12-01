@@ -22,7 +22,6 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "handle: [uuid], pass it on later calls",
       "session: 1",
       "state: stopped, breakpoint, thread [thread]",
       "frame 0: derang_fixture::main, [repo]/tests/products/ai/derang/fixtures/rust/main.rs:27",
@@ -49,7 +48,6 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "handle: [uuid], pass it on later calls",
       "sessions: none"
     ]
   },
@@ -57,27 +55,13 @@ expression: transcript
     "connection": "second",
     "tool": "read",
     "arguments": {
-      "handle": "[uuid]",
       "of": "scopes",
       "session": 1
     },
     "failed": true,
     "answer": [
-      "unknown: session 1, sessions none",
+      "session 1 unknown, sessions none",
       "next: session {\"action\":\"list\"}"
-    ]
-  },
-  {
-    "connection": "second",
-    "tool": "read",
-    "arguments": {
-      "handle": "[uuid]",
-      "of": "scopes"
-    },
-    "failed": true,
-    "answer": [
-      "handle [uuid] unknown",
-      "next: retry without handle"
     ]
   },
   {
@@ -97,7 +81,6 @@ expression: transcript
     "connection": "first",
     "tool": "read",
     "arguments": {
-      "handle": "[uuid]",
       "of": "frames",
       "start": 2
     },
@@ -122,7 +105,6 @@ expression: transcript
     "connection": "first",
     "tool": "session",
     "arguments": {
-      "handle": "[uuid]",
       "action": "restart"
     },
     "failed": false,
@@ -149,7 +131,6 @@ expression: transcript
     "connection": "first",
     "tool": "session",
     "arguments": {
-      "handle": "[uuid]",
       "action": "detach",
       "terminate": true
     },
@@ -163,7 +144,6 @@ expression: transcript
     "connection": "first",
     "tool": "session",
     "arguments": {
-      "handle": "[uuid]",
       "action": "launch",
       "language": "rust",
       "program": "[repo]/.artifacts/cargo/debug/derang-fixture",
@@ -202,7 +182,6 @@ expression: transcript
     "connection": "first",
     "tool": "session",
     "arguments": {
-      "handle": "[uuid]",
       "action": "detach",
       "terminate": true
     },

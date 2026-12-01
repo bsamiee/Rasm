@@ -21,7 +21,6 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "handle: [uuid], pass it on later calls",
       "session: 1",
       "tracer: compiled",
       "state: running - resume {\"action\":\"wait\",\"session\":1}"
@@ -31,7 +30,6 @@ expression: transcript
     "connection": "agent",
     "tool": "resume",
     "arguments": {
-      "handle": "[uuid]",
       "action": "wait",
       "wait_seconds": 60
     },
@@ -51,7 +49,6 @@ expression: transcript
     "connection": "agent",
     "tool": "read",
     "arguments": {
-      "handle": "[uuid]",
       "of": "scopes"
     },
     "failed": false,
@@ -70,7 +67,6 @@ expression: transcript
     "connection": "agent",
     "tool": "evaluate",
     "arguments": {
-      "handle": "[uuid]",
       "expression": "value * 10"
     },
     "failed": false,
@@ -82,7 +78,6 @@ expression: transcript
     "connection": "agent",
     "tool": "session",
     "arguments": {
-      "handle": "[uuid]",
       "action": "detach",
       "terminate": false
     },
