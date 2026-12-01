@@ -86,8 +86,6 @@ CheckOptions:
     # Copy and move members a base deletes stay undeclared
     cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
-    # Class templates over a copy-only type (`ON_Mesh`) take `const&`, as `performance-unnecessary-value-param` reports the by-value form
-    modernize-pass-by-value.ValuesOnly: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
     # Macro bodies hold their author's conditionals, which the expanding function never wrote
     readability-function-cognitive-complexity.IgnoreMacros: true
