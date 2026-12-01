@@ -623,12 +623,15 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     marks.values.clear();
     marks.digest = digest;
     const std::optional<Track> track = track_of(list, evaluation, part, rail);
+    if (!track) {
+        return;
+    }
     const ON_Interval drawn{std::min(drawn_from, drawn_to), std::max(drawn_from, drawn_to)};
     const std::vector<double> chord_values = std::views::indices(cull_chords + 1U)
                                              | std::views::transform([&drawn](std::size_t chord) { return drawn.ParameterAt(static_cast<double>(chord) / static_cast<double>(cull_chords)); })
                                              | std::ranges::to<std::vector>();
-    const std::vector<ON_3dPoint> chords = track ? points_at(*track, parameters_of(*track, chord_values)) : std::vector<ON_3dPoint>{};
-    const std::optional<ON_Interval> seen = track ? visible_of(chords, pipeline) : std::nullopt;
+    const std::vector<ON_3dPoint> chords = points_at(*track, parameters_of(*track, chord_values));
+    const std::optional<ON_Interval> seen = visible_of(chords, pipeline);
     if (!seen) {
         return;
     }
