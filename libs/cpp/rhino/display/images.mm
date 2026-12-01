@@ -66,14 +66,6 @@ auto raster_of(Svg& svg, unsigned int viewport, const RasmRhinoViewportRectangle
     return std::cref(*svg.rasters.emplace_back(Raster{.viewport = viewport, .frame = frame, .dib = std::move(dib)}).dib);
 }
 
-auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal> {
-    return require(destination.width > 0 && destination.height > 0, Refusal::Invalid).and_then([&] {
-        return present(pipeline.GetRhinoVP(), Refusal::Declined)
-            .and_then([&](const CRhinoViewport& viewport) { return raster_of(svg, viewport.RuntimeSerialNumber(), destination); })
-            .transform([&](const CRhinoDib& dib) { pipeline.DrawBitmap(dib, destination.left, destination.top, destination.width, destination.height); });
-    });
-}
-
 auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal> {
     return require(destination.width > 0 && destination.height > 0, Refusal::Invalid).and_then([&] {
         return image.visit(Overloaded{
@@ -93,7 +85,11 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewport
                                    Refusal::Declined);
                 });
             },
-            [&](Svg& svg) { return draw(svg, pipeline, destination); },
+            [&](Svg& svg) {
+                return present(pipeline.GetRhinoVP(), Refusal::Declined)
+                    .and_then([&](const CRhinoViewport& viewport) { return raster_of(svg, viewport.RuntimeSerialNumber(), destination); })
+                    .transform([&](const CRhinoDib& dib) { pipeline.DrawBitmap(dib, destination.left, destination.top, destination.width, destination.height); });
+            },
         });
     });
 }
