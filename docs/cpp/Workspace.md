@@ -178,7 +178,7 @@ Faces of the package take one form per decision:
 - `Registration::ask` takes its registration by value, so every call in flight holds the callback set and `released` runs once, after every call in flight returned
 - `ask` answers `Missing` where its engine's slot went during the call, and an engine reads an event's answer after `Done` alone
 - `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing, at once on the main thread outside every `ProtectedRegion` and on the next main queue turn elsewhere
-- `Pool` stamps each handle with a serial it takes from one process-wide count, so a handle of another pool or another session answers `Mismatched`
+- `Pool` stamps each handle with the serial its session numbers it by at open, so a handle of another pool of the session answers `Mismatched`, and a caller passes a handle only to the session that issued it, as every session numbers its pools from 1
 - `rasm_rhino_release` asks each concept's ending in `runtime/library.mm` in turn, and the first answer other than `Mismatched` is its own
 - Every pool is read and written on the main thread, and a watcher Rhino calls on another thread posts its event to the main run loop through `CFRunLoopPerformBlock` in the common modes, where the subscription is looked up again
 - `elements_of` of `runtime/decoding.hpp` holds the package's `unsafe_buffer_usage` region, and `runtime/interop.hpp` the layout asserts against SDK types
