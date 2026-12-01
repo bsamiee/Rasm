@@ -77,6 +77,7 @@ TOMBI_CACHE_HOME               = "{{ env.CACHE_DIR }}/tombi"
 UV_CACHE_DIR                   = "{{ env.CACHE_DIR }}/uv"
 VCPKG_BINARY_SOURCES           = "clear;files,{{ env.CACHE_DIR }}/vcpkg/archives,readwrite"
 VCPKG_DOWNLOADS                = "{{ env.CACHE_DIR }}/vcpkg/downloads"
+X_VCPKG_REGISTRIES_CACHE       = "{{ env.CACHE_DIR }}/vcpkg/registries"
 
 # --- [INSTALLED_TOOLS]
 
@@ -153,6 +154,10 @@ sources = []
 outputs = []
 run     = "pixi run --locked uv sync --locked --all-packages"
 sources = []
+
+[deps.vcpkg]
+outputs = [".cache/vcpkg/registries"]
+run     = '''node -e "require('node:fs').mkdirSync(process.env.X_VCPKG_REGISTRIES_CACHE, { recursive: true })"'''
 
 # --- [HOOKS] ----------------------------------------------------------------------------
 
