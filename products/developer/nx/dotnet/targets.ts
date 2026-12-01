@@ -83,7 +83,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
     const packed = moded(({ configuration, packed: folder }) => ({ project, command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(folder, '*.nupkg')] }));
     const tested = moded(({ configuration }) => ({
         commands: [
-            { command: line(['dotnet', 'restore', '--no-dependencies', ...(node.locks.length > 0 ? ['--locked-mode'] : []), `-p:Configuration=${configuration}`]), forwardAllArgs: false },
+            { command: line(['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`]), forwardAllArgs: false },
             ...node.results.map((at) => ({ command: line(['node', '--eval', 'fs.rmSync(process.argv[1], { recursive: true, force: true })', posix.relative(root, at)]), forwardAllArgs: false })),
             line(['dotnet', 'test', '--no-build', '--configuration', configuration]),
         ],
