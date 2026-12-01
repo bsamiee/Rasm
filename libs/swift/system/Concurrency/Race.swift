@@ -19,6 +19,17 @@ extension Task where Success == Never, Failure == Never {
 
     package static func withTimeout<Value: Sendable, E: Error>(
         _ timeout: Duration,
+        clock: some Clock<Duration> = SuspendingClock(),
+        _ work: @escaping @Sendable () async throws(E) -> Value,
+    ) async throws(E) -> Value? {
+        try await race(
+            { () async throws(E) -> Value? in try await work() },
+            until: { () async -> Result<Value?, E>? in (try? await clock.sleep(for: timeout)).map { () -> Result<Value?, E> in .success(nil) } },
+        )
+    }
+
+    package static func withTimeout<Value: Sendable, E: Error>(
+        _ timeout: Duration,
         expired: E,
         cancelled: E,
         clock: some Clock<Duration> = SuspendingClock(),

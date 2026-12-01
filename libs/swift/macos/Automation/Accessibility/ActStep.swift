@@ -1163,18 +1163,13 @@ extension ActStep {
                     }
                 case .position(let before):
                     let answer: Duration = await watch.answerTime
-                    let after: [Double] = try await Task.race(
-                        { () async throws(ApplicationFailure) -> [Double] in
-                            var notices: AsyncStream<Void>.Iterator? = values?.makeAsyncIterator()
-                            var read: [Double] = try await scrolling(.reading)?.position ?? before
-                            while read == before, await notices?.next() != nil { read = try await scrolling(.reading)?.position ?? before }
-                            return read
-                        },
-                        against: { () async throws(ApplicationFailure) -> [Double] in
-                            do { try await clock.sleep(for: answer) } catch { throw ApplicationFailure(subject: "the \(kind)", reason: .cancelled) }
-                            return before
-                        },
-                    )
+                    let reached: [Double]? = try await Task.withTimeout(answer, clock: clock) { () async throws(ApplicationFailure) -> [Double] in
+                        var notices: AsyncStream<Void>.Iterator? = values?.makeAsyncIterator()
+                        var read: [Double] = try await scrolling(.reading)?.position ?? before
+                        while read == before, await notices?.next() != nil { read = try await scrolling(.reading)?.position ?? before }
+                        return read
+                    }
+                    let after: [Double] = reached ?? before
                     let moved: Bool = after != before && after.count == before.count
                     if moved { await watch.prove(after: started.duration(to: clock.now)) }
                     return (moved ? .value : undrawn, nil, nil)

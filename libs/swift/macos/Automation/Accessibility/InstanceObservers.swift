@@ -4,6 +4,7 @@ import AppleEvents
 import AsyncAlgorithms
 import CasePaths
 import CasePathsCore
+import Concurrency
 import Diagnostics
 import Files
 package import OrderedCollections
@@ -54,21 +55,24 @@ package actor InstanceObservers {
     }
 
     package func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> Instance {
-        let listed = { () throws(ApplicationFailure) -> Instance? in
+        let listed = { @Sendable () throws(ApplicationFailure) -> Instance? in
             try NSWorkspace.shared.instances { (application: NSRunningApplication) -> Bool in application.processIdentifier == process.pid }
                 .first { (listed: Instance) -> Bool in listed.process == process }
         }
         var found: Instance? = held[process]?.instance
         if found == nil { found = try listed() }
         if found == nil, !process.hasExited {
-            let (listings, listing) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let observation: NSKeyValueObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in listing.yield(true) }
+            let (listings, listing) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let observation: NSKeyValueObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in listing.yield() }
             defer { observation.invalidate() }
-            let lapse = AsyncTimerSequence(interval: NSAppleEventDescriptor.replyDeadline, clock: ContinuousClock()).prefix(1).map { _ in false }
-            for await waiting in merge(listings, process.exits().map { (_: Result<ProcessExit, Errno>) -> Bool in true }, lapse) {
-                found = try listed()
-                if found != nil || process.hasExited || !waiting { break }
+            let waited: Instance?? = try await Task.withTimeout(NSAppleEventDescriptor.replyDeadline, clock: ContinuousClock()) { () async throws(ApplicationFailure) -> Instance? in
+                for await _ in merge(listings, process.exits().map { (_: Result<ProcessExit, Errno>) -> Void in () }) {
+                    if let running = try listed() { return running }
+                    if process.hasExited { return nil }
+                }
+                return nil
             }
+            found = waited.flatMap(\.self)
         }
         let missing: ApplicationFailure.Reason =
             switch (process.hasExited, Task.isCancelled) {

@@ -231,7 +231,6 @@ extension InstanceObserver {
                 }
             guard let application = windows.first?.owningApplication else { throw unshown }
             let bound: Duration = messagingTimeout * 2
-            let deadline = AsyncTimerSequence(interval: bound, clock: SuspendingClock())
             let (expired, cancelled) = (ApplicationFailure(subject: subject, reason: .unanswered), ApplicationFailure(subject: subject, reason: .cancelled))
             let answer = { @Sendable (error: (any Error)?) -> Result<Void, ApplicationFailure> in
                 error.map { (cause: any Error) -> Result<Void, ApplicationFailure> in .failure(ApplicationFailure(subject: subject, reason: .foundation(cause as NSError))) } ?? .success(())
@@ -273,8 +272,10 @@ extension InstanceObserver {
                 try await Task.withTimeout(bound, expired: expired, cancelled: cancelled) { (started: @escaping @Sendable (Result<Void, ApplicationFailure>) -> Void) in
                     stream.startCapture { (error: (any Error)?) in started(answer(error)) }
                 }
-                let lapse = deadline.map { _ in Result<StreamOutput.Frame, ApplicationFailure>.failure(expired) }
-                let start: StreamOutput.Frame = try await (merge(output.first.stream, lapse).first { _ in true } ?? .failure(cancelled)).get()
+                let start: StreamOutput.Frame = try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) -> StreamOutput.Frame in
+                    let first: Result<StreamOutput.Frame, ApplicationFailure> = await output.first.stream.first { _ in true } ?? .failure(cancelled)
+                    return try first.get()
+                }
                 return try await body(output, start, (shown, joint.windows))
             }
             let stopping: Result<Void, ApplicationFailure> = await withTaskCancellationShield {
@@ -289,8 +290,12 @@ extension InstanceObserver {
                 case (.success, .some): break
                 case (.success, .none), (.failure, _): output.outcomes.continuation.yield(stopping)
             }
-            let lapse = deadline.map { _ in Result<Void, ApplicationFailure>.failure(expired) }
-            let ended: Result<Void, ApplicationFailure> = await merge(output.outcomes.stream, lapse).first { _ in true } ?? .failure(cancelled)
+            let ended: Result<Void, ApplicationFailure> = await Result { () async throws(ApplicationFailure) in
+                try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) in
+                    let outcome: Result<Void, ApplicationFailure> = await output.outcomes.stream.first { _ in true } ?? .failure(cancelled)
+                    try outcome.get()
+                }
+            }
             let value: Value = try ran.get()
             try ended.get()
             return value

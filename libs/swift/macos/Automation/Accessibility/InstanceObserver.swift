@@ -1181,19 +1181,13 @@ package actor InstanceObserver {
         let answer = await hold.value.get().value
         if let released = hold.released { send(.failure(released)) }
         let replied: AXError = try answer.get()
-        let readback: Opening? = try await Task.race(
-            { () async throws(ApplicationFailure) -> Opening? in
+        let readback: Opening? = try await Task.withTimeout(messagingTimeout, clock: clock) { () async throws(ApplicationFailure) -> Opening in
+            if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
+            for await message in events where message.is(\.state) {
                 if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
-                for await message in events where message.is(\.state) {
-                    if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
-                }
-                throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
-            },
-            against: { () async throws(ApplicationFailure) -> Opening? in
-                do { try await clock.sleep(for: messagingTimeout) } catch { throw ApplicationFailure(subject: subject, reason: .cancelled) }
-                return nil
-            },
-        )
+            }
+            throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+        }
         let presentation: Presentation = instance.application.isActive ? .forward : .behind
         switch readback {
             case .container(let container): return (container, presentation, kept)
@@ -1281,21 +1275,15 @@ package actor InstanceObserver {
         within limit: Duration = messagingTimeout,
     ) async throws(ApplicationFailure) -> Matched? {
         let subject = "waiting on \(instance.application.name)"
-        return try await Task.race(
-            { () async throws(ApplicationFailure) -> Matched? in
-                var replayed: Int = .min
-                for await event in events.compactMap({ (message: Message) -> InstanceEvent? in message[case: \.event] }) {
-                    if event.change.is(\.started) { replayed = event.sequence }
-                    guard event.sequence > replayed, let matched = await change(event.change) else { continue }
-                    return matched
-                }
-                throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
-            },
-            against: { () async throws(ApplicationFailure) -> Matched? in
-                do { try await clock.sleep(for: limit) } catch { throw ApplicationFailure(subject: subject, reason: .cancelled) }
-                return nil
-            },
-        )
+        return try await Task.withTimeout(limit, clock: clock) { () async throws(ApplicationFailure) -> Matched in
+            var replayed: Int = .min
+            for await event in events.compactMap({ (message: Message) -> InstanceEvent? in message[case: \.event] }) {
+                if event.change.is(\.started) { replayed = event.sequence }
+                guard event.sequence > replayed, let matched = await change(event.change) else { continue }
+                return matched
+            }
+            throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+        }
     }
 
     // --- [ACTIONS]
