@@ -177,6 +177,8 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
 - `_FaceType` rows bind each aggregate or scalar to the RhinoCommon or `System.Drawing` value type of its layout, and `ListNativeMethodsInputs` adds a row binding each `<Kind>Flags` mask of a face header to its `FlagBits` enumeration, which `--with-attribute` marks `[System.Flags]`
+- Rows name a RhinoCommon type as its namespace's members do (`PickStyle`, `DimensionStyle.ArrowType`), and their `Namespace` metadata reaches `--with-using`, which imports it at the generated file's top level, where `Rhino` names RhinoCommon's namespace and not `Rasm.Rhino`
+- Rows naming a type a global using already imports (`Rhino.Geometry`, `System`) state no namespace, and `System.Drawing` types keep their namespace, as `Rhino.Geometry.Point` holds the simple name `Point`
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
