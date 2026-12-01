@@ -969,20 +969,16 @@ auto values_of(std::span<const Value> live, std::span<const double> values, std:
 // --- [ENDINGS]
 
 auto take_host(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
-    return state.hosts.find(handle).transform([](std::unique_ptr<Host>& held) { return std::shared_ptr<void>{std::move(held)}; }).and_then([&state, handle](std::shared_ptr<void> taken) {
-        return state.hosts.remove(handle).transform([&taken] { return std::move(taken); });
-    });
+    return state.hosts.take(handle).transform([](std::unique_ptr<Host> taken) { return std::shared_ptr<void>{std::move(taken)}; });
 }
 
 auto take_list(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
-    return state.lists.find(handle).transform([](const std::shared_ptr<List>& held) { return held; }).and_then([&state, handle](std::shared_ptr<List> taken) {
-        const std::vector<RasmRhinoHandle> hosts = hosts_of(state, handle) | std::views::transform([](const auto host) { return host.handle; }) | std::ranges::to<std::vector>();
-        return state.lists.remove(handle).transform([&state, &taken, &hosts] {
-            for (const RasmRhinoHandle host : hosts) {
-                static_cast<void>(take_host(state, host).transform(&ProtectedRegion::end));
-            }
-            return std::shared_ptr<void>{std::move(taken)};
-        });
+    const std::vector<RasmRhinoHandle> hosts = hosts_of(state, handle) | std::views::transform([](const auto host) { return host.handle; }) | std::ranges::to<std::vector>();
+    return state.lists.take(handle).transform([&state, &hosts](std::shared_ptr<List> taken) {
+        for (const RasmRhinoHandle host : hosts) {
+            static_cast<void>(take_host(state, host).transform(&ProtectedRegion::end));
+        }
+        return std::shared_ptr<void>{std::move(taken)};
     });
 }
 
@@ -1034,9 +1030,9 @@ auto define(List& list, Rows rows) -> void {
     list.changes.resize(rows.parts.size(), Change{.at = {}, .from = RasmRhinoStyleStateIdle, .to = RasmRhinoStyleStateIdle});
     list.marked.resize(rows.parts.size(), Marked{.selected = false, .locked = false});
     std::erase_if(list.images, [&rows](const auto& entry) {
-        const auto& [key, image] = entry;
+        const auto& [key, svg] = entry;
         const auto text = rows.strings.find(key);
-        return text == rows.strings.end() || image.visit(Overloaded{[](const Bitmap&) { return true; }, [&text](const Svg& svg) { return svg.text != text->second; }});
+        return text == rows.strings.end() || svg.text != text->second;
     });
     list.interaction.hovered = remaining(list.interaction.hovered);
     list.interaction.focused = remaining(list.interaction.focused);
@@ -1047,8 +1043,10 @@ auto define(List& list, Rows rows) -> void {
 }
 
 auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {
+    const auto mismatched = [](const std::expected<std::shared_ptr<void>, Refusal>& taken) { return !taken && taken.error() == Refusal::Mismatched; };
     const std::expected<std::shared_ptr<void>, Refusal> list = take_list(state, handle);
-    return (list || list.error() != Refusal::Mismatched ? list : take_host(state, handle)).transform(&ProtectedRegion::end);
+    const std::expected<std::shared_ptr<void>, Refusal> taken = mismatched(list) ? take_host(state, handle) : list;
+    return mismatched(taken) ? state.images.remove(handle) : taken.transform(&ProtectedRegion::end);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

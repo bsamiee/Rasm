@@ -140,7 +140,7 @@ auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeli
     const RasmRhinoImage& image = list.rows.primitives[primitive].data.image;
     const ON_4iRect pixels = pixels_of(rectangle);
     const RasmRhinoViewportRectangle destination{.left = pixels.left, .top = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
-    return image.svg.count != 0U ? draw(list.images.try_emplace(key_of(image.svg), std::in_place_type<Svg>, text_of(list.rows, image.svg)).first->second, pipeline, destination)
+    return image.svg.count != 0U ? draw(list.images.try_emplace(key_of(image.svg), Svg{.text = text_of(list.rows, image.svg), .rasters = {}}).first->second, pipeline, destination)
                                  : state.images.find(image.image).and_then([&pipeline, &destination](Image& found) { return draw(found, pipeline, destination); });
 }
 

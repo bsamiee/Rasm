@@ -7,7 +7,6 @@
 #include <expected>
 #include <memory>
 
-#include "rhino/display/drawing.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/events/state.hpp"
 #include "rhino/grips/grips.hpp"
@@ -46,7 +45,6 @@ auto open_session(std::uint64_t face_digest, const ON_UUID& product) -> std::exp
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 constexpr auto endings = std::to_array<Ending>({
-    [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.display->images.remove(handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(display::release(*session.display, handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.input->release(handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.events->release(handle)); },
