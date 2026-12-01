@@ -157,6 +157,7 @@ Target `GenerateNativeMethods` of `Rasm.Rhino.csproj` runs ClangSharpPInvokeGene
 |  [10]   | `--exclude <Aggregate> --remap <Aggregate>=<Type>`     | Binds a face aggregate to its RhinoCommon value type, one per `_FaceRemap`  |
 |  [11]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class `NativeMethods` holding entries, the dylib   |
 |  [12]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                                  |
+|  [13]   | `--with-packing "RasmRhino*=0"`                        | Writes `[StructLayout]` at default packing on every face record             |
 
 - Entries become `[DllImport("rasm-rhino", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]` over blittable types
 - `size_t` becomes `nuint`, and a function pointer field becomes `delegate* unmanaged[Cdecl]<...>`
@@ -164,6 +165,7 @@ Target `GenerateNativeMethods` of `Rasm.Rhino.csproj` runs ClangSharpPInvokeGene
 - ClangSharp passes clang `-Wno-pragma-once-outside-header`, as each header is the main file of its parse
 - Headers holding a clang error are skipped, and each binding warning adds one to the generator's exit code
 - Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
+- Internal structs lacking `[StructLayout]` raise CS0649 per field C# never writes, and ClangSharp adds it unasked to unions and packed records alone
 - C# declares no face entry, struct, enumeration, or constant by hand, as `NativeMethods.g.cs` holds each one the headers state
 
 ## [03]-[LAYOUT]
@@ -304,13 +306,14 @@ Values cross by the identity their owner gives them:
 
 ## [06]-[CALLBACKS]
 
-Engines call one `on` per event with a tagged event and an answer slot, and `released` once as the engine ends, from its destructor:
+Engines call one `on` per event with a tagged event and an answer slot, and `released` runs once, as the pool slot holding the engine's registration empties or the session closes:
 
 ```cpp rhino
 #include <bit>
 #include <cstdint>
-#include <expected>
-#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
 
 extern "C" {
 
@@ -366,43 +369,35 @@ typedef struct RasmRhinoUserInterfaceObjectCallbacks {
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_grip_add(
     RasmRhinoSession* _Nonnull session, uint32_t document, RasmRhinoPoint location, RasmRhinoUserInterfaceObjectCallbacks callbacks, RasmRhinoUserInterfaceObject* _Nonnull grip);
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_grip_remove(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObject grip);
 }
 
 namespace rasm::rhino {
 
-enum class Refusal : std::uint8_t {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
-};
-
-class Grip;
-
 class Grips {
 public:
-    auto find(RasmRhinoHandle handle) noexcept [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<Grip>, Refusal>;
+    auto callbacks(RasmRhinoHandle handle) const noexcept -> std::optional<RasmRhinoUserInterfaceObjectCallbacks>;
 
     auto release(RasmRhinoHandle handle) noexcept -> void;
 };
 
 class Grip final : public CRhinoGripUserInterfaceObject {
 public:
-    Grip(Grips& grips [[clang::lifetimebound]], RasmRhinoHandle handle, const ON_3dPoint& location, RasmRhinoUserInterfaceObjectCallbacks callbacks)
-        : CRhinoGripUserInterfaceObject{location}, grips_{grips}, handle_{handle}, callbacks_{callbacks} {
+    Grip(std::weak_ptr<Grips> grips, RasmRhinoHandle handle, const ON_3dPoint& location)
+        : CRhinoGripUserInterfaceObject{location}, grips_{std::move(grips)}, handle_{handle} {
         SetReceivesMouseWheelEvents(true);
     }
 
-    Grip(const Grip&) = delete("the session's pool and Rhino hold one grip at its address");
-    Grip(Grip&&) = delete("the session's pool and Rhino hold one grip at its address");
-    auto operator=(const Grip&) -> Grip& = delete("the session's pool and Rhino hold one grip at its address");
-    auto operator=(Grip&&) -> Grip& = delete("the session's pool and Rhino hold one grip at its address");
+    Grip(const Grip&) = delete("Rhino holds one grip at the address its document received");
+    Grip(Grip&&) = delete("Rhino holds one grip at the address its document received");
+    auto operator=(const Grip&) -> Grip& = delete("Rhino holds one grip at the address its document received");
+    auto operator=(Grip&&) -> Grip& = delete("Rhino holds one grip at the address its document received");
 
     ~Grip() override {
-        grips_.release(handle_);
-        callbacks_.released(callbacks_.context);
+        if (const std::shared_ptr<Grips> grips = grips_.lock()) {
+            grips->release(handle_);
+        }
     }
 
     void OnDrag(const ON_3dPoint& point, const CRhinoMouseEventArgs& mouse) override {
@@ -419,27 +414,35 @@ public:
 
 private:
     auto dispatch(RasmRhinoUserInterfaceObjectEventKind kind, RasmRhinoUserInterfaceObjectInput input, const ON_3dPoint& location) -> RasmRhinoStatus {
-        Grips& grips = grips_;
-        const RasmRhinoHandle handle = handle_;
-        auto answer = std::bit_cast<RasmRhinoPoint>(location);
-        const RasmRhinoUserInterfaceObjectEvent event{.kind = kind, .input = input, .answer = &answer};
-        const RasmRhinoStatus status = callbacks_.on(callbacks_.context, &event);
-        const auto grip = grips.find(handle);
-        if (grip && status == RasmRhinoStatusDone) {
-            grip->get().SetGripLocation(std::bit_cast<ON_3dPoint>(answer));
+        const std::shared_ptr<Grips> grips = grips_.lock();
+        if (grips == nullptr) {
+            return RasmRhinoStatusDeclined;
         }
-        return grip ? status : RasmRhinoStatusMissing;
+        const RasmRhinoHandle handle = handle_;
+        return grips->callbacks(handle)
+            .transform([this, &grips, handle, kind, input, &location](const RasmRhinoUserInterfaceObjectCallbacks& callbacks) {
+                auto answer = std::bit_cast<RasmRhinoPoint>(location);
+                const RasmRhinoUserInterfaceObjectEvent event{.kind = kind, .input = input, .answer = &answer};
+                const RasmRhinoStatus status = callbacks.on(callbacks.context, &event);
+                if (!grips->callbacks(handle)) {
+                    return RasmRhinoStatusMissing;
+                }
+                if (status == RasmRhinoStatusDone) {
+                    SetGripLocation(std::bit_cast<ON_3dPoint>(answer));
+                }
+                return status;
+            })
+            .value_or(RasmRhinoStatusDeclined);
     }
 
-    Grips& grips_;
+    std::weak_ptr<Grips> grips_;
     RasmRhinoHandle handle_;
-    RasmRhinoUserInterfaceObjectCallbacks callbacks_;
 };
 
 }
 ```
 
-`Grips` stands for the session's pool of grips, `handle` names the grip's slot in it, and a grip Rhino destroys (a closing document, `RemoveUserInterfaceObject`) frees that slot from its destructor, where `release` does nothing for a slot removal already freed. A handler can call back into the face and remove this grip, ending `this` inside `on`, so `dispatch` copies the pool reference and handle into locals first and acts through the grip the pool finds after the call, reporting `Missing` once it went. `OnDrag` and `OnMouseWheel` keep Rhino's handling on `Declined`, and the constructor turns on wheel events, which `rhinoSdkUserInterfaceObject.h` leaves off by default. `cppcoreguidelines-avoid-const-or-ref-data-members` passes `grips_`, as it reads reference members of a class that can copy or move alone, and `cppcoreguidelines-special-member-functions` reads the five members `Grip` declares.
+`Grips` stands for the grip state the session holds in a `std::shared_ptr`, whose pool keeps each grip's registration of its callbacks: `callbacks` copies them from a live slot, and `release` empties a slot, ending its registration, which calls `released`. A grip Rhino destroys (a closing document, `RemoveUserInterfaceObject`) frees its slot from its destructor through the `std::weak_ptr`, and once `rasm_rhino_close` destroyed the state, `lock` answers null and the grip calls nothing. A handler can call back into the face and remove this grip, ending `this` inside `on`, so `dispatch` holds the state through the call, reads the pool again after it, and touches `this` only while the slot lives, reporting `Missing` once it went. `OnDrag` and `OnMouseWheel` keep Rhino's handling on `Declined`, and the constructor turns on wheel events, which `rhinoSdkUserInterfaceObject.h` leaves off by default.
 - Contexts pass to native code on `Done` alone, as an entry runs each check before its pool's `add`, which constructs the engine once a slot exists
 - Refusals construct no engine and call no `released`, and `released` runs once after `Done`
 - `on` returns `Done` where the handler answered and `Declined` where it left the event to Rhino, and the engine reads `answer` after `Done` alone
@@ -447,29 +450,25 @@ private:
 ```csharp
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rhino.Geometry;
 
 namespace Rasm.Rhino;
 
 internal sealed record GripHandler(Func<RasmRhinoUserInterfaceObjectEvent, IO<Option<Point3d>>> Answer);
 
+[SupportedOSPlatform("macos27.0")]
 internal static unsafe class Grips {
-    public static IO<RasmRhinoUserInterfaceObject> Add(RasmRhinoSession* session, uint document, Point3d location, GripHandler handler) =>
-        IO.lift(() => {
-            GCHandle<GripHandler> context = new(handler);
-            RasmRhinoUserInterfaceObject added = default;
-            RasmRhinoStatus status = NativeMethods.rasm_rhino_workspace_grip_add(
-                session, document, location, new() { on = &On, released = &Released, context = (void*)GCHandle<GripHandler>.ToIntPtr(context) }, &added);
-            if (status is not RasmRhinoStatus.Done) {
-                context.Dispose();
-            }
-            return status.ToFin(location, added);
-        });
+    public static IO<RasmRhinoUserInterfaceObject> Add(uint document, Point3d location, GripHandler handler) =>
+        Sdk.Register<GripHandler, RasmRhinoUserInterfaceObject>(
+            location,
+            handler,
+            (session, context, grip) => NativeMethods.rasm_rhino_workspace_grip_add(session, document, location, new() { on = &On, released = &Sdk.Released, context = context }, grip),
+            NativeMethods.rasm_rhino_workspace_grip_remove);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static RasmRhinoStatus On(void* context, RasmRhinoUserInterfaceObjectEvent* @event) =>
-        Session.Run(
-            from handler in IO.lift(() => GCHandle<GripHandler>.FromIntPtr((nint)context).Target)
+        Sdk.Dispatch<GripHandler>(context, handler =>
             from answer in handler.Answer(*@event)
             from status in answer.Match(
                 Some: point => IO.lift(() => {
@@ -477,18 +476,16 @@ internal static unsafe class Grips {
                     return RasmRhinoStatus.Done;
                 }),
                 None: () => IO.pure(RasmRhinoStatus.Declined))
-            select status,
-            RasmRhinoStatus.Declined);
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Released(void* context) => Session.Run(IO.lift(() => GCHandle<GripHandler>.FromIntPtr((nint)context).Dispose()));
+            select status);
 }
 ```
 
-`RasmRhinoSession`, `RasmRhinoUserInterfaceObject`, `RasmRhinoUserInterfaceObjectEvent`, and `NativeMethods` come from `NativeMethods.g.cs`, with `RasmRhinoPoint` remapped to `Point3d`. ClangSharp types each callback field `delegate* unmanaged[Cdecl]<...>`, and `&On` converts to that type alone where `CallConvs` names `CallConvCdecl`, as the platform default convention is another function pointer type in C#.
-- Contexts are `GCHandle<T>` values, freed by `released` after `Done` and by `Add` on any other status
-- Each `[UnmanagedCallersOnly]` body is one `Session.Run`, which analyzer RASM2204 requires, as an exception leaving it aborts Rhino
-- Managed delegates and `[UnmanagedFunctionPointer]` types stay out, as disabled runtime marshalling refuses them
+`RasmRhinoUserInterfaceObject`, `RasmRhinoUserInterfaceObjectEvent`, and `NativeMethods` come from `NativeMethods.g.cs`, with `RasmRhinoPoint` remapped to `Point3d`. ClangSharp types each callback field `delegate* unmanaged[Cdecl]<...>`, and `&On` and `&Sdk.Released` convert to that type alone where `CallConvs` names `CallConvCdecl`, as the platform default convention is another function pointer type in C#.
+- `Sdk.Register` passes the handler as a `GCHandle<T>` context and frees it on any status but `Done`, and `released` frees it through `Sdk.Released`
+- `Sdk.Register` holds the grip as a scoped resource whose release calls the removal entry, taking `Missing` as a grip Rhino destroyed
+- `Sdk.Dispatch` runs the handler in one `Session.Run` answering `Declined` on failure, and `Sdk.Released` runs in one of its own
+- Analyzer RASM2204 requires one `Session.Run` per `[UnmanagedCallersOnly]` body, as an exception leaving one aborts Rhino
+- Callback fields hold function pointers alone, as disabled runtime marshalling refuses delegates and `[UnmanagedFunctionPointer]` types
 
 ## [07]-[SPANS_AND_TEXT]
 
