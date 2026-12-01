@@ -108,12 +108,6 @@ constexpr auto enumerator_of(decltype(First) value) noexcept -> std::expected<de
     return ((value == First) || ... || (value == Rest)) ? std::expected<decltype(First), Refusal>{value} : std::unexpected{Refusal::Invalid};
 }
 
-template <auto False, auto True>
-    requires Enumerators<False, True>
-constexpr auto boolean_of(decltype(False) value) noexcept -> std::expected<bool, Refusal> {
-    return enumerator_of<False, True>(value).transform([](decltype(False) decoded) noexcept { return decoded == True; });
-}
-
 // --- [FLAG_SETS]
 
 template <auto First, auto... Rest>

@@ -10,6 +10,7 @@
 #include "rhino/display/drawing.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/events/state.hpp"
+#include "rhino/grips/grips.hpp"
 #include "rhino/input/state.hpp"
 #include "rhino/runtime/retirement.hpp"
 #include "rhino/runtime/runtime.h"
@@ -17,7 +18,6 @@
 #include "rhino/runtime/status.hpp"
 #include "rhino/ui/state.hpp"
 #include "rhino/widgets/state.hpp"
-#include "rhino/widgets/widgets.h"
 
 namespace rasm::rhino {
 
@@ -35,6 +35,7 @@ auto open_session(std::uint64_t face_digest, const ON_UUID& product) -> std::exp
            : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
                                    : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{std::make_unique<RasmRhinoSession>(RasmRhinoSession{
                                          .widgets = std::make_shared<widgets::State>(product),
+                                         .grips = std::make_shared<grips::State>(product),
                                          .input = std::make_unique<input::State>(),
                                          .ui = std::make_shared<ui::State>(),
                                          .events = std::make_unique<events::State>(product),
@@ -49,8 +50,6 @@ constexpr auto endings = std::to_array<Ending>({
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(display::release(*session.display, handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.input->release(handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.events->release(handle)); },
-    [](RasmRhinoSession& session, RasmRhinoHandle handle) { return rasm_rhino_widgets_delete(&session, {.handle = handle}); },
-    [](RasmRhinoSession& session, RasmRhinoHandle handle) { return rasm_rhino_widgets_phantom_object_delete(&session, {.handle = handle}); },
 });
 
 }
