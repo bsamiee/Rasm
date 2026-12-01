@@ -97,6 +97,34 @@ jobs:
                       mise: ci
                       targets: check--clippy
                       exclude: '*,!tag:technology:rust,tag:os:*,!tag:os:win32'
+                    - name: C++ asan
+                      runner: ubuntu-26.04
+                      mise: ci-linux,ci-llvm
+                      targets: test
+                      configuration: asan
+                      exclude: &cpp '*,!tag:technology:cmake,tag:os:*,!tag:os:linux'
+                    - name: C++ tsan
+                      runner: ubuntu-26.04
+                      mise: ci-linux,ci-llvm
+                      targets: test
+                      configuration: tsan
+                      exclude: *cpp
+                    - name: C++ fuzz
+                      runner: ubuntu-26.04
+                      mise: ci-linux,ci-llvm
+                      targets: test
+                      configuration: fuzz
+                      exclude: *cpp
+                    - name: C++ macOS
+                      runner: xcode-27
+                      mise: ci
+                      targets: check,test,build
+                      exclude: &portable '*,!tag:technology:cmake,tag:os:*'
+                    - name: C++ Windows
+                      runner: windows-2025
+                      mise: ci,ci-llvm
+                      targets: check,test,build
+                      exclude: *portable
                     - name: Browser
                       runner: ubuntu-26.04
                       mise: ci-linux,ci-no-uv
@@ -136,9 +164,7 @@ jobs:
                   filter: blob:none
             - if: ${{ runner.os == 'Linux' && !contains(matrix.mise, 'ci-llvm') }}
               background: true
-              run: &free sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-            - if: ${{ contains(matrix.mise, 'ci-llvm') }}
-              run: *free
+              run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
             - id: graph
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -234,7 +260,7 @@ jobs:
                   path: |-
                       .artifacts/cmake/*/*.log
                       .artifacts/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
-                      .artifacts/cmake/*/Testing/Temporary/LastTest.log
+                      .artifacts/cmake/**/Testing/Temporary/LastTest.log
                       .artifacts/dotnet/test
                       .artifacts/playwright
                       .artifacts/vitest

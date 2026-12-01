@@ -3,7 +3,7 @@ description: Installs the mise tools and project dependencies of its mise enviro
 
 inputs:
     mise-env:
-        description: Mise environments the job loads, ci-linux on GitHub-hosted Linux runners with ci-llvm on the row running the C++ suite and ci-no-uv where the job reads no root Python environment, and ci on every other runner
+        description: Mise environments the job loads, ci-linux on GitHub-hosted Linux runners with ci-llvm where the job builds C++ and ci-no-uv where the job reads no root Python environment, and ci on every other runner
         required: true
     save:
         description: Saves the mise and analyzer caches on a push to main, set on one row per platform whose environments add no tool to that platform's shared entry
@@ -12,6 +12,9 @@ inputs:
 runs:
     using: composite
     steps:
+        - if: ${{ runner.os == 'Linux' && contains(inputs.mise-env, 'ci-llvm') }}
+          shell: bash
+          run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
         - id: setup
           shell: bash
           env:
