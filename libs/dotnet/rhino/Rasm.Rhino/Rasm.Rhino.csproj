@@ -104,6 +104,7 @@
 
     <ItemGroup Label="Native Library">
         <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/debug/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="debug" NxImplicitDependency="$(_NativeLibrary)" />
         <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
         <_FaceHeader Include="$(RepositoryRoot)$(_NativeMember)*/*.h" />
         <_FaceType Include="Guid" Face="Uuid" />

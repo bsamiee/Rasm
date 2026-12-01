@@ -248,7 +248,8 @@ jobs:
                       .artifacts/playwright
                       .artifacts/vitest
                       .artifacts/apple/**/*.xcresult
-                      ~/Library/Logs/DiagnosticReports/xctest-*.ips
+                      ~/Library/Logs/DiagnosticReports/*.ips
+                      .artifacts/crashes
                       .cache/nx/workspace-data/project-graph.json
                       .cache/nx/workspace-data/*.db*
 

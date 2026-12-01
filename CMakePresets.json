@@ -40,9 +40,9 @@
         },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "address;undefined;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
-        { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "thread" } },
-        { "name": "fuzz", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined" } },
+        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }, "environment": { "RASM_SANITIZERS": "address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
+        { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }, "environment": { "RASM_SANITIZERS": "thread" } },
+        { "name": "fuzz", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }, "environment": { "RASM_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
         { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         {
             "name": "unreal",
@@ -66,7 +66,8 @@
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
             }
         },
-        { "name": "xcode-asan", "inherits": "xcode", "cacheVariables": { "RASM_SANITIZERS": "address;undefined;nullability;local-bounds" } },
+        { "name": "xcode-asan", "inherits": "xcode", "environment": { "RASM_SANITIZERS": "address;undefined;nullability;local-bounds" } },
+        { "name": "debug", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ],
     "buildPresets": [
@@ -79,6 +80,7 @@
         { "name": "unreal", "configurePreset": "unreal" },
         { "name": "xcode", "configurePreset": "xcode" },
         { "name": "xcode-asan", "configurePreset": "xcode-asan" },
+        { "name": "debug", "configurePreset": "debug" },
         { "name": "xcode-lint", "configurePreset": "xcode-lint" }
     ],
     "testPresets": [
@@ -181,6 +183,13 @@
             "steps": [
                 { "type": "configure", "name": "xcode-asan" },
                 { "type": "build", "name": "xcode-asan" }
+            ]
+        },
+        {
+            "name": "debug",
+            "steps": [
+                { "type": "configure", "name": "debug" },
+                { "type": "build", "name": "debug" }
             ]
         },
         {

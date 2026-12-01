@@ -28,12 +28,16 @@ endif()
 
 # --- [INSTRUMENTATION] ------------------------------------------------------------------
 
-set(RASM_SANITIZERS "" CACHE STRING "Sanitizers every target compiles and links with")
+set(RASM_SANITIZERS "$ENV{RASM_SANITIZERS}")
 if(RASM_SANITIZERS)
     block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_C_FLAGS_INIT CMAKE_CXX_FLAGS_INIT)
         list(JOIN RASM_SANITIZERS "," sanitizers)
+        set(ignored "")
+        if("integer" IN_LIST RASM_SANITIZERS)
+            set(ignored " -fsanitize-ignorelist=${CMAKE_CURRENT_LIST_DIR}/sanitizers.ignorelist")
+        endif()
         foreach(language IN ITEMS C CXX)
-            string(APPEND CMAKE_${language}_FLAGS_INIT " -fsanitize=${sanitizers} -fno-sanitize-recover=all -fno-omit-frame-pointer")
+            string(APPEND CMAKE_${language}_FLAGS_INIT " -fsanitize=${sanitizers}${ignored} -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-optimize-sibling-calls")
         endforeach()
     endblock()
     foreach(language IN ITEMS C CXX)

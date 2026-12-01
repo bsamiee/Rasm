@@ -38,7 +38,9 @@ function(add_fuzz_test name)
         target_link_options(${name} PRIVATE -fsanitize=fuzzer)
         add_test(
             NAME ${name}
-            COMMAND ${name} -runs=${fuzz_RUNS} -create_missing_dirs=1 "${CMAKE_CURRENT_BINARY_DIR}/${name}-corpus" "${CMAKE_CURRENT_SOURCE_DIR}/${fuzz_CORPUS}"
+            COMMAND
+                ${name} -runs=${fuzz_RUNS} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${name}-" "${CMAKE_CURRENT_BINARY_DIR}/${name}-corpus"
+                "${CMAKE_CURRENT_SOURCE_DIR}/${fuzz_CORPUS}"
         )
         set_tests_properties(${name} PROPERTIES LABELS fuzz)
     else()
@@ -99,7 +101,7 @@ function(add_consumer_test name)
         NAME ${name}
         COMMAND
             "${CMAKE_CTEST_COMMAND}" --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/${consumer_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/${name}/build" --build-generator "${CMAKE_GENERATOR}"
-            --build-options "-DCMAKE_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}" "-DRASM_SANITIZERS=${RASM_SANITIZERS}"
+            --build-options "-DCMAKE_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
             "-DCMAKE_PREFIX_PATH=${prefix};${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}" --test-command "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error
     )
     set_tests_properties(${name}-empty PROPERTIES FIXTURES_SETUP ${name}-prefix)
