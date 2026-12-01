@@ -20,6 +20,7 @@
     },
     "exports": {
         "./completion": "./completion.ts",
+        "./debug-adapter": "./debug-adapter.node.ts",
         "./host": "./reply.es5.ts",
         "./lowering": "./lowering.node.ts",
         "./node": "./declarations.node.ts",
@@ -32,6 +33,7 @@
         },
         "exports": {
             "./completion": "./dist/completion.js",
+            "./debug-adapter": "./dist/debug-adapter.node.js",
             "./host": "./dist/reply.es5.js",
             "./lowering": "./dist/lowering.node.js",
             "./node": "./dist/declarations.node.js",
