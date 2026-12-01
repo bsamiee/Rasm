@@ -36,16 +36,17 @@ public:
     template <std::invocable<RasmRhinoHandle> Make>
         requires std::convertible_to<std::invoke_result_t<Make, RasmRhinoHandle>, std::expected<Value, Refusal>>
     auto add(Make make) -> std::expected<RasmRhinoHandle, Refusal> {
-        const std::optional<std::uint32_t> index = reserve();
-        if (!index) {
-            return std::unexpected{Refusal::OutOfRange};
-        }
-        const RasmRhinoHandle handle = handle_at(*index);
-        const Reservation reservation{*this, *index};
-        std::expected<Value, Refusal> made = std::invoke(std::move(make), handle);
-        return std::move(made).transform([this, handle](Value&& value) noexcept {
-            slots_[handle.index].value.emplace(std::move(value));
-            return handle;
+        return reserve().and_then([this, &make](std::uint32_t index) {
+            const RasmRhinoHandle handle = handle_at(index);
+            return std::expected<Value, Refusal>{std::invoke(std::move(make), handle)}
+                .transform([this, handle](Value&& value) noexcept {
+                    slots_[handle.index].value.emplace(std::move(value));
+                    return handle;
+                })
+                .transform_error([this, handle](Refusal refusal) noexcept {
+                    vacate(handle.index);
+                    return refusal;
+                });
         });
     }
 
@@ -86,37 +87,16 @@ private:
         std::uint32_t generation{1U};
     };
 
-    class Reservation {
-    public:
-        Reservation(Pool& pool, std::uint32_t index) noexcept
-            : pool_{pool}, index_{index} {}
-
-        Reservation(const Reservation&) = delete("Reservation returns its slot once");
-        Reservation(Reservation&&) = delete("Reservation returns its slot once");
-        auto operator=(const Reservation&) -> Reservation& = delete("Reservation returns its slot once");
-        auto operator=(Reservation&&) -> Reservation& = delete("Reservation returns its slot once");
-
-        ~Reservation() {
-            if (!pool_.slots_[index_].value) {
-                pool_.vacate(index_);
-            }
-        }
-
-    private:
-        Pool& pool_;
-        std::uint32_t index_;
-    };
-
     auto handle_at(std::uint32_t index) const noexcept -> RasmRhinoHandle { return {.index = index, .generation = slots_[index].generation, .pool = serial_}; }
 
-    auto reserve() -> std::optional<std::uint32_t> {
+    auto reserve() -> std::expected<std::uint32_t, Refusal> {
         if (!vacant_.empty()) {
             const std::uint32_t index = vacant_.back();
             vacant_.pop_back();
             return index;
         }
         if (!std::in_range<std::uint32_t>(slots_.size())) {
-            return std::nullopt;
+            return std::unexpected{Refusal::OutOfRange};
         }
         slots_.emplace_back();
         return static_cast<std::uint32_t>(slots_.size() - 1);

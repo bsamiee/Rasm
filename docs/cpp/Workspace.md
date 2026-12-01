@@ -146,11 +146,12 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `runtime/runtime.h` is the shared interface header, with the status, session, and value aggregates every concept reads
 - `runtime/status.hpp`, `handles.hpp`, `callbacks.hpp`, and `decoding.hpp` name no SDK type, so suites compile them in the `llvm` family
 - `runtime/status.hpp` holds `Refusal` and the `status_of` overloads an entry answers through
-- `runtime/handles.hpp` holds `Pool` and the global `operator==` argument-dependent lookup finds for `RasmRhinoHandle`, as a defaulted comparison must be a member or friend, which a C struct takes neither of
-- `runtime/callbacks.hpp` holds `Registration` and `ask`, which calls through the copy `registration_of` takes from a pool, so a removal during a call leaves the context it reads
+- `runtime/handles.hpp` holds `Pool` and a global `operator==` for `RasmRhinoHandle`, as a C struct takes no defaulted member or friend comparison
+- `runtime/callbacks.hpp` holds `Registration`, whose `ask` and `tell` hold a copy of the context for the call, so a removal during a call leaves the context it reads
 - `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, and flag sets, `all` and `build_from` refusing with the first refused part
 - `enumerator_of` and `flag_set_of` accept the enumerators and flag bits magic_enum reflects from an enumeration's declaration, and a mask of no bit, which no `FlagBits` enumeration names
-- `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the scalar and geometry decoders, `valid` and `positive` refusing openNURBS's unset values through `ON_IsValid`
+- `runtime/interop.hpp` holds the document and object lookups, `identity_of` of a document object, and the scalar and geometry decoders
+- `valid` and `positive` refuse openNURBS's unset values through `ON_IsValid`
 - `runtime/main_thread.hpp` holds `post`, through which every concept runs work in the main run loop's common modes, which nested run loops run too
 - `post` moves its work into a heap object its block alone owns, so the work ends on the main thread once it runs
 - `runtime/main_thread.hpp` holds `ProtectedRegion`, and an object retired through it ends through `post` once no region is in progress
@@ -192,8 +193,8 @@ Interface headers of the package take one form per decision:
 - Renaming an interface header, swapping content between headers, or editing any header changes the digest
 - `RASM_RHINO_INTERFACE_DIGEST` reaches `runtime/library.mm` and each target linking the package, and an edited interface header configures the tree again
 - Class identities derive from the product's plug-in id, so each product's copy of the library registers classes of its own
-- `Registration::ask` takes its registration by value, so every call in flight holds the callback set and `released` runs once, after every call in flight returned
-- `ask` answers `Missing` where its engine's slot went during the call, and an engine reads an event's answer after `Done` alone
+- `released` runs once, after every call in flight returned, as each call holds its own copy of the context
+- Event watchers answer `Missing` where their subscription went during the call, and an engine reads an event's answer after `Done` alone
 - `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing
 - Registrations end at once on the main thread outside every `ProtectedRegion`, and on the next main run loop turn elsewhere
 - `Pool` stamps each handle with the serial its session numbers it by at open, so a handle of another pool of the session answers `Mismatched`

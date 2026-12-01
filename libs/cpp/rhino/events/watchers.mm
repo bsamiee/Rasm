@@ -94,7 +94,10 @@ constexpr auto content_kinds = Correspondence{
     Row{.encoded = RasmRhinoContentKindTexture, .decoded = CRhRdkContent::Kinds::Texture},
 };
 
-constexpr auto registration_in = [](const Pool<Subscription>& subscriptions, RasmRhinoHandle handle) { return registration_of(subscriptions, handle, &Subscription::registration); };
+constexpr auto registration_in = [](const std::shared_ptr<const Pool<Subscription>>& subscriptions, RasmRhinoHandle handle) -> std::optional<Registration<RasmRhinoEventWatcherCallbacks>> {
+    return subscriptions == nullptr ? std::nullopt
+                                    : subscriptions->find(handle).transform([](const Subscription& subscription) { return std::optional{subscription.registration}; }).value_or(std::nullopt);
+};
 
 constexpr auto objects = [](const CRhinoObject* const* list, int count) {
     return elements_of(list, std::in_range<std::size_t>(count) ? static_cast<std::size_t>(count) : 0U).value_or(std::span<const CRhinoObject* const>{});
@@ -362,11 +365,18 @@ protected:
 
     template <typename... Arguments>
     auto answer(std::span<std::int32_t> layers, const Arguments&... arguments) const -> RasmRhinoStatus {
-        return ask(subscriptions_, registration_in, handle_, Event::of(arguments...).encode(layers));
+        const std::shared_ptr<const Pool<Subscription>> held = subscriptions_.lock();
+        const std::optional<Registration<RasmRhinoEventWatcherCallbacks>> registration = registration_in(held, handle_);
+        const RasmRhinoStatus status = registration ? registration->ask(Event::of(arguments...).encode(layers)) : RasmRhinoStatusMissing;
+        return registration && held->find(handle_) ? status : RasmRhinoStatusMissing;
     }
 
 private:
-    auto announce(const Event& event) const -> void { tell(subscriptions_, registration_in, handle_, event.encode({})); }
+    auto announce(const Event& event) const -> void {
+        if (const std::optional<Registration<RasmRhinoEventWatcherCallbacks>> registration = registration_in(subscriptions_.lock(), handle_)) {
+            registration->tell(event.encode({}));
+        }
+    }
 };
 
 namespace {

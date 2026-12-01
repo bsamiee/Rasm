@@ -32,7 +32,7 @@ set_source_files_properties(runtime/library.mm PROPERTIES COMPILE_DEFINITIONS "R
 target_compile_definitions(rasm-rhino INTERFACE "RASM_RHINO_INTERFACE_DIGEST=0x${digest}ULL")
 target_link_libraries(
     rasm-rhino
-    PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor "$<COMPILE_ONLY:magic_enum::magic_enum>" "$<COMPILE_ONLY:Boost::scope>"
+    PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope
 )
 target_link_options(rasm-rhino PRIVATE "LINKER:-framework,AppKit")
 
