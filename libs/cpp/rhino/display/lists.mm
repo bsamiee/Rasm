@@ -1,5 +1,3 @@
-#include "rhino/runtime/decoding.hpp"
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,6 +22,7 @@
 #include "rhino/display/drawing.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/runtime/callbacks.hpp"
+#include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/retirement.hpp"
