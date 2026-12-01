@@ -204,11 +204,12 @@ auto digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std
     const auto read = [&](ON__UINT32 crc, const RasmRhinoScalar& scalar) noexcept { return crc_of(crc, evaluate(list, evaluation, part, scalar)); };
     const auto run = [&](ON__UINT32 crc, RasmRhinoRange range) noexcept { return std::ranges::fold_left(slice(rows.scalars, range), crc, read); };
     const auto place = [&](ON__UINT32 crc, const RasmRhinoPlace& at) noexcept { return read(read(read(crc, at.x), at.y), at.z); };
-    const ON__UINT32 filled = std::ranges::fold_left(slice(rows.gradients, row.fill), crc_of(0U, static_cast<double>(row.kind)), [&](ON__UINT32 crc, const RasmRhinoGradient& gradient) {
-        return std::ranges::fold_left(slice(rows.stops, gradient.stops), read(place(place(crc, gradient.from), gradient.to), gradient.repeat), [&](ON__UINT32 held, const RasmRhinoStop& stop) {
+    const ON__UINT32 kind = crc_of(0U, static_cast<double>(row.kind));
+    const ON__UINT32 filled = row.fill.count == 0U ? kind : [&](const RasmRhinoGradient& gradient) {
+        return std::ranges::fold_left(slice(rows.stops, gradient.stops), read(place(place(kind, gradient.from), gradient.to), gradient.repeat), [&](ON__UINT32 held, const RasmRhinoStop& stop) {
             return run(read(held, stop.position), stop.color_components);
         });
-    });
+    }(rows.gradients[row.fill.first]);
     const ON__UINT32 crc = [&] {
         switch (row.kind) {
         case RasmRhinoPrimitiveKindGeometry:
@@ -286,18 +287,20 @@ auto boundary_fill_of(std::span<const Stroke> strokes) -> std::optional<ON_Hatch
     return !strokes.empty() && strokes.front().curve->IsClosed() && strokes.front().curve->IsPlanar(&plane) ? fill_of(plane, strokes) : std::nullopt;
 }
 
-auto grade(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange fills, ON_Hatch hatch) -> ON_Hatch {
-    return std::ranges::fold_left(slice(list.rows.gradients, fills), std::move(hatch), [&](ON_Hatch held, const RasmRhinoGradient& gradient) {
-        const ON_SimpleArray<ON_ColorStop> stops = simple_array_of(slice(list.rows.stops, gradient.stops), [&](const RasmRhinoStop& stop) {
-            return ON_ColorStop{paint_of(list, evaluation, part, RasmRhinoPaint{.at = {}, .stops = {}, .color_components = stop.color_components, .color = stop.color}),
-                                evaluate(list, evaluation, part, stop.position)};
-        });
-        held.SetGradientType(static_cast<ON_GradientType>(gradient.type));
-        held.SetGradientColors(stops);
-        held.SetGradientEndPoints(place_of(list, evaluation, part, gradient.from), place_of(list, evaluation, part, gradient.to));
-        held.SetGradientRepeat(evaluate(list, evaluation, part, gradient.repeat));
-        return held;
+auto grade(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange fill, ON_Hatch hatch) -> ON_Hatch {
+    if (fill.count == 0U) {
+        return hatch;
+    }
+    const RasmRhinoGradient& gradient = list.rows.gradients[fill.first];
+    const ON_SimpleArray<ON_ColorStop> stops = simple_array_of(slice(list.rows.stops, gradient.stops), [&](const RasmRhinoStop& stop) {
+        return ON_ColorStop{paint_of(list, evaluation, part, RasmRhinoPaint{.at = {}, .stops = {}, .color_components = stop.color_components, .color = stop.color}),
+                            evaluate(list, evaluation, part, stop.position)};
     });
+    hatch.SetGradientType(static_cast<ON_GradientType>(gradient.type));
+    hatch.SetGradientColors(stops);
+    hatch.SetGradientEndPoints(place_of(list, evaluation, part, gradient.from), place_of(list, evaluation, part, gradient.to));
+    hatch.SetGradientRepeat(evaluate(list, evaluation, part, gradient.repeat));
+    return hatch;
 }
 
 // --- [SHAPES]
