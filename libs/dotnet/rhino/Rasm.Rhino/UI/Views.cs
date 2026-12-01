@@ -10,8 +10,10 @@ using Rasm.Rhino.UI.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Input;
 using Rhino.Render;
 using Rhino.UI;
+using Rhino.UI.Forms;
 using SuperLinq;
 
 namespace Rasm.Rhino.UI;
@@ -25,14 +27,14 @@ namespace Rasm.Rhino.UI;
 public sealed partial class HelpTopic {
     public IO<Unit> Show => Products.Accepted(() => RhinoHelp.Show(_value));
 
-    public static Option<HelpTopic> Of(Option<HelpTopic> row) => row || ViewCatalog.Current.Definition.Help;
+    internal static Option<HelpTopic> Of(Option<HelpTopic> row) => row || ViewCatalog.Current.Definition.Help;
 
-    public static IO<Unit> Shown(Option<HelpTopic> row) => Of(row).Traverse(static topic => topic.Show).As().Map(unit);
+    internal static IO<Unit> Shown(Option<HelpTopic> row) => Of(row).Traverse(static topic => topic.Show).As().Map(unit);
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
         (value, validationError) = value.TrimOrNullify() is { } trimmed
             ? (trimmed, default(Fault<RhinoReason>))
-            : (value, Fault.Of(RhinoReason.Invalid, $"value = '{value}'"));
+            : (value, Fault.Of(RhinoReason.Invalid, value));
 }
 
 [SmartEnum<OptionsDialogPage.PageType>(SkipIComparable = true, SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -40,10 +42,14 @@ public sealed partial class PageDialog {
     public static readonly PageDialog Options = new(OptionsDialogPage.PageType.Options, "OptionsPage", RhinoEtoApp.ApplicationPreferencesWindowForPage);
     public static readonly PageDialog DocumentProperties = new(OptionsDialogPage.PageType.DocumentProperties, "DocumentPropertiesPage", RhinoEtoApp.DocumentPropertiesWindowForPage);
 
-    public string Command { get; }
+    private string Command { get; }
 
     [UseDelegateFromConstructor]
     public partial Window? WindowForPage(OptionsDialogPage page);
+
+    public IO<Unit> Open(RhinoDoc doc, string englishTitle) =>
+        IO.lift(() => Conversions.Required(RhinoGet.StringToCommandOptionName(englishTitle)))
+            .Bind(name => new Macro(Command, [new ScriptStep.Pick(name)]).Run(doc));
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -80,14 +86,16 @@ public abstract partial record View {
     public Option<ViewStore> Store { get; init; }
     public Seq<Child> Children { get; init; }
 
+    internal LocalizeStringPair Title => LocalText.Of(Caption);
+
     public sealed record Window : View {
         public Func<Form.IHandler> Handler { get; init; } = static () => Eto.Platform.Instance.Create<Form.IHandler>();
-        public Option<Eto.Drawing.Size> ClientSize { get; init; }
+        public Option<Action<Form>> Configure { get; init; }
     }
 
     public sealed record Dialog : View {
         public required bool Cancelable { get; init; }
-        public Option<DialogDisplayMode> DisplayMode { get; init; }
+        public Option<Action<CommandDialog>> Configure { get; init; }
         public Option<Preference<bool>> Suppression { get; init; }
     }
 
@@ -130,35 +138,40 @@ public abstract partial record View {
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record ViewStore {
+public sealed record ViewStore {
+    public Option<RedrawPolicy> Redraw { get; init; }
     public Option<Func<RhinoDoc, Guid, Preference<HashSet<EntryKey>>>> Locks { get; init; }
     public Option<Func<RhinoDoc, IO<BindingGroup>>> Bindings { get; init; }
-
-    public sealed record ApplicationStores : ViewStore;
-
-    public sealed record DocumentStores(RedrawPolicy Redraw) : ViewStore;
 }
 
 [Union<ControlRows, HolderRow, ContainerRow>(T1Name = "Control", T2Name = "Holder", T3Name = "Container")]
 public sealed partial class Child {
-    public bool Fill =>
-        Switch(control: static row => row.Fill, holder: static _ => true, container: static row => row.Fill);
+    internal bool Fill =>
+        Switch(control: static row => row.Fill, holder: static _ => true, container: static row => row.Map(split: true, tabs: true, disclosure: false, tiles: false));
 
-    public Seq<ControlRows> Controls =>
+    internal Seq<ControlRows> Controls =>
         Descendants.Choose(static child => child.IsControl ? Some(child.AsControl) : None);
 
-    public Seq<View.Section> Sections =>
+    internal Seq<View.Section> Sections =>
         Descendants.Bind(static child => child.IsHolder ? child.AsHolder.Sections : []);
 
-    private Seq<Child> Descendants =>
-        toSeq(SuperEnumerable.TraverseDepthFirst(this, static child => child.IsContainer ? child.AsContainer.Children : []));
+    private Seq<Child> Nested =>
+        Switch(
+            control: static _ => Seq<Child>(),
+            holder: static _ => Seq<Child>(),
+            container: static row => row.Switch(
+                split: static split => toSeq(split.First) + toSeq(split.Second),
+                tabs: static tabs => toSeq(tabs.Pages).Bind(static page => toSeq(page.Body)),
+                disclosure: static disclosure => toSeq(disclosure.Body),
+                tiles: static _ => Seq<Child>()));
+
+    private Seq<Child> Descendants => toSeq(SuperEnumerable.TraverseDepthFirst(this, static child => child.Nested));
 }
 
 public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
     private static readonly Atom<Option<ViewCatalog>> Loaded = Atom(Option<ViewCatalog>.None);
 
-    public static ViewCatalog Current =>
+    internal static ViewCatalog Current =>
         Loaded.Value.IfNone(static () => throw new InvalidOperationException($"{typeof(ViewCatalog).Assembly.GetName().Name} holds no loaded view catalog"));
 
     public static SettingsNode Settings => new(new SettingsRoot.PlugInNode(Session.PlugIn.Id));
@@ -170,17 +183,18 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
             Subscriptions.On<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
                 .Attach(static args => IO.lift(() => Current.Listed<View.ContentSection>().Iter(row => args.ExpandableContentUI.AddSection(new DefinedContentSection(row))))),
             Subscriptions.On<NotificationEventArgs>(static h => Application.Instance.NotificationActivated += h, static h => Application.Instance.NotificationActivated -= h)
-                .Attach(static args => IO.lift(() => Conversions.Present(Guid.TryParse(args.UserData, CultureInfo.InvariantCulture, out Guid id), id).Bind(Current.Find<View.Panel>))
-                    .Bind(static found => found.TraverseM(HostPanels.Open).As()).Map(static _ => unit)),
+                .Attach(static args => IO.lift(() =>
+                        from id in Conversions.Present(Guid.TryParse(args.UserData, CultureInfo.InvariantCulture, out Guid parsed), parsed)
+                        from view in Current.Rows.Bind(Tree).Find(held => held.Identity.GUID == id)
+                        from panel in Optional(view as View.Panel)
+                        select panel)
+                    .Bind(static found => found.Traverse(static panel => HostPanels.Show(panel, Panels.FloatPanelMode.Show)).As()).Map(unit)),
             Toolbars.Registered(catalog.Definition.Toolbars))).Map(unit)).As()
         select unit;
 
-    public Option<TCase> Find<TCase>(Guid id) where TCase : View =>
-        Rows.Bind(Tree).Find(view => view.Identity.GUID == id).Bind(static view => Optional(view as TCase));
-
-    public Seq<TCase> Listed<TCase>() where TCase : View =>
+    internal Seq<TCase> Listed<TCase>() where TCase : View =>
         Rows.Choose(static view => Optional(view as TCase));
 
-    public static Seq<View> Tree(View view) =>
+    internal static Seq<View> Tree(View view) =>
         toSeq(SuperEnumerable.TraverseDepthFirst(view, static held => held.Children.Bind(static child => child.Sections)));
 }

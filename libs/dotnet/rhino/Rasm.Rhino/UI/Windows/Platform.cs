@@ -34,23 +34,13 @@ internal sealed class WpfPlatform : IHostPlatform {
     // --- [FRAMES]
 
     public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<Duration, bool> tick) =>
-        from link in IO.lift(() => {
-            bool running = false;
-            void Rendered(object? sender, EventArgs args) {
-                if (!tick(Duration.FromTimeSpan(((RenderingEventArgs)args).RenderingTime))) Run(next: false);
-            }
-            Unit Run(bool next) {
-                if (next == running) return unit;
-                running = next;
-                if (next) CompositionTarget.Rendering += Rendered;
-                else CompositionTarget.Rendering -= Rendered;
-                return unit;
-            }
-            return (Func<bool, Unit>)Run;
-        })
-        from stopped in Products.Released(() => link(false))
-        from started in IO.lift(() => link(true))
-        select fun((bool next) => IO.lift(() => link(next)));
+        from scope in IO.env
+        from frames in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+        let rendered = Subscriptions.Inline<EventHandler, EventArgs>(static handler => CompositionTarget.Rendering += handler, static handler => CompositionTarget.Rendering -= handler, static handler => handler.Invoke)
+            .Attach(args => unless(tick(Duration.FromTimeSpan(((RenderingEventArgs)args).RenderingTime)), Products.Clear(frames)).As())
+        let link = fun((bool running) => ViewOps.Toggled(frames, running, rendered).Scoped(scope))
+        from started in link(true)
+        select link;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

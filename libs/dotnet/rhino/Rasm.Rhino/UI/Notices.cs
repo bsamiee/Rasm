@@ -62,16 +62,18 @@ public static class Notices {
          select value).Bracket();
 
     private static IO<Unit> Metered<T>(RhinoDoc doc, string label, int total, Atom<Loading<T>> reading) where T : notnull =>
-        from answer in IO.lift(() => StatusBar.ShowProgressMeter(doc.RuntimeSerialNumber, 0, total, LocalText.Of(label).Local, embedLabel: true, showPercentComplete: true))
-        from shown in IO.lift(Fault.Unless(answer is 1, RhinoReason.Declined, answer))
-        from hidden in use(IO.pure(doc.RuntimeSerialNumber), static serial => IO.lift(() => StatusBar.HideProgressMeter(serial)).OnUiThread().Map(unit))
-        from moved in Subscriptions.Changed(reading).Attach(work => IO.lift(() => (work is Loading<T>.Pending pending ? pending.Work.Map(progress => (pending.Stage, progress.Positions.Value)) : None).Iter(moved =>
-            _ = moved.Stage.Match(
-                Some: stage => StatusBar.UpdateProgressMeter(doc.RuntimeSerialNumber, LocalText.Of(stage).Local, moved.Value, absolute: true),
-                None: () => StatusBar.UpdateProgressMeter(doc.RuntimeSerialNumber, moved.Value, absolute: true)))).OnUiThread())
+        from serial in IO.lift(() => doc.RuntimeSerialNumber)
+        from shown in IO.lift(Fin<Unit> () => StatusBar.ShowProgressMeter(serial, 0, total, LocalText.Of(label).Local, embedLabel: true, showPercentComplete: true) switch {
+            1 => unit,
+            -1 => Fault.Of(RhinoReason.Taken, label),
+            var answer => Fault.Of(RhinoReason.Declined, (label, answer)),
+        })
+        from hidden in Products.Released(IO.lift(() => StatusBar.HideProgressMeter(serial)).OnUiThread())
+        from moved in Subscriptions.Changed(reading).Choose(static work => Optional(work as Loading<T>.Pending)).Attach(pending => IO.lift(() => ignore(StatusBar.UpdateProgressMeter(
+            serial, LocalText.Of(pending.Stage.IfNone(label)).Local, pending.Work.Map(static progress => progress.Positions.Value).IfNone(RhinoMath.UnsetIntIndex), absolute: true))).OnUiThread())
         select unit;
 
-    public static IO<Unit> Taskbar<T>(Loading<T> work) where T : notnull =>
+    private static IO<Unit> Taskbar<T>(Loading<T> work) where T : notnull =>
         work.Switch(
             pending: static pending => pending.Work.Match(
                 Some: static progress => (State: Eto.Forms.TaskbarProgressState.Progress, Progress: (float)progress.Fraction),
@@ -128,10 +130,10 @@ public static class Notices {
     // --- [TRAY]
 
     public static IO<Unit> Tray(Command<Invoke>.Menu menu, RowScope scope) =>
-        from tray in use(() => new Eto.Forms.TrayIndicator { Title = LocalText.Of(menu.Face.Caption).Local })
+        from tray in use(() => new Eto.Forms.TrayIndicator { Title = menu.Face.Text })
         from themed in menu.Face.Icon.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => tray.Image = frames)).As()
         from popup in CommandRows.Menu(menu.Groups, scope)
-        from assigned in IO.lift(() => tray.Menu = popup.Menu)
+        from assigned in IO.lift(() => { tray.Menu = popup; })
         from activated in menu.Primary.Traverse(primary => CommandRows.Press(primary, scope).Bind(press =>
             Subscriptions.On<EventArgs>(h => tray.Activated += h, h => tray.Activated -= h).Attach(_ => press))).As()
         from shown in IO.lift(tray.Show)

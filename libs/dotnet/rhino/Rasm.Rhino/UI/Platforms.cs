@@ -5,7 +5,7 @@ namespace Rasm.Rhino.UI;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public interface IHostPlatform {
+internal interface IHostPlatform {
     public static IHostPlatform Current => Platform.Instance.CreateShared<IHostPlatform>();
 
     public HostEvent<Unit> Changed { get; }

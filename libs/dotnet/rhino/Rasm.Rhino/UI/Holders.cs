@@ -14,16 +14,11 @@ namespace Rasm.Rhino.UI;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record HolderRow {
-    public Seq<View.Section> Sections =>
-        Switch(
-            stacked: static stacked => stacked.Members,
-            filled: static filled => filled.Above.Add(filled.Fill) + filled.Below);
+public sealed record HolderRow(Seq<View.Section> Above) {
+    public Option<View.Section> Fill { get; init; }
+    public Seq<View.Section> Below { get; init; }
 
-    public sealed record Stacked(Seq<View.Section> Members) : HolderRow;
-
-    public sealed record Filled(Seq<View.Section> Above, View.Section Fill, Seq<View.Section> Below) : HolderRow;
+    internal Seq<View.Section> Sections => Above + Fill.ToSeq() + Below;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -36,20 +31,18 @@ internal sealed class HostedSection : IDisposable {
     private readonly Seq<Command<Invoke>> actions;
     private readonly Option<Guid> data;
     private readonly Func<bool> excluded;
-    private readonly IO<ViewBody> realize;
-    private readonly EnvIO scope = EnvIO.New(token: CancellationToken.None);
-    private readonly Ref<Option<Owned<Unit>>> realized = Ref(Option<Owned<Unit>>.None);
-    private Option<ViewBody> body;
+    private readonly HostedView hosted;
     private bool visible;
 
     internal HostedSection(EtoCollapsibleSection section, Seq<Command<Invoke>> actions, Option<Guid> data, Func<bool> excluded, bool visible, IO<ViewBody> realize) {
-        (this.section, this.actions, this.data, this.excluded, this.visible, this.realize) = (section, actions, data, excluded, visible, realize);
-        Session.Run(ViewOps.Loaded(section, Listening).Scoped(scope));
+        (this.section, this.actions, this.data, this.excluded, this.visible) = (section, actions, data, excluded, visible);
+        hosted = new HostedView(section, () => realize.Map(static body => (Body: body, Frame: body.Content)));
+        Session.Run(ViewOps.Loaded(section, Listening).Scoped(hosted.Scope));
     }
 
-    internal int Height => body.Match(Some: static held => held.Height, None: static () => 0);
+    internal int Height => hosted.Current.Match(Some: static held => held.Height, None: static () => 0);
 
-    internal bool Hidden => body.Exists(static held => held.Hidden);
+    internal bool Hidden => hosted.Current.Exists(static held => held.Hidden);
 
     // --- [CALLBACKS]
 
@@ -57,26 +50,23 @@ internal sealed class HostedSection : IDisposable {
         actions.IsEmpty
             ? None
             : Some<IHeaderButtonHandler>(new HeaderButtons(section, actions.Map(static action => action.Face), index =>
-                Realizing(shown: true).Bind(_ => IO.lift(Conversions.Required(body.Bind(held => held.Clicks.At(index))))).Bind(static click => click)));
+                Realized.Bind(body => IO.lift(Conversions.Required(body.Clicks.At(index)))).Bind(static click => click)));
 
-    internal Unit Reread() => Session.Run(IO.lift(() => body).Bind(static held => held.Traverse(static current => current.Reread).As()));
+    internal Unit Reread() => hosted.Reread();
 
-    internal Unit Visible(bool shown) =>
-        Session.Run(IO.lift(() => {
-            visible = shown;
-            return body;
-        }).Bind(held => held.Traverse(current => current.Shown(shown)).As()));
+    internal void Visible(bool shown) {
+        visible = shown;
+        hosted.Run(body => body.Shown(shown));
+    }
 
-    private IO<Unit> Realizing(bool shown) =>
-        ViewOps.Toggled(realized, shown,
-            from held in realize
-            from placed in Products.Changed(() => (body, section.Content), next => (body, section.Content) = next, (Some(held), held.Content))
-            from current in IO.lift(() => visible).Bind(held.Shown)
-            select unit).Scoped(scope);
+    private IO<ViewBody> Realized =>
+        IO.lift(() => hosted.Current).Bind(current => current.Match(
+            Some: static body => IO.pure(body),
+            None: () => hosted.Realizing.Bind(made => made.Body.Shown(visible).Map(_ => made.Body))));
 
     private IO<Unit> Listening =>
         IO.lift(() => Optional(section.Parent as Expander)).Bind(expander =>
-            IO.lift(() => expander.ForAll(static held => held.Expanded) && !excluded()).Bind(Realizing) switch {
+            IO.lift(() => expander.ForAll(static held => held.Expanded) && !excluded()).Bind(shows => shows ? Realized.Map(unit) : hosted.Cleared) switch {
                 var evaluated =>
                     from expansions in expander.Traverse(held => Subscriptions.On<EventArgs>(h => held.ExpandedChanged += h, h => held.ExpandedChanged -= h).Attach(_ => evaluated)).As()
                     from changes in data.Traverse(type => SectionModels.DataChanged(section).Attach(changed => when(changed == type, evaluated).As())).As()
@@ -87,18 +77,15 @@ internal sealed class HostedSection : IDisposable {
 
     // --- [RELEASE]
 
-    public void Dispose() {
-        Session.Run(IO.lift(scope.DisposeResources));
-        scope.Dispose();
-    }
+    public void Dispose() => hosted.Release();
 }
 
 internal sealed class HeaderButtons(Control section, Seq<CommandFace> faces, Func<int, IO<Unit>> click) : IHeaderButtonHandler {
     public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
         (bool Shown, Bitmap Icon, string ToolTip) held = (false, iconOut, sToolTipOut);
         (bool shown, iconOut, sToolTipOut) = Session.Run(
-            (from face in faces.At(index) from icon in face.Icon select (Face: face, Icon: icon))
-                .Traverse(shown => Icons.Raster(shown.Icon, IconSlot.PanelTab, Some(section)).Map(icon => (Shown: true, Icon: icon, ToolTip: LocalText.Of(shown.Face.Caption).Local)))
+            faces.At(index).Traverse(face => face.Icon.Traverse(icon => Icons.Raster(icon, IconSlot.PanelTab, Some(section))).As()
+                    .Map(drawn => (Shown: true, Icon: drawn.IfNone(held.Icon), ToolTip: face.Text)))
                 .As()
                 .Map(found => found.IfNone(held)),
             held);
@@ -134,7 +121,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
 
     public override bool InitiallyExpanded { get; }
 
-    public override LocalizeStringPair Caption => LocalText.Of(row.Caption);
+    public override LocalizeStringPair Caption => row.Title;
 
     public override Guid PlugInId => Session.PlugIn.Id;
 
@@ -176,7 +163,7 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
     // --- [HOLDS]
 
     internal static IO<SectionHolder> Hold(HolderRow holder, RowScope scope) =>
-        from stack in use(() => new SectionHolder(holder.Switch(stacked: static _ => Option<int>.None, filled: static filled => Some(filled.Above.Count))), Detached)
+        from stack in use(() => new SectionHolder(holder.Fill.Map(_ => holder.Above.Count)), Detached)
         from sections in holder.Sections.TraverseM(row => IO.lift(() => stack.Add(new DefinedSection(row, row.Identity.GUID, expanded: true, _ => ViewBody.Realize(row, row.Actions, scope))))).As()
         from fitted in IO.lift(stack.Fit)
         select stack;
@@ -233,13 +220,13 @@ public static class SectionCommands {
         new(new CommandFace("section-reset", "Reset") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.RestoreDefaultsSvg)) },
             new Invoke.Effect(static scope => Historied(scope).Bind(history => scope.Commit(history.Group, history.Group.Defaults)).Map(unit)));
 
-    private static IO<HistoryBinding> Historied(RowScope scope) => IO.lift(() => scope.History.ToFin(Fault.Of(RhinoReason.Missing, "section value history")));
+    private static IO<HistoryBinding> Historied(RowScope scope) => IO.lift(() => Conversions.Required(scope.History, subject: typeof(HistoryBinding)));
 
     // --- [VALUES]
 
     private static IO<Seq<Seq<Command<Invoke>>>> Listing(HistoryBinding history, RowScope scope) =>
         from held in history.History
-        let pastes = Clipboard.Instance.ContainsText
+        from pastes in IO.lift(static () => Clipboard.Instance.ContainsText)
         from zone in IO.lift(() => history.Clock.ToZonedClock().Zone)
         let stamp = LocalDateTimePattern.Create("g", LocalText.Culture)
         select Seq(

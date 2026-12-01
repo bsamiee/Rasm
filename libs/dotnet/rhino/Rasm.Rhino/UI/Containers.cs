@@ -8,28 +8,22 @@ namespace Rasm.Rhino.UI;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record SplitterSetting(string Name, double Default, SplitterFixedPanel Fixed) {
-    public static SplitterSetting Shared(string name) => new(name, 0.5d, SplitterFixedPanel.None);
-
-    public Preference<double> Position => Preferences.Setting(ViewCatalog.Settings.Child("splitter-positions"), Name, Default, hidden: true);
+public sealed record TabRow(string Caption, IterableNE<Child> Body) {
+    public Option<IconResource> Icon { get; init; }
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ContainerRow {
-    public Seq<Child> Children =>
-        Switch(
-            split: static split => toSeq(split.First) + toSeq(split.Second),
-            tabs: static tabs => toSeq(tabs.Pages).Bind(static page => toSeq(page.Body)),
-            disclosure: static disclosure => toSeq(disclosure.Body),
-            tiles: static _ => Seq<Child>());
+    public sealed record Split(string Name, IterableNE<Child> First, IterableNE<Child> Second) : ContainerRow {
+        public double Position { get; init; } = 0.5d;
+        public Option<Action<Splitter>> Configure { get; init; }
+    }
 
-    public bool Fill => Map(split: true, tabs: true, disclosure: false, tiles: false);
+    public sealed record Tabs(IterableNE<TabRow> Pages) : ContainerRow;
 
-    public sealed record Split(IterableNE<Child> First, IterableNE<Child> Second, Orientation Orientation, SplitterSetting Setting) : ContainerRow;
-
-    public sealed record Tabs(IterableNE<(string Caption, IterableNE<Child> Body)> Pages) : ContainerRow;
-
-    public sealed record Disclosure(string Caption, bool Expanded, IterableNE<Child> Body) : ContainerRow;
+    public sealed record Disclosure(string Caption, IterableNE<Child> Body) : ContainerRow {
+        public bool Expanded { get; init; } = true;
+    }
 
     public sealed record Tiles(IterableNE<Command<Invoke>> Cells) : ContainerRow;
 }
@@ -58,13 +52,17 @@ internal static class Containers {
     // --- [SPLITS]
 
     private static IO<Control> Split(ContainerRow.Split split, RowScope scope) =>
-        from position in split.Setting.Position.Read
-        from splitter in use(() => new Splitter { ID = split.Setting.Name, Orientation = split.Orientation, FixedPanel = split.Setting.Fixed, SplitterWidth = RhinoLayout.SplitterWidth })
+        from splitter in use(() => new Splitter { ID = split.Name, FixedPanel = SplitterFixedPanel.None, SplitterWidth = RhinoLayout.SplitterWidth })
+        let stored = Preferences.Setting(ViewCatalog.Settings.Child("splitter-positions"), split.Name, split.Position, hidden: true)
+        from position in stored.Read
         from first in ViewOps.Realize(toSeq(split.First), scope)
         from second in ViewOps.Realize(toSeq(split.Second), scope)
-        from configured in IO.lift(() => { (splitter.Panel1, splitter.Panel2, splitter.RelativePosition) = (first, second, position); })
+        from configured in IO.lift(() => {
+            split.Configure.Iter(configure => configure(splitter));
+            (splitter.Panel1, splitter.Panel2, splitter.RelativePosition) = (first, second, position);
+        })
         from attached in Subscriptions.On<EventArgs>(h => splitter.PositionChangeCompleted += h, h => splitter.PositionChangeCompleted -= h)
-            .Attach(_ => IO.lift(() => splitter.RelativePosition).Bind(split.Setting.Position.Write))
+            .Attach(_ => IO.lift(() => splitter.RelativePosition).Bind(stored.Write))
         select (Control)splitter;
 
     // --- [TABS]
@@ -76,13 +74,13 @@ internal static class Containers {
             let paged = scope.Separated(visible: false)
             from body in ViewOps.Realize(toSeq(page.Body), paged)
             from placed in IO.lift(() => {
-                tab.Text = LocalText.Of(page.Caption).Local;
-                tab.Content = body;
+                (tab.Text, tab.Content) = (LocalText.Of(page.Caption).Local, body);
                 control.Pages.Add(tab);
             })
+            from themed in page.Icon.Traverse(icon => Icons.Themed(icon, IconSlot.Small, control, frames => tab.Image = frames)).As()
             from sections in paged.OnVisibility(visible => SectionHolder.HolderVisible(body, visible))
             select (Tab: tab, Scope: paged)).As()
-        let shown = scope.Visibility.Bind(visible => Products.Each(pages.Map(page => page.Scope.Shown(visible && ReferenceEquals(page.Tab, control.SelectedPage))))).Map(static _ => unit)
+        let shown = scope.Visibility.Bind(visible => Products.Each(pages.Map(page => page.Scope.Shown(visible && ReferenceEquals(page.Tab, control.SelectedPage))))).Map(unit)
         from enclosing in scope.OnVisibility(_ => shown)
         from selected in Subscriptions.On<EventArgs>(h => control.SelectedIndexChanged += h, h => control.SelectedIndexChanged -= h).Attach(_ => shown)
         select (Control)control;

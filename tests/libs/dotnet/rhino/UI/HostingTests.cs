@@ -17,7 +17,8 @@ public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(doc
     public static View.Panel Definition { get; } = new() {
         Identity = typeof(ProbePanel),
         Caption = "Probe",
-        Store = new ViewStore.DocumentStores(new RedrawPolicy.Silent()) {
+        Store = new ViewStore {
+            Redraw = RedrawPolicy.Silent,
             Bindings = Some<Func<RhinoDoc, IO<BindingGroup>>>(static _ => IO.lift(static () => Built.Swap(static count => count + 1)).Map(static _ => new BindingGroup([]))),
         },
     };

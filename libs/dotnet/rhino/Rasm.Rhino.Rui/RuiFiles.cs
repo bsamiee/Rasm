@@ -278,7 +278,7 @@ internal static class RuiFiles {
             from entry in Toolbars.Entries(file, extension)
             select Entry(file, text, entry, Some(extension.Text), extension.Platforms));
 
-    private static XElement Menu(Guid file, Translations text, MenuRow menu) =>
+    private static XElement Menu(Guid file, Translations text, Command<Macro>.Menu menu) =>
         new("menu", new XAttribute("guid", Toolbars.MenuId(file, menu)), Platforms(menu.Face.Platforms), text.Of("text", menu.Face.Caption),
             Toolbars.Entries(file, menu).Map(entry => Entry(file, text, entry, None, RuiPlatforms.Both)));
 

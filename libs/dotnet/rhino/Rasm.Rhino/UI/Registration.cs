@@ -21,13 +21,11 @@ internal static class ViewRegistration {
     private static IO<Unit> Hosted(View view, Action register) =>
         IO.lift(register).MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unsupported, view.Caption, inner: error) : error);
 
-    private static string Caption(View view) => LocalText.Of(view.Caption).Local;
-
     // --- [PANELS]
 
     public static IO<Unit> RegisterPanels() =>
         Each<View.Panel>(static row => Hosted(row, () => Panels.RegisterPanel(
-            Session.PlugIn, row.Identity, Caption(row), row.Icon.Map(static icon => icon.Assembly).ValueUnsafe(), row.Icon.Map(static icon => icon.Id).ValueUnsafe(), row.Kind.IfNone(PanelType.PerDoc))));
+            Session.PlugIn, row.Identity, row.Title.Local, row.Icon.Map(static icon => icon.Assembly).ValueUnsafe(), row.Icon.Map(static icon => icon.Id).ValueUnsafe(), row.Kind.IfNone(PanelType.PerDoc))));
 
     // --- [PAGES]
 
@@ -68,10 +66,10 @@ internal static class ViewRegistration {
     public static IO<Unit> RegisterRenderTabs(RenderTabs tabs) =>
         Each<View.Tab>(row =>
             from icon in row.Icon.TraverseM(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
-            from registered in Hosted(row, () => tabs.RegisterTab(Session.PlugIn, row.Identity, row.Scope.TabEngineId(), Caption(row), icon.ValueUnsafe()))
+            from registered in Hosted(row, () => tabs.RegisterTab(Session.PlugIn, row.Identity, row.Scope.TabEngineId(), row.Title.Local, icon.ValueUnsafe()))
             select registered);
 
     public static IO<Unit> RegisterRenderPanels(RenderPanels panels) =>
         Each<View.Pane>(row => Hosted(row, () => panels.RegisterPanel(
-            Session.PlugIn, RenderPanelType.RenderWindow, row.Identity, row.Scope.TabEngineId(), Caption(row), row.Scope.AlwaysShow, row.InitialShow, row.Position)));
+            Session.PlugIn, RenderPanelType.RenderWindow, row.Identity, row.Scope.TabEngineId(), row.Title.Local, row.Scope.AlwaysShow, row.InitialShow, row.Position)));
 }
