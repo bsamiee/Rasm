@@ -39,6 +39,7 @@ Each family builds what its toolchain serves:
 - Suites return before `project()` when the member they link is no target, as the root adds them after every member
 - Suites requiring Catch2 return before `project()` where `CMAKE_DISABLE_FIND_PACKAGE_Catch2` is set, so a preset disabling `Catch2` serves no suite
 - Root adds each outermost manifest alone, as the plugin folds a `project()` under a member's folder into that member
+- List file paths opening `${CMAKE_SOURCE_DIR}`, `${CMAKE_CURRENT_SOURCE_DIR}`, `${CMAKE_CURRENT_LIST_DIR}`, or `${PROJECT_SOURCE_DIR}` into another member's folder draw a static edge to that member, which adds none of the packages it requires (`@rasm/nx-cmake`)
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds

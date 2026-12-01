@@ -50,6 +50,31 @@ describe('link edges', () => {
         expect([graph.dependencies['core'], graph.dependencies['fuzz']]).toStrictEqual([[{ source: 'core', target: 'clients', type: 'static' }], [{ source: 'fuzz', target: 'core', type: 'static' }]]);
     });
 
+    it("makes a list file path naming another member folder a static edge, leaving that member's requirements out of the workflows serving the reader", async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'CMakePresets.json': JSON.stringify({
+                    version: 10,
+                    configurePresets: [
+                        { name: 'portable', generator: 'Ninja', binaryDir: `\${sourceDir}/build/\${presetName}`, cacheVariables: { CMAKE_DISABLE_FIND_PACKAGE_Sdk: true } },
+                        { name: 'hosted', generator: 'Ninja', binaryDir: `\${sourceDir}/build/\${presetName}` },
+                    ],
+                    workflowPresets: ['portable', 'hosted'].map((name) => ({ name, steps: [{ type: 'configure', name }] })),
+                }),
+                'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX)\nadd_subdirectory(host)\nadd_subdirectory(checks)\n',
+                'cmake/paths.cmake': 'set(FIXTURE_PATHS ON)\n',
+                'host/CMakeLists.txt': 'project(host LANGUAGES CXX)\nfind_package(Sdk REQUIRED)\nadd_library(host SHARED host.cpp)\n',
+                'host/host.cpp': 'int one() { return 1; }\n',
+                'checks/CMakeLists.txt':
+                    'project(checks LANGUAGES CXX)\nadd_library(headers INTERFACE)\ntarget_include_directories(headers INTERFACE "${CMAKE_SOURCE_DIR}/host" "${CMAKE_SOURCE_DIR}/cmake" "${CMAKE_CURRENT_SOURCE_DIR}/include")\nadd_executable(checks checks.cpp)\ntarget_link_libraries(checks PRIVATE headers)\n',
+                'checks/checks.cpp': 'int main() { return 0; }\n',
+            })
+            .graph(cmake);
+        const configured = (project: string) => graph.nodes[project]?.data.targets?.['build--cmake']?.options?.commands?.[0]?.command;
+
+        expect([graph.dependencies['checks'], configured('checks'), configured('host')]).toStrictEqual([[{ source: 'checks', target: 'host', type: 'static' }], 'cmake --preset portable -S .', 'cmake --preset hosted -S .']);
+    });
+
     it('makes a link an ancestor list file states an implicit edge, as its file lies outside the source project', async ({ workspace }) => {
         const graph = await workspace
             .write({

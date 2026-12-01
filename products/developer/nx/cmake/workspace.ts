@@ -350,14 +350,28 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             () => root,
         );
     const defined = Record.fromEntries(invoked.filter(({ name }) => DEFINING.has(name)).flatMap(({ folder, args }) => Option.toArray(Option.filter(Array.head(args), ({ value }) => !REFERENCE.test(value))).map(({ value }) => [value, owner(folder)] as const)));
+    const attributed = invoked.map((call) => ({
+        ...call,
+        from: Option.getOrElse(
+            Option.flatMap(Array.head(call.args), ({ value }) => Record.get(defined, value)),
+            () => owner(call.folder),
+        ),
+    }));
     const linked = Map.groupBy(
-        invoked.flatMap(({ file, folder, args }) => {
-            const from = Option.getOrElse(
-                Option.flatMap(Array.head(args), ({ value }) => Record.get(defined, value)),
-                () => owner(folder),
-            );
-            return Array.drop(args, 1)
+        attributed.flatMap(({ file, args, from }) =>
+            Array.drop(args, 1)
                 .flatMap(({ value }) => Option.toArray(Option.filter(Record.get(defined, value), Predicate.not(Equal.equals(from)))))
+                .map((to) => ({ from, root: to, file })),
+        ),
+        ({ from }) => from,
+    );
+    const read = Map.groupBy(
+        attributed.flatMap(({ file, folder, args, from }) => {
+            const expanded = expand({ CMAKE_SOURCE_DIR: root, CMAKE_CURRENT_SOURCE_DIR: folder, CMAKE_CURRENT_LIST_DIR: folder, PROJECT_SOURCE_DIR: owner(folder) }, {});
+            return args
+                .flatMap(({ value }) => Option.toArray(Option.liftPredicate(expanded(value), (at) => at !== value && at.search(MACRO) === -1)))
+                .map((at) => owner(posix.normalize(at)))
+                .filter((to) => to !== from && to !== root)
                 .map((to) => ({ from, root: to, file }));
         }),
         ({ from }) => from,
@@ -388,7 +402,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             build: posix.relative(root, folder),
             compiled: folder !== root && !args.some(({ value }) => value === 'NONE'),
             packaged: args.some(({ value }) => value === 'VERSION'),
-            links: Array.dedupe((linked.get(folder) ?? []).map(({ root: to, file }) => ({ root: to, file }))),
+            links: Array.dedupe([...(linked.get(folder) ?? []), ...(read.get(folder) ?? [])].map(({ root: to, file }) => ({ root: to, file }))),
             requires,
             inputs: Array.dedupe(requires.values().flatMap((held) => vendored[held] ?? [])),
             registries: registries.get(folder) ?? [],
