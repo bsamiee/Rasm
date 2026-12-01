@@ -667,6 +667,10 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 "plugins/*/*/skills/debugging/templates/*.py" = ["debugger"] # Debugging skill templates open the debugger endpoints the rule reports as leftovers
 
+# --- [PRODUCTS]
+
+"products/ai/derang/inject.py" = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
+
 [tool.ruff.lint.flake8-tidy-imports]
 ban-lazy             = ["abc", "os", "sys"] # Interpreter startup loads them before any module runs
 ban-relative-imports = "all"

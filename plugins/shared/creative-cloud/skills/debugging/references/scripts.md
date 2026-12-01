@@ -19,7 +19,7 @@ node -e 'const c = require(process.argv[1]); const f = process.argv[2]; console.
 Stops run through server `debugger` language `extendscript`, a Debug Adapter Protocol adapter over `<package>/dist/core`:
 - `session` `launch` with `program` and `settings` `{"specifier": "<specifier>"}` runs a `.jsx` file as written, or a `.js` or `.ts` file lowered to ES3 with its map
 - Lowered programs keep their own lines in breakpoints, frames, and the thrown line
-- `session` `attach` with `settings` `{"specifier": "<specifier>"}` holds breakpoints for scripts the host runs later, keyed by the file path the engine names each script by
+- `session` `attach` with `specifier` `<specifier>` holds breakpoints for scripts the host runs later, keyed by the file path the engine names each script by
 - `specifier` takes a value of step 3, and `settings` `engine` names one engine where a host runs more than one, as the attach then fails listing every engine name
 - `Cannot find module` at launch or attach -> neither the program's project nor the client's depends on the adapter package
 - Breakpoints read `bound` once the engine lists them, and a breakpoint on a function's first line stands in for a function breakpoint

@@ -21,6 +21,7 @@ backon                             = { workspace = true }
 futures                            = { workspace = true }
 tokio                              = { workspace = true }
 tokio-util                         = { workspace = true }
+tokio-stream                       = { workspace = true }
 bytes                              = { workspace = true }
 memchr                             = { workspace = true }
 itertools                          = { workspace = true }
@@ -36,9 +37,11 @@ nonempty-collections               = { workspace = true }
 sysexits                           = { workspace = true }
 thiserror                          = { workspace = true }
 derive_more                        = { workspace = true }
+strum                              = { workspace = true }
 serde                              = { workspace = true }
 serde_json                         = { workspace = true }
 serde_path_to_error                = { workspace = true }
+serde_with                         = { workspace = true }
 toml                               = { workspace = true }
 dap-types                          = { workspace = true }
 json-patch                         = { workspace = true }

@@ -1,6 +1,6 @@
 use core::future::ready;
 use core::mem::{self, DropGuard};
-use core::{iter, str};
+use core::str;
 use std::collections::BTreeMap;
 use std::error::Report;
 use std::io;
@@ -11,22 +11,21 @@ use bytes::{Buf as _, BytesMut};
 use dap_types::messages::{Events, Message, Request as Asked, Response};
 use dap_types::requests::{Cancel, Request};
 use dap_types::{CancelArguments, Capabilities, ErrorResponse};
-use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
-use itertools::Itertools as _;
+use futures::stream::BoxStream;
+use futures::{StreamExt as _, TryFutureExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
+use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::codec::{Decoder, Encoder, FramedRead, FramedWrite};
 use tokio_util::task::TaskTracker;
 
-use crate::{DerangError, Fault, Reason};
+use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Undecoded = serde_path_to_error::Error<serde_json::Error>;
-
-pub(crate) type Listening = Box<dyn FnOnce(Box<dyn FnMut(Received) + Send>) + Send>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -87,15 +86,15 @@ struct Link {
 
 impl Link {
     fn send(&mut self, message: impl FnOnce(u64) -> Message) -> Result<(), DerangError> {
-        let outgoing = self.outgoing.as_ref().map_err(|cause| closed(cause.as_ref()))?;
+        let outgoing = self.outgoing.as_ref().map_err(|cause| DerangError::Died { stranded: None, source: cause.clone() })?;
         self.sent = self.sent.saturating_add(1);
-        outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| closed(None))
+        outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| DerangError::Died { stranded: None, source: None })
     }
 
     fn close(&mut self, cause: Option<&Arc<io::Error>>) {
         self.outgoing = Err(cause.cloned());
         for waiter in mem::take(&mut self.waiters).into_values() {
-            drop(waiter.send(Err(closed(cause))));
+            drop(waiter.send(Err(DerangError::Died { stranded: None, source: cause.cloned() })));
         }
     }
 
@@ -107,7 +106,7 @@ impl Link {
 
     fn ask<R>(&mut self, arguments: R::Arguments) -> Result<u64, DerangError>
     where R: Request {
-        let encoded = serde_json::to_value(arguments).map_err(|source| Reason::Failed.by(format_args!("request {}", R::COMMAND), source))?;
+        let encoded = serde_json::to_value(arguments).map_err(|source| Fault::Request { command: R::COMMAND, source })?;
         self.send(|seq| Message::Request(Asked { seq, command: R::COMMAND.to_owned(), arguments: Some(encoded) }))?;
         Ok(self.sent)
     }
@@ -117,31 +116,43 @@ impl Link {
 pub(crate) struct Connection(Arc<Mutex<Link>>);
 
 impl Connection {
-    pub(crate) fn open<R, W>(reader: R, writer: W, tracker: &TaskTracker) -> (Self, Listening)
+    pub(crate) fn open<R, W>(reader: R, writer: W, tracker: &TaskTracker) -> (Self, BoxStream<'static, Received>)
     where
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
-        async fn read(reader: impl AsyncRead + Unpin, link: Arc<Mutex<Link>>, mut received: Box<dyn FnMut(Received) + Send>) {
-            let read = FramedRead::new(reader, Framing).try_for_each(|frame| {
-                match frame {
-                    Ok(Message::Response(response)) => link.with_mut(|held| held.answer(response)),
-                    Ok(Message::Event(event)) => received(Received::Event(event)),
-                    Ok(Message::Request(asked)) => received(Received::Asked(asked)),
-                    Err(undecoded) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(undecoded), "adapter message undecodable"),
-                }
-                ready(Ok(()))
-            });
-            let cause = read.await.err().map(Arc::new);
-            link.with_mut(|held| held.close(cause.as_ref()));
-            received(Received::Closed(cause));
-        }
-        let (outgoing, mut queued) = mpsc::unbounded_channel();
+        let (outgoing, queued) = mpsc::unbounded_channel();
         let link = Arc::new(Mutex::new(Link { outgoing: Ok(outgoing), sent: 0, cancels: false, waiters: BTreeMap::new() }));
-        let written = stream::poll_fn(move |context| queued.poll_recv(context)).map(Ok).forward(FramedWrite::new(writer, Framing));
+        let written = UnboundedReceiverStream::new(queued).map(Ok).forward(FramedWrite::new(writer, Framing));
         tracker.spawn(written.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter message unwritten")));
-        let (shared, owner) = (Arc::clone(&link), tracker.clone());
-        (Self(link), Box::new(move |received| drop(owner.spawn(read(reader, shared, received)))))
+        let answering = Arc::clone(&link);
+        let incoming = FramedRead::new(reader, Framing).filter_map(move |frame| {
+            ready(match frame {
+                Ok(Ok(Message::Response(response))) => {
+                    answering.with_mut(|held| held.answer(response));
+                    None
+                }
+                Ok(Ok(Message::Event(event))) => Some(Ok(Received::Event(event))),
+                Ok(Ok(Message::Request(asked))) => Some(Ok(Received::Asked(asked))),
+                Ok(Err(undecoded)) => {
+                    tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(undecoded), "adapter message undecodable");
+                    None
+                }
+                Err(error) => Some(Err(Arc::new(error))),
+            })
+        });
+        let received = stream::unfold(Some((incoming, Arc::clone(&link))), async |reading| {
+            let (mut frames, closing) = reading?;
+            match frames.next().await {
+                Some(Ok(received)) => Some((received, Some((frames, closing)))),
+                ended @ (Some(Err(_)) | None) => {
+                    let cause = ended.and_then(Result::err);
+                    closing.with_mut(|held| held.close(cause.as_ref()));
+                    Some((Received::Closed(cause), None))
+                }
+            }
+        });
+        (Self(link), received.boxed())
     }
 
     pub(crate) fn declare(&self, capabilities: &Capabilities) { self.0.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
@@ -153,17 +164,17 @@ impl Connection {
         let abandoned = sent.map(|seq| DropGuard::new(seq, move |seq| self.abandon(seq)));
         async move {
             let abandoned = abandoned?;
-            let Response { success, body, message, .. } = answered.await.map_err(|oneshot::error::RecvError { .. }| closed(None))??;
+            let Response { success, body, message, .. } = answered.await.map_err(|oneshot::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })??;
             DropGuard::dismiss(abandoned);
-            let undecodable = |source| Reason::Unreadable.by(format_args!("answer to {}", R::COMMAND), source);
+            let unreadable = |source| DerangError::from(Fault::Answer { command: R::COMMAND, source });
             match (success, body) {
-                (true, Some(body)) => serde_path_to_error::deserialize(body).map_err(undecodable),
-                (true, None) => serde_path_to_error::deserialize(Value::Null).or_else(|_null: Undecoded| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(undecodable),
+                (true, Some(body)) => serde_path_to_error::deserialize(body).map_err(unreadable),
+                (true, None) => serde_path_to_error::deserialize(Value::Null).or_else(|_null: Undecoded| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(unreadable),
                 (false, body) => {
-                    let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(undecodable)?.and_then(|refused| refused.error);
-                    let variables = refusal.as_ref().and_then(|held| held.variables.as_ref()).map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose().map_err(undecodable)?;
-                    let error = refusal.map(|held| variables.iter().flatten().fold(held.format, |text, (name, value)| text.replace(&format!("{{{name}}}"), value)));
-                    Err(Reason::Refused.of(iter::chain([format!("adapter {}", R::COMMAND)], message).chain(error).join(", ")))
+                    let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(unreadable)?.and_then(|refused| refused.error);
+                    let variables = refusal.as_ref().and_then(|held| held.variables.as_ref()).map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose().map_err(unreadable)?;
+                    let detail = refusal.map(|held| variables.iter().flatten().fold(held.format, |text, (name, value)| text.replace(&format!("{{{name}}}"), value)));
+                    Err(Fault::Refused { command: R::COMMAND, message, detail }.into())
                 }
             }
         }
@@ -180,7 +191,3 @@ impl Connection {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn closed(cause: Option<&Arc<io::Error>>) -> DerangError { cause.map_or_else(|| Reason::Died.of("adapter connection"), |cause| Reason::Died.by("adapter connection", Fault::Io(Arc::clone(cause)))) }
