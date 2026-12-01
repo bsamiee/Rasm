@@ -846,7 +846,26 @@ auto draw_built(List& list, Evaluation& evaluation, std::uint32_t primitive, con
     const ON_Color halo = faded(look.halo, look.opacity);
     const bool dashed = look.dash_on > 0.0F;
     if (built.fill && visible(fill)) {
-        pipeline.DrawHatch(*built.fill, 0.0F, fill, ON_Color::UnsetColor, &built.filled);
+        switch (const ON_Hatch& hatch = *built.fill; hatch.GetGradientType()) {
+        case ON_GradientType::Linear:
+        case ON_GradientType::Radial: {
+            ON_SimpleArray<ON_ColorStop> stops;
+            ON_3dPoint from;
+            ON_3dPoint to;
+            hatch.GetGradientColors(stops);
+            hatch.GetGradientEndPoints(from, to);
+            for (const int stop : std::views::iota(0, stops.Count())) {
+                stops[stop].m_color = faded(stops[stop].m_color, look.opacity);
+            }
+            pipeline.DrawHatch(hatch, 0.0F, stops.Count(), stops.Array(), from, to, hatch.GetGradientType(), static_cast<float>(hatch.GetGradientRepeat()), ON_Color::UnsetColor, &built.filled);
+            break;
+        }
+        case ON_GradientType::None:
+        case ON_GradientType::LinearDisabled:
+        case ON_GradientType::RadialDisabled:
+            pipeline.DrawHatch(hatch, 0.0F, fill, ON_Color::UnsetColor, &built.filled);
+            break;
+        }
     }
     if (dashed || list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
         const Marks& marks = marks_of(list, evaluation, primitive, look, pipeline);
