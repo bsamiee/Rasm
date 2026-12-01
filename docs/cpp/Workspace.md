@@ -91,7 +91,8 @@ mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at
 - `Pool` keeps one vector of slots chained through a free list and reserves a slot before its factory runs
 - Slots a refusing or throwing factory held return to the free list with their generation advanced
 - `Registration<Callbacks>` is move-only and calls `released` once, and `ask` calls `on` and answers `Missing` once the callback removed its engine's slot
-- `runtime/interop.hpp` holds `elements_of(first, count)`, the package's one `unsafe_buffer_usage` region, beside `decode_each`, `simple_array_of`, `boolean_of`, the `Mirrors` layout asserts, and the face geometry decoders
+- `runtime/decoding.hpp` decodes face values without an SDK type, so suites compile it in the `llvm` family: `elements_of(first, count)`, the package's one `unsafe_buffer_usage` region, `decode_each`, `build_from`, `boolean_of`, `flag_set_of`, and `positive`
+- `runtime/interop.hpp` includes `decoding.hpp` beside `simple_array_of`, the `Mirrors` layout asserts, and the face geometry decoders
 - `runtime/session.hpp` forward-declares each concept's state, which `runtime/library.mm` constructs, so a state edit recompiles its own concept alone
 - Pools another thread reaches share one type with their mutex, as `Subscriptions` of `events/state.hpp` does
 
