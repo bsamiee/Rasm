@@ -9,7 +9,7 @@
 
 #include "rhino/display/state.hpp"
 #include "rhino/events/state.hpp"
-#include "rhino/grips/grips.hpp"
+#include "rhino/grips/state.hpp"
 #include "rhino/input/state.hpp"
 #include "rhino/runtime/retirement.hpp"
 #include "rhino/runtime/runtime.h"

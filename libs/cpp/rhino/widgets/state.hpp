@@ -13,7 +13,7 @@
 
 #include "rhino/display/drawing.h"
 #include "rhino/display/drawing.hpp"
-#include "rhino/grips/grips.hpp"
+#include "rhino/grips/state.hpp"
 #include "rhino/input/parameters.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/status.hpp"
