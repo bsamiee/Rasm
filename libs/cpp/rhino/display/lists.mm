@@ -1099,6 +1099,10 @@ auto define(List& list, Rows rows) -> void {
     keys.erase(std::ranges::next(keys.begin(), kept), keys.end());
     svgs.erase(std::ranges::next(svgs.begin(), kept), svgs.end());
     list.images.replace(std::move(keys), std::move(svgs));
+    std::erase_if(list.evaluations, [&rows](const Evaluation& evaluation) {
+        return evaluation.placements.size() != rows.parts.size() || evaluation.results.size() != rows.operations.size() || evaluation.built.size() != rows.primitives.size()
+               || evaluation.stack.size() < rows.stack;
+    });
     list.interaction.hovered = remaining(list.interaction.hovered);
     list.interaction.focused = remaining(list.interaction.focused);
     list.rows = std::move(rows);

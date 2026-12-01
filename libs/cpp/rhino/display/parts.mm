@@ -670,10 +670,7 @@ auto initial_evaluation(const Rows& rows, unsigned int viewport) -> Evaluation {
 
 auto evaluation_for(List& list, unsigned int viewport) -> Evaluation& {
     const auto found = std::ranges::find(list.evaluations, viewport, &Evaluation::viewport);
-    Evaluation& evaluation = found == list.evaluations.end() ? list.evaluations.emplace_back(initial_evaluation(list.rows, viewport)) : *found;
-    const bool sized = evaluation.placements.size() == list.rows.parts.size() && evaluation.results.size() == list.rows.operations.size() && evaluation.marks.size() == list.rows.primitives.size()
-                       && evaluation.built.size() == list.rows.primitives.size() && evaluation.stack.size() >= list.rows.stack;
-    return sized ? evaluation : (evaluation = initial_evaluation(list.rows, viewport));
+    return found == list.evaluations.end() ? list.evaluations.emplace_back(initial_evaluation(list.rows, viewport)) : *found;
 }
 
 auto view_digest_of(const List& list, const Evaluation& evaluation, std::optional<Clock::time_point> moving) -> std::uint64_t {
