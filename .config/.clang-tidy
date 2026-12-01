@@ -203,14 +203,16 @@ CustomChecks:
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
-    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, and a caller of a lambda states its parameters
+    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected decodes a host's nullable result, and a caller of a lambda states its parameters
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
           let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()))))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
           let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(asString("std::size_t"))), view)))
-          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(counted)).bind("parameter")
+          let borrow namedDecl(hasAnyName("::std::optional", "::std::expected"))
+          let lifted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(anyOf(returns(hasDeclaration(borrow)), returns(templateSpecializationType(hasDeclaration(borrow)))))))
+          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(counted), unless(lifted)).bind("parameter")
           match functionDecl(signature, returns(pointer)).bind("return")
       Diagnostic:
           - BindName: parameter
@@ -277,7 +279,8 @@ CustomChecks:
           let growth cxxMethodDecl(hasAnyName("push_back", "emplace_back", "push_front", "emplace_front", "insert", "emplace", "append", "append_range", "insert_range", "prepend_range"))
           let fold expr(anyOf(binaryOperator(hasAnyOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="), hasLHS(ignoringParenImpCasts(accumulated))), unaryOperator(hasAnyOperatorName("++", "--"), hasUnaryOperand(ignoringParenImpCasts(accumulated))), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--"), hasArgument(0, ignoringParenImpCasts(accumulated))), binaryOperator(hasOperatorName("="), hasLHS(ignoringParenImpCasts(accumulated)), hasRHS(reread)), cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(accumulated)), hasArgument(1, reread)), cxxMemberCallExpr(callee(growth), on(ignoringParenImpCasts(accumulated)))))
           let read stmt(equalsBoundNode("loop"), hasDescendant(expr(accumulated, unless(hasAncestor(fold)))))
-          match expr(hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), forEachDescendant(accumulator), fold, unless(hasAncestor(stmt(control))), unless(hasAncestor(read))).bind("step")
+          let exits stmt(equalsBoundNode("loop"), hasDescendant(returnStmt(unless(hasAncestor(lambdaExpr(hasAncestor(stmt(equalsBoundNode("loop")))))))))
+          match expr(hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), forEachDescendant(accumulator), fold, unless(hasAncestor(stmt(control))), unless(hasAncestor(read)), unless(hasAncestor(exits))).bind("step")
       Diagnostic:
           - BindName: step
             Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`'
