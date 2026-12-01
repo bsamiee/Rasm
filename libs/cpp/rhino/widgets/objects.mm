@@ -239,7 +239,7 @@ public:
             const std::uint32_t inputs = inputs_of();
             for (const std::uint32_t part :
                  std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())) | std::views::filter([&](std::uint32_t index) { return takes(list, inputs, index); })) {
-                display::mark(list, part, {.selected = this->IsSelected() != 0, .locked = false});
+                display::mark(list, part, {.selected = this->IsSelected() != 0});
             }
             display::draw(list, *shown->state, pipeline, selection(), display::Clock::now());
         }
