@@ -42,7 +42,7 @@ auto session_of(const ON_UUID& product) -> std::unique_ptr<RasmRhinoSession> {
 }
 
 auto open_session(std::uint64_t interface_digest, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
-    return !::RhinoIsMainThread()                                                                                                                    ? std::unexpected{Refusal::Declined}
+    return !::RhinoIsMainThread()                                                                                                                              ? std::unexpected{Refusal::Declined}
            : interface_digest != RASM_RHINO_INTERFACE_DIGEST || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
            : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
                                    : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{session_of(product)};

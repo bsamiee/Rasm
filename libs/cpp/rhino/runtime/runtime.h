@@ -121,7 +121,7 @@ typedef struct RasmRhinoSession RasmRhinoSession;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint64_t interface_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint64_t interinterface_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
 
 __attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* _Nonnull session);
 
