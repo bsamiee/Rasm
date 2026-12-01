@@ -49,6 +49,7 @@ jobs:
             browser: ${{ steps.released.outputs.browser }}
             unreal: ${{ steps.released.outputs.unreal }}
             cmake: ${{ steps.released.outputs.cmake }}
+            platforms: ${{ steps.released.outputs.platforms }}
             engines: ${{ steps.images.outputs.engines }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,7 +84,8 @@ jobs:
                       reduce ($tagged[] | select($attach[.] or IN("host:unreal"; $nodes[.].data.tags[]?))) as $project ({projects: $tagged, deliver: [], browser: [], unreal: [], cmake: []};
                           [$nodes[$project].data.tags[]?, ([$attach[$project].id // empty] | reach[] | $nodes[$tasks[.].target.project].data.tags[]?)] as $reached
                           | .[if IN("host:unreal"; $reached[]) then "unreal" elif IN("host:browser"; $reached[]) then "browser" elif IN("technology:cmake"; $nodes[$project].data.tags[]?) then "cmake" else "deliver" end] += [$project])
-                      | map_values(join(",")) + {commit: $commit, publishers: ([$tagged[] | $nodes[.].data.targets["nx-release-publish"].metadata.technologies[]?] | unique | tojson)}
+                      | [.cmake[] | [$nodes[.].data.tags[]? | select(startswith("os:")) | ltrimstr("os:")] | if . == [] then "darwin", "linux", "win32" else .[] end] as $platforms
+                      | map_values(join(",")) + {platforms: ($platforms | unique | tojson), commit: $commit, publishers: ([$tagged[] | $nodes[.].data.targets["nx-release-publish"].metadata.technologies[]?] | unique | tojson)}
                       | to_entries[] | "\(.key)=\(.value)"' >> "${GITHUB_OUTPUT}"
             - id: images
               uses: $/.github/actions/images
@@ -180,26 +182,14 @@ jobs:
             - *attach
 
     cmake:
-        name: C++ ${{ matrix.name }}
+        name: C++ ${{ matrix.platform }}
         needs: version
         if: ${{ needs.version.outputs.cmake != '' }}
         strategy:
             fail-fast: false
             matrix:
-                include:
-                    - name: Linux
-                      runner: ubuntu-26.04
-                      mise: ci-linux,ci-llvm
-                      platform: linux
-                    - name: macOS
-                      runner: xcode-27
-                      mise: ci
-                      platform: darwin
-                    - name: Windows
-                      runner: windows-2025
-                      mise: ci,ci-llvm
-                      platform: win32
-        runs-on: ${{ matrix.runner }}
+                platform: ${{ fromJSON(needs.version.outputs.platforms) }}
+        runs-on: ${{ case(matrix.platform == 'darwin', 'xcode-27', matrix.platform == 'win32', 'windows-2025', 'ubuntu-26.04') }}
         timeout-minutes: 120
         permissions:
             contents: write
@@ -208,7 +198,7 @@ jobs:
             - *xcode
             - uses: $/.github/actions/tools
               with:
-                  mise-env: ${{ matrix.mise }}
+                  mise-env: ${{ case(matrix.platform == 'darwin', 'ci', matrix.platform == 'win32', 'ci,ci-llvm', 'ci-linux,ci-llvm') }}
             - run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}" --exclude="tag:os:*,!tag:os:${PLATFORM}"
               env:
                   PROJECTS: ${{ needs.version.outputs.cmake }}

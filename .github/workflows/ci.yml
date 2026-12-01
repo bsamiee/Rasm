@@ -77,6 +77,7 @@ jobs:
                       targets: check,test,build
                       graph: true
                       hk: true
+                      sanitizers: asan tsan fuzz
                       exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:browser,tag:host:unreal,tag:host:claude-code
                     - name: Rust check
                       runner: ubuntu-26.04
@@ -97,40 +98,6 @@ jobs:
                       mise: ci
                       targets: check--clippy
                       exclude: '*,!tag:technology:rust,tag:os:*,!tag:os:win32'
-                    - name: C++ asan
-                      runner: ubuntu-26.04
-                      mise: ci-linux,ci-llvm
-                      targets: test
-                      configuration: asan
-                      exclude: &cpp '*,!tag:technology:cmake,tag:os:*,!tag:os:linux'
-                    - name: C++ tsan
-                      runner: ubuntu-26.04
-                      mise: ci-linux,ci-llvm
-                      targets: test
-                      configuration: tsan
-                      exclude: *cpp
-                    - name: C++ fuzz
-                      runner: ubuntu-26.04
-                      mise: ci-linux,ci-llvm
-                      targets: test
-                      configuration: fuzz
-                      exclude: *cpp
-                    - name: C++ macOS
-                      runner: xcode-27
-                      mise: ci
-                      targets: check,test,build
-                      exclude: &portable '*,!tag:technology:cmake,tag:os:*'
-                    - name: C++ macOS asan
-                      runner: xcode-27
-                      mise: ci
-                      targets: test
-                      configuration: xcode-asan
-                      exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin'
-                    - name: C++ Windows
-                      runner: windows-2025
-                      mise: ci,ci-llvm
-                      targets: check,test,build
-                      exclude: *portable
                     - name: Browser
                       runner: ubuntu-26.04
                       mise: ci-linux,ci-no-uv
@@ -145,14 +112,15 @@ jobs:
                       graph: true
                       hk: true
                       steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
-                      exclude: '*,!tag:os:darwin,tag:host:rhino,tag:host:unreal,tag:host:claude-code'
+                      sanitizers: xcode-asan
+                      exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin,tag:host:rhino,tag:host:unreal,tag:host:claude-code'
                     - name: Windows
                       runner: windows-2025
                       mise: ci,ci-llvm
                       targets: check,test
                       configuration: headless
                       host: tag:host:rhino
-                      exclude: '*,!tag:os:win32,tag:technology:rust,tag:host:claude-code'
+                      exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:win32,tag:technology:rust,tag:host:claude-code'
         runs-on: ${{ matrix.runner }}
         timeout-minutes: 120
         env:
@@ -168,9 +136,6 @@ jobs:
               with:
                   fetch-depth: 0
                   filter: blob:none
-            - if: ${{ runner.os == 'Linux' && !contains(matrix.mise, 'ci-llvm') }}
-              background: true
-              run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
             - id: graph
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -246,6 +211,15 @@ jobs:
               env:
                   NX_SKIP_NX_CACHE: ${{ inputs.uncached == true || github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
                   RHINO_TOKEN: ${{ case(matrix.host == 'tag:host:rhino', secrets.RHINO_TOKEN, '') }}
+            - if: ${{ !cancelled() && matrix.sanitizers }}
+              run: |-
+                  failed=0
+                  for configuration in ${SANITIZERS}; do
+                      nx affected --targets=test--ctest --configuration="${configuration}" --exclude="${EXCLUDE}" || failed=1
+                  done
+                  exit "${failed}"
+              env:
+                  SANITIZERS: ${{ matrix.sanitizers }}
             - wait-all: true
             - if: ${{ !cancelled() && github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7

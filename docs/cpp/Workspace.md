@@ -209,6 +209,6 @@ Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cp
 
 ## [10]-[CI]
 
-Workflow `ci.yml` builds C++ projects in row `Linux`, rows `C++ asan`, `C++ tsan`, `C++ fuzz`, `C++ macOS`, `C++ macOS asan`, and `C++ Windows`, and row `macOS` for projects of `os:darwin`:
+Workflow `ci.yml` builds C++ projects in rows `Linux`, `macOS`, and `Windows`, and tests them under sanitizers in rows `Linux` and `macOS`:
 - Action `.github/actions/tools` installs the Metal toolchain of the selected Xcode on macOS rows where the repository tracks a `.metal` file
 - Use `docs/Workflows.md` for the targets, runners, mise environments, and uploaded logs of each row, and for job `cmake` of `release.yml`

@@ -12,9 +12,13 @@ inputs:
 runs:
     using: composite
     steps:
-        - if: ${{ runner.os == 'Linux' && contains(inputs.mise-env, 'ci-llvm') }}
+        - if: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' }}
           shell: bash
-          run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          env:
+              MISE_ENVS: ${{ inputs.mise-env }}
+          run: |-
+              sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
+              [[ "${MISE_ENVS}" != *ci-llvm* ]] || wait
         - id: setup
           shell: bash
           env:
