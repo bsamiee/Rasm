@@ -1,10 +1,10 @@
-import type { Table, Verdict } from '@rasm/agent-policy/policy';
+import type { Call as Judged, Table, Verdict } from '@rasm/agent-policy/policy';
 import { Call } from '@rasm/agent-report';
 import { tasks as projectGraph } from '@rasm/nx/project-graph';
 import type { Shell } from '@rasm/shell';
 import type { Dialect } from '@rasm/shell/dialect';
 import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Effect, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
+import { Array, Config, Effect, Equal, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
 import { CommandLine } from 'effect/process';
 import type { Word } from 'sh-syntax';
 import { covers, execute } from '#/rules/rule';
@@ -20,6 +20,8 @@ type Steps = (typeof Hooks.Type)['steps'];
 const LAUNCHERS: ReadonlySet<string> = new Set(['', 'pnpm exec', 'npx', 'uv run', 'mise exec', 'pixi run', 'npm exec']);
 const LAUNCHER_PROGRAMS: ReadonlySet<string> = new Set([...LAUNCHERS].flatMap((launcher) => launcher.split(' ').slice(0, 1).filter(String.isNonEmpty)));
 const BOUNDED_PROGRAMS: ReadonlySet<string> = new Set([...LAUNCHER_PROGRAMS, 'timeout']);
+const CONTAINER = /^--?(?:workspace|project)(?:=|$)/u;
+const CONTAINERS = ['-workspace', '-project'];
 const PLAIN_WORD = /^[\w./:@%+=,-]+$/u;
 const finiteVerbs: ReadonlySet<string> = new Set(['sync', 'sync:check', 'conformance:check']);
 const stackOperations: Readonly<Record<string, { readonly aggregate: string; readonly args: readonly string[]; readonly applies: boolean }>> = {
@@ -45,7 +47,8 @@ const launcherOf = (invocation: Invocation): Option.Option<readonly [Word, Word]
         const args = stmt.cmd?.type === 'CallExpr' ? stmt.cmd.args : [];
         return Option.all([Array.head(args), Array.get(args, args.indexOf(word) - 1)]);
     });
-const extentOf = (invocation: Invocation): Option.Option<readonly [Word, Word]> => (invocation.within.length === 0 ? invocation.span : Option.all([Option.map(launcherOf(invocation), ([first]) => first), Option.map(invocation.span, ([, last]) => last)]));
+const extentOf = (invocation: Invocation): Option.Option<readonly [Word, Word]> =>
+    !invocation.within.every((within) => within._tag === 'Wrapper' && BOUNDED_PROGRAMS.has(within.name)) || invocation.within.length === 0 ? invocation.span : Option.all([Option.map(launcherOf(invocation), ([first]) => first), Option.map(invocation.span, ([, last]) => last)]);
 const isRaw = (invocation: Invocation, programs: ReadonlySet<string>) => invocation.inner.length === 0 && Option.isNone(invocation.repeated) && invocation.assigns.length === 0 && !invocation.runs('nx', 'hk') && invocation.within.every((within) => within._tag === 'Wrapper' && programs.has(within.name));
 const findUp = Effect.fnUntraced(function* (cwd: string, marker: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -56,9 +59,23 @@ const findUp = Effect.fnUntraced(function* (cwd: string, marker: string) {
     return yield* Effect.findFirst(ancestors, (folder) => Effect.orElseSucceed(fs.exists(path.join(folder, marker)), () => false));
 });
 const readGraph = Effect.fnUntraced(function* (cwd: string) {
+    const path = yield* Path.Path;
     const root = yield* Effect.fromOption(yield* findUp(cwd, 'nx.json'));
-    return { ...(yield* projectGraph(root)), root };
+    const data = yield* Config.option(Config.String('NX_WORKSPACE_DATA_DIRECTORY'));
+    const holder = yield* Option.match(data, { onNone: () => Effect.succeedNone, onSome: (folder) => findUp(path.resolve(root, folder), 'nx.json') });
+    const own = yield* Effect.fromOption(Option.filter(Option.some(root), (at) => Option.match(holder, { onNone: () => true, onSome: (holding) => holding === at })));
+    return { ...(yield* projectGraph(own)), root: own };
 }, Effect.option);
+const toolsOf = (graph: Graph, { project, target, runs }: Row, configuration: Option.Option<string>) => (runs._tag === 'Aggregate' ? [{ project, target, tools: runs.members.filter((member) => !runsNothing(graph, project, member, configuration)) }] : []);
+const readGraphOf = (invocation: Invocation, isWanted: boolean) =>
+    Option.match(
+        Option.filter(invocation.cwd, () => isWanted),
+        { onNone: () => Effect.succeedNone, onSome: readGraph },
+    );
+const runsNothing = (graph: Graph, project: string, target: string, configuration: Option.Option<string>): boolean => {
+    const row = graph.tasks.get([project, target, ...Option.toArray(configuration)].join(':')) ?? graph.tasks.get(`${project}:${target}`);
+    return Array.isArray(row?.options['runs']) && Array.isReadonlyArrayEmpty(row.options['runs']);
+};
 const resolveRows = (nx: Invocation, { tasks: rows }: Graph): readonly Row[] => {
     const [verb, subject] = [Option.getOrElse(nx.operand(), () => ''), Option.getOrElse(nx.operand(1), () => '')];
     const list = (flag: string) => Array.getSomes(nx.values(flag).map(({ text }) => text)).flatMap((value) => value.split(','));
@@ -146,13 +163,15 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
     const peers = helps.filter(({ row }) => owners.includes(row.project));
     const asked = new Set(flags.flatMap(({ spelling }) => Option.toArray(spelling)));
     const written = new Set(flags.flatMap(({ words }) => words));
+    const known = flags.every((flag) => flag.known) && operands.every(({ word }) => Option.isSome(word.text));
     const fits = (help: (typeof peers)[number]) => {
         const others = peers.filter(({ row }) => row.project === help.row.project && row.target !== help.row.target);
         const folder = folderOf(graph, path, help.row);
         const consumed = flags.filter(({ words }) => !words.every((word) => help.configured.has(word))).every(({ paths: given }) => given.every((file) => file === folder || file === path.join(graph.root, help.row.root) || help.configured.has(path.relative(folder, file))));
         const excluded = [...asked].some((word) => !help.configured.has(word) && others.some(({ configured }) => configured.has(word)));
         const same = help.lines.some((line) => [...line].every((word) => !word.startsWith('-') || written.has(word)));
-        return help.row.cached && flags.every(({ known }) => known) && consumed && !excluded && same;
+        const differs = flags.some(({ words, paths: given }) => Array.isReadonlyArrayEmpty(given) && Array.take(words, 1).some((word) => help.configured.has(word)) && !words.every((word) => help.configured.has(word)));
+        return help.row.cached && known && consumed && !excluded && !differs && same;
     };
     const fit = peers.filter(fits);
     const rows = fit.map(({ row }) => row);
@@ -202,10 +221,10 @@ const matchSteps = (steps: Steps, invocation: Invocation, asked: readonly string
         }),
         (left, right) => left.step === right.step && left.mode === right.mode,
     );
+const subcommandOf = (argv: readonly string[]) => Array.takeWhile(argv.slice(1), (word) => !word.startsWith('-') && word !== '{{files}}').join(' ');
 const stepsRunning = (steps: Steps, invocation: Invocation, command: string) =>
     Record.toEntries(steps).flatMap(([step, { check, check_diff, check_list_files, fix }]) => {
-        const subcommand = (argv: readonly string[]) => Array.takeWhile(argv.slice(1), (word) => !word.startsWith('-') && word !== '{{files}}').join(' ');
-        const argv = [check, check_diff, check_list_files, fix].map(argvOf).find((own) => invocation.runs(own[0] ?? '') && own.includes('{{files}}') && subcommand(own) === command);
+        const argv = [check, check_diff, check_list_files, fix].map(argvOf).find((own) => invocation.runs(own[0] ?? '') && own.includes('{{files}}') && subcommandOf(own) === command);
         return argv === undefined ? [] : [{ step, argv, fixes: Predicate.isNotNullish(fix) }];
     });
 const plansFiles = Effect.fnUntraced(function* (step: string, mode: 'check' | 'fix', files: readonly string[], cwd: string) {
@@ -228,15 +247,15 @@ const routeStep = Effect.fnUntraced(function* (invocation: Invocation, steps: St
         () => Array.isReadonlyArrayEmpty(rewrites) && Array.isReadonlyArrayNonEmpty(files),
     );
     const owners = Option.match(command, { onNone: () => [], onSome: (given) => stepsRunning(steps, invocation, given) });
+    const isFile = (word: string) =>
+        Effect.orElseSucceed(
+            Effect.map(fs.stat(path.resolve(root, word)), ({ type }) => type === 'File'),
+            () => false,
+        );
     const denials = yield* Effect.forEach(
         owners,
         Effect.fnUntraced(function* ({ step, argv, fixes }) {
-            const passed = yield* Effect.filter(argv.slice(1), (word) =>
-                Effect.orElseSucceed(
-                    Effect.map(fs.stat(path.resolve(root, word)), ({ type }) => type === 'File'),
-                    () => false,
-                ),
-            );
+            const passed = yield* Effect.filter(argv.slice(1), isFile);
             const missing = passed.filter((word) => !located.includes(path.resolve(root, word)));
             const mode = fixes && invocation.operands.some(({ roles }) => roles.includes('write')) ? 'fix' : 'check';
             const planned = Array.isReadonlyArrayNonEmpty(missing) && (yield* plansFiles(step, mode, files, cwd));
@@ -330,6 +349,50 @@ const resolveCrates = Effect.fnUntraced(function* (cargo: Invocation, cwd: strin
         Match.orElse(() => Option.map(owning, ({ folder }) => [path.relative(cwd, folder) || '.'])),
     );
 });
+const listOpened = Function.memoize((rows: Graph['tasks']) => {
+    const listed = Array.fromIterable(rows.values());
+    const runs = listed.flatMap((row) => collectLines(row.options).flatMap((words) => (words.includes('-workspace') ? [{ row, words }] : [])));
+    return runs.map(({ row, words: [program = '', ...words] }) => ({
+        program,
+        project: row.project,
+        workspace: words[words.indexOf('-workspace') + 1] ?? '',
+        root: row.root,
+        packages: listed.flatMap(({ project, options: { package: folder } }) => (project === row.project && Predicate.isString(folder) ? [folder] : [])),
+    }));
+});
+const findPackage = Effect.fnUntraced(function* (graph: Graph, folder: string) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const listed = listOpened(graph.tasks).filter(({ packages }) => packages.some((member) => path.join(graph.root, member) === folder));
+    const opened = yield* Effect.filter(listed, ({ workspace }) => Effect.orElseSucceed(fs.exists(path.join(graph.root, workspace)), () => false));
+    return Array.dedupe(opened.map(({ project }) => project));
+});
+const findWorkspace = Effect.fnUntraced(function* (tool: Invocation, invocations: Judged['invocations']) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const given = tool.flags.filter(({ spelled }) => spelled.test(CONTAINER));
+    const holders = invocations.filter((other) => other !== tool && other.leaves.includes(tool));
+    const direct = holders.every(({ arguments: held }) => held.positional.some(({ slot }) => slot.roles.includes('command')) && Array.isReadonlyArrayEmpty(held.collect('host', 'container')));
+    const whole = tool.operands.every(({ word }) => Option.isSome(word.text) || !CONTAINERS.some((spelling) => spelling.startsWith(word.field.prefix)));
+    const cleans = tool.operands.some(({ word }) => word.spells('clean'));
+    const stated = Array.match(given, { onEmpty: () => tool.has('-scheme', '-list') && !cleans, onNonEmpty: ({ length }) => length === 1 && (tool.has('-workspace') || (tool.has('-project') && !cleans)) });
+    const cwd = yield* Effect.fromOption(Option.filter(tool.cwd, () => stated && direct && whole));
+    const entries = yield* fs.readDirectory(cwd);
+    const graph = yield* Effect.flatMap(readGraph(cwd), Effect.fromOption);
+    const inRoot = (folder: string) => path.join(graph.root, folder);
+    const opened = yield* Effect.filter(listOpened(graph.tasks), ({ program, workspace }) => Effect.orElseSucceed(tool.runs(program) ? fs.exists(inRoot(workspace)) : Effect.succeed(false), () => false));
+    const named = (flag: string) => Array.getSomes(tool.values(flag).map(({ text }) => text)).map((text) => path.resolve(cwd, text));
+    const lists = (names: readonly string[], extension: string) => names.filter((name) => path.extname(name) === extension);
+    const bare = given.length === 0 && Array.isReadonlyArrayEmpty(lists(entries, '.xcworkspace'));
+    const [beside, scheme] = [bare ? lists(entries, '.xcodeproj') : [], tool.has('-scheme') && !tool.has('-target', '-alltargets', '-list')];
+    const projects = yield* Effect.filter(scheme ? [...beside.map((name) => path.join(cwd, name)), ...named('-project')] : [], (file) => Effect.map(Effect.orElseSucceed(fs.readDirectory(path.dirname(file)), Array.empty<string>), (siblings) => Equal.equals(lists(siblings, '.xcodeproj'), [path.basename(file)])));
+    const written = Array.getSomes(invocations.flatMap(({ writes }) => writes).map(({ text }) => text));
+    const isMade = (file: string) => written.some((made) => covers(path, file, made) || covers(path, made, file));
+    const missing = yield* Effect.filter(named('-workspace'), (file) => Effect.map(fs.exists(file), (exists) => !exists && covers(path, graph.root, file) && !isMade(file)));
+    const found = opened.filter(
+        ({ workspace, root, packages }) => missing.some((file) => path.basename(file) === path.basename(workspace)) || projects.some((file) => path.dirname(file) === inRoot(root)) || (bare && Array.isReadonlyArrayEmpty(beside) && entries.includes('Package.swift') && packages.some((folder) => inRoot(folder) === cwd)),
+    );
+    const [workspace] = yield* Effect.fromOption(Option.liftPredicate(Array.dedupe(found.map((open) => inRoot(open.workspace))), Predicate.isTupleOf(1)));
+    return path.relative(cwd, workspace);
+});
 
 // --- [RULES] ---------------------------------------------------------------------------
 
@@ -355,9 +418,9 @@ const tasks: Table = {
     },
     'nx.bounded': {
         program: 'nx',
-        decide: Effect.fnUntraced(function* (nx, { cwd }) {
+        decide: Effect.fnUntraced(function* (nx) {
             const timed = nx.within.length === 1 && nx.within.every((within) => within._tag === 'Wrapper' && within.name === 'timeout');
-            const graph = timed ? yield* readGraph(Option.getOrElse(nx.cwd, Function.constant(cwd))) : Option.none();
+            const graph = yield* readGraphOf(nx, timed);
             const rows = Option.toArray(graph).flatMap((found) => resolveRows(nx, found).flatMap((row) => expandRow(found, row)));
             const verb = Option.getOrElse(nx.operand(), () => '');
             const prints = (verb === 'show' && !nx.has('--web')) || (verb === 'graph' && nx.words.some((word) => word.test(/^--(?:file|print)(?:=|$)/u)));
@@ -370,9 +433,10 @@ const tasks: Table = {
     },
     'nx.aggregate': {
         program: 'nx',
-        decide: Effect.fnUntraced(function* (nx, { cwd }) {
-            const graph = nx.rest.length > 0 ? yield* readGraph(Option.getOrElse(nx.cwd, Function.constant(cwd))) : Option.none();
-            const aggregates = Option.toArray(graph).flatMap((found) => resolveRows(nx, found).flatMap(({ project, target, runs }) => (runs._tag === 'Aggregate' ? [{ project, target, tools: runs.members }] : [])));
+        decide: Effect.fnUntraced(function* (nx) {
+            const graph = yield* readGraphOf(nx, nx.rest.length > 0);
+            const configuration = Option.flatMap(Array.head(nx.values('-c')), ({ text }) => text);
+            const aggregates = Option.toArray(graph).flatMap((found) => resolveRows(nx, found).flatMap((row) => toolsOf(found, row, configuration)));
             const tools = Array.dedupe(aggregates.flatMap(({ tools: members }) => members));
             const many = Option.exists(nx.operand(), (verb) => verb === 'run-many' || verb === 'affected');
             const sole = Option.filter(Array.head(tools), () => aggregates.every(({ tools: members }) => members.length === 1));
@@ -391,10 +455,10 @@ const tasks: Table = {
     },
     'nx.target': {
         action: 'Shell',
-        decide: Effect.fnUntraced(function* (_, { invocations, action, cwd }) {
+        decide: Effect.fnUntraced(function* (_, { invocations, action }) {
             const raw = invocations.filter((invocation) => action.run !== 'monitored' && isRaw(invocation, BOUNDED_PROGRAMS) && invocation.rest.length === 0 && !Option.exists(invocation.stage, ({ index, count }) => index < count - 1));
             const verdicts = yield* Effect.forEach(
-                raw.map((invocation) => [invocation, Option.getOrElse(invocation.cwd, Function.constant(cwd))] as const),
+                raw.flatMap((invocation) => Option.toArray(Option.map(invocation.cwd, (folder) => [invocation, folder] as const))),
                 ([invocation, folder]) => Effect.flatMap(readGraph(folder), Option.match({ onNone: () => Effect.succeed<readonly Verdict<'Shell'>[]>([]), onSome: (graph) => route(invocation, graph, folder) })),
             );
             return verdicts.flat();
@@ -412,21 +476,22 @@ const tasks: Table = {
                 Option.filter(root, () => Array.isReadonlyArrayNonEmpty(named)),
                 { onNone: () => Effect.succeed<Steps>({}), onSome: readSteps },
             );
-            const verdicts = yield* Effect.forEach(Array.cartesian(Option.toArray(root), named), ([folder, invocation]) => routeStep(invocation, steps, folder, Option.getOrElse(invocation.cwd, Function.constant(cwd))));
+            const located = named.flatMap((invocation) => Option.toArray(Option.map(invocation.cwd, (at) => ({ invocation, at }))));
+            const verdicts = yield* Effect.forEach(Array.cartesian(Option.toArray(root), located), ([folder, { invocation, at }]) => routeStep(invocation, steps, folder, at));
             return verdicts.flat();
         }),
     },
     'cargo.fmt': {
         program: 'cargo',
         aliases: ['cargo-fmt'],
-        decide: Effect.fnUntraced(function* (cargo, call) {
-            const cwd = Option.getOrElse(cargo.cwd, Function.constant(call.cwd));
+        decide: Effect.fnUntraced(function* (cargo) {
             const formats = cargo.runs('cargo-fmt') || cargo.path[0] === 'fmt' || Option.contains(cargo.operand(), 'fmt');
             const mode = cargo.has('--check') ? 'check' : 'fix';
-            const root = formats ? yield* findUp(cwd, '.git') : Option.none();
+            const cwd = Option.filter(cargo.cwd, () => formats);
+            const root = yield* Option.match(cwd, { onNone: () => Effect.succeedNone, onSome: (folder) => findUp(folder, '.git') });
             const steps = yield* Option.match(root, { onNone: () => Effect.succeed<Steps>({}), onSome: readSteps });
             const step = Array.findFirst(Record.toEntries(steps), ([, modes]) => argvOf(modes[mode])[0] === 'rustfmt');
-            const folders = Option.isSome(step) ? yield* resolveCrates(cargo, cwd) : Option.none();
+            const folders = yield* Option.match(Option.all([step, cwd]), { onNone: () => Effect.succeedNone, onSome: ([, folder]) => resolveCrates(cargo, folder) });
             const known = cargo.only('--check', '-p', '--package', '--all') && cargo.rest.length === 0 && cargo.operands.length <= 1;
             return Match.value({ step: Option.getOrUndefined(step), routed: Option.getOrUndefined(Option.all([step, folders])), span: Option.getOrUndefined(Option.filter(extentOf(cargo), () => known)) }).pipe(
                 Match.when({ routed: Match.defined, span: Match.defined }, ({ routed: [[name], crates], span }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace(span, Array.make('hk', mode, '--step', name, ...crates))] }]),
@@ -438,23 +503,58 @@ const tasks: Table = {
     },
     'clang-tidy.target': {
         program: 'clang-tidy',
-        decide: Effect.fnUntraced(function* (tidy, { cwd: folder, shell, script }) {
-            const cwd = Option.getOrElse(tidy.cwd, Function.constant(folder));
-            const graph = Array.isReadonlyArrayNonEmpty(tidy.operands) ? yield* readGraph(cwd) : Option.none();
-            return yield* Option.match(graph, { onNone: () => Effect.succeed<readonly Verdict<'Shell'>[]>([]), onSome: (found) => routeUnits(tidy, found, cwd, shell, script.dialect) });
+        decide: Effect.fnUntraced(function* (tidy, { shell, script }) {
+            const graph = yield* readGraphOf(tidy, Array.isReadonlyArrayNonEmpty(tidy.operands));
+            return yield* Option.match(Option.all([graph, tidy.cwd]), { onNone: () => Effect.succeed<readonly Verdict<'Shell'>[]>([]), onSome: ([found, cwd]) => routeUnits(tidy, found, cwd, shell, script.dialect) });
+        }),
+    },
+    'xcodebuild.container': {
+        program: 'xcodebuild',
+        decide: Effect.fnUntraced(
+            function* (tool, { invocations }) {
+                const head = yield* Effect.fromOption(tool.head);
+                const runs = invocations.filter((other) => Option.exists(tool.name, (name) => other.runs(name)));
+                const all = runs.filter((other) => Option.contains(other.head, head));
+                const visits = yield* Effect.fromOption(Option.liftPredicate(all, (own) => own.length === runs.length || !runs.some(({ background }) => background)));
+                const found = yield* Effect.forEach(visits, (visit) => findWorkspace(visit, invocations));
+                const [workspace] = yield* Effect.fromOption(Option.liftPredicate(Array.dedupe(found), Predicate.isTupleOf(1)));
+                const given = Array.head(tool.flags.filter(({ flag }) => flag.spells(...CONTAINERS)));
+                const words = Array.make('-workspace', workspace);
+                return Option.toArray(
+                    Option.match(given, {
+                        onNone: () => Option.some<Verdict<'Shell'>>({ edit: (editor) => [editor.after(head, words)] }),
+                        onSome: ({ spelled, values }) => Option.map(Option.all([spelled.node, Option.flatMap(Array.last(values), ({ node }) => node)]), (span): Verdict<'Shell'> => ({ edit: (editor) => [editor.replace(span, words)] })),
+                    }),
+                );
+            },
+            Effect.catchTag(['NoSuchElementError', 'PlatformError'], () => Effect.succeed<readonly Verdict<'Shell'>[]>([])),
+        ),
+    },
+    'swift.package': {
+        program: 'swift',
+        path: [['build', 'test']],
+        decide: Effect.fnUntraced(function* (swift) {
+            const path = yield* Path.Path;
+            const plain = isRaw(swift, BOUNDED_PROGRAMS) && swift.only('--package-path', '--quiet') && Array.isReadonlyArrayEmpty(swift.operands) && Option.isNone(swift.stage);
+            const graph = yield* readGraphOf(swift, plain);
+            const given = Array.match(swift.values('--package-path'), { onEmpty: () => Option.some('.'), onNonEmpty: ([folder]) => folder.text });
+            const folder = Option.map(Option.all([swift.cwd, given]), ([cwd, named]) => path.resolve(cwd, named));
+            const projects = yield* Option.match(Option.all([graph, folder]), { onNone: () => Effect.succeed(Array.empty<string>()), onSome: ([found, at]) => findPackage(found, at) });
+            const project = Option.filter(Array.head(projects), () => projects.length === 1);
+            const verb = Array.head(swift.path);
+            return Option.toArray(Option.all([graph, project, verb, extentOf(swift)])).flatMap(([found, name, action, span]): readonly Verdict<'Shell'>[] => (found.tasks.has(`${name}:${action}`) ? [{ edit: (editor) => [editor.replace(span, Array.make('nx', action, name))] }] : []));
         }),
     },
     'pulumi.deploy': {
         program: 'pulumi',
-        decide: Effect.fnUntraced(function* (pulumi, call) {
-            const cwd = Option.getOrElse(pulumi.cwd, Function.constant(call.cwd));
+        decide: Effect.fnUntraced(function* (pulumi) {
             const verb = Option.getOrElse(
                 Option.orElse(Array.head(pulumi.path), () => pulumi.operand()),
                 () => '',
             );
             const operation = Record.get(stackOperations, verb);
-            const graph = Option.isSome(operation) ? yield* readGraph(cwd) : Option.none();
-            return Option.toArray(Option.all([operation, graph])).flatMap(([{ aggregate, args, applies }, found]): readonly Verdict<'Shell'>[] => {
+            const graph = yield* readGraphOf(pulumi, Option.isSome(operation));
+            return Option.toArray(Option.all([operation, graph, pulumi.cwd])).flatMap(([{ aggregate, args, applies }, found, cwd]): readonly Verdict<'Shell'>[] => {
                 const target = `${aggregate}--pulumi`;
                 const deployable = Array.dedupe(
                     found.tasks
