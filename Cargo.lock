@@ -10471,15 +10471,12 @@ name = "rasm-mcp-tests"
 version = "0.0.0"
 dependencies = [
  "axum",
- "backon",
- "bytes",
  "claims",
  "clap",
  "fs-err",
  "futures",
  "nonempty-collections",
  "opentelemetry-semantic-conventions",
- "proptest",
  "rasm-cli",
  "rasm-mcp",
  "rasm-telemetry",
@@ -10667,7 +10664,6 @@ name = "rasm-process"
 version = "0.1.0"
 dependencies = [
  "derive_more",
- "fs-err",
  "itertools 0.15.0",
  "nix 0.32.0",
  "nonempty-collections",
