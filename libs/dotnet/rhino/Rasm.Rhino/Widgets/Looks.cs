@@ -260,14 +260,14 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
     internal static ColorBinding Captured { get; } = Setting(typeof(SmartTrackSettings), nameof(SmartTrackSettings.ActivePointColor));
     internal static ColorBinding Modified { get; } = new ColorBinding.Inherit(new ThemeKey.Paint(PaintColor.ModifiedValueControlColor), [Legible(3d)]);
 
-    internal static ColorBinding Setting(Type owner, string member, params Seq<ColorModifier> modifiers) => new ColorBinding.Inherit(new ThemeKey.Setting(owner, member), modifiers);
+    internal static ColorBinding.Inherit Setting(Type owner, string member, params Seq<ColorModifier> modifiers) => new(new ThemeKey.Setting(owner, member), modifiers);
 
-    private static ColorBinding Text(ColorModifier legible) =>
-        new ColorBinding.Inherit(new ThemeKey.Entry(Zone.Content, RhinoTheme.Combine(owner: null, nameof(ThemeZone.Text), nameof(TextThemeElement.Enabled))), [legible]);
+    private static ColorBinding.Inherit Text(ColorModifier legible) =>
+        new(new ThemeKey.Entry(Zone.Content, RhinoTheme.Combine(owner: null, nameof(ThemeZone.Text), nameof(TextThemeElement.Enabled))), [legible]);
 
-    private static ColorModifier Legible(double ratio) => new ColorModifier.Legible(new ThemeKey.Ground(), ratio);
+    private static ColorModifier.Legible Legible(double ratio) => new(new ThemeKey.Ground(), ratio);
 
-    private static ColorModifier Alpha(double alpha) => new ColorModifier.Adjust(ColorChannel.Alpha, alpha);
+    private static ColorModifier.Adjust Alpha(double alpha) => new(ColorChannel.Alpha, alpha);
 
     // --- [STATES]
 
@@ -410,7 +410,7 @@ internal static class Looks {
             ? IO.pure(HashMap<(float, float, float), RasmRhinoHandle>())
             : looks.Choose(static look => look.Shadow.Map(shadow => (Blur: shadow.Blur, Alpha: shadow.Alpha, Corner: CornerOf(look))))
                 .Distinct()
-                .Traverse(key => Shadowed(key))
+                .Traverse(static key => Shadowed(key))
                 .As()
                 .Map(static held => toHashMap(held))
         select new Backdrop(palette, view, panel, accessibility, shadows, host.Reach, host.Face, host.Ease) switch {
@@ -499,7 +499,7 @@ internal static class Looks {
                             fade_high = look.Fade.Map(static fade => fade.High).IfNone(0f),
                             tracking = look.Tracking.IfNone(0f),
                             point_style = look.Point.IfNone(PointStyle.Simple),
-                            flags = look.Upper.Exists(static upper => upper) ? RasmRhinoStyleFlagBits.Upper : 0,
+                            flags = look.Upper.Exists(static upper => upper) ? RasmRhinoStyleFlagBits.Upper : default,
                         };
                         foreach ((RasmRhinoStyleState state, RasmRhinoSurface surface) in surfaces)
                             style.states[(int)state] = surface;
@@ -532,8 +532,7 @@ internal static class Looks {
                         width = pools.Lowered(Plus(Times(state.Width.IfNone(0d), marked ? Math.Max(state.WidthFactor.IfNone(1d), 1.5d) : state.WidthFactor.IfNone(1d)), backdrop.Accessibility.IncreaseContrast ? 0.5d : 0d)),
                         scale = pools.Lowered(state.Scale.IfNone(1d)),
                         opacity = pools.Lowered(state.Opacity.IfNone(1d) switch {
-                            Scalar.Constant(> 0d and < 1d) when backdrop.Accessibility.ReduceTransparency || backdrop.Accessibility.IncreaseContrast => new Scalar.Constant(1d),
-                            var stated => stated,
+                            var stated => stated is Scalar.Constant(> 0d and < 1d) && (backdrop.Accessibility.ReduceTransparency || backdrop.Accessibility.IncreaseContrast) ? 1d : stated,
                         }),
                         extent = pools.Lowered(state.Extent.IfNone(0d)),
                         inner = pools.Lowered(state.Inner.IfNone(0d)),
@@ -552,16 +551,16 @@ internal static class Looks {
                 Some: held => held.Switch(
                     (Pools: pools, Idle: idle, Backdrop: backdrop, On: on, Floor: floor, Opaque: opaque),
                     @fixed: static (state, painted) => state.Backdrop.Color(painted.Color, state.On, state.Floor, state.Opaque).Map(static color => new RasmRhinoPaint { color = color }),
-                    hsv: static (state, painted) => FinSucc(new RasmRhinoPaint { color_components = state.Pools.Hued(painted) }),
+                    hsv: static (state, painted) => new RasmRhinoPaint { color_components = state.Pools.Hued(painted) },
                     ramp: static (state, painted) => state.Pools.StopRows(painted.Stops, state.Backdrop, state.On, state.Floor, state.Opaque).Map(stops => new RasmRhinoPaint { at = state.Pools.Lowered(painted.At), stops = stops }),
                     shifted: static (state, painted) => state.Pools.Paint(
                         state.Idle.Map(prior => prior is WidgetPaint.Fixed(var color) ? new WidgetPaint.Fixed(color.With(painted.By)) : prior), None, state.Backdrop, state.On, state.Floor, state.Opaque)),
-                None: static () => FinSucc(new RasmRhinoPaint()));
+                None: static () => new RasmRhinoPaint());
 
         private Fin<RasmRhinoRange> StopRows(Seq<GradientStop> stops, Backdrop backdrop, Unicolour on, double floor, bool opaque) =>
             stops.Traverse(stop => stop.Color.Match(
                     Left: binding => backdrop.Color(binding, on, floor, opaque).Map(color => new RasmRhinoStop { position = pools.Lowered(stop.Position), color = color }),
-                    Right: hsv => FinSucc(new RasmRhinoStop { position = pools.Lowered(stop.Position), color_components = pools.Hued(hsv) })))
+                    Right: hsv => new RasmRhinoStop { position = pools.Lowered(stop.Position), color_components = pools.Hued(hsv) }))
                 .As()
                 .Map(rows => pools.Stops.Add(rows, static row => row));
 
