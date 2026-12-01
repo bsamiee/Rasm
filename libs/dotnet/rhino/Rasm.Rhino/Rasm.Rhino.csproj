@@ -144,20 +144,28 @@
         <Exec Command="%(NxRuntimeInput.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_NativeMethodsInput" />
         </Exec>
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.inputs" Lines="@(_FaceHeader);@(_NativeMethodsInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <GetFileHash Files="@(_FaceHeader)" Algorithm="SHA256">
+            <Output TaskParameter="Items" ItemName="_HashedFaceHeader" />
+        </GetFileHash>
+        <PropertyGroup>
+            <_FaceDigest>@(_HashedFaceHeader->Metadata('FileHash')->Substring(0, 16)->'0x%(Identity)UL', ' ^ ')</_FaceDigest>
+        </PropertyGroup>
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong FaceDigest = $(_FaceDigest)%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.inputs" Lines="$(_FaceDigest);@(_NativeMethodsInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
-            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.inputs" />
+            <Compile Include="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs;$(IntermediateOutputPath)NativeMethods.inputs" />
         </ItemGroup>
     </Target>
 
-    <Target Name="GenerateNativeMethods" BeforeTargets="CoreCompile" DependsOnTargets="ListNativeMethodsInputs" Inputs="@(_FaceHeader);$(IntermediateOutputPath)NativeMethods.inputs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.g.cs">
+    <Target Name="GenerateNativeMethods" BeforeTargets="CoreCompile" DependsOnTargets="ListNativeMethodsInputs" Inputs="$(IntermediateOutputPath)NativeMethods.inputs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.g.cs">
         <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_ResourceDirectory" />
         </Exec>
         <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
             <_GeneratorEnvironment>DYLD_FALLBACK_LIBRARY_PATH=$([MSBuild]::NormalizeDirectory('$(_ResourceDirectory)', '..', '..'))</_GeneratorEnvironment>
         </PropertyGroup>
-        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_ResourceDirectory)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate macro-bindings --generate enum-member-type-name=false --generate file-scoped-namespaces --include-directory &quot;$([MSBuild]::NormalizePath('$(_NativeRoot)', '..'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceRemap->'--exclude %(Identity) --remap %(Identity)=%(Type)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs.tmp&quot;" EnvironmentVariables="$(_GeneratorEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_ResourceDirectory)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate enum-member-type-name=false --generate file-scoped-namespaces --include-directory &quot;$([MSBuild]::NormalizePath('$(_NativeRoot)', '..'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceRemap->'--exclude %(Identity) --remap %(Identity)=%(Type)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs.tmp&quot;" EnvironmentVariables="$(_GeneratorEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
         <Move SourceFiles="$(IntermediateOutputPath)NativeMethods.g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)NativeMethods.g.cs" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.g.cs" />

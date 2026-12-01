@@ -15,7 +15,7 @@ list(JOIN headers "\n" included)
 file(
     CONFIGURE
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/consumer.c"
-    CONTENT "${included}\n\nint main(void) {\n    RasmRhinoSession* session = 0;\n    return rasm_rhino_open(RASM_RHINO_ABI, (RasmRhinoUuid){0}, &session) == RasmRhinoStatusDone;\n}\n"
+    CONTENT "${included}\n\nint main(void) {\n    RasmRhinoSession* session = 0;\n    return rasm_rhino_open(RASM_RHINO_FACE_DIGEST, (RasmRhinoUuid){0}, &session) == RasmRhinoStatusDone;\n}\n"
     @ONLY
 )
 add_executable(consumer "${CMAKE_CURRENT_BINARY_DIR}/consumer.c")

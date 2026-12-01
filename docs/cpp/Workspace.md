@@ -130,7 +130,7 @@ Faces of the package take one form per decision:
 | :-----: | :-------------------------- | :------------------------------------------------------------------------------------ |
 |  [01]   | Entry names                 | `rasm_rhino_<concept>_<object>_<verb>`, queries ending `_read`                        |
 |  [02]   | Creating entries            | SDK's verb where they wrap an SDK function (`rasm_rhino_modeling_radius_spline_make`) |
-|  [03]   | Type and macro names        | `RasmRhino<Kind>`, `RASM_RHINO_<NAME>`                                                |
+|  [03]   | Type names                  | `RasmRhino<Kind>`                                                                     |
 |  [04]   | Results                     | `RasmRhinoStatus` return, out parameters written on `Done` alone                      |
 |  [05]   | Flags                       | `uint32_t` mask beside a `<Kind>FlagBits` enumeration                                 |
 |  [06]   | Documents, document objects | Runtime serial, `RasmRhinoObject` of serial and object id                             |
@@ -139,11 +139,13 @@ Faces of the package take one form per decision:
 |  [09]   | Geometry leaving            | Heap object `Interop.CreateFromNativePointer` adopts                                  |
 |  [10]   | Callbacks                   | `on(context, event)` beside `released(context)`, removal by the engine's handle       |
 |  [11]   | Threads                     | Rhino's main thread, where C# runs each call                                          |
-|  [12]   | Version                     | `RASM_RHINO_ABI`, compared by `rasm_rhino_open`                                       |
+|  [12]   | Version                     | Digest of every face header, compared by `rasm_rhino_open`                            |
 
 - `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `Outside`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
-- `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Unsupported` unless `RASM_RHINO_ABI` and the SDK release match, and `Invalid` for a nil product id
+- `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Unsupported` unless the face digest and the SDK release match, and `Invalid` for a nil product id
+- Face digests fold the first 64 bits of each face header's SHA-256 by exclusive or, so no file order changes one and any header edit does
+- `RASM_RHINO_FACE_DIGEST` reaches `runtime/library.mm` and each target linking the package, and an edited face configures the tree again
 - Class identities derive from the product's plug-in id, so each product's copy of the library registers classes of its own
 - `Registration` shares one held callback set, and a call in flight holds one, so `released` runs once, after every call in flight returned
 - `ask` answers `Missing` where its engine's slot went during the call, and an engine reads an event's answer after `Done` alone
@@ -156,7 +158,7 @@ Faces of the package take one form per decision:
 Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj` states the options ClangSharpPInvokeGenerator runs with over every face header, and writes one `NativeMethods.g.cs`:
 - Generator releases follow the `latest` mise row, and resource directories come from `clang++` on `PATH`, so generation, clang-tidy, and clang-format read one LLVM major
 - On macOS hosts alone the Exec sets `DYLD_FALLBACK_LIBRARY_PATH` to the `lib/` folder of that LLVM
-- `ListNativeMethodsInputs` writes the generator's release and `clang++ -dumpversion` beside the face headers, so a new release generates again in MSBuild as in the Nx hash
+- `ListNativeMethodsInputs` writes constant `NativeMethods.FaceDigest`, and generates again once the digest or a release (generator, `clang++`) changes
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
 - `_FaceRemap` rows bind each aggregate to its RhinoCommon value type and each flag mask to its `FlagBits` enumeration
@@ -165,7 +167,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
-- `NativeSession.Open` passes the product's plug-in id and the generated `RASM_RHINO_ABI` to `rasm_rhino_open`
+- `NativeSession.Open` passes the product's plug-in id and `NativeMethods.FaceDigest` to `rasm_rhino_open`
 - `NativeSession` is the `SafeHandle` that `Session` disposes on Rhino's UI thread
 - `NativeSession.Invoke` answers `Missing` for a closed session
 - `ToFin` maps each status onto the `RhinoReason` of the same name, beside the subject its caller passes

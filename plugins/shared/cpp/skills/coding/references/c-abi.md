@@ -700,14 +700,16 @@ Bindings and libraries deploy apart, so a face detects a mismatch before one sid
 
 | [INDEX] | [FORM]                                  | [DETECTS]                         | [COST]                                               |
 | :-----: | :-------------------------------------- | :-------------------------------- | :--------------------------------------------------- |
-|  [01]   | Macro an opening entry compares         | Any difference, at one call       | Every other entry requires what that call returned   |
-|  [02]   | Entry returning the library's macro     | Any difference its caller tests   | Callers that skip the test                           |
-|  [03]   | Size or version field in each aggregate | Field added to one aggregate      | Entry reading each aggregate in more than one layout |
-|  [04]   | Suffixed entry (`native_buffer_copy2`)  | Nothing, as both forms stay       | Entries no caller remains on                         |
-|  [05]   | `SOVERSION` or Mach-O compatibility     | Difference, at load by the linker | Nothing for a library a runtime loads by name        |
+|  [01]   | Header digest an opening entry compares | Any header edit, at one call      | Every other entry requires what that call returned   |
+|  [02]   | Macro an opening entry compares         | Edits its author raised it for    | Changes that leave it as it was pass unseen          |
+|  [03]   | Entry returning the library's macro     | Any difference its caller tests   | Callers that skip the test                           |
+|  [04]   | Size or version field in each aggregate | Field added to one aggregate      | Entry reading each aggregate in more than one layout |
+|  [05]   | Suffixed entry (`native_buffer_copy2`)  | Nothing, as both forms stay       | Entries no caller remains on                         |
+|  [06]   | `SOVERSION` or Mach-O compatibility     | Difference, at load by the linker | Nothing for a library a runtime loads by name        |
 
-- Macros rise in each change to a declaration's meaning or layout, and generated bindings hold the value they read
-- Products that bundle the library beside its bindings need one number and one comparison, and a library other products load keeps old entries
+- Digests come from the headers in both builds, as a definition the library compiles and a constant beside its generated bindings
+- Digests of more than one header fold commutatively or follow a sorted list, as a file glob's order varies by build engine
+- Products that bundle the library beside its bindings need one digest and one comparison, and a library other products load keeps old entries
 - Aggregates mirroring an SDK depend on its release, so an opening entry compares the SDK's running version too
 
 ## [12]-[DECISIONS]

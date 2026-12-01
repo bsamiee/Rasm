@@ -20,8 +20,8 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto open_session(std::uint32_t abi, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
-    return abi != RASM_RHINO_ABI || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
+auto open_session(std::uint64_t face_digest, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
+    return face_digest != RASM_RHINO_FACE_DIGEST || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
            : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
                                    : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{std::make_unique<RasmRhinoSession>(RasmRhinoSession{
                                          .widgets = std::make_shared<widgets::State>(product),
@@ -36,8 +36,8 @@ auto open_session(std::uint32_t abi, const ON_UUID& product) -> std::expected<st
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session) noexcept {
-    return status_of(open_session(abi, std::bit_cast<ON_UUID>(product)), *session);
+extern "C" RasmRhinoStatus rasm_rhino_open(uint64_t face_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session) noexcept {
+    return status_of(open_session(face_digest, std::bit_cast<ON_UUID>(product)), *session);
 }
 
 extern "C" void rasm_rhino_close(RasmRhinoSession* _Nonnull session) noexcept { const std::unique_ptr<RasmRhinoSession> adopted{session}; }

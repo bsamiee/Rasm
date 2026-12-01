@@ -15,15 +15,15 @@ public sealed class NativeMethodsTests {
 
     private static Task<T> CallAsync<T>(Func<T> call) => RhinoHost.RunAsync(IO.lift(call).OnUiThread());
 
-    private static unsafe RasmRhinoStatus Opened(uint abi, Guid product, out nint session) {
+    private static unsafe RasmRhinoStatus Opened(ulong face, Guid product, out nint session) {
         RasmRhinoSession* opened = null;
-        RasmRhinoStatus status = NativeMethods.rasm_rhino_open(abi, product, &opened);
+        RasmRhinoStatus status = NativeMethods.rasm_rhino_open(face, product, &opened);
         session = (nint)opened;
         return status;
     }
 
     private static Task<T> WithSessionAsync<T>(Func<nint, T> body) => CallAsync(() => {
-        RasmRhinoStatus status = Opened(NativeMethods.RASM_RHINO_ABI, Guid.NewGuid(), out nint session);
+        RasmRhinoStatus status = Opened(NativeMethods.FaceDigest, Guid.NewGuid(), out nint session);
         try {
             return status is RasmRhinoStatus.Done ? body(session) : throw new InvalidOperationException($"{status} opening a session");
         } finally {
@@ -95,9 +95,9 @@ public sealed class NativeMethodsTests {
     // --- [SESSIONS]
 
     [Fact]
-    public async Task OpenAtTheBoundVersionAnswersDoneWithASessionAndCloseReleasesIt() {
+    public async Task OpenOverTheBoundFaceAnswersDoneWithASessionAndCloseReleasesIt() {
         (RasmRhinoStatus status, bool open) = await CallAsync(static () => {
-            RasmRhinoStatus status = Opened(NativeMethods.RASM_RHINO_ABI, Guid.NewGuid(), out nint session);
+            RasmRhinoStatus status = Opened(NativeMethods.FaceDigest, Guid.NewGuid(), out nint session);
             Closed(session);
             return (status, session is not 0);
         });
@@ -105,16 +105,16 @@ public sealed class NativeMethodsTests {
     }
 
     [Theory]
-    [InlineData(NativeMethods.RASM_RHINO_ABI - 1)]
-    [InlineData(NativeMethods.RASM_RHINO_ABI + 1)]
-    public async Task OpenAtAnotherVersionAnswersUnsupportedAndNoSession(uint abi) {
-        (RasmRhinoStatus status, bool open) = await CallAsync(() => (Opened(abi, Guid.NewGuid(), out nint session), session != 0));
+    [InlineData(NativeMethods.FaceDigest ^ 1UL)]
+    [InlineData(0UL)]
+    public async Task OpenOverAnotherFaceAnswersUnsupportedAndNoSession(ulong face) {
+        (RasmRhinoStatus status, bool open) = await CallAsync(() => (Opened(face, Guid.NewGuid(), out nint session), session != 0));
         Assert.Equal((RasmRhinoStatus.Unsupported, false), (status, open));
     }
 
     [Fact]
     public async Task OpenWithoutAProductAnswersInvalidAndNoSession() {
-        (RasmRhinoStatus status, bool open) = await CallAsync(static () => (Opened(NativeMethods.RASM_RHINO_ABI, Guid.Empty, out nint session), session != 0));
+        (RasmRhinoStatus status, bool open) = await CallAsync(static () => (Opened(NativeMethods.FaceDigest, Guid.Empty, out nint session), session != 0));
         Assert.Equal((RasmRhinoStatus.Invalid, false), (status, open));
     }
 
@@ -122,9 +122,9 @@ public sealed class NativeMethodsTests {
     public async Task SessionsOfOneProductOpenOneAfterAnother() {
         Guid product = Guid.NewGuid();
         (RasmRhinoStatus First, RasmRhinoStatus Second) statuses = await CallAsync(() => {
-            RasmRhinoStatus first = Opened(NativeMethods.RASM_RHINO_ABI, product, out nint opened);
+            RasmRhinoStatus first = Opened(NativeMethods.FaceDigest, product, out nint opened);
             Closed(opened);
-            RasmRhinoStatus second = Opened(NativeMethods.RASM_RHINO_ABI, product, out nint reopened);
+            RasmRhinoStatus second = Opened(NativeMethods.FaceDigest, product, out nint reopened);
             Closed(reopened);
             return (first, second);
         });
@@ -175,7 +175,7 @@ public sealed class NativeMethodsTests {
         Guid product = Guid.NewGuid();
         RasmRhinoStatus status = await WithSessionAsync(own => {
             RasmRhinoHandle handle = Added(own);
-            RasmRhinoStatus opened = Opened(NativeMethods.RASM_RHINO_ABI, product, out nint foreign);
+            RasmRhinoStatus opened = Opened(NativeMethods.FaceDigest, product, out nint foreign);
             RasmRhinoStatus read = opened is RasmRhinoStatus.Done ? Reset(foreign, handle) : opened;
             Closed(foreign);
             return read;

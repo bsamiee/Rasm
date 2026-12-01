@@ -20,10 +20,6 @@ typedef enum RasmRhinoConstraintKind {
     RasmRhinoConstraintKindCurve,
 } RasmRhinoConstraintKind;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#define RASM_RHINO_ABI UINT32_C(2)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct RasmRhinoUuid {
@@ -142,7 +138,7 @@ typedef struct RasmRhinoSession RasmRhinoSession;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint64_t face_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
 
 __attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* _Nonnull session);
 

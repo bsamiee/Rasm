@@ -31,7 +31,7 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
                 from id in parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, product))
                 from session in Try.lift(() => {
                     RasmRhinoSession* opened = null;
-                    return NativeMethods.rasm_rhino_open(NativeMethods.RASM_RHINO_ABI, id, &opened).ToFin(product, (nint)opened);
+                    return NativeMethods.rasm_rhino_open(NativeMethods.FaceDigest, id, &opened).ToFin(product, (nint)opened);
                 }).Run()
                 select new NativeSession { handle = session },
             var product => Fault.Of(RhinoReason.Unsupported, product),
