@@ -13,41 +13,43 @@ internal sealed record NoticeSettings(Uri Server, Option<string> Topic);
 
 [Union]
 internal abstract partial record QueueEvent {
-    private QueueEvent(NtfyPriority priority, Option<string> tag) => (Priority, Tag) = (priority, tag);
+    private readonly string title;
+
+    private QueueEvent(NtfyPriority priority, Option<string> tag, string title) => (Priority, Tag, this.title) = (priority, tag, title);
 
     public NtfyPriority Priority { get; }
     public Option<string> Tag { get; }
 
-    public string Title => $"{Session.PlugIn.Name} {GetType().Name}";
+    public string Title => LocalText.Of(title, Session.PlugIn.Name).Local;
 
     public abstract string Description(DateTimeZone zone);
 
-    public sealed record Started(int Entries, long Frames) : QueueEvent(NtfyPriority.Default, "racehorse") {
+    public sealed record Started(int Entries, long Frames) : QueueEvent(NtfyPriority.Default, "racehorse", "{0} render queue started") {
         public override string Description(DateTimeZone zone) => LocalText.Of("{0} frames across {1} entries", Frames, Entries).Local;
     }
 
-    public sealed record Submitted(Uri Job) : QueueEvent(NtfyPriority.Default, None) {
+    public sealed record Submitted(Uri Job) : QueueEvent(NtfyPriority.Default, None, "{0} render queue sent to Flamenco") {
         public override string Description(DateTimeZone zone) => LocalText.Of("Flamenco job {0}", Job).Local;
     }
 
-    public sealed record Estimate(QueueEstimate Reading) : QueueEvent(NtfyPriority.Default, "hourglass") {
+    public sealed record Estimate(QueueEstimate Reading) : QueueEvent(NtfyPriority.Default, "hourglass", "{0} render queue estimate") {
         public override string Description(DateTimeZone zone) => Reading.Description(zone);
     }
 
-    public sealed record Complete(long Frames, Duration Elapsed) : QueueEvent(NtfyPriority.Default, "white_check_mark") {
+    public sealed record Complete(long Frames, Duration Elapsed) : QueueEvent(NtfyPriority.Default, "white_check_mark", "{0} render queue finished") {
         public override string Description(DateTimeZone zone) => LocalText.Of("{0} frames in {1:-H:mm:ss}", Frames, Elapsed).Local;
     }
 
-    public sealed record Stopped(long Frames) : QueueEvent(NtfyPriority.High, "warning") {
+    public sealed record Stopped(long Frames) : QueueEvent(NtfyPriority.High, "warning", "{0} render queue stopped") {
         public override string Description(DateTimeZone zone) => LocalText.Of("{0} frames rendered", Frames).Local;
     }
 
-    public sealed record Failed(Error Error) : QueueEvent(NtfyPriority.Max, "x") {
+    public sealed record Failed(Error Error) : QueueEvent(NtfyPriority.Max, "x", "{0} render queue failed") {
         public override string Description(DateTimeZone zone) => Error.Messages();
     }
 
-    public sealed record RetriesExhausted(int Retries) : QueueEvent(NtfyPriority.Max, "x") {
-        public override string Description(DateTimeZone zone) => LocalText.Of("Queue crashed after {0} restarts", Retries).Local;
+    public sealed record RetriesExhausted(int Retries) : QueueEvent(NtfyPriority.Max, "x", "{0} render queue gave up") {
+        public override string Description(DateTimeZone zone) => LocalText.Of("Crashed after {0} restarts", Retries).Local;
     }
 }
 

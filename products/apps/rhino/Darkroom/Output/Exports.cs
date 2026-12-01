@@ -93,7 +93,7 @@ internal static class Exports {
         from file in export(doc, extent, metadata)
         from saved in IO.lift(() => Conversions.Present(doc.Path))
         from suggested in IO.lift(saved.Traverse(path => new Stem.DocumentName().Of(Some(path)).Map(stem => Path.Join(Path.GetDirectoryName(path), $"{stem}{file.Extension}"))).As())
-        from picked in Getters.Text(doc, new EntryRequest<GetString, string, string>("File") { Default = suggested }, literal: true, static entered => IO.pure(entered.Value))
+        from picked in Getters.Text(doc, new EntryRequest<GetString, string, string>("File to write") { Default = suggested }, literal: true, static entered => IO.pure(entered.Value))
         from path in IO.lift(OutputPath.Of(picked))
         from written in FilePublication.Write(path, overwrite: true, stream => file.Encode(stream))
         select written;
@@ -105,7 +105,7 @@ internal static class Exports {
         from graph in IO.lift(state.Graph(new PixelPass.Frame(), context))
         let colors = graph.Steps.Filter(step => graph.Context.Formed || step.Stage is PostEffectType.Early)
             .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty ? Some((point.Transform, step.Mix)) : None)
-        from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT") {
+        from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT to export") {
             Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<LutChoice, LutChoice>>(None, kit.Done(choice))) },
             Options = [
                 OptionSpecs.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => kit.Advance(choice with { Size = size })),
@@ -116,7 +116,7 @@ internal static class Exports {
                 OptionSpecs.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => kit.Advance(choice with { Format = format })),
             ],
         }))
-        from table in Getters.Await(doc, "Bake", None, _ => chosen.Bake(colors, context.Working))
+        from table in Getters.Await(doc, "Baking LUT", None, _ => chosen.Bake(colors, context.Working))
         from encode in IO.lift(chosen.Format.Encode(table, Session.PlugIn.Name, metadata))
         from extension in IO.lift(FileExtension.Validated(chosen.Format.Extension))
         select new ExportFile(extension, encode);
@@ -131,7 +131,7 @@ internal static class Exports {
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
     private static IO<ExportFile> Reference(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
-        from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference") {
+        from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference image to export") {
             Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<ReferenceChoice, ReferenceChoice>>(None, kit.Done(choice))) },
             Options = [
                 OptionSpecs.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => kit.Advance(choice with { Preset = preset, Distribution = None })),
@@ -165,7 +165,7 @@ internal static class Exports {
 
     private static IO<Unit> Booked(RhinoDoc doc) =>
         from book in OutputBook.Read(doc)
-        from edited in Getters.Stages<OutputEdit, OutputBook>(new OutputEdit(book, 0), (edit, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<OutputEdit, OutputBook>>("Output") {
+        from edited in Getters.Stages<OutputEdit, OutputBook>(new OutputEdit(book, 0), (edit, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<OutputEdit, OutputBook>>("Output targets") {
             Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<OutputEdit, OutputBook>>(None, kit.Done(edit.Book))) },
             Options = edit.Options(doc, kit),
         }))

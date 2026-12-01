@@ -96,7 +96,7 @@ internal static partial class Dispatch {
             new QueueTarget.Packaged(QueueTarget.Jobs(book.Folder), book.Stem, PackageUse.Handoff),
             new QueueTarget.Flamenco(QueueTarget.Jobs(book.Folder), book.Stem, settings.Flamenco))
         from send in Getters.Stages<QueueRequest, IO<Unit>>(QueueRequest.Default, (request, kit) =>
-            Getters.Choice(doc, new GetterRequest<GetOption, StageStep<QueueRequest, IO<Unit>>>(Queued.EnglishName) {
+            Getters.Choice(doc, new GetterRequest<GetOption, StageStep<QueueRequest, IO<Unit>>>("Add or send render queue entries") {
                 Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<QueueRequest, IO<Unit>>>(None, kit.Done(IO.pure(unit)))) },
                 Options = [
                     Added("ActiveView", IO.pure(Seq(QueuePlacement.Active)), doc, request, kit),
@@ -166,7 +166,7 @@ internal static partial class Dispatch {
                       from stamp in IO.lift(() => context.Clock.ToZonedClock().GetCurrentLocalDateTime())
                       from check in Preflight.Check(context, doc, plan, target).OnUiThread()
                       from cautioned in IO.lift(() => check.Cautions.Iter(static caution => Cautioned(Session.Logger, caution.Message)))
-                      from estimated in IO.lift(() => check.Memory.Iter(static (index, bytes) => RhinoApp.WriteLine(LocalText.Of("Entry {0} needs an estimated {1:N0} bytes of memory", index + 1, bytes).Local))).OnUiThread()
+                      from estimated in IO.lift(() => check.Memory.Iter(static (index, bytes) => RhinoApp.WriteLine(LocalText.Of("Entry {0} needs about {1:N0} bytes of memory", index + 1, bytes).Local))).OnUiThread()
                       from verdict in IO.lift(check.Refusals.Traverse(static refusal => Fin.Fail<Unit>(refusal)).As().Map(static _ => unit))
                       select target.Switch(
                           (Context: context, Doc: doc, Plan: plan, Stamp: stamp, Resumed: resumed, Scope: scope),
@@ -324,6 +324,6 @@ internal static partial class Dispatch {
 
     // --- [LOGS]
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Render queue preflight caution: {Caution}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
     private static partial void Cautioned(ILogger logger, string caution);
 }
