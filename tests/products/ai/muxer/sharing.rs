@@ -89,7 +89,7 @@ async fn server_whose_login_shell_cannot_start_in_its_directory_is_refused_with_
         assert_matches!(
             &refused,
             Refusal { code: ErrorCode::INTERNAL_ERROR, refused: Refused::Down { cause, sent: false, next } }
-                if next == "retry" && matches!(cause.as_slice(), [Cause::Exited { status, stderr }] if stderr.is_empty() && status.starts_with(&shell)),
+                if next == "retry" && matches!(cause, [Cause::Exited { status, stderr }] if stderr.is_empty() && status.starts_with(&shell)),
             "a server whose directory the login shell cannot start in is refused with the shell and its failure"
         );
         Ok(())

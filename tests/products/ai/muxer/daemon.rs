@@ -69,7 +69,7 @@ async fn program_missing_from_path_is_named_to_the_client_and_starts_once_found(
         assert_matches!(
             &refused,
             Refusal { code: ErrorCode::INTERNAL_ERROR, refused: Refused::Down { cause, sent: false, next } }
-                if next == "retry" && matches!(cause.as_slice(), [Cause::Exited { status, stderr }] if stderr.is_empty() && status.starts_with(&missing)),
+                if next == "retry" && matches!(cause, [Cause::Exited { status, stderr }] if stderr.is_empty() && status.starts_with(&missing)),
             "the client's request is answered with the missing program"
         );
         let found = session(Agent::default(), searched(&isolated.root)?, lifecycle).await?;

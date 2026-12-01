@@ -1,3 +1,5 @@
+#![feature(deref_patterns)]
+
 use core::panic::AssertUnwindSafe;
 use std::panic;
 use std::path::Path;
