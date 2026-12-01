@@ -1,13 +1,13 @@
 {
     "name": "cpp",
-    "description": "C++ and Objective-C++ value types and results, ownership, compile-time evaluation, memory layout, concurrency, host builds, and C faces, and Unreal Engine debugging on macOS",
+    "description": "C++ and Objective-C++ functional design with value types and results, ownership, compile-time evaluation, memory layout, concurrency, host builds, and C faces, and Unreal Engine debugging on macOS",
     "author": {
         "name": "Bardia Samiee"
     },
     "keywords": ["c++", "objective-c++", "unreal-mcp"],
     "interface": {
         "displayName": "C++",
-        "shortDescription": "C++ and Objective-C++ value types and results, ownership, compile-time evaluation, memory layout, concurrency, host builds, and C faces, and Unreal Engine debugging on macOS",
+        "shortDescription": "C++ and Objective-C++ functional design with value types and results, ownership, compile-time evaluation, memory layout, concurrency, host builds, and C faces, and Unreal Engine debugging on macOS",
         "brandColor": "#090909"
     }
 }

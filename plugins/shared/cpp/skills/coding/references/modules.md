@@ -7,12 +7,12 @@ Covers named modules and `import std` in targets the `llvm` family alone builds,
 Preset `tree` turns `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so a target holding module units turns scanning on itself and lists each importable unit in a `CXX_MODULES` file set:
 
 ```cmake
-add_library(rasm-goldens STATIC goldens.cpp)
-target_sources(rasm-goldens PUBLIC FILE_SET CXX_MODULES FILES extent.cppm metrics.cppm goldens.cppm)
-set_target_properties(rasm-goldens PROPERTIES CXX_SCAN_FOR_MODULES ON)
+add_library(rasm-imaging STATIC imaging.cpp)
+target_sources(rasm-imaging PUBLIC FILE_SET CXX_MODULES FILES extent.cppm metrics.cppm imaging.cppm)
+set_target_properties(rasm-imaging PROPERTIES CXX_SCAN_FOR_MODULES ON)
 ```
 
-`rasm-goldens` is test support comparing rendered frames against golden images. CMake hands each compile only the modules its scan found, so every suite importing `rasm.goldens` turns `CXX_SCAN_FOR_MODULES` on as well:
+`rasm-imaging` measures image extents and quality for the suites and tools `llvm` alone builds. CMake hands each compile only the modules its scan found, so every suite importing `rasm.imaging` turns `CXX_SCAN_FOR_MODULES` on as well:
 - Importable units (`export module m;`, `export module m:part;`, `module m:part;`) take `.cppm` and join a file set, which CMake always scans
 - Implementation units and ordinary sources importing a module take `.cpp`, which CMake scans only where the property is on
 - Modules other targets import sit in a `PUBLIC` file set, as CMake refuses an import from a `PRIVATE` set outside its target
@@ -26,11 +26,11 @@ set_target_properties(rasm-goldens PROPERTIES CXX_SCAN_FOR_MODULES ON)
 Interface partitions export the declarations of one concept and read a sibling partition through `import :<partition>;`:
 
 ```cpp llvm
-export module rasm.goldens:extent;
+export module rasm.imaging:extent;
 
 import std;
 
-export namespace rasm::goldens {
+export namespace rasm::imaging {
 
 struct Extent {
     std::uint32_t width;
@@ -44,21 +44,21 @@ auto samples_for(Extent extent) noexcept -> std::optional<std::size_t>;
 ```
 
 ```cpp llvm
-export module rasm.goldens:metrics;
+export module rasm.imaging:metrics;
 
 import std;
 import :extent;
 
-export namespace rasm::goldens {
+export namespace rasm::imaging {
 
-auto psnr(Extent extent, std::span<const float> rendered, std::span<const float> golden) noexcept -> std::optional<double>;
+auto psnr(Extent extent, std::span<const float> rendered, std::span<const float> reference) noexcept -> std::optional<double>;
 
 }
 ```
 
 Interfaces declare and implementation units define. Clang's `-Wmissing-prototypes` counts module linkage as external, so a function a module unit defines with no earlier declaration fails it, exported or not, and an edit to an interface rebuilds every importer where an implementation unit's edit rebuilds that unit alone:
 - Templates and `constexpr` functions keep their definitions in the interface, where importers instantiate and evaluate them, and `-Wmissing-prototypes` skips both
-- `export namespace rasm::goldens` exports each declaration inside it, and declarations no importer writes sit outside it
+- `export namespace rasm::imaging` exports each declaration inside it, and declarations no importer writes sit outside it
 - Module names spell their package's namespace with dots, which carry no hierarchy
 
 ## [03]-[PRIMARY_INTERFACE]
@@ -66,13 +66,13 @@ Interfaces declare and implementation units define. Clang's `-Wmissing-prototype
 Primary interfaces re-export every interface partition and declare nothing of their own:
 
 ```cpp llvm
-export module rasm.goldens;
+export module rasm.imaging;
 
 export import :extent;
 export import :metrics;
 ```
 
-Importers write `import rasm.goldens;`, as `import :<partition>;` names a partition inside its own module alone. An interface partition the primary interface exports neither directly nor through another partition is ill-formed with no diagnostic required (`[module.unit]`).
+Importers write `import rasm.imaging;`, as `import :<partition>;` names a partition inside its own module alone. An interface partition the primary interface exports neither directly nor through another partition is ill-formed with no diagnostic required (`[module.unit]`).
 
 ## [04]-[IMPLEMENTATION_UNITS]
 
@@ -83,22 +83,22 @@ module;
 
 #include <stdckdint.h>
 
-module rasm.goldens;
+module rasm.imaging;
 
 import std;
 
-namespace rasm::goldens {
+namespace rasm::imaging {
 
 auto samples_for(Extent extent) noexcept -> std::optional<std::size_t> {
     std::size_t samples{};
     return ckd_mul(&samples, std::size_t{extent.width} * extent.height, extent.channels) ? std::nullopt : std::optional{samples};
 }
 
-auto psnr(Extent extent, std::span<const float> rendered, std::span<const float> golden) noexcept -> std::optional<double> {
+auto psnr(Extent extent, std::span<const float> rendered, std::span<const float> reference) noexcept -> std::optional<double> {
     return samples_for(extent)
-        .and_then([&](std::size_t samples) { return samples != 0 && rendered.size() == samples && golden.size() == samples ? std::optional{samples} : std::nullopt; })
+        .and_then([&](std::size_t samples) { return samples != 0 && rendered.size() == samples && reference.size() == samples ? std::optional{samples} : std::nullopt; })
         .transform([&](std::size_t samples) {
-            const auto squares = std::views::zip_transform(std::minus{}, rendered, golden) | std::views::transform([](float difference) { return double{difference} * double{difference}; });
+            const auto squares = std::views::zip_transform(std::minus{}, rendered, reference) | std::views::transform([](float difference) { return double{difference} * double{difference}; });
             return -10.0 * std::log10(std::ranges::fold_left(squares, 0.0, std::plus{}) / static_cast<double>(samples));
         });
 }
@@ -106,7 +106,7 @@ auto psnr(Extent extent, std::span<const float> rendered, std::span<const float>
 }
 ```
 
-`module rasm.goldens;` imports the primary interface and each partition it re-exports. `psnr` scores normalized float channels against a peak of 1, and identical frames score positive infinity:
+`module rasm.imaging;` imports the primary interface and each partition it re-exports. `psnr` scores normalized float channels against a peak of 1, and identical frames score positive infinity:
 - `import std;` follows the module declaration in each unit naming a standard member, and `std.compat` stays out, as it adds global C names alone
 - `import std` exports no macro, so `ckd_mul`, `stderr`, `EXIT_FAILURE`, and `errno` come from `<stdckdint.h>`, `<stdio.h>`, `<stdlib.h>`, and `<errno.h>` in the fragment
 - Definitions no interface declares sit in an anonymous namespace, whose internal linkage `-Wmissing-prototypes` skips
