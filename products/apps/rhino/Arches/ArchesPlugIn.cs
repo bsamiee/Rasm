@@ -4,6 +4,8 @@ using Rasm.Rhino.PlugIns;
 using Rasm.Rhino.UI;
 using Rasm.Rhino.UI.Rows;
 using Rasm.Rhino.UI.Styling;
+using Rasm.Rhino.Widgets;
+using Rhino.PlugIns;
 
 namespace Arches;
 
@@ -11,6 +13,8 @@ namespace Arches;
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
+        LoadTime = PlugInLoadTime.AtStartup,
+        Load = [Hosts.Follow(ArchObjects.Definition, ArchHandles.Of)],
         Commands = toSeq(ArchFamily.Items).Map(static family =>
             (PlugInCommand)new CommandDefinition<CommandInput.Run>(family.Command, new CommandInput.Run((doc, _, _) => ArchPrompts.Run(doc, family)))),
         Toolbars = new CommandFace(nameof(Arches), nameof(Arches)) switch {

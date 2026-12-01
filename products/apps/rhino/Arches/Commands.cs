@@ -2,9 +2,8 @@ using Rasm.Rhino;
 using Rasm.Rhino.Commands;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Units;
+using Rasm.Rhino.Widgets;
 using Rhino;
-using Rhino.ApplicationSettings;
-using Rhino.Display;
 
 namespace Arches;
 
@@ -54,36 +53,36 @@ internal static class ArchPrompts {
             }, pick => Conversions.Required(pick.Pick.View).Match(
                 Succ: view => at.Kit.Advance(new ArchStage.Ending(start.Choice, start.BothSides, pick.Pick.Point, view.ConstructionPlane.Normal, Flip: false)),
                 Fail: at.Kit.Retry)),
-            ending: static (at, end) => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("End of span") {
-                Accept = at.Kit.Accept,
-                Configure = [getter => IO.lift(() => getter.SetBasePoint(end.Start, showDistanceInStatusBar: true))],
-                Options = Seq(
-                        Toggle(at.Kit, BothSides, LabelPair.NoYes, end.BothSides, both => end with { BothSides = both }),
-                        Toggle(at.Kit, "Flip", LabelPair.NoYes, end.Flip, flip => end with { Flip = flip }))
-                    + Varied(at.Kit, end, "Shape", end.Choice.Arch.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key), static choice => choice.Crown, static (choice, crown) => ArchChoice.Validated(choice.Arch, crown, choice.Lobes))
-                    + Varied(at.Kit, end, nameof(ArchChoice.Lobes), end.Choice.Arch.Lobes, static counts => OptionType.Integer(counts.Head, counts.Last), static choice => choice.Lobes, static (choice, lobes) => ArchChoice.Validated(choice.Arch, choice.Crown, lobes)),
-                Handlers = [PointHandler.DynamicDraw(args => end.Spanned(args.CurrentPoint).Match(
-                    Succ: arch => Drawn(args.Display, at.Tolerances, arch, shown: end.Choice.Construction.Ratios.IsSingleton),
-                    Fail: _ => IO.lift(() => Ends(args.Display, end.Baseline(args.CurrentPoint)))))],
-            }, pick => end.Spanned(pick.Pick.Point).Match(
-                Succ: arch => end.Choice.Construction.Ratios.IsSingleton ? Finished(at.Doc, at.Tolerances, at.Kit, arch) : at.Kit.Advance(new ArchStage.Rising(arch)),
-                Fail: at.Kit.Retry)),
-            rising: static (at, rise) => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("Apex point or rise") {
-                Accept = at.Kit.Accept with {
-                    Number = new NumberEntry<StageStep<ArchStage, Unit>>.Plain(Zero: false, height => rise.Arch.Risen(at.Tolerances, height).Match(
-                        Succ: arch => Finished(at.Doc, at.Tolerances, at.Kit, arch),
-                        Fail: at.Kit.Retry)),
-                },
-                Configure = [getter =>
-                    from frame in IO.pure(rise.Arch.Span.Frame)
-                    from based in IO.lift(() => {
-                        getter.SetBasePoint(frame.Origin, showDistanceInStatusBar: true);
-                        getter.DrawLineFromPoint(frame.Origin, showDistanceInStatusBar: true);
-                    })
-                    from constrained in Products.Accepted(() => getter.Constrain(new Line(frame.Origin, frame.YAxis, 1d)))
-                    select unit],
-                Handlers = [PointHandler.DynamicDraw(args => Drawn(args.Display, at.Tolerances, rise.Arch with { Rise = rise.Arch.Span.Rise(args.CurrentPoint) }, shown: true))],
-            }, pick => Finished(at.Doc, at.Tolerances, at.Kit, rise.Arch with { Rise = rise.Arch.Span.Rise(pick.Pick.Point) })));
+            ending: static (at, end) => Sketched(at.Doc, end.Start, cursor => Sketch(at.Tolerances, end.Baseline(cursor), end.Spanned(cursor).ToOption().Filter(_ => end.Choice.Construction.Ratios.IsSingleton)),
+                handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("End of span") {
+                    Accept = at.Kit.Accept,
+                    Configure = [getter => IO.lift(() => getter.SetBasePoint(end.Start, showDistanceInStatusBar: true))],
+                    Options = Seq(
+                            Toggle(at.Kit, BothSides, LabelPair.NoYes, end.BothSides, both => end with { BothSides = both }),
+                            Toggle(at.Kit, "Flip", LabelPair.NoYes, end.Flip, flip => end with { Flip = flip }))
+                        + Varied(at.Kit, end, nameof(ArchChoice.Crown), end.Choice.Arch.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key), static choice => choice.Crown, static (choice, crown) => ArchChoice.Validated(choice.Arch, crown, choice.Lobes))
+                        + Varied(at.Kit, end, nameof(ArchChoice.Lobes), end.Choice.Arch.Lobes, static counts => OptionType.Integer(counts.Head, counts.Last), static choice => choice.Lobes, static (choice, lobes) => ArchChoice.Validated(choice.Arch, choice.Crown, lobes)),
+                    Handlers = handlers,
+                }, pick => end.Spanned(pick.Pick.Point).Match(
+                    Succ: arch => end.Choice.Construction.Ratios.IsSingleton ? Finished(at.Doc, at.Kit, arch) : at.Kit.Advance(new ArchStage.Rising(arch)),
+                    Fail: at.Kit.Retry))),
+            rising: static (at, rise) => Sketched(at.Doc, rise.Arch.Span.Frame.Origin, cursor => Sketch(at.Tolerances, rise.Arch.Span.Baseline, Some(rise.Arch with { Rise = rise.Arch.Span.Rise(cursor) })),
+                handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("Apex point or rise") {
+                    Accept = at.Kit.Accept with {
+                        Number = new NumberEntry<StageStep<ArchStage, Unit>>.Plain(Zero: false, height => rise.Arch.Risen(at.Tolerances, height).Match(
+                            Succ: arch => Finished(at.Doc, at.Kit, arch),
+                            Fail: at.Kit.Retry)),
+                    },
+                    Configure = [getter =>
+                        from frame in IO.pure(rise.Arch.Span.Frame)
+                        from based in IO.lift(() => {
+                            getter.SetBasePoint(frame.Origin, showDistanceInStatusBar: true);
+                            getter.DrawLineFromPoint(frame.Origin, showDistanceInStatusBar: true);
+                        })
+                        from constrained in Products.Accepted(() => getter.Constrain(new Line(frame.Origin, frame.YAxis, 1d)))
+                        select unit],
+                    Handlers = handlers,
+                }, pick => Finished(at.Doc, at.Kit, rise.Arch with { Rise = rise.Arch.Span.Rise(pick.Pick.Point) }))));
 
     // --- [TRANSITIONS]
 
@@ -97,40 +96,21 @@ internal static class ArchPrompts {
             var several => [OptionSpecs.Of(caption, type(several), held(end.Choice), value => chosen(end.Choice, value).Match(Succ: choice => kit.Replace(end with { Choice = choice }), Fail: kit.Retry))],
         };
 
-    private static IO<StageStep<ArchStage, Unit>> Finished(RhinoDoc doc, Tolerances tolerances, StageKit<ArchStage, Unit> kit, ArchState arch) =>
-        Commits.WithinRedraw(doc, new RedrawPolicy.AllViews(Deferred: true),
-                from profile in ArchGeometry.Profile(tolerances, arch)
-                from added in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.AddCurve(profile))))
-                select unit)
+    private static IO<StageStep<ArchStage, Unit>> Finished(RhinoDoc doc, StageKit<ArchStage, Unit> kit, ArchState arch) =>
+        Commits.WithinRedraw(doc, new RedrawPolicy.AllViews(Deferred: true), ArchObjects.Definition.Add(doc, arch, None, None))
             .Bracket()
-            .Bind(kit.Done);
+            .Bind(_ => kit.Done(unit));
 
     // --- [FEEDBACK]
 
-    private static IO<Unit> Drawn(DisplayPipeline display, Tolerances tolerances, ArchState arch, bool shown) =>
-        (from profile in (shown ? Some(ArchGeometry.Profile(tolerances, arch)) : None).Traverse(static held => held).As() | @catch(Getters.Retried, static _ => IO.pure(Option<Curve>.None))
-         from drawn in IO.lift(() => {
-             Plane frame = arch.Span.Frame;
-             Vector3d reach = arch.Span.Baseline.Length * frame.YAxis;
-             Ends(display, arch.Span.Baseline);
-             display.DrawDottedLine(frame.Origin - reach, frame.Origin + reach, AppearanceSettings.TrackingColor);
-             display.DrawPoint(frame.Origin, AppearanceSettings.FeedbackColor);
-             foreach (Curve segment in profile.ToSeq().Bind(static curve => curve is PolyCurve chain ? toSeq(chain.Explode()) : Seq(curve)))
-                 Figure(display, segment);
-         })
-         select drawn).Bracket();
+    private static IO<T> Sketched<T>(RhinoDoc doc, Point3d seed, Func<Point3d, Widget> sketch, Func<Seq<PointHandler>, IO<T>> prompt) =>
+        (from cursor in atomIO(seed)
+         from shown in Hosts.Lower(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Choose(static _ => Some(unit))) }, state => sketch(state.Value), doc)
+         from step in prompt(Seq(
+             PointHandler.MouseMove(args => writeIO(cursor, args.Point).Map(static _ => unit)),
+             PointHandler.DynamicDraw(args => shown.Draw(args.Display))))
+         select step).Bracket();
 
-    private static void Figure(DisplayPipeline display, Curve curve) {
-        display.DrawCurve(curve, AppearanceSettings.FeedbackColor);
-        if (curve is not ArcCurve { Arc: var arc }) return;
-        display.DrawPoint(arc.Center, AppearanceSettings.FeedbackColor);
-        display.DrawPoint(arc.MidPoint, AppearanceSettings.FeedbackColor);
-        Ends(display, new Line(arc.StartPoint, arc.EndPoint));
-    }
-
-    private static void Ends(DisplayPipeline display, Line chord) {
-        display.DrawLine(chord, AppearanceSettings.TrackingColor);
-        display.DrawPoint(chord.From, AppearanceSettings.TrackingColor);
-        display.DrawPoint(chord.To, AppearanceSettings.TrackingColor);
-    }
+    private static Widget Sketch(Tolerances tolerances, Line baseline, Option<ArchState> arch) =>
+        new Part(new Primitive.Path(baseline.From, baseline.To)) { Role = WidgetRole.Guide } + arch.Map(held => (Widget)ArchHandles.Built(tolerances, held)).IfNone(Widget.Empty);
 }
