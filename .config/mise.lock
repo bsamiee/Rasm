@@ -1616,16 +1616,6 @@ url = "https://nodejs.org/dist/v27.0.0-alpha.0.2.0/node-v27.0.0-alpha.0.2.0-darw
 checksum = "sha256:7e081d551d5cb74da7e8dc3fd3cc2b7b42cfb1eedac6ae53e5fd30a82ce3be2d"
 url = "https://nodejs.org/dist/v27.0.0-alpha.0.2.0/node-v27.0.0-alpha.0.2.0-win-x64.zip"
 
-[[tools."npm:@bubblydoo/uxp-cli"]]
-version = "0.0.14"
-aube = { path = "mise/locks/npm-bubblydoo-uxp-cli/0.0.14~cc36fd0a", digest = "sha256:e7ca7beb3ca7bf8b99a112bd916dc26721f4aa6314e7576f89939ce1de5074de" }
-backend = "npm:@bubblydoo/uxp-cli"
-specifiers = ["latest"]
-
-[tools."npm:@bubblydoo/uxp-cli".options]
-allow_builds = '["@adobe-fixed-uxp/uxp-devtools-helper"]'
-allow_low_downloads = "true"
-
 [[tools."npm:@modelcontextprotocol/conformance"]]
 version = "0.2.0-alpha.12"
 aube = { path = "mise/locks/npm-modelcontextprotocol-conformance/0.2.0-alpha.12", digest = "sha256:ef97da802f2a13ce4748e2d1aa5c970127faeda4284a1c326c7828ca86d42df1" }

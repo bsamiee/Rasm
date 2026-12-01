@@ -296,9 +296,8 @@ pulumi                                      = "latest"
 
 # --- [HOST_UTILITIES]
 
-"http:blender-ext"       = { url = "https://raw.githubusercontent.com/blender/blender/v{{ version }}/scripts/addons_core/bl_pkg/cli/blender_ext.py", version = "latest", version_list_url = "https://api.github.com/repos/blender/blender/tags?per_page=100", version_order = "semver" }
-"http:yak"               = { bin = "yak", url = 'https://files.mcneel.com/yak/tools/{{ version }}/{{ os(macos="osx", linux="linux", windows="win") }}-{{ arch(x64="x64", arm64="arm64") }}/yak{{ os(macos="", linux="", windows=".exe") }}', version = "latest", version_list_url = "https://s3.amazonaws.com/files.na.mcneel.com/?prefix=yak/tools/", version_regex = "<Key>yak/tools/([^/]+)/osx-arm64/yak</Key>" }
-"npm:@bubblydoo/uxp-cli" = { allow_builds = ["@adobe-fixed-uxp/uxp-devtools-helper"], allow_low_downloads = true, os = ["macos", "windows"], version = "latest" }
+"http:blender-ext" = { url = "https://raw.githubusercontent.com/blender/blender/v{{ version }}/scripts/addons_core/bl_pkg/cli/blender_ext.py", version = "latest", version_list_url = "https://api.github.com/repos/blender/blender/tags?per_page=100", version_order = "semver" }
+"http:yak"         = { bin = "yak", url = 'https://files.mcneel.com/yak/tools/{{ version }}/{{ os(macos="osx", linux="linux", windows="win") }}-{{ arch(x64="x64", arm64="arm64") }}/yak{{ os(macos="", linux="", windows=".exe") }}', version = "latest", version_list_url = "https://s3.amazonaws.com/files.na.mcneel.com/?prefix=yak/tools/", version_regex = "<Key>yak/tools/([^/]+)/osx-arm64/yak</Key>" }
 
 # --- [MEDIA]
 
