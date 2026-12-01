@@ -35,7 +35,6 @@ interface State {
     readonly maps: Record.ReadonlyRecord<string, Lines>;
     readonly caught: boolean;
     readonly frames: number;
-    readonly frame: number;
     readonly stop: Stop;
     readonly error: Option.Option<{ readonly id: string; readonly text: string }>;
 }
@@ -122,8 +121,32 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             return Effect.try({ try: (): unknown => required(path.join(folder, 'extension', 'dist', 'core', file)), catch: refused }).pipe(Effect.filterOrFail((module) => declares(file, module), refused));
         };
         const [core, protocol, messages] = yield* Effect.all([load('ESDCore.js'), load('ESTK3DebuggingProtocol.js'), Queue.unbounded<HostMessage>()]);
-        const state = Ref.makeUnsafe<State>({ host: Option.none(), start: 1, breakpoints: Record.empty(), maps: Record.empty(), caught: false, frames: 0, frame: 0, stop: 'breakpoint', error: Option.none() });
-        return { core, protocol, messages, state, scope: Scope.makeUnsafe(), configured: Deferred.makeUnsafe<void>(), variables: new Handles<string>(), sources: new Handles<string>() };
+        const [state, scope] = [Ref.makeUnsafe<State>({ host: Option.none(), start: 1, breakpoints: Record.empty(), maps: Record.empty(), caught: false, frames: 0, stop: 'breakpoint', error: Option.none() }), Scope.makeUnsafe()];
+        const listener: Listener = {
+            OnESTKBreak: (body) => {
+                Queue.offerUnsafe(messages, HostMessage.Break({ body }));
+            },
+            OnESTKPrint: (body) => {
+                Queue.offerUnsafe(messages, HostMessage.Print({ body }));
+            },
+            OnESTKEngineName: (body) => {
+                Queue.offerUnsafe(messages, HostMessage.Renamed({ body }));
+            },
+            OnESTKExit: Function.constVoid,
+            OnESTKLaunchConnectRequest: Function.constVoid,
+            OnESTKBreakConnectRequest: Function.constVoid,
+        };
+        const handler: Handler = {
+            handleDebugProtocolMessage: (_, message) => {
+                Option.match(
+                    Option.filter(Schema.decodeUnknownOption(Sent)(message), ({ sender }) => Option.exists(Ref.getUnsafe(state).host, ({ specifier }) => sender.split('#')[0] === specifier)),
+                    { onNone: Function.constVoid, onSome: ({ body }) => protocol.DeliverDirectMessage(listener, body) },
+                );
+                return true;
+            },
+        };
+        yield* Effect.acquireRelease(Effect.try({ try: () => core.RegisterConnectionHandler(handler), catch: HostError.refused(`Adobe's ExtendScript debugger core under ${folder}`) }), () => Effect.sync(() => core.UnregisterConnectionHandler(handler))).pipe(Scope.provide(scope));
+        return { core, protocol, messages, state, scope, configured: Deferred.makeUnsafe<void>(), variables: new Handles<string>(), sources: new Handles<string>() };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
@@ -196,13 +219,8 @@ const resume = Effect.fnUntraced(function* (command: Command, stop: Stop) {
     return yield* call(`${command} in ${specifier}`, () => protocol.SendDebugCommand(specifier, engine, command, { breakpoints: placement(held, engine) }));
 });
 const select = Effect.fnUntraced(function* (frame: number) {
-    const [{ protocol, state }, { specifier, engine }] = yield* Effect.all([Engine, attached]);
-    const held = yield* Ref.get(state);
-    yield* Effect.when(
-        call(`frame ${frame} of ${specifier}`, () => protocol.GetOrSetFrame(specifier, engine, false, frame)),
-        Effect.succeed(held.frame !== frame),
-    );
-    yield* Ref.update(state, Struct.evolve({ frame: () => frame }));
+    const [{ protocol }, { specifier, engine }] = yield* Effect.all([Engine, attached]);
+    return yield* call(`frame ${frame} of ${specifier}`, () => protocol.GetOrSetFrame(specifier, engine, false, frame)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Located)));
 });
 const evaluated = Effect.fnUntraced(function* (expression: string) {
     const [{ protocol }, { specifier, engine }] = yield* Effect.all([Engine, attached]);
@@ -214,40 +232,13 @@ const described = Effect.fnUntraced(function* (expression: string, value: string
     return { value, type, variablesReference: PLAIN.has(type) ? 0 : variables.create(expression) };
 });
 const connect = Effect.fnUntraced(function* (requested: string, engine: string | undefined) {
-    const [{ core, protocol, messages, state, scope, configured }, { emit }] = yield* Effect.all([Engine, Client]);
+    const [{ core, protocol, state, configured }, { emit }] = yield* Effect.all([Engine, Client]);
     const specifier = yield* Effect.try({ try: () => core.ResolveApplicationSpecifier(requested), catch: HostError.refused(`application specifier ${requested}`) });
     yield* Effect.filterOrFail(
         Effect.sync(() => core.IsApplicationRunning(specifier)),
         Predicate.isTruthy,
         () => HostError.of({ _tag: 'Unavailable' }, `running instance of ${specifier}`)(),
     );
-    const listener: Listener = {
-        OnESTKBreak: (body) => {
-            Queue.offerUnsafe(messages, HostMessage.Break({ body }));
-        },
-        OnESTKPrint: (body) => {
-            Queue.offerUnsafe(messages, HostMessage.Print({ body }));
-        },
-        OnESTKEngineName: (body) => {
-            Queue.offerUnsafe(messages, HostMessage.Renamed({ body }));
-        },
-        OnESTKExit: Function.constVoid,
-        OnESTKLaunchConnectRequest: Function.constVoid,
-        OnESTKBreakConnectRequest: Function.constVoid,
-    };
-    const handler: Handler = {
-        handleDebugProtocolMessage: (_, message) => {
-            Option.match(
-                Option.filter(Schema.decodeUnknownOption(Sent)(message), ({ sender }) => sender.split('#')[0] === specifier),
-                { onNone: Function.constVoid, onSome: ({ body }) => protocol.DeliverDirectMessage(listener, body) },
-            );
-            return true;
-        },
-    };
-    yield* Effect.acquireRelease(
-        Effect.sync(() => core.RegisterConnectionHandler(handler)),
-        () => Effect.sync(() => core.UnregisterConnectionHandler(handler)),
-    ).pipe(Scope.provide(scope));
     const { engines } = yield* call(`connection to ${specifier}`, () => protocol.Connect(specifier, CONNECT_SECONDS)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Engines)));
     const names = Array.map(Array.ensure(engines.engine ?? []), (each) => text(each['@name']));
     const chosen = yield* Effect.fromOption(
@@ -281,7 +272,7 @@ const finish = Effect.fnUntraced(function* (program: string, result: typeof Eval
 const stopped = Effect.fnUntraced(function* (body: unknown) {
     const [{ state }, { emit }, decoded] = yield* Effect.all([Engine, Client, Schema.decodeUnknownEffect(Stopped)(body)]);
     const error = Option.map(Option.fromUndefinedOr(decoded.error), (thrown) => ({ id: text(thrown['@id']), text: text(thrown['#value']) }));
-    const { stop } = yield* Ref.updateAndGet(state, Struct.evolve({ frames: () => Array.ensure(decoded.stack.frameinfo ?? []).length, frame: () => 0, error: () => error }));
+    const { stop } = yield* Ref.updateAndGet(state, Struct.evolve({ frames: () => Array.ensure(decoded.stack.frameinfo ?? []).length, error: () => error }));
     yield* Effect.sync(() => emit(new StoppedEvent(Option.isSome(error) ? 'exception' : stop, THREAD, Option.getOrUndefined(Option.map(error, Struct.get('text'))))));
 });
 const printed = Effect.fnUntraced(function* (body: unknown) {
@@ -375,8 +366,8 @@ const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<u
     }),
     scopes: Effect.fn('scopes')(function* (args: unknown) {
         const [{ variables }, { frameId }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.scopes)(args)]);
-        yield* select(frameId);
-        return { scopes: Record.collect(SCOPES, (name, object) => new DebugScope(name, variables.create(object), name === 'Global')) };
+        const called = (yield* select(frameId))['@name'] !== undefined;
+        return { scopes: Record.collect(called ? SCOPES : Struct.omit(SCOPES, ['Local']), (name, object) => new DebugScope(name, variables.create(object), object !== SCOPES.Local)) };
     }),
     variables: Effect.fn('variables')(function* (args: unknown) {
         const [{ protocol, variables }, { variablesReference }, { specifier, engine }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.variables)(args), attached]);
