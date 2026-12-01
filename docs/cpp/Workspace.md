@@ -125,7 +125,8 @@ Generation reads one LLVM and keeps its inputs:
 - Code generation keeps the generator's default .NET release, the one the repository builds, as `--config codegen=latest` names a newer one
 - Native code writes the fields of each generated struct, so a `[NativeMethods.g.cs]` section of `.editorconfig` sets CS0649 to none
 - `_FaceRemap` rows bind aggregates matching a RhinoCommon value type in every release a product loads in, and C# passes the value unconverted
-- `NativeAsset` rows reach each project referencing Rasm.Rhino through root `Directory.Build.targets`, so the dylib sits beside `Rasm.Rhino.dll`, in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
+- Projects referencing Rasm.Rhino copy each `NativeAsset` row of their `RuntimeIdentifier`, else the SDK's, through root `Directory.Build.targets`
+- `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
 - `NativeSession.Open` passes the product's plug-in id and the generated `RASM_RHINO_ABI` to `rasm_rhino_open`, and `Session` closes the session through `rasm_rhino_close`

@@ -23,6 +23,7 @@
 
     <PropertyGroup Label="Native Assets">
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeAssets</TargetsForTfmSpecificContentInPackage>
+        <_NativeRuntimeIdentifier>$([MSBuild]::ValueOrDefault('$(RuntimeIdentifier)', '$(NETCoreSdkRuntimeIdentifier)'))</_NativeRuntimeIdentifier>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -75,8 +76,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Assets">
-        <_HostNativeAsset Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$([MSBuild]::ValueOrDefault(`$(RuntimeIdentifier)`, `$(NETCoreSdkRuntimeIdentifier)`))'))" />
-        <NxImplicitDependency Include="@(_HostNativeAsset->'%(NxImplicitDependency)')" />
+        <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
         <ProjectReferenceTargets Include="Build;Rebuild" Targets="GetNativeAssets" SkipNonexistentTargets="true" Condition="'$(IsGraphBuild)' == 'true'" />
     </ItemGroup>
 
@@ -101,16 +101,18 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="GetNativeAssets" DependsOnTargets="ResolveReferencedNativeAssets" Returns="@(_HostNativeAsset);@(_ReferencedNativeAsset)">
-        <Error Condition="'@(_HostNativeAsset)' != '' and !Exists('%(_HostNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_HostNativeAsset.FullPath), which nx build--cmake %(_HostNativeAsset.NxImplicitDependency) writes" />
-    </Target>
+    <Target Name="GetNativeAssets" DependsOnTargets="ResolveReferencedNativeAssets" Returns="@(NativeAsset);@(_ReferencedNativeAsset)" />
 
     <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" Condition="'$(BuildingProject)' == 'true' and '@(_MSBuildProjectReferenceExistent)' != ''">
         <MSBuild Projects="@(_MSBuildProjectReferenceExistent)" Targets="GetNativeAssets" BuildInParallel="$(BuildInParallel)" Properties="%(_MSBuildProjectReferenceExistent.SetConfiguration); %(_MSBuildProjectReferenceExistent.SetPlatform); %(_MSBuildProjectReferenceExistent.SetTargetFramework)" RemoveProperties="%(_MSBuildProjectReferenceExistent.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)" SkipNonexistentTargets="true" Condition="'%(_MSBuildProjectReferenceExistent.BuildReference)' == 'true' and '%(_MSBuildProjectReferenceExistent.ReferenceOutputAssembly)' == 'true' and '%(_MSBuildProjectReferenceExistent.Private)' != 'false'">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedNativeAsset" />
         </MSBuild>
         <ItemGroup>
-            <ReferenceCopyLocalPaths Include="@(_ReferencedNativeAsset->Distinct())" />
+            <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->Distinct())" />
+        </ItemGroup>
+        <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build--cmake %(_RuntimeNativeAsset.NxImplicitDependency) writes" />
+        <ItemGroup>
+            <ReferenceCopyLocalPaths Include="@(_RuntimeNativeAsset)" />
         </ItemGroup>
     </Target>
 
