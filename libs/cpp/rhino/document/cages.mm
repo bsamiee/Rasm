@@ -5,14 +5,18 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "rhino/document/document.h"
+#include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/status.hpp"
 
@@ -24,42 +28,32 @@ namespace {
 
 constexpr int cage_varient = 3;
 
+constexpr auto corner_ends = std::to_array<std::array<int, 3>>({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}});
+
+static_assert(corner_ends.size() == std::extent_v<decltype(RasmRhinoCage::box_corners)>);
+static_assert(Mirrors<RasmRhinoBoundingBox, ON_BoundingBox> && offsetof(RasmRhinoBoundingBox, max) == offsetof(ON_BoundingBox, m_max));
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct NurbsForm {
-    RasmRhinoCageStructure structure;
+struct CageForm {
+    RasmRhinoCage face;
     ON_SimpleArray<ON_3dPoint> points;
     ON_SimpleArray<double> weights;
-    ON_SimpleArray<double> knots;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [OBJECTS]
-
-template <std::derived_from<CRhinoObject> Object>
-auto derived_object_of(const RasmRhinoObject& object) -> std::expected<std::reference_wrapper<const Object>, Refusal> {
-    return object_of(object).and_then([](const CRhinoObject& found) { return cast<Object>(found); });
-}
-
-template <std::derived_from<CRhinoObject> Object>
-auto in_active_document(const Object& object) -> std::expected<std::reference_wrapper<const Object>, Refusal> {
-    return object.DocumentRuntimeSerialNumber() == CRhinoDoc::ModelessUserInterfaceDocSerialNumber() ? std::expected<std::reference_wrapper<const Object>, Refusal>{object}
-                                                                                                     : std::unexpected{Refusal::Unsupported};
-}
-
 // --- [CAGES]
 
 auto build_cage(ON_NurbsCage& cage, const RasmRhinoCage& face) -> std::expected<void, Refusal> {
-    const auto [order0, order1, order2] = std::to_array(face.structure.order);
-    const auto [count0, count1, count2] = std::to_array(face.structure.cv_count);
+    const auto [order0, order1, order2] = std::to_array(face.order);
+    const auto [count0, count1, count2] = std::to_array(face.cv_count);
     const auto corners = std::bit_cast<std::array<ON_3dPoint, std::extent_v<decltype(face.box_corners)>>>(face.box_corners);
     int cv_capacity{static_cast<int>(sizeof(ON_3dPoint) / sizeof(double))};
     if (ckd_mul(&cv_capacity, cv_capacity, count0) || ckd_mul(&cv_capacity, cv_capacity, count1) || ckd_mul(&cv_capacity, cv_capacity, count2)) {
         return std::unexpected{Refusal::Outside};
     }
-    return cage.Create(corners.data(), order0, order1, order2, count0, count1, count2) && std::ranges::equal(cage.m_order, face.structure.order) ? std::expected<void, Refusal>{}
-                                                                                                                                                 : std::unexpected{Refusal::Invalid};
+    return require(cage.Create(corners.data(), order0, order1, order2, count0, count1, count2) && std::ranges::equal(cage.m_order, face.order), Refusal::Invalid);
 }
 
 template <std::predicate<CRhinoCageObject*> Place>
@@ -72,113 +66,158 @@ auto place_cage(const ON_3dmObjectAttributes& attributes, const RasmRhinoCage& f
     });
 }
 
-auto nurbs_form_of(const CRhinoCageObject& object) -> std::expected<NurbsForm, Refusal> {
-    const ON_NurbsCage* const cage = object.Cage();
-    if (cage == nullptr) {
-        return std::unexpected{Refusal::Missing};
-    }
-    const auto [count0, count1, count2] = std::to_array(cage->m_cv_count);
-    const auto cv_count = static_cast<std::size_t>(cage->CVCount());
-    NurbsForm form{
-        .structure = {.order = {cage->Order(0), cage->Order(1), cage->Order(2)}, .cv_count = {count0, count1, count2}},
-        .points = ON_SimpleArray<ON_3dPoint>{cv_count},
-        .weights = ON_SimpleArray<double>{cv_count},
-        .knots = {},
-    };
-    for (const int index : std::views::indices(cage->CVCount())) {
-        const auto [cv_index0, cv_index1, cv_index2] = std::array{index / count2 / count1, index / count2 % count1, index % count2};
+auto put_cage(const RasmRhinoObject& target, const RasmRhinoCage& face) -> std::expected<RasmRhinoUuid, Refusal> {
+    return ON_UuidIsNil(std::bit_cast<ON_UUID>(target.id))
+               ? document_of(target.document).and_then([&face](CRhinoDoc& found) {
+                     return place_cage(found.DefaultObjectAttributes(), face, [&found](CRhinoCageObject* placed) { return found.AddObject(placed); });
+                 })
+               : object_of(target).and_then(cast<CRhinoCageObject>).and_then([&face](const CRhinoCageObject& found) {
+                     return place_cage(found.Attributes(), face, [&found](CRhinoCageObject* placed) { return found.Document()->ReplaceObject(CRhinoObjRef{&found}, placed); });
+                 });
+}
+
+auto nurbs_cage_of(const ON_Geometry& geometry) -> std::expected<std::reference_wrapper<const ON_NurbsCage>, Refusal> {
+    const ON_MorphControl* const control = ON_MorphControl::Cast(&geometry);
+    return control == nullptr                   ? cast<ON_NurbsCage>(geometry)
+           : control->m_varient == cage_varient ? std::expected<std::reference_wrapper<const ON_NurbsCage>, Refusal>{control->m_nurbs_cage}
+                                                : std::unexpected{Refusal::Mismatched};
+}
+
+auto points_at(const ON_NurbsCage& cage, std::span<const std::array<int, 3>> indices) -> std::expected<std::vector<ON_3dPoint>, Refusal> {
+    return decode_each(indices, [&cage](const std::array<int, 3>& at) -> std::expected<ON_3dPoint, Refusal> {
         ON_3dPoint point{};
-        if (!cage->GetCV(cv_index0, cv_index1, cv_index2, point)) {
-            return std::unexpected{Refusal::Invalid};
-        }
-        form.points.Append(point);
-        form.weights.Append(cage->Weight(cv_index0, cv_index1, cv_index2));
-    }
-    for (const auto [direction, knots] : std::views::zip(std::views::indices(static_cast<int>(std::ranges::size(cage->m_knot))), cage->m_knot)) {
-        form.knots.Append(cage->KnotCount(direction), knots);
-    }
-    return form;
+        return cage.GetCV(at[0], at[1], at[2], point) ? std::expected<ON_3dPoint, Refusal>{point} : std::unexpected{Refusal::Invalid};
+    });
+}
+
+auto form_of(const ON_NurbsCage& cage) -> std::expected<CageForm, Refusal> {
+    const auto [count0, count1, count2] = std::to_array(cage.m_cv_count);
+    const auto grid = std::views::indices(cage.CVCount()) | std::views::transform([count1, count2](int index) { return std::array{index / count2 / count1, index / count2 % count1, index % count2}; })
+                      | std::ranges::to<std::vector>();
+    const auto corners =
+        corner_ends | std::views::transform([count0, count1, count2](const std::array<int, 3>& ends) { return std::array{ends[0] * (count0 - 1), ends[1] * (count1 - 1), ends[2] * (count2 - 1)}; })
+        | std::ranges::to<std::vector>();
+    return build_from(
+        [&cage, &grid, count0, count1, count2](const std::vector<ON_3dPoint>& points, const std::vector<ON_3dPoint>& box) {
+            CageForm form{
+                .face = {.box_corners = {}, .order = {cage.Order(0), cage.Order(1), cage.Order(2)}, .cv_count = {count0, count1, count2}},
+                .points = simple_array_of(points),
+                .weights = simple_array_of(grid, [&cage](const std::array<int, 3>& at) { return cage.Weight(at[0], at[1], at[2]); }),
+            };
+            std::ranges::transform(box, std::span{form.face.box_corners}.begin(), [](const ON_3dPoint& corner) { return std::bit_cast<RasmRhinoPoint>(corner); });
+            return form;
+        },
+        points_at(cage, grid),
+        points_at(cage, corners));
 }
 
 // --- [CONTROLS]
 
-auto create_control(const RasmRhinoCage& face) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+auto add_localizer(ON_MorphControl& control, const RasmRhinoLocalizer& localizer) -> std::expected<bool, Refusal> {
+    const auto [kind, support, falloff, shape] = localizer;
+    switch (kind) {
+    case RasmRhinoLocalizerKindControl:
+        return control.AddControlLocalizer(support, falloff);
+    case RasmRhinoLocalizerKindSphere:
+        return point_of(shape.center).transform([&control, support, falloff](const ON_3dPoint& center) { return control.AddSphereLocalizer(center, support, falloff); });
+    case RasmRhinoLocalizerKindCylinder:
+        return line_of(shape.axis).transform([&control, support, falloff](const ON_Line& axis) { return control.AddCylinderLocalizer(axis, support, falloff); });
+    case RasmRhinoLocalizerKindBox:
+        return control.AddBoxLocalizer(std::bit_cast<ON_BoundingBox>(shape.box), support, falloff);
+    case RasmRhinoLocalizerKindPlane:
+        return plane_of(shape.plane).transform([&control, support, falloff](const ON_Plane& plane) { return control.AddPlaneLocalizer(plane, support, falloff); });
+    }
+    return std::unexpected{Refusal::Invalid};
+}
+
+auto add_localizers(ON_MorphControl& control, std::span<const RasmRhinoLocalizer> localizers) -> std::expected<void, Refusal> {
+    for (const RasmRhinoLocalizer& localizer : localizers) {
+        const std::expected<bool, Refusal> added = add_localizer(control, localizer);
+        if (!added.value_or(false)) {
+            return std::unexpected{added.error_or(Refusal::Invalid)};
+        }
+    }
+    return {};
+}
+
+auto create_control(const RasmRhinoCage& face, std::span<const RasmRhinoLocalizer> localizers) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     auto control = std::make_unique<ON_MorphControl>();
     control->m_varient = cage_varient;
-    return build_cage(control->m_nurbs_cage, face).and_then([&control] -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-        return ON_GetCageXform(control->m_nurbs_cage, control->m_nurbs_cage0) ? std::expected<std::unique_ptr<ON_Geometry>, Refusal>{std::move(control)} : std::unexpected{Refusal::Invalid};
+    return build_cage(control->m_nurbs_cage, face)
+        .and_then([&control] { return require(ON_GetCageXform(control->m_nurbs_cage, control->m_nurbs_cage0), Refusal::Invalid); })
+        .and_then([&control, localizers] { return add_localizers(*control, localizers); })
+        .transform([&control] { return std::unique_ptr<ON_Geometry>{std::move(control)}; });
+}
+
+// --- [CAPTIVES]
+
+auto in_active_document(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
+    return object.DocumentRuntimeSerialNumber() == CRhinoDoc::ModelessUserInterfaceDocSerialNumber() ? std::expected<std::reference_wrapper<const CRhinoObject>, Refusal>{object}
+                                                                                                     : std::unexpected{Refusal::Unsupported};
+}
+
+auto relation_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, Refusal> {
+    const CRhinoMorphControl* const control = CRhinoMorphControl::Cast(&object);
+    return present(control == nullptr ? RhinoControlObject(&object) : control, Refusal::Declined);
+}
+
+auto capturable(const CRhinoObject& captive) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
+    return captive.IsReference() || captive.GripsOn() != 0 ? std::unexpected{Refusal::Invalid} : std::expected<std::reference_wrapper<const CRhinoObject>, Refusal>{captive};
+}
+
+auto joining_objects(std::uint32_t document, const ON_SimpleArray<ON_UUID>& ids) -> std::expected<std::vector<std::reference_wrapper<const CRhinoObject>>, Refusal> {
+    return elements_of(ids.Array(), ids.UnsignedCount()).and_then([document](std::span<const ON_UUID> joining) {
+        return decode_each(joining, [document](const ON_UUID& id) { return object_of({.document = document, .id = std::bit_cast<RasmRhinoUuid>(id)}).and_then(capturable); });
     });
 }
 
-auto capture(const CRhinoMorphControl& control, const CRhinoObject& captive) -> std::expected<void, Refusal> {
-    return control.IsReference() || captive.IsReference()                                                       ? std::unexpected{Refusal::Invalid}
-           : RhinoCaptureObject(const_cast<CRhinoMorphControl*>(&control), const_cast<CRhinoObject*>(&captive)) ? std::expected<void, Refusal>{}
-                                                                                                                : std::unexpected{Refusal::Declined};
+auto capture(const CRhinoMorphControl& control, std::span<const std::reference_wrapper<const CRhinoObject>> captives) -> std::expected<void, Refusal> {
+    if (!captives.empty() && control.IsReference()) {
+        return std::unexpected{Refusal::Invalid};
+    }
+    for (const CRhinoObject& captive : captives) {
+        if (!RhinoCaptureObject(const_cast<CRhinoMorphControl*>(&control), const_cast<CRhinoObject*>(&captive)) || (control.GripsOn() != 0 && RhinoTurnOnCaptiveGrips(&control, &captive) == nullptr)) {
+            return std::unexpected{Refusal::Declined};
+        }
+    }
+    return {};
 }
 
-auto turn_on_captive_grips(const CRhinoMorphControl& control, const CRhinoObject& captive) -> std::expected<void, Refusal> {
-    return in_active_document(captive).and_then(
-        [&control](const CRhinoObject& found) { return RhinoTurnOnCaptiveGrips(&control, &found) != nullptr ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Declined}; });
-}
-
-template <std::invocable<const CRhinoMorphControl&, const CRhinoObject&> Operation>
-auto on_captive(const RasmRhinoObject& control, const RasmRhinoUuid& captive, Operation operation) -> std::expected<void, Refusal> {
-    return derived_object_of<CRhinoMorphControl>(control).and_then([&control, &captive, &operation](const CRhinoMorphControl& found) {
-        return object_of({.document = control.document, .id = captive}).and_then([&found, &operation](const CRhinoObject& held) { return operation(found, held); });
+auto exchange(const RasmRhinoObject& target, const ON_SimpleArray<ON_UUID>& joining) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, Refusal> {
+    return object_of(target).and_then(in_active_document).and_then(relation_of).and_then([&target, &joining](const CRhinoMorphControl& control) {
+        return joining_objects(target.document, joining)
+            .and_then([&control](const std::vector<std::reference_wrapper<const CRhinoObject>>& captives) { return capture(control, captives); })
+            .transform([&control] { return std::cref(control); });
     });
-}
-
-auto control_of(const CRhinoObject& captive) -> std::expected<RasmRhinoUuid, Refusal> {
-    const CRhinoMorphControl* const control = RhinoControlObject(&captive);
-    return control == nullptr ? std::unexpected{Refusal::Missing} : std::expected<RasmRhinoUuid, Refusal>{std::bit_cast<RasmRhinoUuid>(control->ModelObjectId())};
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_add(uint32_t document, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id) noexcept {
-    return status_of(
-        document_of(document).and_then([&cage](CRhinoDoc& found) { return place_cage(found.DefaultObjectAttributes(), cage, [&found](CRhinoCageObject* placed) { return found.AddObject(placed); }); }),
-        *id);
-}
+extern "C" RasmRhinoStatus rasm_rhino_document_cage_put(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id) noexcept { return status_of(put_cage(object, cage), *id); }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_replace(RasmRhinoObject object, RasmRhinoCage cage) noexcept {
-    return status_of(derived_object_of<CRhinoCageObject>(object)
-                         .and_then([&cage](const CRhinoCageObject& found) {
-                             return place_cage(found.Attributes(), cage, [&found](CRhinoCageObject* placed) { return found.Document()->ReplaceObject(CRhinoObjRef{&found}, placed); });
-                         })
-                         .transform([](const RasmRhinoUuid&) {}));
-}
-
-extern "C" RasmRhinoStatus
-rasm_rhino_document_cage_read(RasmRhinoObject object, RasmRhinoCageStructure* _Nonnull structure, void* _Nonnull points, void* _Nonnull weights, void* _Nonnull knots) noexcept {
-    return status_of(derived_object_of<CRhinoCageObject>(object).and_then(nurbs_form_of).transform([structure, points, weights, knots](NurbsForm form) noexcept {
-        *structure = form.structure;
+extern "C" RasmRhinoStatus rasm_rhino_document_cage_read(const void* _Nonnull geometry, RasmRhinoCage* _Nonnull cage, void* _Nonnull points, void* _Nonnull weights) noexcept {
+    return status_of(nurbs_cage_of(*static_cast<const ON_Geometry*>(geometry)).and_then(form_of).transform([cage, points, weights](CageForm form) noexcept {
+        *cage = form.face;
         static_cast<ON_SimpleArray<ON_3dPoint>&>(*static_cast<ON_3dPointArray*>(points)) = std::move(form.points);
         *static_cast<ON_SimpleArray<double>*>(weights) = std::move(form.weights);
-        *static_cast<ON_SimpleArray<double>*>(knots) = std::move(form.knots);
     }));
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_control_create(RasmRhinoCage cage, void* _Nullable* _Nonnull control) noexcept { return status_of(create_control(cage), *control); }
-
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_capture(RasmRhinoObject control, RasmRhinoUuid captive) noexcept { return status_of(on_captive(control, captive, capture)); }
-
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_captive_grips_turn_on(RasmRhinoObject control, RasmRhinoUuid captive) noexcept {
-    return status_of(on_captive(control, captive, turn_on_captive_grips));
+extern "C" RasmRhinoStatus rasm_rhino_document_cage_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control) noexcept {
+    return status_of(elements_of(localizers, count).and_then([&cage](std::span<const RasmRhinoLocalizer> rows) { return create_control(cage, rows); }), *control);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_control_read(RasmRhinoObject captive, RasmRhinoUuid* _Nonnull control) noexcept {
-    return status_of(object_of(captive).and_then(in_active_document<CRhinoObject>).and_then(control_of), *control);
-}
-
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_captives_read(RasmRhinoObject control, void* _Nonnull captives) noexcept {
-    return status_of(derived_object_of<CRhinoMorphControl>(control).and_then(in_active_document<CRhinoMorphControl>).transform([captives](const CRhinoMorphControl& found) {
-        ON_SimpleArray<const CRhinoObject*> held;
-        RhinoGetCaptiveObjects(&found, held);
-        assign_range(*static_cast<ON_SimpleArray<ON_UUID>*>(captives), held, &CRhinoObject::ModelObjectId);
-    }));
+extern "C" RasmRhinoStatus rasm_rhino_document_captive_exchange(RasmRhinoObject object, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control) noexcept {
+    ON_SimpleArray<ON_UUID>& held = *static_cast<ON_SimpleArray<ON_UUID>*>(captives);
+    return status_of(exchange(object, held).transform([&held](const CRhinoMorphControl& found) {
+        ON_SimpleArray<const CRhinoObject*> relation;
+        RhinoGetCaptiveObjects(&found, relation);
+        assign_range(held, relation, &CRhinoObject::ModelObjectId);
+        return std::bit_cast<RasmRhinoUuid>(found.ModelObjectId());
+    }),
+                     *control);
 }
 
 }
