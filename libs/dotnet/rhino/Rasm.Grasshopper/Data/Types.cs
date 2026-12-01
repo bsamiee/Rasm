@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
@@ -94,7 +95,15 @@ internal class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Op
 
     public override TValue Copy(TValue instance) => instance;
 
-    public override string DescribePrimary(Pear<TValue> pear) => key.DescribePrimary(Garden.Pear(pear.Item.ToValue(), pear.Meta));
+    public override int Sort(TValue a, TValue b) => a is null || b is null ? base.Sort(a, b) : key.Sort(a.ToValue(), b.ToValue());
+
+    public override string DescribePrimary(Pear<TValue> pear) => key.DescribePrimary(Keyed(pear));
+
+    public override string DescribeSecondary(Pear<TValue> pear) => key.DescribeSecondary(Keyed(pear));
+
+    public override IValueDisplay Show(Pear<TValue> pear) => key.Show(Keyed(pear));
+
+    private static Pear<TKey> Keyed(Pear<TValue> pear) => Garden.Pear(pear.Item.ToValue(), pear.Meta);
 
     // --- [TEXT]
 
@@ -104,18 +113,21 @@ internal class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Op
         key.Parse(constructor: null, text, existing: null) switch {
             { Success: false } failed => Result<TValue>.Fail(failed.Error, text, failed.Start, failed.After),
             var parsed => Conversions<TValue, TKey, TError>.Validated(parsed.Value).Match(
-                Left: error => Result<TValue>.Fail(Conversions<TValue, TKey, TError>.Rejected(error), text, parsed.Start, parsed.After),
-                Right: value => parsed.WithValue(value)),
+                Succ: value => parsed.WithValue(value),
+                Fail: error => Result<TValue>.Fail(error.Message, text, parsed.Start, parsed.After)),
         };
 
     // --- [PERSISTENCE]
 
     public override bool Write(GrasshopperIO.IWriter writer, GrasshopperIO.Name location, TValue instance) => key.Write(writer, location, instance.ToValue());
 
-    public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, out TValue instance) {
-        Option<TValue> read = key.Read(reader, location, out TKey stored) ? Conversions<TValue, TKey, TError>.Validated(stored).ToOption() : None;
-        instance = read.ValueUnsafe()!;
-        return read.IsSome;
+    public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, [MaybeNullWhen(false)] out TValue instance) {
+        if (key.Read(reader, location, out TKey stored) && Conversions<TValue, TKey, TError>.Validated(stored).ToOption().Case is TValue read) {
+            instance = read;
+            return true;
+        }
+        instance = default;
+        return false;
     }
 
     // --- [CONTROLS]
@@ -131,41 +143,63 @@ internal sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TK
     // --- [PREVIEW]
 
     public override void Draw(Pear<TValue> pear, DisplayBag bag) =>
-        TValue.Geometry(pear.Item).Iter(shape => Optional(TypeAssistantServer.FindByValue(shape)).Iter(assistant => assistant.Draw(Garden.IPear(shape, pear.Meta), bag)));
+        Shapes(pear.Item).Iter(part => part.Assistant.Draw(Garden.IPear(part.Shape, pear.Meta), bag));
 
     public override IEnumerable<GeometryBase> ToGeometry(Pear<TValue> pear) => TValue.Geometry(pear.Item);
+
+    private static Seq<(ITypeAssistant Assistant, GeometryBase Shape)> Shapes(TValue instance) =>
+        TValue.Geometry(instance).Choose(static shape => Optional(TypeAssistantServer.FindByValue(shape)).Map(assistant => (assistant, shape)));
 
     // --- [SPACES]
 
     public override BoundingBox BoundingBox(TValue instance) =>
         TValue.Geometry(instance).Fold(Unset, static (box, shape) => Union(box, shape.GetBoundingBox(accurate: true)));
 
+    public override BoundingBox TransformBox(TValue instance, Transform transformation) =>
+        TValue.Geometry(instance).Fold(Unset, (box, shape) => Union(box, shape.GetBoundingBox(transformation)));
+
     public override object Transform(TValue instance, Transform matrix) => TValue.Transform(instance, matrix);
 
     public override object Deform(TValue instance, SpaceMorph morph) => TValue.Deform(instance, morph);
 
-    public override bool ClosestPoint(TValue instance, Point3d locus, out Point3d site) {
-        Option<Point3d> nearest = TValue.Geometry(instance)
-            .Choose(shape => Optional(TypeAssistantServer.FindByValue(shape)).Bind(assistant => assistant.ClosestPoint(shape, locus, out Point3d found) ? Some(found) : None))
-            .Fold(Option<Point3d>.None, (best, found) => best.Exists(held => held.DistanceToSquared(locus) <= found.DistanceToSquared(locus)) ? best : Some(found));
-        site = nearest.IfNone(locus);
-        return nearest.IsSome;
+    // --- [POINTS]
+
+    public override bool ClosestPoint(TValue instance, Point3d locus, out Point3d site) =>
+        Reached(instance, locus, static (part, at) => Conversions.Present(part.Assistant.ClosestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach), out site);
+
+    public override bool FurthestPoint(TValue instance, Point3d locus, out Point3d site) =>
+        Reached(instance, locus, static (part, at) => Conversions.Present(part.Assistant.FurthestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MaxBy(reach), out site);
+
+    private static bool Reached(
+        TValue instance, Point3d locus, Func<(ITypeAssistant Assistant, GeometryBase Shape), Point3d, Option<Point3d>> find, Func<Seq<Point3d>, Func<Point3d, double>, Point3d> pick, out Point3d site) {
+        Seq<Point3d> sites = Shapes(instance).Choose(part => find(part, locus)).Strict();
+        site = sites.IsEmpty ? locus : pick(sites, at => at.DistanceToSquared(locus));
+        return !sites.IsEmpty;
     }
 
     // --- [MEASURES]
 
-    public override bool Length(TValue instance, out double length) => Measured(instance, static (assistant, shape) => (assistant.Length(shape, out double value), value), out length);
+    public override bool Length(TValue instance, out double length) =>
+        Measured(instance, static part => Conversions.Present(part.Assistant.Length(part.Shape, out double size), (size, Point3d.Origin)), out length, out _);
 
-    public override bool Area(TValue instance, out double area) => Measured(instance, static (assistant, shape) => (assistant.Area(shape, out double value), value), out area);
+    public override bool Area(TValue instance, out double area) =>
+        Measured(instance, static part => Conversions.Present(part.Assistant.Area(part.Shape, out double size), (size, Point3d.Origin)), out area, out _);
 
-    public override bool Volume(TValue instance, out double volume) => Measured(instance, static (assistant, shape) => (assistant.Volume(shape, out double value), value), out volume);
+    public override bool Volume(TValue instance, out double volume) =>
+        Measured(instance, static part => Conversions.Present(part.Assistant.Volume(part.Shape, out double size), (size, Point3d.Origin)), out volume, out _);
 
-    private static bool Measured(TValue instance, Func<ITypeAssistant, GeometryBase, (bool Found, double Value)> measure, out double total) {
-        Option<double> measured = TValue.Geometry(instance)
-            .Choose(shape => Optional(TypeAssistantServer.FindByValue(shape)).Bind(assistant => measure(assistant, shape) switch { (true, var value) => Some(value), _ => None }))
-            .Fold(Option<double>.None, static (sum, part) => Some(sum.IfNone(0d) + part));
-        total = measured.IfNone(0d);
-        return measured.IsSome;
+    public override bool AreaCentroid(TValue instance, out double area, out Point3d centroid) =>
+        Measured(instance, static part => Conversions.Present(part.Assistant.AreaCentroid(part.Shape, out double size, out Point3d center), (size, center)), out area, out centroid);
+
+    public override bool VolumeCentroid(TValue instance, out double volume, out Point3d centroid) =>
+        Measured(instance, static part => Conversions.Present(part.Assistant.VolumeCentroid(part.Shape, out double size, out Point3d center), (size, center)), out volume, out centroid);
+
+    private static bool Measured(TValue instance, Func<(ITypeAssistant Assistant, GeometryBase Shape), Option<(double Size, Point3d Center)>> measure, out double size, out Point3d center) {
+        Seq<(double Size, Point3d Center)> parts = Shapes(instance).Choose(measure).Strict();
+        double total = parts.Fold(0d, static (sum, part) => sum + part.Size);
+        size = total;
+        center = total is 0d ? Point3d.Origin : parts.Fold(Point3d.Origin, (held, part) => held + (part.Center * (part.Size / total)));
+        return !parts.IsEmpty;
     }
 }
 
@@ -178,20 +212,19 @@ internal static class Conversions<TValue, TKey, TError>
 
     // --- [VALIDATION]
 
-    public static Either<TError, TValue> Validated(TKey key) =>
+    public static Fin<TValue> Validated(TKey key) =>
         TValue.Validate(key, CultureInfo.InvariantCulture, out TValue? value) switch {
-            null => Right(value!),
-            var error => Left(error),
+            null => value!,
+            Error fault => fault,
+            var rejected => Error.New(string.Create(CultureInfo.InvariantCulture, $"{rejected}")),
         };
-
-    public static string Rejected(TError error) => error is Error fault ? fault.Message : string.Create(CultureInfo.InvariantCulture, $"{error}");
 
     // --- [INBOUND]
 
     [Merit(Merit.Direct)]
     [Explanation("Validates key as value")]
     public static void Inbound(TKey source, out TValue target) =>
-        target = Validated(source).IfLeft(static error => throw ConversionRepository.CustomError(typeof(TKey), typeof(TValue), Rejected(error)));
+        target = Validated(source).IfFail(static TValue (error) => throw ConversionRepository.CustomError(typeof(TKey), typeof(TValue), error.Message));
 
     // --- [OUTBOUND]
 
@@ -286,8 +319,7 @@ public static class DataTypes {
                 SliderControl slider = new(limits) { Width = 200, Height = 24 };
                 slider.Values.Assign(current.IsEmpty ? Seq(limits.Value) : current);
                 slider.SliderValueChanged += (_, _) => Session.Run(
-                    IO.lift(() => toSeq(slider.Values.AllValues).Traverse(static number => Conversions<TValue, TKey, TError>.Validated(TKey.CreateChecked(number))
-                            .MapLeft(static error => error is Error fault ? fault : Error.New(Conversions<TValue, TKey, TError>.Rejected(error))).ToFin()).As())
+                    IO.lift(() => toSeq(slider.Values.AllValues).Traverse(static number => Conversions<TValue, TKey, TError>.Validated(TKey.CreateChecked(number))).As())
                         .Bind(picked => unless(picked.IsEmpty, IO.lift(() => {
                             parameter.AddUndoRecord(new VerbNoun("Set", parameter.TypeAssistant.Name), new PersistentDataAction(parameter, runtime));
                             parameter.PersistentData = Garden.TreeFromPears(
