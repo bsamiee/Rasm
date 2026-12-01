@@ -541,7 +541,7 @@ auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const 
 
 auto drawn_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve>;
 
-auto marks_of(const List& list, Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> const Marks&;
+auto marks_of(const List& list, Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t primitive, const Look& look, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
 
 auto format(const List& list, const RasmRhinoFormat& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
