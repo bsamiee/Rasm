@@ -436,6 +436,8 @@ const signatures: readonly Row[] = [
         name: 'clang-format',
         flags: [
             ['none', '-i'],
+            ['none', '-n', '--dry-run'],
+            ['none', '-Werror', '--Werror'],
             ['one', '--style'],
         ],
         operands: rewrite(files, '-i'),
