@@ -49,8 +49,9 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
     const all = posix.join(member.build, 'all');
     const within = from(tree.root);
     const sources = ['default', '^default', ...Option.toArray(Option.map(resolveProviders(anchor, plugin.name), (projects) => ({ input: 'default', projects }))), { externalDependencies: [] }];
-    const runCommands = (commands: readonly (readonly string[])[], forwarded?: readonly string[]) => ({
+    const runCommands = ({ identity }: Workflow, commands: readonly (readonly string[])[], forwarded?: readonly string[]) => ({
         cwd: tree.root,
+        env: { CMAKE_SYSTEM_ENVIRONMENT_ACTION: 'REFRESH', CMAKE_SYSTEM_ENVIRONMENT_ID: identity },
         parallel: false,
         commands: commands.map((argv) => ({ command: line(argv), forwardAllArgs: argv === forwarded })),
     });
@@ -71,7 +72,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
         const run = from(workflow.tree);
         const packed = ['cpack', '--preset', stated, '--config', run(posix.join(folder, 'CPackConfig.cmake')), '-B', run(folder), '-D', `CPACK_OUTPUT_FILE_PREFIX=${run(archives)}`];
         return target({
-            options: runCommands([configure, build, ['cmake', '-E', 'rm', '-rf', within(archives)], packed], packed),
+            options: runCommands(workflow, [configure, build, ['cmake', '-E', 'rm', '-rf', within(archives)], packed], packed),
             cache: true,
             outputs: [templated(member.root)(archives)],
             metadata: { description: `Builds ${member.name} in workflow ${workflow.name}, empties its package folder, and packs its install tree with cpack, which names the archive`, help: { command: 'cpack --help', example: { args: ['--verbose'] } } },
@@ -83,7 +84,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
             cmake: Option.map(
                 vary(cached, (workflow) => {
                     const { folder, configure, build } = plan(workflow);
-                    return { ...runCommands([configure, build]), outputs: [templated('.')(folder)] };
+                    return { ...runCommands(workflow, [configure, build]), outputs: [templated('.')(folder)] };
                 }),
                 (row) => target({ ...row, cache: true, outputs: ['{options.outputs.0}'], metadata: { description: `Builds the ${all} target of the tree its workflow preset configures with cmake --build, every target ${member.name} adds`, help: { command: 'cmake --build', example: {} } } }),
             ),
@@ -96,7 +97,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                 const configs = Array.dedupe(readFlag(workflow, '--config-file=').flatMap(Option.match({ onNone: () => looked, onSome: (at) => [posix.normalize(at.replaceAll(WORKING, tree.root))] })));
                 const programs = Array.dedupe(workflow.tidy.flatMap(({ launcher }) => launcher.split(';', 1)));
                 return target({
-                    options: runCommands([configure, build], build),
+                    options: runCommands(workflow, [configure, build], build),
                     cache: true,
                     inputs: [...sources, ...pathInputs(configs), ...programs.map((program) => ({ runtime: line([program, '--version']) }))],
                     metadata: {
@@ -121,7 +122,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                 const styled = Option.map(Option.firstSomeOf(readFlag(workflow, '--format-style=')), (style) => `--style=${style}`);
                 const apply = [fixer, '--format', ...Option.toArray(styled), within(posix.join(folder, fixer))];
                 return target({
-                    options: runCommands([configure, build, apply], apply),
+                    options: runCommands(workflow, [configure, build, apply], apply),
                     metadata: {
                         description: `Builds the ${all} target of the tree workflow ${workflow.name} configures with clang-tidy findings as warnings, then applies the replacements clang-tidy exports for its units and formats the changed lines with clang-apply-replacements`,
                         help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } },
@@ -134,7 +135,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                 vary(head.test === undefined ? [] : cached.filter(({ test }) => test !== undefined), (workflow) => {
                     const { folder, configure } = plan(workflow);
                     const ctest = ['ctest', ...preset(workflow.test), '--test-dir', within(folder)];
-                    return runCommands([configure, ctest, ...Array.fromNullishOr(workflow.after).map((stated) => ['cmake', '--build', within(workflow.tree), '--preset', stated])], ctest);
+                    return runCommands(workflow, [configure, ctest, ...Array.fromNullishOr(workflow.after).map((stated) => ['cmake', '--build', within(workflow.tree), '--preset', stated])], ctest);
                 }),
                 (row) => target({ ...row, cache: true, dependsOn: ['build--cmake'], metadata: { description: `Runs the tests of ${member.name} with ctest, the test preset deciding whether none is an error`, help: { command: 'ctest --help', example: { args: ['--verbose'] } } } }),
             ),
@@ -144,7 +145,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                 vary(compiling, (workflow) => {
                     const { folder, configure, build } = plan(workflow);
                     const install = ['cmake', '--install', within(folder)];
-                    return runCommands([configure, build, install], install);
+                    return runCommands(workflow, [configure, build, install], install);
                 }),
                 (row) => target({ ...row, metadata: { description: `Builds ${member.name}, then installs it under the install prefix its configure preset states with cmake --install`, help: { command: 'cmake --install', example: { args: ['--verbose'] } } } }),
             ),

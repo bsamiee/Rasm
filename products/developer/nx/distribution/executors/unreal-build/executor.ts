@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
-import { runExecutor } from '@nx/devkit';
+import process from 'node:process';
+import { hashArray, readTargetOptions, runExecutor } from '@nx/devkit';
 import { globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { installed } from '@rasm/nx/release';
@@ -12,7 +13,7 @@ import { ANALYSIS, FOLDERS, Linked, Project, zipped } from '#/host-packages';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MARK = /^\u{FEFF}/u;
-const INSTALL = { variable: 'UNREAL_ENGINE_ROOT', argument: '--prefix' } as const;
+const INSTALL = { variable: 'UNREAL_ENGINE_ROOT', argument: '--prefix', identity: 'CMAKE_SYSTEM_ENVIRONMENT_ID', sdk: 'LINUX_MULTIARCH_ROOT' } as const;
 const STORE = {
     path: 170,
     notice: /^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u,
@@ -75,14 +76,21 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         yield* Effect.forEach(beside, (at) => fs.copyFile(database, path.join(at, path.basename(database))), { discard: true });
     });
     const packaged = ({ scripts, version }: Loading) => tool(path.join(scripts, 'RunUAT.sh'), ['BuildPlugin', `-Plugin=${absolute(descriptor)}`, `-Package=${placed('build', version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${absolute(at)}`)], ['build']);
-    const linked = ({ platform, root }: Loading) =>
+    const linked = ({ platform, root, stamp }: Loading) =>
         Effect.forEach(
             Record.toEntries(packages ?? {}),
             Effect.fnUntraced(function* ([folder, target]) {
                 const prefix = path.join(absolute(path.dirname(descriptor)), folder, platform);
                 yield* fs.remove(prefix, { recursive: true, force: true });
                 const results = yield* Effect.tryPromise({
-                    try: () => runExecutor<{ readonly success: boolean }>(target, { args: [INSTALL.argument, quoteShellArg(prefix)], env: { [INSTALL.variable]: root } }, context),
+                    try: () => {
+                        const { env = {} } = readTargetOptions<{ readonly env?: Readonly<Record<string, string>> }>(target, context);
+                        return runExecutor<{ readonly success: boolean }>(
+                            target,
+                            { args: [INSTALL.argument, quoteShellArg(prefix)], env: { ...env, [INSTALL.variable]: root, [INSTALL.identity]: hashArray([env[INSTALL.identity] ?? '', stamp, process.env[INSTALL.sdk] ?? '']) } },
+                            context,
+                        );
+                    },
                     catch: (cause) => new Cause.UnknownError(cause, `${target.project} does not run ${target.target}`),
                 });
                 yield* Effect.filterOrFail(
