@@ -161,7 +161,7 @@ auto placed(const List& list, const Evaluation& evaluation, std::uint32_t reader
     const ON_3dPoint& origin = evaluation.placements[operation.component].origin;
     const std::array<double, 3> point{origin.x, origin.y, origin.z};
     const bool crosses = list.rows.parts[reader].frame_kind == RasmRhinoFrameKindScreen && list.rows.parts[operation.component].frame_kind != RasmRhinoFrameKindScreen;
-    return applied(evaluation.placements[reader].inverse, crosses ? applied(evaluation.screen, point) : point)[operation.axis];
+    return applied(evaluation.placements[reader].inverse, crosses ? applied(evaluation.cell_inverses[reader], applied(evaluation.screen, point)) : point)[operation.axis];
 }
 
 auto next(const List& list, const Evaluation& evaluation, std::uint32_t part, Source source, std::span<double> stack, std::size_t top, const RasmRhinoOperation& operation) noexcept
@@ -765,6 +765,20 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         evaluation.screen = ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0) * view.device;
         resolve(list, evaluation, view, now, settled);
         evaluation.at = now;
+    }
+}
+
+auto seat(List& list, Evaluation& evaluation, const Selection& selection, double dpi) -> void {
+    if (!selection.port) {
+        return;
+    }
+    const auto seated = [&list](std::uint32_t index) { return list.rows.parts[index].frame_kind == RasmRhinoFrameKindScreen && list.rows.parts[index].projection.count == 0U; };
+    for (const std::uint32_t index : indices_of(selection.parts) | std::views::filter(seated)) {
+        const ON_Xform inverse = prefix_of(list.rows.parts[index], *selection.port, dpi).Inverse() * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0);
+        if (!(evaluation.cell_inverses[index] == inverse)) {
+            evaluation.cell_inverses[index] = inverse;
+            list.revision += 1U;
+        }
     }
 }
 
@@ -1517,7 +1531,9 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
         return;
     }
     const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
-    Evaluation& evaluation = prepare(list, *view, now);
+    Evaluation& evaluation = held(list, view->serial);
+    seat(list, evaluation, selection, view->dpi * list.rows.scale);
+    refresh(list, evaluation, *view, now);
     if (evaluation.frame != frame) {
         labels(state, list, pipeline, *viewport, *view, now, frame);
     }
