@@ -10,6 +10,9 @@ namespace Rasm.Rhino.Objects;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Tolerances, T, IO<GeometryBase>> Build, Func<T, Transform, Fin<T>> Transformed) where T : notnull {
+
+    // --- [DEFINITION]
+
     public Option<Func<T, SpaceMorph, Fin<T>>> Morphed { get; init; }
 
     public required Func<GeometryBase, Fin<RhinoObject>> Shell { get; init; }

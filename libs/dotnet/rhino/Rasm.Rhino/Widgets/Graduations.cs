@@ -12,7 +12,7 @@ namespace Rasm.Rhino.Widgets;
 
 public static class Graduations {
 
-    // --- [LADDERS]
+    // --- [SERIES]
 
     private static readonly Seq<(int Mantissa, int Divisions)> Mantissas = [(1, 10), (2, 4), (5, 5)];
 
