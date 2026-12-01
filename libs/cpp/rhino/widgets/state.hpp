@@ -273,7 +273,7 @@ private:
 template <typename Definition, Releasing Callbacks, typename Object>
 Engine<Definition, Callbacks, Object>::~Engine() {
     if (const std::shared_ptr<State> state = state_.lock()) {
-        state->pool<Engine>().release(handle_);
+        static_cast<void>(state->pool<Engine>().remove(handle_));
     }
 }
 
@@ -288,7 +288,7 @@ template <typename Definition, Releasing Callbacks, typename Object>
 template <typename Event>
     requires Answering<Callbacks, Event>
 auto Engine<Definition, Callbacks, Object>::notify(const Event& event) const -> void {
-    rhino::notify(state_, &State::callbacks<Engine>, handle_, event);
+    static_cast<void>(rhino::ask(state_, &State::callbacks<Engine>, handle_, event));
 }
 
 class DefinedWidgetGeometry final : public CRhinoWidgetGeometry {

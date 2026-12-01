@@ -22,7 +22,42 @@ namespace rasm::rhino {
 template <auto First, auto... Rest>
 concept Enumerators = std::is_enum_v<decltype(First)> && (std::same_as<decltype(First), decltype(Rest)> && ...);
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+template <typename Face, typename Sdk>
+struct Row {
+    Face face;
+    Sdk sdk;
+};
+
+template <typename Face, typename Sdk, std::size_t Count>
+struct Correspondence {
+    std::array<Row<Face, Sdk>, Count> rows;
+
+    constexpr auto decode(Face value) const noexcept -> std::expected<Sdk, Refusal> {
+        const auto found = std::ranges::find(rows, value, &Row<Face, Sdk>::face);
+        return found == rows.end() ? std::unexpected{Refusal::Invalid} : std::expected<Sdk, Refusal>{found->sdk};
+    }
+
+    constexpr auto encode(Sdk value) const noexcept -> std::optional<Face> {
+        const auto found = std::ranges::find(rows, value, &Row<Face, Sdk>::sdk);
+        return found == rows.end() ? std::nullopt : std::optional{found->face};
+    }
+};
+
+template <typename Face, typename Sdk, std::same_as<Row<Face, Sdk>>... Rest>
+Correspondence(Row<Face, Sdk>, Rest...) -> Correspondence<Face, Sdk, 1 + sizeof...(Rest)>;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [HOST_ANSWERS]
+
+template <typename Value>
+constexpr auto present(Value* _Nullable found, Refusal refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Refusal> {
+    return found == nullptr ? std::unexpected{refusal} : std::expected<std::reference_wrapper<Value>, Refusal>{*found};
+}
+
+constexpr auto require(bool holds, Refusal refusal) noexcept -> std::expected<void, Refusal> { return holds ? std::expected<void, Refusal>{} : std::unexpected{refusal}; }
 
 // --- [ELEMENTS]
 
@@ -36,19 +71,18 @@ auto elements_of(const Element* _Nullable first, std::size_t count) noexcept -> 
 #pragma clang unsafe_buffer_usage end
 }
 
-template <typename Element, std::invocable<const Element&> Decode>
-auto decode_each(std::span<const Element> elements, Decode decode) {
-    using Value = std::invoke_result_t<Decode&, const Element&>::value_type;
+template <typename Element, std::invocable<const Element&> Decode, typename Value = typename std::invoke_result_t<Decode&, const Element&>::value_type>
+auto decode_each(std::span<const Element> elements, Decode decode) -> std::expected<std::vector<Value>, Refusal> {
     std::vector<Value> values;
     values.reserve(elements.size());
-    return std::ranges::fold_left(elements, std::expected<std::vector<Value>, Refusal>{std::move(values)}, [&decode](std::expected<std::vector<Value>, Refusal> decoded, const Element& element) {
-        return std::move(decoded).and_then([&decode, &element](std::vector<Value> held) {
-            return std::invoke(decode, element).transform([&held](Value value) {
-                held.push_back(std::move(value));
-                return std::move(held);
-            });
-        });
-    });
+    for (const Element& element : elements) {
+        std::expected<Value, Refusal> decoded = std::invoke(decode, element);
+        if (!decoded) {
+            return std::unexpected{decoded.error()};
+        }
+        values.push_back(*std::move(decoded));
+    }
+    return values;
 }
 
 // --- [AGGREGATES]

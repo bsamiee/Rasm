@@ -64,7 +64,7 @@ auto Subscriptions::add(const Watch& watch, RasmRhinoEventWatcherCallbacks callb
 auto Subscriptions::remove(RasmRhinoHandle handle) -> std::expected<Subscription, Refusal> {
     const std::scoped_lock lock{mutex_};
     std::expected<Subscription, Refusal> removed = pool_.find(handle).transform([](Subscription& held) { return std::move(held); });
-    pool_.release(handle);
+    static_cast<void>(pool_.remove(handle));
     return removed;
 }
 
@@ -178,7 +178,7 @@ private:
         RasmRhinoEventAnswer unread{.layer_index_list = nullptr, .layer_deletion = RasmRhinoLayerDeletionAll};
         const RasmRhinoEvent event{.input = input, .answer = &unread, .kind = watch_.kind};
         for (const RasmRhinoHandle handle : held == nullptr ? std::vector<RasmRhinoHandle>{} : held->select(watch_)) {
-            notify(subscriptions, &Subscriptions::callbacks, handle, event);
+            static_cast<void>(ask(subscriptions, &Subscriptions::callbacks, handle, event));
         }
     }
 

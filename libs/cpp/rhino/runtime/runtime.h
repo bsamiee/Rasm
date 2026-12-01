@@ -118,6 +118,7 @@ typedef struct RasmRhinoObject {
 typedef struct RasmRhinoHandle {
     uint32_t index;
     uint32_t generation;
+    uint32_t pool;
 } RasmRhinoHandle;
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -141,6 +142,8 @@ typedef struct RasmRhinoSession RasmRhinoSession;
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint64_t face_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
 
 __attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* _Nonnull session);
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_release(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle);
 
 #ifdef __cplusplus
 }

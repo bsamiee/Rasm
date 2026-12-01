@@ -51,14 +51,10 @@ static_assert(Mirrors<RasmRhinoXform, ON_Xform> && offsetof(RasmRhinoXform, xfor
 
 // --- [DOCUMENTS]
 
-inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Refusal> {
-    CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(serial);
-    return document == nullptr ? std::unexpected{Refusal::Missing} : std::expected<std::reference_wrapper<CRhinoDoc>, Refusal>{*document};
-}
+inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Refusal> { return present(CRhinoDoc::FromRuntimeSerialNumber(serial), Refusal::Missing); }
 
 inline auto object_of(const RasmRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
-    const CRhinoObject* const found = object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id));
-    return found == nullptr ? std::unexpected{Refusal::Missing} : std::expected<std::reference_wrapper<const CRhinoObject>, Refusal>{*found};
+    return present(object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id)), Refusal::Missing);
 }
 
 inline auto identity_of(const CRhinoObject& object) -> RasmRhinoObject { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<RasmRhinoUuid>(object.ModelObjectId())}; }
@@ -94,8 +90,7 @@ auto check(const Geometry& geometry) -> std::expected<Geometry, Refusal> {
 
 template <std::derived_from<ON_Object> Derived>
 auto cast(const ON_Object& object) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
-    const Derived* const derived = Derived::Cast(&object);
-    return derived == nullptr ? std::unexpected{Refusal::Mismatched} : std::expected<std::reference_wrapper<const Derived>, Refusal>{*derived};
+    return present(Derived::Cast(&object), Refusal::Mismatched);
 }
 
 inline auto duplicate_curve(const ON_Geometry& geometry) -> std::expected<std::unique_ptr<ON_Curve>, Refusal> {

@@ -106,7 +106,7 @@ protected:
 
     ~UserInterfaceEngine() {
         if (const std::shared_ptr<State> state = state_.lock()) {
-            state->objects.release(handle_);
+            static_cast<void>(state->objects.remove(handle_));
         }
     }
 
@@ -125,7 +125,7 @@ protected:
     auto notify(RasmRhinoUserInterfaceEventKind kind, Input input) const -> void {
         if (receives(kind)) {
             RasmRhinoUserInterfaceAnswer answer{};
-            rhino::notify(state_, &State::callbacks, handle_, event_of(kind, std::invoke(input), answer));
+            static_cast<void>(rhino::ask(state_, &State::callbacks, handle_, event_of(kind, std::invoke(input), answer)));
         }
     }
 
@@ -519,10 +519,10 @@ auto remove_object(State& state, RasmRhinoUserInterfaceObjectHandle object) -> s
                        object,
                        [](const CRhinoUserInterfaceObject& held) {
                            return document_of(held.DocumentRuntimeSerialNumber()).and_then([serial = held.RuntimeSerialNumber()](CRhinoDoc& document) {
-                               return document.RemoveUserInterfaceObject(serial) ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Declined};
+                               return require(document.RemoveUserInterfaceObject(serial), Refusal::Declined);
                            });
                        })
-        .transform([&state, object] { state.objects.release(object.handle); });
+        .transform([&state, object] { static_cast<void>(state.objects.remove(object.handle)); });
 }
 
 // --- [TEXT_BOXES]
@@ -544,14 +544,13 @@ auto selection_of(const CRhinoUserInterfaceTextBox& box, ON_wString& text) -> st
 }
 
 auto edit_clipboard(CRhinoUserInterfaceTextBox& box, RasmRhinoClipboardEdit edit) -> std::expected<void, Refusal> {
-    const auto changed = [](bool done) { return done ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Declined}; };
     switch (edit) {
     case RasmRhinoClipboardEditCopy:
-        return changed(box.CopyToClipboard());
+        return require(box.CopyToClipboard(), Refusal::Declined);
     case RasmRhinoClipboardEditCut:
-        return changed(box.CutToClipboard());
+        return require(box.CutToClipboard(), Refusal::Declined);
     case RasmRhinoClipboardEditPaste:
-        return changed(box.PasteFromClipboard());
+        return require(box.PasteFromClipboard(), Refusal::Declined);
     }
     return std::unexpected{Refusal::Invalid};
 }

@@ -36,14 +36,8 @@ public:
 
     template <typename Event>
         requires Answering<Callbacks, Event>
-    auto ask(const Event& event) const -> RasmRhinoStatus {
-        return callbacks_.on(context_.get(), &event);
-    }
-
-    template <typename Event>
-        requires Answering<Callbacks, Event>
-    auto notify(const Event& event) const -> void {
-        callbacks_.on(context_.get(), &event);
+    auto ask(this Registration self, const Event& event) -> RasmRhinoStatus {
+        return self.callbacks_.on(self.context_.get(), &event);
     }
 
 private:
@@ -65,15 +59,6 @@ auto ask(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, c
     const auto registration = held == nullptr ? std::nullopt : std::invoke(read, *held, handle);
     const RasmRhinoStatus status = registration ? registration->ask(event) : RasmRhinoStatusMissing;
     return registration && std::invoke(read, *held, handle) ? status : RasmRhinoStatusMissing;
-}
-
-template <typename Owner, typename Read, typename Event>
-    requires Reading<Read, Owner, Event>
-auto notify(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, const Event& event) -> void {
-    const std::shared_ptr<Owner> held = owner.lock();
-    if (const auto registration = held == nullptr ? std::nullopt : std::invoke(read, *held, handle)) {
-        registration->notify(event);
-    }
 }
 
 }

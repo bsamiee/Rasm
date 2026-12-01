@@ -141,23 +141,25 @@ Faces of the package take one form per decision:
 |  [04]   | Results                     | `RasmRhinoStatus` return, out parameters written on `Done` alone                      |
 |  [05]   | Flags                       | `uint32_t` mask beside a `<Kind>FlagBits` enumeration                                 |
 |  [06]   | Documents, document objects | Runtime serial, `RasmRhinoObject` of serial and object id                             |
-|  [07]   | Engines                     | Index with generation, one aggregate per kind, in a `Pool` of the session             |
+|  [07]   | Engines                     | `RasmRhinoHandle` of index, generation, and pool serial, in a `Pool` of the session   |
 |  [08]   | Objects their creator ends  | Opaque pointer a creating entry writes and an ending entry adopts                     |
 |  [09]   | SDK objects C# holds        | Pointer lent for the call, taken from RhinoCommon's `Interop`                         |
 |  [10]   | Geometry leaving            | Heap object `Interop.CreateFromNativePointer` adopts                                  |
-|  [11]   | Callbacks                   | `on(context, event)` beside `released(context)`, removal by the engine's handle       |
-|  [12]   | Threads                     | Rhino's main thread, where C# runs each call                                          |
+|  [11]   | Callbacks                   | `on(context, event)` beside `released(context)`, ended by `rasm_rhino_release`        |
+|  [12]   | Threads                     | Rhino's main thread, where C# runs each call and `rasm_rhino_open` alone succeeds     |
 |  [13]   | Version                     | Digest of every face header, compared by `rasm_rhino_open`                            |
 
 - `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `Outside`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
-- `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Unsupported` unless the face digest and the SDK release match, and `Invalid` for a nil product id
+- `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Declined` off Rhino's main thread, `Unsupported` unless the face digest and the SDK release match, and `Invalid` for a nil product id
 - Face digests fold the first 64 bits of each face header's SHA-256 by exclusive or, so no file order changes one and any header edit does
 - `RASM_RHINO_FACE_DIGEST` reaches `runtime/library.mm` and each target linking the package, and an edited face configures the tree again
 - Class identities derive from the product's plug-in id, so each product's copy of the library registers classes of its own
-- `Registration` shares one held callback set, and a call in flight holds one, so `released` runs once, after every call in flight returned
+- `Registration::ask` takes its registration by value, so every call in flight holds the callback set and `released` runs once, after every call in flight returned
 - `ask` answers `Missing` where its engine's slot went during the call, and an engine reads an event's answer after `Done` alone
-- `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing
+- `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing, at once on the main thread outside every `ProtectedRegion` and on the next main queue turn elsewhere
+- `Pool` stamps each handle with a serial it takes from one process-wide count, so a handle of another pool or another session answers `Mismatched`
+- `rasm_rhino_release` asks each concept's ending in `runtime/library.mm` in turn, and the first answer other than `Mismatched` is its own
 - `Subscriptions` of `events/state.hpp` is the one pool another thread reaches, and it holds its mutex
 - `elements_of` of `runtime/decoding.hpp` holds the package's `unsafe_buffer_usage` region, and `runtime/interop.hpp` the layout asserts against SDK types
 

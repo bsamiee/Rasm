@@ -26,8 +26,6 @@ namespace {
 
 // --- [VALUES]
 
-auto validate(bool valid) -> std::expected<void, Refusal> { return valid ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Invalid}; }
-
 auto transparency_of(double value) -> std::expected<double, Refusal> { return value >= 0.0 && value <= 1.0 ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::Invalid}; }
 
 auto interval_of(const RasmRhinoInterval& face) -> std::expected<ON_Interval, Refusal> { return check(std::bit_cast<ON_Interval>(face)); }
@@ -74,7 +72,7 @@ auto sweep_of(std::optional<const RasmRhinoWidgetSweep&> face) -> std::expected<
     if (!face) {
         return std::optional<CRhinoWidgetGeometry::CSweep>{};
     }
-    return validate(face->latitudes >= 0 && face->longitudes >= 0 && face->latitude_highlight >= 0 && face->longitude_highlight >= 0).and_then([&face] {
+    return require(face->latitudes >= 0 && face->longitudes >= 0 && face->latitude_highlight >= 0 && face->longitude_highlight >= 0, Refusal::Invalid).and_then([&face] {
         return build_from(
             [&face](const ON_Interval& horizontal, const ON_Interval& vertical) {
                 CRhinoWidgetGeometry::CSweep sweep;
@@ -214,7 +212,7 @@ auto style_of(std::optional<const RasmRhinoWidgetStyle&> face) -> std::expected<
     if (!face) {
         return std::optional<CRhWidgetDrawAttr>{};
     }
-    return validate(face->thickness > 0).transform([&face] {
+    return require(face->thickness > 0, Refusal::Invalid).transform([&face] {
         CRhWidgetDrawAttr style;
         style.m_col = color_of(face->color);
         style.m_thickness = face->thickness;

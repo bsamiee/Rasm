@@ -36,6 +36,14 @@ public:
 
     // --- [RETIREMENT]
 
+    static auto end(std::shared_ptr<void> object) -> void {
+        if (::RhinoIsMainThread() && outermost_ == nullptr) {
+            object.reset();
+        } else {
+            retire(std::move(object));
+        }
+    }
+
     static auto retire(std::shared_ptr<void> object) -> void {
         dispatch_async_f(dispatch_get_main_queue(), std::make_unique<std::shared_ptr<void>>(std::move(object)).release(), [](void* context) {
             const std::unique_ptr<std::shared_ptr<void>> retired{static_cast<std::shared_ptr<void>*>(context)};
