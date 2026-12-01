@@ -49,7 +49,7 @@ internal static class Kinds {
     };
 
     private static EffectRow<GradingTone> ToneZones { get; } = new(GradingTone.Neutral(GradingStyle.Linear),
-        static (state, input, _) => state.Graded(GradingStyle.Linear).Map(graded => graded.Map(PixelPass (zones) => new PixelPass.Point(input, zones)))) {
+        static (state, input, _) => state.Graded(GradingStyle.Linear).Map(PixelPass (zones) => new PixelPass.Point(input, zones))) {
         Name = nameof(ToneZones), StatePath = ["Zones"],
     };
 
