@@ -162,8 +162,8 @@ Templates compile against the library; a template that fails is a library change
 |  [03]   | `wf2`            | Prompt area: band, cell, footer rows, spinner, asks, composer calls           |
 |  [04]   | `wf3`            | Docked and inline panes: elements, focus, close origins, scroll, underlay     |
 |  [05]   | `wf4`            | Main screen, desktop, VS Code, mobile, OS notifications, the raised matrix    |
-|  [06]   | `mk1` to `mk4`   | Whole moments of real sessions with every mod element tagged                  |
-|  [07]   | `ideas-calls`    | Which call for which message, and our plugins' channel rules                  |
-|  [08]   | `ideas-surfaces` | Placement map, model-facing answers, and site ideas for our plugins           |
+|  [06]   | `mk1` to `mk4`   | Whole session moments with every mod element tagged                           |
+|  [07]   | `ideas-calls`    | Which call for which message, idea cards per call, and model channel rules    |
+|  [08]   | `ideas-surfaces` | Placement map, idea cards per component, and model-facing answers             |
 
 Figures show the engine's `$` calls by name, as the artifact maps the engine; a mod reaches each through the library service its reference names.
