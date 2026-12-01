@@ -39,6 +39,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
         from trimmed in when(built.Count < held.Count, IO.lift(() => data.UpdateResultArray(held.Take(built.Count)))).As()
         from updated in IO.lift(Products.Each(toSeq(data.Results).Zip(built), static (pair, index) => pair switch {
             var (result, geometry) => (geometry switch {
+                _ when result.ExistingObject is { } existing && existing.GetType().Assembly != typeof(RhinoObject).Assembly && existing.ObjectType != geometry.ObjectType => Option<bool>.None,
                 Point point => Some(result.UpdateToPoint(point.Location, attributes: null)),
                 PointCloud cloud => Some(result.UpdateToPointCloud(cloud, attributes: null)),
                 TextDot dot => Some(result.UpdateToTextDot(dot, attributes: null)),
