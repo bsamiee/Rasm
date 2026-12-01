@@ -1,6 +1,4 @@
-using System.Numerics;
 using Rhino.UI;
-using Plane = Rhino.Geometry.Plane;
 
 namespace Rasm.Rhino.Widgets;
 
@@ -139,7 +137,7 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Scalars {
-    extension<A>(Parameter<A>) where A : INumberBase<A> {
+    extension<A>(Parameter<A>) where A : System.Numerics.INumberBase<A> {
         public static Scalar operator +(Parameter<A> left, Scalar right) => left[0] + right;
 
         public static Scalar operator +(Scalar left, Parameter<A> right) => left + right[0];
