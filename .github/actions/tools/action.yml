@@ -1,5 +1,5 @@
 name: Tools
-description: Installs the mise tools and project dependencies of its mise environments and, on macOS where the repository tracks a Metal source, the selected Xcode's Metal toolchain, restoring cached analyzers and, where the environment holds a C++ toolchain, vcpkg binary archives on GitHub-hosted runners, and exports mise env
+description: Installs the mise tools and project dependencies of its mise environments and, on macOS where the repository tracks a Metal source, the selected Xcode's Metal toolchain, restoring cached analyzers and, where the job configures CMake trees, vcpkg binary archives on GitHub-hosted runners, and exports mise env
 
 inputs:
     mise-env:
@@ -7,6 +7,9 @@ inputs:
         required: true
     save:
         description: Saves the mise and analyzer caches on a push to main, set on one row per platform whose environments add no tool to that platform's shared entry
+        default: 'false'
+    cmake:
+        description: Restores vcpkg binary archives, and saves them on a push to main, set by jobs running typegen--cmake, whose configures install the packages each preset states
         default: 'false'
 
 runs:
@@ -58,7 +61,7 @@ runs:
               cache: ${{ runner.environment == 'github-hosted' }}
               cache_save: ${{ inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
               cache_key: "{{cache_key_prefix}}-{{platform}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.lock', '.config/mise.ci*', 'rust-toolchain.toml') }}"
-        - if: ${{ runner.environment == 'github-hosted' && env.NX_CMAKE_DISABLE != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        - if: ${{ runner.environment == 'github-hosted' && inputs.cmake == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: &vcpkg |-
@@ -66,7 +69,7 @@ runs:
                   .cache/vcpkg/registries
               key: &ports vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/vcpkg.json', '**/vcpkg-configuration.json', '.config/cmake/**', '.config/mise.lock') }}
               restore-keys: &prefix vcpkg-${{ runner.os }}-${{ runner.arch }}-
-        - if: ${{ runner.environment == 'github-hosted' && env.NX_CMAKE_DISABLE != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        - if: ${{ runner.environment == 'github-hosted' && inputs.cmake == 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: *vcpkg

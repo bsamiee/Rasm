@@ -107,7 +107,7 @@ Actions caches and cargo state of each workflow:
 - Analyzer entries save from pushes to `main` on rows setting `save` that restored no exact entry
 - Analyzer caches save a new entry where the mise file holding the analyzer row changed, as mise rebuilds where restored state names another command
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves
-- Jobs with C++ projects in their graph restore vcpkg binary archives, as graph creation configures each preset and builds ports no archive holds
+- Jobs setting `cmake` run `typegen--cmake` before reading their graph and restore vcpkg binary archives, as a configure builds ports no archive holds
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
 - Rust rows keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would evict the mise entries every row restores
 - Cargo state holds the cargo build folder, Dylint outputs and drivers, and the registry and git database of the mise cargo home

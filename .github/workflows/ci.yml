@@ -77,6 +77,7 @@ jobs:
                       targets: check,test,build
                       graph: true
                       hk: true
+                      cmake: true
                       sanitizers: asan tsan fuzz
                       exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:browser,tag:host:unreal,tag:host:claude-code
                     - name: Rust check
@@ -111,12 +112,14 @@ jobs:
                       targets: check,test,build,pack--dotnet
                       graph: true
                       hk: true
+                      cmake: true
                       steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
                       exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin,tag:host:rhino,tag:host:unreal,tag:host:claude-code'
                     - name: Windows
                       runner: windows-2025
                       mise: ci,ci-llvm,ci-no-uv
                       targets: check,test
+                      cmake: true
                       configuration: headless
                       host: tag:host:rhino
                       exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:win32,tag:technology:rust,tag:host:claude-code'
@@ -152,6 +155,7 @@ jobs:
               with:
                   mise-env: ${{ matrix.mise }}
                   save: ${{ matrix.saves == true }}
+                  cmake: ${{ matrix.cmake == true }}
             - if: ${{ runner.os == 'macOS' && env.APPLE_DEVELOPMENT_P12 != '' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
@@ -164,6 +168,8 @@ jobs:
                   printf "RHINO_INSTALLER=%s\n" "${installer}" >> "${GITHUB_ENV}"
               env:
                   RHINO_EMAIL: ${{ secrets.RHINO_EMAIL }}
+            - if: ${{ matrix.cmake }}
+              run: nx run-many --targets=typegen--cmake
             - if: ${{ matrix.graph }}
               run: nx sync:check
             - if: ${{ !cancelled() && matrix.graph }}

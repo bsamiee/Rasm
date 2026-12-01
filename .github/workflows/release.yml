@@ -63,6 +63,9 @@ jobs:
               uses: $/.github/actions/tools
               with:
                   mise-env: ci,ci-no-uv
+                  cmake: true
+            - &configure
+              run: nx run-many --targets=typegen--cmake --configuration=release
             - run: nx release ${SPECIFIER:+"${SPECIFIER}"} ${PROJECTS:+--projects="${PROJECTS}"} --skip-publish --dry-run=${{ inputs.dry-run }}
               env:
                   SPECIFIER: ${{ inputs.specifier }}
@@ -114,6 +117,7 @@ jobs:
                   fetch-depth: 0
             - *xcode
             - *tools
+            - *configure
             - id: development
               if: ${{ env.APPLE_DEVELOPMENT_P12 != '' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
@@ -197,6 +201,8 @@ jobs:
             - uses: $/.github/actions/tools
               with:
                   mise-env: ${{ case(matrix.platform == 'darwin', 'ci,ci-no-uv', matrix.platform == 'win32', 'ci,ci-llvm,ci-no-uv', 'ci-linux,ci-llvm') }}
+                  cmake: true
+            - *configure
             - run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}"
               env:
                   PROJECTS: ${{ needs.version.outputs.cmake }}
