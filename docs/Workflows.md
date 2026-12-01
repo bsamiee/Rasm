@@ -45,6 +45,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, as `rust-toolchain.toml` names no `targets` and no other machine compiles a `cfg(windows)` branch
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
 - Plugin `@rasm/nx-cmake` tags each building C++ project `technology:cmake` and none by OS, and rows `macOS` and `Windows` add each tagged project their graph holds
+- Row `macOS` alone holds `xcode` family projects, and builds and tests them under default configuration `xcode` and checks them under `xcode-lint`
 - Row `Linux` runs `test--ctest` once more per sanitizer workflow its `sanitizers` field lists, on the machine holding the toolchain and ports
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
 - Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable` over `check,test,build,pack--dotnet`, Rhino, Unreal, and Claude Code projects aside, so .NET packs place native assets as releases do
@@ -77,6 +78,7 @@ Composite actions and the mise environments jobs load:
 - Job containers install mise tools in the runner's tool cache, outside the checkout
 - Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
 - Action `tools` sets `RUSTUP_INIT_SKIP_PATH_CHECK`, as macOS runner images hold a Homebrew rustup that `rustup-init` reports as an installed Rust before mise installs its own
+- Action `tools` downloads Xcode's `MetalToolchain` component on macOS where the repository tracks a `.metal` file and Xcode lacks it
 - Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`, row `Windows` with `ci-llvm`
 - Environment `ci` sets `enable_tools` to the tools its jobs' steps, Nx tasks, and graph creation run, and skips Playwright browsers
 - Environment `ci-linux` sets `disable_tools` to the tools no Linux job runs, as the full Linux set outgrows the free disk, and a new tool row joins Linux jobs by itself
