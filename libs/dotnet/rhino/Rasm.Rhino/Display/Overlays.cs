@@ -17,7 +17,7 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
     [SupportedOSPlatform("macos27.0")]
     public static IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination) =>
         from handle in image.Acquire()
-        from reported in IO.lift(static () => Ref(false))
+        from reported in IO.lift(static () => Ref(value: false))
         select new Overlay(BoundingBox.Empty, pipeline => Overlays.Drawn(reported, DisplayImage.Draw(pipeline, handle, destination(pipeline)), unit));
 }
 
@@ -37,12 +37,12 @@ public abstract partial record DisplayImage {
         Native.Acquire(this, Switch<Entry<RasmRhinoHandle>>(
             svg: static svg => (session, image) => {
                 using StringWrapper text = new(svg.Text);
-                return NativeMethods.rasm_rhino_display_image_define(session, null, (void*)text.ConstPointer, image);
+                return NativeMethods.rasm_rhino_display_image_define(session, bitmap: null, (void*)text.ConstPointer, image);
             },
             pixels: static pixels => (session, image) => {
                 fixed (byte* bytes = pixels.Bgra.Span) {
                     RasmRhinoBitmap bitmap = new() { pixels = bytes, length = (nuint)pixels.Bgra.Length, width = pixels.Size.Width, height = pixels.Size.Height };
-                    return NativeMethods.rasm_rhino_display_image_define(session, &bitmap, null, image);
+                    return NativeMethods.rasm_rhino_display_image_define(session, &bitmap, svg: null, image);
                 }
             }));
 
@@ -162,7 +162,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, bool clearsDepth, [CallerMemberName] string member = "") =>
-        Ref(false) switch {
+        Ref(value: false) switch {
             var reported => new((pipeline, draw) => {
                 pipeline.Flush();
                 Option<nint> prior = Overlays.Drawn(reported, Native.Call<nint>(pipeline, (_, held) => {

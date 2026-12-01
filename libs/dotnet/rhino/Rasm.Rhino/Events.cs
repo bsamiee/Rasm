@@ -290,8 +290,9 @@ internal static unsafe class EventFields {
         // --- [ANSWERS]
 
         public Unit Allow(Seq<int> allowed) {
+            ReadOnlySpan<int> kept = allowed.AsSpan();
             foreach (ref int layer in new Span<int>(raised.layers, (int)raised.layer_count))
-                layer = allowed.Contains(layer) ? layer : -1;
+                layer = kept.Contains(layer) ? layer : -1;
             return unit;
         }
     }

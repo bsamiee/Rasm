@@ -77,14 +77,14 @@ public sealed record ConduitChannel {
         new() {
             Bind = (definition, viewports) =>
                 definition.Binding.Switch(
-                        new RasmRhinoConduit { space = definition.Space, flags = definition.Extents ? RasmRhinoConduitFlagBits.Extents : 0 },
+                        new RasmRhinoConduit { space = definition.Space, flags = definition.Extents ? RasmRhinoConduitFlagBits.Extents : default },
                         everywhere: static (row, _) => row,
                         bound: static (row, bound) => row with {
                             document = bound.Document.RuntimeSerialNumber,
-                            flags = row.flags | (bound.Exclusive ? RasmRhinoConduitFlagBits.Exclusive : 0),
+                            flags = row.flags | (bound.Exclusive ? RasmRhinoConduitFlagBits.Exclusive : default),
                         }) switch {
                             var row => viewports
-                                .Match(None: () => Seq(row), Some: ports => ports.Map(port => row with { viewport = port }))
+                                .Match(Some: ports => ports.Map(port => row with { viewport = port }), None: () => Seq(row))
                                 .TraverseM(held => Hosted(shown, held, definition.Lighting))
                                 .As()
                                 .Map(unit),

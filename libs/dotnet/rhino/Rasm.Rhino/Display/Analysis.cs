@@ -49,7 +49,7 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
             new PanelRow(Fields.Gradient(Stops.Map(static stop => new GradientStop(stop.Position, new ColorBinding.Set(Colour(stop.Color)))))),
             new PanelRow(new PanelField.Drawn(cell => new Part(fractions.Map((fraction, index) =>
                 (Primitive)new Primitive.Label(label(Range.ParameterAt(fraction)), new Place(cell.Width * fraction, cell.Height * 0.5d, 0d)) {
-                    Horizontal = index == 0 ? TextHorizontalAlignment.Left : index == fractions.Count - 1 ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Center,
+                    Horizontal = index is 0 ? TextHorizontalAlignment.Left : index == fractions.Count - 1 ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Center,
                 })) { Role = WidgetRole.Caption })));
 
     private static Fin<UserInterfaceGrid> Grid(string heading, Seq<(string Label, Color Color)> rows) {
