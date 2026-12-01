@@ -28,7 +28,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Build Engine">
-        <PackageVersion Include="Microsoft.Build"                                         Version="[18.9.6]" />                            <!-- MSBuild evaluation and project graph APIs for compilation alone, held on the newest release built for net10.0 while tools loading the running SDK MSBuild target that LTS runtime -->
+        <PackageVersion Include="Microsoft.Build"                                         Version="18.9.6" />                              <!-- MSBuild evaluation and project graph APIs for compilation alone -->
         <PackageVersion Include="Microsoft.Build.Framework"                               Version="18.9.6" />                              <!-- MSBuild task, logger, and event interfaces, paired with Microsoft.Build -->
         <PackageVersion Include="Microsoft.Build.Locator"                                 Version="1.11.2" />                              <!-- Registers the MSBuild of the newest installed SDK before MSBuild types load -->
     </ItemGroup>

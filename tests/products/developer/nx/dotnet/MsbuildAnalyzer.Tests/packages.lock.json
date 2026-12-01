@@ -192,7 +192,7 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78, )",
-          "Microsoft.Build": "[18.9.6, 18.9.6]",
+          "Microsoft.Build": "[18.9.6, )",
           "Microsoft.Build.Framework": "[18.9.6, )",
           "Microsoft.Build.Locator": "[1.11.2, )",
           "Microsoft.Extensions.DependencyModel": "[11.0.0, )",
@@ -213,7 +213,7 @@
       },
       "Microsoft.Build": {
         "type": "CentralTransitive",
-        "requested": "[18.9.6, 18.9.6]",
+        "requested": "[18.9.6, )",
         "resolved": "18.9.6",
         "contentHash": "RBgF5w+fN1FZ1ltQr2FYFLYWP13UjFTZXXG/H30B9FlXgBqdLJl1zTj1X9G03q4hDAQ8K3DUoSBE8Q/5G05F4w==",
         "dependencies": {

@@ -22,7 +22,7 @@
       },
       "Microsoft.Build": {
         "type": "Direct",
-        "requested": "[18.9.6, 18.9.6]",
+        "requested": "[18.9.6, )",
         "resolved": "18.9.6",
         "contentHash": "RBgF5w+fN1FZ1ltQr2FYFLYWP13UjFTZXXG/H30B9FlXgBqdLJl1zTj1X9G03q4hDAQ8K3DUoSBE8Q/5G05F4w==",
         "dependencies": {
