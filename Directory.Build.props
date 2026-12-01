@@ -25,10 +25,6 @@
         <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild> <!-- Every build writes /_/ in place of the repository root, so one cached output serves every machine -->
     </PropertyGroup>
 
-    <PropertyGroup Label="Package Licenses">
-        <SixLaborsLicenseFile>$(MSBuildThisFileDirectory).config/licenses/sixlabors.lic</SixLaborsLicenseFile> <!-- Expires 2028-01-15, and its renewal at licensing.sixlabors.com names Rasm.Imaging alone in the 90 days before -->
-    </PropertyGroup>
-
     <PropertyGroup Label="Target Framework">
         <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Runtime Rhino 9 ships, which every library a Rhino product loads targets -->
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
