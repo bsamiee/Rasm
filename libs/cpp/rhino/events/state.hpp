@@ -53,7 +53,9 @@ public:
     auto release(RasmRhinoHandle handle) -> std::expected<void, Refusal>;
 
 private:
-    static inline constinit Idle* idle_ = nullptr;
+    static inline constinit Idle* idle = nullptr;
+
+    auto subscribe(const Watch& watch, Watcher& watcher, const ON_UUID& subject, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal>;
 
     std::array<std::uint8_t, sizeof(ON_UUID)> product_;
     std::shared_ptr<Pool<Subscription>> subscriptions_;

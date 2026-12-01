@@ -9,11 +9,11 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -34,12 +34,15 @@ using Start = auto (*)(const Watch& watch) -> std::expected<std::reference_wrapp
 
 namespace {
 
+template <typename Unit, typename Code>
+using Conversion = auto(int, const Unit*, int, Code*, int, unsigned int*, unsigned int, ON__UINT32, const Unit**) -> int;
+
 template <typename Notification>
 class Concrete final : public Notification {
 public:
     using Notification::Notification;
 
-    void Notify(const typename Notification::CParameters&) override {}
+    void Notify(const Notification::CParameters&) override {}
 };
 
 template <typename Notification>
@@ -49,51 +52,49 @@ concept HeadlessAware = std::constructible_from<Concrete<Notification>, ON_UUID,
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-#if defined(RHINO_THIRD_PARTY_OSX_PLUGIN_COMPILE)
-extern "C" const ON_UUID RHINO_UI_FILE_OPEN_EVENT;
-extern "C" const ON_UUID RHINO_UI_FILE_CLOSED_EVENT;
-extern "C" const ON_UUID RHINO_UI_FILE_MACRO_NEW_EVENT;
-extern "C" const ON_UUID RHINO_UI_FILE_MACRO_DELETE_EVENT;
-extern "C" const ON_UUID RHINO_UI_FILE_MACRO_MODIFIED_EVENT;
-#endif
+extern const ON_UUID file_open_event __asm__("_RHINO_UI_FILE_OPEN_EVENT");
+extern const ON_UUID file_closed_event __asm__("_RHINO_UI_FILE_CLOSED_EVENT");
+extern const ON_UUID file_macro_new_event __asm__("_RHINO_UI_FILE_MACRO_NEW_EVENT");
+extern const ON_UUID file_macro_delete_event __asm__("_RHINO_UI_FILE_MACRO_DELETE_EVENT");
+extern const ON_UUID file_macro_modified_event __asm__("_RHINO_UI_FILE_MACRO_MODIFIED_EVENT");
 
 namespace {
 
 constexpr auto alias_events = Correspondence{
-    Row{RasmRhinoAliasEventAdded, CRhinoEventWatcher::alias_added},
-    Row{RasmRhinoAliasEventDeleted, CRhinoEventWatcher::alias_deleted},
-    Row{RasmRhinoAliasEventUndeleted, CRhinoEventWatcher::alias_undeleted},
-    Row{RasmRhinoAliasEventModified, CRhinoEventWatcher::alias_modified},
-    Row{RasmRhinoAliasEventSorted, CRhinoEventWatcher::alias_sorted},
-    Row{RasmRhinoAliasEventCurrent, CRhinoEventWatcher::alias_current},
+    Row{.face = RasmRhinoAliasEventAdded, .sdk = CRhinoEventWatcher::alias_added},
+    Row{.face = RasmRhinoAliasEventDeleted, .sdk = CRhinoEventWatcher::alias_deleted},
+    Row{.face = RasmRhinoAliasEventUndeleted, .sdk = CRhinoEventWatcher::alias_undeleted},
+    Row{.face = RasmRhinoAliasEventModified, .sdk = CRhinoEventWatcher::alias_modified},
+    Row{.face = RasmRhinoAliasEventSorted, .sdk = CRhinoEventWatcher::alias_sorted},
+    Row{.face = RasmRhinoAliasEventCurrent, .sdk = CRhinoEventWatcher::alias_current},
 };
 
 constexpr auto rendering_infos = Correspondence{
-    Row{RasmRhinoRenderingInfoDithering, CRhRdkEventWatcher::ri_dithering},
-    Row{RasmRhinoRenderingInfoCustomReflectiveEnvironment, CRhRdkEventWatcher::ri_custom_reflective_env},
-    Row{RasmRhinoRenderingInfoRhinoSettings, CRhRdkEventWatcher::ri_rhino_settings},
-    Row{RasmRhinoRenderingInfoRenderChannels, CRhRdkEventWatcher::ri_render_channels},
-    Row{RasmRhinoRenderingInfoSafeFrame, CRhRdkEventWatcher::ri_safe_frame},
-    Row{RasmRhinoRenderingInfoGroundPlane, CRhRdkEventWatcher::ri_ground_plane},
-    Row{RasmRhinoRenderingInfoSkylight, CRhRdkEventWatcher::ri_skylight},
-    Row{RasmRhinoRenderingInfoSun, CRhRdkEventWatcher::ri_sun},
-    Row{RasmRhinoRenderingInfoBackgroundEnvironment, CRhRdkEventWatcher::ri_background_env},
-    Row{RasmRhinoRenderingInfoCustomSkylightEnvironment, CRhRdkEventWatcher::ri_custom_skylight_env},
-    Row{RasmRhinoRenderingInfoGammaLinearWorkflow, CRhRdkEventWatcher::ri_gamma_linear_workflow},
-    Row{RasmRhinoRenderingInfoPostEffects, CRhRdkEventWatcher::ri_post_effects},
+    Row{.face = RasmRhinoRenderingInfoDithering, .sdk = CRhRdkEventWatcher::ri_dithering},
+    Row{.face = RasmRhinoRenderingInfoCustomReflectiveEnvironment, .sdk = CRhRdkEventWatcher::ri_custom_reflective_env},
+    Row{.face = RasmRhinoRenderingInfoRhinoSettings, .sdk = CRhRdkEventWatcher::ri_rhino_settings},
+    Row{.face = RasmRhinoRenderingInfoRenderChannels, .sdk = CRhRdkEventWatcher::ri_render_channels},
+    Row{.face = RasmRhinoRenderingInfoSafeFrame, .sdk = CRhRdkEventWatcher::ri_safe_frame},
+    Row{.face = RasmRhinoRenderingInfoGroundPlane, .sdk = CRhRdkEventWatcher::ri_ground_plane},
+    Row{.face = RasmRhinoRenderingInfoSkylight, .sdk = CRhRdkEventWatcher::ri_skylight},
+    Row{.face = RasmRhinoRenderingInfoSun, .sdk = CRhRdkEventWatcher::ri_sun},
+    Row{.face = RasmRhinoRenderingInfoBackgroundEnvironment, .sdk = CRhRdkEventWatcher::ri_background_env},
+    Row{.face = RasmRhinoRenderingInfoCustomSkylightEnvironment, .sdk = CRhRdkEventWatcher::ri_custom_skylight_env},
+    Row{.face = RasmRhinoRenderingInfoGammaLinearWorkflow, .sdk = CRhRdkEventWatcher::ri_gamma_linear_workflow},
+    Row{.face = RasmRhinoRenderingInfoPostEffects, .sdk = CRhRdkEventWatcher::ri_post_effects},
 };
 
 constexpr auto render_mesh_changes = Correspondence{
-    Row{RasmRhinoRenderMeshChangeSingleObject, CRhRdkEventWatcher::eCRMChanged::kSingleObject},
-    Row{RasmRhinoRenderMeshChangeWholeDocument, CRhRdkEventWatcher::eCRMChanged::kWholeDocument},
-    Row{RasmRhinoRenderMeshChangeDocumentRenderMeshes, CRhRdkEventWatcher::eCRMChanged::kDocumentRenderMeshes},
+    Row{.face = RasmRhinoRenderMeshChangeSingleObject, .sdk = CRhRdkEventWatcher::eCRMChanged::kSingleObject},
+    Row{.face = RasmRhinoRenderMeshChangeWholeDocument, .sdk = CRhRdkEventWatcher::eCRMChanged::kWholeDocument},
+    Row{.face = RasmRhinoRenderMeshChangeDocumentRenderMeshes, .sdk = CRhRdkEventWatcher::eCRMChanged::kDocumentRenderMeshes},
 };
 
 constexpr auto content_kinds = Correspondence{
-    Row{RasmRhinoContentKindUnset, CRhRdkContent::Kinds::Unset},
-    Row{RasmRhinoContentKindMaterial, CRhRdkContent::Kinds::Material},
-    Row{RasmRhinoContentKindEnvironment, CRhRdkContent::Kinds::Environment},
-    Row{RasmRhinoContentKindTexture, CRhRdkContent::Kinds::Texture},
+    Row{.face = RasmRhinoContentKindUnset, .sdk = CRhRdkContent::Kinds::Unset},
+    Row{.face = RasmRhinoContentKindMaterial, .sdk = CRhRdkContent::Kinds::Material},
+    Row{.face = RasmRhinoContentKindEnvironment, .sdk = CRhRdkContent::Kinds::Environment},
+    Row{.face = RasmRhinoContentKindTexture, .sdk = CRhRdkContent::Kinds::Texture},
 };
 
 constexpr auto registration_in = [](const Pool<Subscription>& subscriptions, RasmRhinoHandle handle) { return registration_of(subscriptions, handle, &Subscription::registration); };
@@ -111,9 +112,9 @@ namespace {
 struct Event {
     // --- [FACE]
 
-    std::vector<std::uint32_t> numbers;
-    std::vector<RasmRhinoUuid> ids;
-    std::vector<std::uint16_t> text;
+    std::vector<std::uint32_t> numbers{};
+    std::vector<RasmRhinoUuid> ids{};
+    std::vector<std::uint16_t> text{};
     std::size_t split{};
     RasmRhinoUuid id{};
     std::uint32_t document{};
@@ -121,7 +122,7 @@ struct Event {
     std::uint32_t value{};
     std::uint32_t previous{};
     std::int32_t index{};
-    std::uint8_t flag{};
+    bool flag{};
 
     auto lent(std::span<std::int32_t> layers) const -> RasmRhinoEvent {
         return {
@@ -140,7 +141,7 @@ struct Event {
             .value = value,
             .previous = previous,
             .index = index,
-            .flag = flag,
+            .flag = static_cast<std::uint8_t>(flag),
         };
     }
 
@@ -162,24 +163,20 @@ struct Event {
         return ids;
     }
 
-    static auto utf16(std::initializer_list<const wchar_t*> strings) -> std::vector<std::uint16_t> {
-        std::vector<std::uint16_t> text;
-        for (const wchar_t* string : strings) {
-            unsigned int status = 0U;
-            const auto convert = [string, &status](std::span<std::uint16_t> into) {
-                return ON_ConvertWideCharToUTF16(0, string, -1, into.data(), static_cast<int>(into.size()), &status, 0xFFFFFFFFU, ON_UnicodeCodePoint::ON_ReplacementCharacter, nullptr);
-            };
-            const std::size_t at = text.size();
-            const int count = string == nullptr ? 0 : std::max(convert({}), 0);
-            text.resize(at + static_cast<std::size_t>(count) + 1U);
-            if (count > 0) {
-                static_cast<void>(convert(std::span{text}.subspan(at)));
-            }
-        }
-        if (!text.empty()) {
-            text.pop_back();
-        }
-        return text;
+    template <typename Unit, typename Code>
+    static auto transcoded(Conversion<Unit, Code>& convert, std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
+        const auto into = [&convert, units](std::span<Code> codes) {
+            const ON_UnicodeErrorParameters& masked = ON_UnicodeErrorParameters::MaskErrors;
+            return static_cast<std::size_t>(
+                std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr), 0));
+        };
+        std::vector<Code> codes(into({}));
+        codes.resize(into(codes));
+        return codes;
+    }
+
+    static auto utf16(const ON_wString& text) -> std::vector<std::uint16_t> {
+        return transcoded(ON_ConvertUTF32ToUTF16, transcoded(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
     }
 
     // --- [CLASSIC]
@@ -196,7 +193,7 @@ struct Event {
 
     static auto of(RasmRhinoAliasEvent event, int alias_index, const CRhinoCommandAlias& old_settings) -> Event {
         return {
-            .text = utf16({old_settings.m_alias.Array(), old_settings.m_macro.Array()}),
+            .text = std::array{utf16(old_settings.m_alias), utf16(old_settings.m_macro)} | std::views::join_with(std::uint16_t{0}) | std::ranges::to<std::vector>(),
             .value = static_cast<std::uint32_t>(event),
             .index = alias_index,
             .flag = old_settings.IsInstant(),
@@ -365,7 +362,7 @@ protected:
             return;
         }
         if (::RhinoIsMainThread()) {
-            static_cast<void>(route(Event::of(arguments...), {}));
+            announce(Event::of(arguments...));
             return;
         }
         post(current, std::make_shared<const Event>(Event::of(arguments...)));
@@ -380,17 +377,17 @@ protected:
 
     template <typename... Arguments>
     auto answer(std::span<std::int32_t> layers, const Arguments&... arguments) const -> RasmRhinoStatus {
-        return route(Event::of(arguments...), layers);
+        return ask(subscriptions_, registration_in, handle_, Event::of(arguments...).lent(layers));
     }
 
 private:
-    auto route(const Event& event, std::span<std::int32_t> layers) const -> RasmRhinoStatus { return ask(subscriptions_, registration_in, handle_, event.lent(layers)); }
+    auto announce(const Event& event) const -> void { tell(subscriptions_, registration_in, handle_, event.lent({})); }
 
-    auto post(std::uint64_t posted, std::shared_ptr<const Event> event) const -> void {
-        const CFRunLoopRef main = CFRunLoopGetMain();
+    auto post(std::uint64_t posted, const std::shared_ptr<const Event>& event) const -> void {
+        auto* const main = CFRunLoopGetMain();
         CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
             if (claims_.load(std::memory_order_relaxed) == posted) {
-                static_cast<void>(route(*event, {}));
+                announce(*event);
             }
         });
         CFRunLoopWakeUp(main);
@@ -470,15 +467,15 @@ public:
 
     void OnLazyTimer() override { deliver(RasmRhinoEventKindLazyTimer); }
 
-    void OnRenderingSettingsChanged(const CRhRdkDocument& rdkDoc, rendering_info info, const void*) override {
+    void OnRenderingSettingsChanged(const CRhRdkDocument& rdk_document, rendering_info info, const void*) override {
         if (const std::optional<RasmRhinoRenderingInfo> encoded = rendering_infos.encode(info)) {
-            deliver(RasmRhinoEventKindRenderingSettingsChanged, rdkDoc, *encoded);
+            deliver(RasmRhinoEventKindRenderingSettingsChanged, rdk_document, *encoded);
         }
     }
 
-    void OnPostEffectSettingsChanged(const CRhRdkDocument& rdkDoc, const void*) override { deliver(RasmRhinoEventKindPostEffectSettingsChanged, rdkDoc); }
+    void OnPostEffectSettingsChanged(const CRhRdkDocument& rdk_document, const void*) override { deliver(RasmRhinoEventKindPostEffectSettingsChanged, rdk_document); }
 
-    void OnRhinoSettingsChanged(const CRhRdkDocument& rdkDoc) override { deliver(RasmRhinoEventKindRhinoSettingsChanged, rdkDoc); }
+    void OnRhinoSettingsChanged(const CRhRdkDocument& rdk_document) override { deliver(RasmRhinoEventKindRhinoSettingsChanged, rdk_document); }
 
     void OnDisplayUpdateBegin() override { deliver(RasmRhinoEventKindDisplayUpdateBegin); }
 
@@ -496,35 +493,31 @@ public:
 
     void OnContentTagsChanged(const CRhRdkContent& content) override { deliver(RasmRhinoEventKindContentTagsChanged, content); }
 
-    void OnContentSelection(const CRhRdkContentArray& aContentSel, const CRhRdkContentArray& aContentEdit, const UUID& uuidEditor) override {
-        deliver(RasmRhinoEventKindContentSelection, aContentSel, aContentEdit, uuidEditor);
+    void OnContentSelection(const CRhRdkContentArray& selected, const CRhRdkContentArray& editable, const UUID& editor) override {
+        deliver(RasmRhinoEventKindContentSelection, selected, editable, editor);
     }
 
-    void OnContentAutoDeletion(const CRhRdkDocument& rdkDoc, const CRhRdkContent& content, AutoDeletionStateChange change) override {
-        deliver(RasmRhinoEventKindContentAutoDeletion, rdkDoc, content, change);
+    void OnContentAutoDeletion(const CRhRdkDocument& rdk_document, const CRhRdkContent& content, AutoDeletionStateChange change) override {
+        deliver(RasmRhinoEventKindContentAutoDeletion, rdk_document, content, change);
     }
 
-    void OnContentAddedByUser(const CRhRdkDocument& rdkDoc, const CRhRdkContentArray& aContent, bool bNameWasLoaded) override {
-        deliver(RasmRhinoEventKindContentAddedByUser, rdkDoc, aContent, bNameWasLoaded);
+    void OnContentAddedByUser(const CRhRdkDocument& rdk_document, const CRhRdkContentArray& added, bool name_loaded) override {
+        deliver(RasmRhinoEventKindContentAddedByUser, rdk_document, added, name_loaded);
     }
 
-    void OnContentFilterChanged(const CRhRdkDocument& rdkDoc, const CRhRdkUuidCollection& excludedRenderEngines) override {
-        deliver(RasmRhinoEventKindContentFilterChanged, rdkDoc, excludedRenderEngines);
-    }
+    void OnContentFilterChanged(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection& excluded) override { deliver(RasmRhinoEventKindContentFilterChanged, rdk_document, excluded); }
 
-    void OnContentBlossomBegin(const CRhRdkBasicMaterial& v4Material) override { deliver_before(RasmRhinoEventKindContentBlossomBegin, v4Material); }
+    void OnContentBlossomBegin(const CRhRdkBasicMaterial& material) override { deliver_before(RasmRhinoEventKindContentBlossomBegin, material); }
 
-    void OnContentBlossomEnd(const CRhRdkBasicMaterial* pBlossom) override {
-        if (pBlossom != nullptr) {
-            deliver(RasmRhinoEventKindContentBlossomEnd, *pBlossom);
+    void OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) override {
+        if (blossom != nullptr) {
+            deliver(RasmRhinoEventKindContentBlossomEnd, *blossom);
         } else {
             deliver(RasmRhinoEventKindContentBlossomEnd);
         }
     }
 
-    void OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& uuidGroupNew, const UUID& uuidGroupOld) override {
-        deliver(RasmRhinoEventKindContentGroupIdChanged, content, uuidGroupNew, uuidGroupOld);
-    }
+    void OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& group, const UUID& previous) override { deliver(RasmRhinoEventKindContentGroupIdChanged, content, group, previous); }
 
     // --- [FACTORIES]
 
@@ -542,28 +535,28 @@ public:
 
     // --- [RENDERING]
 
-    void OnRenderingFinished(const IRhRdkRenderSession& session, bool bSuccess) override { deliver(RasmRhinoEventKindRenderingFinished, session, bSuccess); }
+    void OnRenderingFinished(const IRhRdkRenderSession& session, bool success) override { deliver(RasmRhinoEventKindRenderingFinished, session, success); }
 
-    void OnRenderEngineStateChanged(bool bBusy) override { deliver(RasmRhinoEventKindRenderEngineStateChanged, bBusy); }
+    void OnRenderEngineStateChanged(bool busy) override { deliver(RasmRhinoEventKindRenderEngineStateChanged, busy); }
 
-    void OnCustomEvent(const UUID& uuidCode, void*) override {
-        if (custom_ == uuidCode) {
+    void OnCustomEvent(const UUID& code, void*) override {
+        if (custom_ == code) {
             deliver(kind());
         }
     }
 
     // --- [OBJECTS]
 
-    void TextureMappingTableEvent(const CRhRdkDocument& rdkDoc, const ON_TextureMapping& mapping) override { deliver(RasmRhinoEventKindTextureMappingTable, rdkDoc, mapping); }
+    void TextureMappingTableEvent(const CRhRdkDocument& rdk_document, const ON_TextureMapping& mapping) override { deliver(RasmRhinoEventKindTextureMappingTable, rdk_document, mapping); }
 
     void OnModifyObjectTextureMapping(const CRhRdkDocument&, const CRhinoObject& obj) override { deliver(RasmRhinoEventKindModifyObjectTextureMapping, obj); }
 
-    void OnCustomRenderMeshesChanged(const CRhRdkDocument& rdkDoc, const CRhinoObject* pObject, eCRMChanged crmc) override {
+    void OnCustomRenderMeshesChanged(const CRhRdkDocument& rdk_document, const CRhinoObject* object, eCRMChanged crmc) override {
         const std::optional<RasmRhinoRenderMeshChange> encoded = render_mesh_changes.encode(crmc);
-        if (encoded && pObject != nullptr) {
-            deliver(RasmRhinoEventKindCustomRenderMeshesChanged, rdkDoc, *encoded, *pObject);
+        if (encoded && object != nullptr) {
+            deliver(RasmRhinoEventKindCustomRenderMeshesChanged, rdk_document, *encoded, *object);
         } else if (encoded) {
-            deliver(RasmRhinoEventKindCustomRenderMeshesChanged, rdkDoc, *encoded);
+            deliver(RasmRhinoEventKindCustomRenderMeshesChanged, rdk_document, *encoded);
         }
     }
 
@@ -582,7 +575,7 @@ class Notified final : public Enabled<Notification> {
 public:
     using Enabled<Notification>::Enabled;
 
-    void Notify(const typename Notification::CParameters& parameters) override { this->deliver(this->kind(), parameters); }
+    void Notify(const Notification::CParameters& parameters) override { this->deliver(this->kind(), parameters); }
 };
 
 template <>
@@ -687,11 +680,11 @@ constexpr auto sources = std::to_array<Source>({
     {.kind = RasmRhinoEventKindBeforePostReadViewUpdate, .start = start_notified<CRhinoOnBeforePostReadViewUpdate>},
     {.kind = RasmRhinoEventKindModelessUserInterfaceDocChanged, .start = start_notified<CRhinoModelessUserInterfaceDocChanged>},
     {.kind = RasmRhinoEventKindTargetDocChanged, .start = start_notified<CRhinoTargetDocChanged>},
-    {.kind = RasmRhinoEventKindUiFileOpen, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_OPEN_EVENT>},
-    {.kind = RasmRhinoEventKindUiFileClosed, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_CLOSED_EVENT>},
-    {.kind = RasmRhinoEventKindUiFileMacroNew, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_MACRO_NEW_EVENT>},
-    {.kind = RasmRhinoEventKindUiFileMacroDelete, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_MACRO_DELETE_EVENT>},
-    {.kind = RasmRhinoEventKindUiFileMacroModified, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_MACRO_MODIFIED_EVENT>},
+    {.kind = RasmRhinoEventKindUiFileOpen, .start = start_notified<CRhinoUiFileEvent, &file_open_event>},
+    {.kind = RasmRhinoEventKindUiFileClosed, .start = start_notified<CRhinoUiFileEvent, &file_closed_event>},
+    {.kind = RasmRhinoEventKindUiFileMacroNew, .start = start_notified<CRhinoUiFileEvent, &file_macro_new_event>},
+    {.kind = RasmRhinoEventKindUiFileMacroDelete, .start = start_notified<CRhinoUiFileEvent, &file_macro_delete_event>},
+    {.kind = RasmRhinoEventKindUiFileMacroModified, .start = start_notified<CRhinoUiFileEvent, &file_macro_modified_event>},
     {.kind = RasmRhinoEventKindLazyTimer, .start = start_rendering<>},
     {.kind = RasmRhinoEventKindRenderingSettingsChanged, .start = start_rendering<>},
     {.kind = RasmRhinoEventKindPostEffectSettingsChanged, .start = start_rendering<>},
@@ -753,8 +746,8 @@ auto take(Idle& idle, const Watch& watch) -> std::expected<std::reference_wrappe
 
 State::State(const ON_UUID& product, std::uint32_t serial)
     : product_{std::bit_cast<std::array<std::uint8_t, sizeof(ON_UUID)>>(product)}, subscriptions_{std::make_shared<Pool<Subscription>>(serial)} {
-    if (idle_ == nullptr) {
-        idle_ = std::make_unique<Idle>().release();
+    if (idle == nullptr) {
+        idle = std::make_unique<Idle>().release();
     }
 }
 
@@ -762,24 +755,14 @@ State::~State() {
     for (const auto entry : subscriptions_->entries()) {
         Watcher& watcher = entry.value.get().watcher;
         watcher.vacate();
-        idle_->emplace(entry.value.get().watch, watcher);
+        idle->emplace(entry.value.get().watch, watcher);
     }
 }
 
 auto State::watch(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, const ON_UUID& subject, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
     return flag_set_of<RasmRhinoHeadlessFlagBitsDocuments, RasmRhinoHeadlessFlagBitsApplication>(headless).and_then([this, kind, &subject, callbacks](RasmRhinoHeadlessFlags flags) {
         const Watch watch{.product = product_, .kind = kind, .headless = flags};
-        return take(*idle_, watch).and_then([this, &watch, &subject, callbacks](Watcher& watcher) {
-            const std::expected<RasmRhinoHandle, Refusal> added = subscriptions_->add([this, &watch, &subject, &watcher, callbacks](RasmRhinoHandle handle) {
-                return watcher.claim(subscriptions_, handle, subject).transform([&watch, &watcher, callbacks] {
-                    return Subscription{.registration = Registration{callbacks}, .watch = watch, .watcher = watcher};
-                });
-            });
-            if (!added) {
-                idle_->emplace(watch, watcher);
-            }
-            return added;
-        });
+        return take(*idle, watch).and_then([this, &watch, &subject, callbacks](Watcher& watcher) { return subscribe(watch, watcher, subject, callbacks); });
     });
 }
 
@@ -788,8 +771,20 @@ auto State::release(RasmRhinoHandle handle) -> std::expected<void, Refusal> {
         const Watch watch = held.watch;
         Watcher& watcher = held.watcher;
         watcher.vacate();
-        return subscriptions_->remove(handle).transform([&watch, &watcher] { idle_->emplace(watch, watcher); });
+        return subscriptions_->remove(handle).transform([&watch, &watcher] { idle->emplace(watch, watcher); });
     });
+}
+
+auto State::subscribe(const Watch& watch, Watcher& watcher, const ON_UUID& subject, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
+    const std::expected<RasmRhinoHandle, Refusal> added = subscriptions_->add([this, &watch, &watcher, &subject, callbacks](RasmRhinoHandle handle) {
+        return watcher.claim(subscriptions_, handle, subject).transform([&watch, &watcher, callbacks] {
+            return Subscription{.registration = Registration{callbacks}, .watch = watch, .watcher = watcher};
+        });
+    });
+    if (!added) {
+        idle->emplace(watch, watcher);
+    }
+    return added;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
