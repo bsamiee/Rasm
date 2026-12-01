@@ -105,7 +105,7 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, { mani
     const systems = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
     return UndefinedOr.match(version, {
         onUndefined: () => Option.map(Option.liftPredicate(systems, Array.isReadonlyArrayNonEmpty), (tags): ProjectConfiguration => ({ root, tags: [...tags] })),
-        onDefined: () => Option.some(projected(root, 'npm', verbs, stated, anchor, { tags: [...released, ...systems], release: {} })),
+        onDefined: () => Option.some(projected(root, 'npm', verbs, stated, anchor, { tags: [...released, ...systems] })),
     });
 };
 

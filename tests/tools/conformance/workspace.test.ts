@@ -13,14 +13,14 @@ const checked = (nxJson: Readonly<Record<string, unknown>>, packages: Record.Rea
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('workspace', () => {
-    it('accepts valid settings, nx and its migration group at one version beside packages outside it, and release configuration on exactly the selected projects', async () => {
+    it('accepts valid settings, nx and its migration group at one version beside packages outside it, selected projects with or without release configuration, and empty release configuration outside the selection', async () => {
         await expect(
             checked(
                 { parallel: 4, release: { groups: { libraries: { projects: ['tag:release'] }, tools: { projects: 'cli' } } } },
                 { nx: '24.1.0', '@nx/devkit': '24.1.0', '@nx/conformance': '24.1.0', '@nx/key': '5.0.0', 'nx-cloud': '19.1.0', effect: '4.1.4' },
-                project('lib', { tags: ['release'], release: {} }),
-                project('cli', { release: {} }),
-                project('app', { tags: ['os:darwin'] }),
+                project('lib', { tags: ['release'] }),
+                project('cli', { release: { version: {} } }),
+                project('app', { tags: ['os:darwin'], release: {} }),
             ),
         ).resolves.toStrictEqual([]);
     });
@@ -30,9 +30,9 @@ describe('workspace', () => {
         expect(reported(await checked({ parallel: 'many', release: { projects: ['lib'] } }, { nx: '24.1.0', '@nx/devkit': '24.1.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }, project('lib', { release: {} })), rows)).toStrictEqual(rows);
     });
 
-    it('reports a selected project without release configuration and release configuration outside the selection', async () => {
-        const rows = ['lib | lib is a release project without release configuration', 'app | app holds release configuration outside nx.json release projects'];
-        expect(reported(await checked({ release: { projects: ['tag:release'] } }, {}, project('lib', { tags: ['release'] }), project('app', { release: {} }), project('cli', { tags: ['release'], release: {} })), rows)).toStrictEqual(rows);
+    it('reports release configuration outside the selection', async () => {
+        const rows = ['app | app holds release configuration outside nx.json release projects'];
+        expect(reported(await checked({ release: { projects: ['tag:release'] } }, {}, project('lib', { tags: ['release'] }), project('app', { release: { version: {} } }), project('cli', { tags: ['release'], release: { version: {} } })), rows)).toStrictEqual(rows);
     });
 
     it('reports the error nx release raises where release names neither projects nor groups and no public library holds a package.json', async () => {

@@ -19,11 +19,11 @@ describe('package tarballs', () => {
         { case: 'states a version', manifest: '{"name":"lib","version":"1.0.0"}', packed: true },
         { case: 'states no version', manifest: '{"name":"lib"}', packed: false },
     ])('offers a package for release through nx release and nx pack only where its manifest $case', async ({ manifest, packed }, { workspace }) => {
-        const graph = await workspace.write({ ...ROOT, 'libs/lib/package.json': manifest }).graph({ createNodes });
+        const graph = await workspace.write({ ...ROOT, 'nx.json': '{"release":{"projects":["tag:release"]}}', 'libs/lib/package.json': manifest }).graph({ createNodes });
 
         const scheduled = 'pack' in (graph.nodes['lib']?.data.targets ?? {}) ? Object.keys(taskGraph(graph, ['lib'], ['pack']).tasks) : [];
 
-        expect([scheduled.includes('lib:pack--npm'), graph.nodes['lib']?.data.release !== undefined]).toStrictEqual([packed, packed]);
+        expect([scheduled.includes('lib:pack--npm'), graph.nodes['lib']?.data.tags?.includes('release') === true]).toStrictEqual([packed, packed]);
     });
 
     it.for([
