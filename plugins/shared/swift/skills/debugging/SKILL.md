@@ -65,7 +65,6 @@ Executables launch with their breakpoints, bound before the program runs:
 - Answers open with `state: stopped, breakpoint, breakpoint <n>.<m>`, then frames, then the top frame's locals
 - Rows `frames <a>-<b>: external, no source` hold runtime and SDK frames, and the first numbered frame with a path is program code
 - `exceptions` takes the filters Swift sessions declare: `swift_throw`, `swift_catch`, `objc_throw`, `objc_catch`, `cpp_throw`, `cpp_catch`
-- Answer `stale build: <source> newer than <program>` -> a breakpoint file changed after the build, so build again
 
 ## [04]-[TESTS]
 
@@ -161,9 +160,3 @@ Installed apps come from an archive, which strips each binary and leaves build o
 
 Archived and exported apps carry no `get-task-allow`, so sessions take a Debug build of the same source.
 
-## [10]-[PROOF]
-
-Fixes are proven in order:
-1. Build the same configuration, then launch again with unchanged arguments
-2. Same stop shows the corrected value
-3. Same test or program runs with no session, then the covering tests

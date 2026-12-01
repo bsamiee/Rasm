@@ -13,7 +13,6 @@ Optimized and installed binaries answer by what their profile left. Use `tool:de
 |  [05]   | `strip = "symbols"`                   | Neither, so no function breakpoint binds                   |
 
 - `nm -ap <program> | rg ' OSO '` lists the object files an unpacked macOS binary reads, each by absolute path and lost with the build folder
-- `xcrun dwarfdump --uuid <program> <program>.dSYM` prints one UUID twice for a pair LLDB matches
 - `nm <program> | rg -c rust_panic` prints nothing for a binary stripped of symbols
 
 ## [02]-[STOPS]

@@ -81,8 +81,6 @@ CTest holds each case's program, arguments, folder, and environment, and that pr
     ```
 
     - `stopped, breakpoint` -> read values by `[04]`
-    - `stale build: <source> newer than <program>` -> step 1
-    - `not an object file` -> `program` names a source or script, give the program its build writes
     - Program ends with no stop -> line holds no code, or objects changed, moved, or deleted after the link (`[06]`)
 
 Launch facts:
@@ -150,16 +148,12 @@ Readings:
 
 Commands:
 - `clang++ -print-prog-name=dsymutil` names the compiler's own `dsymutil`
-- `xcrun dwarfdump --uuid <program> <program>.dSYM` prints one UUID twice when the bundle belongs to the program
 - Bundles held apart -> `"settings": {"preRunCommands": ["target symbols add <bundle>.dSYM"]}`, or repl `target symbols add <bundle>.dSYM` at a stop
 
 ## [07]-[CORES]
 
-Cores come from a stop or a crash:
-- Stop: repl `process save-core -s modified-memory <file>` writes the live process in megabytes
-- Crash on macOS: a core lands only for a program signed with `com.apple.security.get-task-allow`, run under `ulimit -c unlimited`, in a `/cores` the user can write
-- `codesign -f -s - --entitlements <plist> <program>` signs it ad hoc, `<plist>` holding `com.apple.security.get-task-allow` as `true`
-- Crash cores on macOS hold all memory, gigabytes each
+Cores beside the forms of `tool:debugging`:
+- `codesign -f -s - --entitlements <plist> <program>` signs a program ad hoc with the `get-task-allow` a macOS crash core needs, `<plist>` holding the key as `true`
 - Crash on Linux: `coredumpctl dump <pid> -o <file>` writes systemd's copy, and a sanitizer report leaves one under the options of `references/sanitizers.md`
 
 Cores load through a launch that stops on entry:
@@ -170,7 +164,7 @@ Cores load through a launch that stops on entry:
 
 - `stopped, entry` -> frames and locals of the stopped thread, repl `thread backtrace all` for every thread
 - `mach-o-core does not support resuming processes` -> `stop_on_entry` absent
-- Program and dSYM are the build that wrote the core, one UUID by `[06]`
+- Program and dSYM are the build that wrote the core, with matching UUIDs
 
 ## [08]-[ATTACH]
 
@@ -180,7 +174,4 @@ Cores load through a launch that stops on entry:
 
 ## [09]-[PROOF]
 
-Fixes are proven in order:
-1. Rebuild, launch again with the same breakpoints, and read the value at the same stop by 2 reads of `[04]`
-2. Same case through `ctest --test-dir <build> -R '^<case>$'`, or `ctest --preset <preset> -R '^<case>$'` with its environment
-3. Covering tests, then the program or host entry point
+Proofs rerun the case through `ctest --test-dir <build> -R '^<case>$'`, or `ctest --preset <preset> -R '^<case>$'` with its environment.

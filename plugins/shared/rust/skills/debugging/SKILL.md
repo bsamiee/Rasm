@@ -61,8 +61,6 @@ session {"action": "launch", "language": "rust", "program": "<program>", "args":
 - Output line `Loading Rust formatters from <sysroot>/lib/rustlib/etc` names the toolchain that prints values
 - Server finds `codelldb` and `rustc` on the PATH of the project environment `cwd` gives
 - Std frames read source through a map from `/rustc/<hash>` of the found `rustc` to its `rust-src`
-- `stale build: <file> newer than <program>` -> a breakpoint's file changed after the build, rebuild with the `[01]` command
-- `not an object file` -> `program` names a source file, launch the executable Cargo printed
 
 Test binaries take the `binary-path` and `cwd` nextest listed:
 
@@ -152,6 +150,5 @@ Async code runs as futures a runtime polls:
 
 ## [09]-[PROOF]
 
-1. Rebuild under the same profile, then call `session {"action": "restart"}`, as restart keeps every breakpoint
-2. `cargo nextest run -p <package> -E 'test(=<test>)'` passes outside the debugger
-3. Fixes of undefined behavior pass the check of `references/checks.md` that found it
+1. `cargo nextest run -p <package> -E 'test(=<test>)'` passes outside the debugger
+2. Fixes of undefined behavior pass the check of `references/checks.md` that found it
