@@ -67,40 +67,10 @@
         <_NativeModule Include="$(_NativeLibrary);$(_NativeLibrary)_core;$(_NativeLibrary)_device_metal" />
         <NativeAsset Include="@(_NativeModule->'$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
         <NativeAsset Include="@(_NativeModule->'$(RepositoryRoot).artifacts/cmake/xcode-asan/$(_NativeInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
-        <_FaceHeader Include="$(_NativeFace)oidn.h;$(_NativeFace)config.h" />
-        <_NativeMethodsTool Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
-        <NxRuntimeInput Include="@(_NativeMethodsTool)" />
+        <BindingHeader Include="$(_NativeFace)oidn.h;$(_NativeFace)config.h" Namespace="$(RootNamespace).Denoising" LibraryPath="$(_NativeLibrary)" NxImplicitDependency="$(_NativeLibrary)" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
         <None Update="Shaders/*.h" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="ListNativeMethodsInputs">
-        <Error Condition="!Exists('%(_FaceHeader.FullPath)')" Text="$(MSBuildProjectName) lacks %(_FaceHeader.FullPath), which nx build--cmake $(_NativeLibrary) writes" />
-        <Exec Command="%(_NativeMethodsTool.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" ItemName="_NativeMethodsInput" />
-        </Exec>
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.inputs" Lines="@(_NativeMethodsInput)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
-            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.inputs" />
-        </ItemGroup>
-    </Target>
-
-    <Target Name="GenerateNativeMethods" BeforeTargets="CoreCompile" DependsOnTargets="ListNativeMethodsInputs" Inputs="@(_FaceHeader);$(IntermediateOutputPath)NativeMethods.inputs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.g.cs">
-        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_ResourceDirectory" />
-        </Exec>
-        <PropertyGroup>
-            <_GeneratorEnvironment>DYLD_FALLBACK_LIBRARY_PATH=$([MSBuild]::NormalizeDirectory('$(_ResourceDirectory)', '..', '..'))</_GeneratorEnvironment>
-        </PropertyGroup>
-        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_ResourceDirectory)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate file-scoped-namespaces @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') --namespace $(RootNamespace).Denoising --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs.tmp&quot;" EnvironmentVariables="$(_GeneratorEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
-        <Move SourceFiles="$(IntermediateOutputPath)NativeMethods.g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)NativeMethods.g.cs" />
-        <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)NativeMethods.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.g.cs" />
-        </ItemGroup>
-    </Target>
 </Project>

@@ -8,8 +8,6 @@
         <_MetalTypesProject>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)'))</_MetalTypesProject>
         <_MetalTypesPackage>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</_MetalTypesPackage>
         <_MetalTypesFace Condition="'$(_MetalTypesProject)' == '$(_MetalTypesPackage)'">true</_MetalTypesFace>
-        <_MetalTypesAccess Condition="'$(_MetalTypesFace)' == 'true'">--with-access-specifier &quot;*=Public&quot; --without-access-specifier NativeTypeNameAttribute --without-access-specifier NativeAnnotationAttribute</_MetalTypesAccess>
-        <_MetalTypesAccess Condition="'$(_MetalTypesFace)' != 'true'">--with-access-specifier &quot;*=Internal&quot; --with-using &quot;*=Rasm.Metal&quot;</_MetalTypesAccess>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -29,36 +27,21 @@
         <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(SupportedOSPlatformVersion)</_Parameter1></AssemblyAttribute>
     </ItemGroup>
 
-    <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true'">
-        <MetalTypes Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'$(EnableDefaultItems)' == 'true'" />
-        <_MetalTypesTool Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" Condition="'@(MetalTypes)' != ''" />
-        <_MetalTypesRemap Include="packed_float2=System.Numerics.Vector2;packed_float3=System.Numerics.Vector3;packed_float4=System.Numerics.Vector4;packed_quaternion=System.Numerics.Quaternion;packed_float3x2=System.Numerics.Matrix3x2;packed_float4x4=System.Numerics.Matrix4x4" />
-        <NxRuntimeInput Include="@(_MetalTypesTool)" />
-        <FileWrites Include="$(IntermediateOutputPath)MetalTypes.g.cs;$(IntermediateOutputPath)MetalTypes.inputs" Condition="'@(MetalTypes)' != ''" />
+    <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true'">
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShaders)" Access="Public" Condition="'$(_MetalTypesFace)' == 'true'" />
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalShaders)" Using="Rasm.Metal" Condition="'$(_MetalTypesFace)' != 'true'" />
+    </ItemGroup>
+
+    <ItemGroup Label="Metal Types" Condition="@(BindingHeader->AnyHaveMetadataValue('MethodClassName', 'MetalTypes'))">
+        <BindingRemap Include="System.Numerics.Vector2" Declaration="packed_float2" MethodClassName="MetalTypes" />
+        <BindingRemap Include="System.Numerics.Vector3" Declaration="packed_float3" MethodClassName="MetalTypes" />
+        <BindingRemap Include="System.Numerics.Vector4" Declaration="packed_float4" MethodClassName="MetalTypes" />
+        <BindingRemap Include="System.Numerics.Quaternion" Declaration="packed_quaternion" MethodClassName="MetalTypes" />
+        <BindingRemap Include="System.Numerics.Matrix3x2" Declaration="packed_float3x2" MethodClassName="MetalTypes" />
+        <BindingRemap Include="System.Numerics.Matrix4x4" Declaration="packed_float4x4" MethodClassName="MetalTypes" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="ListMetalTypesInputs" Condition="'@(MetalTypes)' != ''">
-        <Exec Command="%(_MetalTypesTool.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" ItemName="_MetalTypesToolVersion" />
-        </Exec>
-        <WriteLinesToFile File="$(IntermediateOutputPath)MetalTypes.inputs" Lines="@(MetalTypes->'%(FullPath)');@(_MetalTypesRemap);@(_MetalTypesToolVersion)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    </Target>
-
-    <Target Name="GenerateMetalTypes" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalTypesInputs" Condition="'@(MetalTypes)' != ''" Inputs="@(MetalHeader);$(IntermediateOutputPath)MetalTypes.inputs;$(MSBuildThisFileFullPath)" Outputs="$(IntermediateOutputPath)MetalTypes.g.cs">
-        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_MetalTypesResources" />
-        </Exec>
-        <PropertyGroup>
-            <_MetalTypesEnvironment>DYLD_FALLBACK_LIBRARY_PATH=$([MSBuild]::NormalizeDirectory('$(_MetalTypesResources)', '..', '..'))</_MetalTypesEnvironment>
-        </PropertyGroup>
-        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_MetalTypesResources)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate enum-member-type-name=false --generate file-scoped-namespaces --include-directory &quot;$(_MetalShaders)&quot; @(MetalTypes->'--file &quot;%(FullPath)&quot;', ' ') --exclude &quot;packed_*&quot; @(_MetalTypesRemap->'--remap %(Identity)', ' ') --namespace $(RootNamespace) $(_MetalTypesAccess) --output &quot;$(IntermediateOutputPath)MetalTypes.g.cs.tmp&quot;" EnvironmentVariables="$(_MetalTypesEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
-        <Move SourceFiles="$(IntermediateOutputPath)MetalTypes.g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)MetalTypes.g.cs" />
-        <ItemGroup>
-            <Compile Include="$(IntermediateOutputPath)MetalTypes.g.cs" />
-        </ItemGroup>
-    </Target>
 
     <Target Name="ListMetalInputs">
         <Error Condition="!$([MSBuild]::IsOSPlatform('OSX'))" Text="$(MSBuildProjectName) compiles @(MetalSource->Count()) Metal sources with xcrun, which a $(NETCoreSdkRuntimeIdentifier) host lacks" />
@@ -72,4 +55,8 @@
     <Target Name="CompileMetal" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource);@(MetalHeader);$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);$(XcodeConfigFile)" Outputs="$(_MetalLibrary)">
         <Exec Command="xcrun -sdk macosx metal -std=metal4.1 -mmacosx-version-min=$(SupportedOSPlatformVersion) -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise -Werror -I &quot;$(_MetalShaders)&quot; @(MetalSource->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
     </Target>
+
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Import Project="$(MSBuildThisFileDirectory)Bindings.targets" />
 </Project>

@@ -176,20 +176,27 @@ Faces of the package take one form per decision:
 
 ## [06]-[BINDINGS]
 
-Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj` states the options ClangSharpPInvokeGenerator runs with over every face header, and writes one `NativeMethods.g.cs`:
+Target `GenerateBindings` of `libs/dotnet/graphics/Rasm.Metal/buildTransitive/Bindings.targets` runs ClangSharpPInvokeGenerator over a project's `BindingHeader` items into one `<MethodClassName>.g.cs` per method class, and `Rasm.Rhino.csproj` binds every face header into one `NativeMethods.g.cs`:
+- Root `Directory.Build.targets` imports `Bindings.targets`, and `Rasm.Metal.targets` imports it for Metal projects and package consumers
+- NuGet imports `buildTransitive/<package_id>.targets` of a package alone, and nothing of a project reference
+- `BindingHeader` metadata states a set's namespace, method class, library path, access, include directory, and using
+- Sets with a library path generate `[assembly: DisableRuntimeMarshalling]`
 - Generator releases follow the `latest` mise row, and resource directories come from `clang++` on `PATH`, so generation, clang-tidy, and clang-format read one LLVM major
 - On macOS hosts alone the Exec sets `DYLD_FALLBACK_LIBRARY_PATH` to the `lib/` folder of that LLVM
-- `ListNativeMethodsInputs` writes constant `NativeMethods.FaceDigest`, and generates again once the digest or a release (generator, `clang++`) changes
+- `ListBindingInputs` writes each set's arguments and releases (generator, `clang++`) to `<MethodClassName>.inputs`
+- Sets generate again once their `.inputs` file, a header, or a header of an include directory changes
+- `ReadFaceHeaders` of `Rasm.Rhino.csproj` writes constant `NativeMethods.FaceDigest` from the face headers
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
-- `_FaceType` rows bind each aggregate or scalar to the RhinoCommon or `System.Drawing` value type of its layout, and `ListNativeMethodsInputs` adds a row binding each `<Kind>Flags` mask of a face header to its `FlagBits` enumeration, which `--with-attribute` marks `[System.Flags]`
+- `BindingRemap` rows bind each aggregate or scalar to the RhinoCommon or `System.Drawing` value type of its layout
+- `ReadFaceHeaders` adds a `BindingRemap` row binding each `<Kind>Flags` mask of a face header to its `FlagBits` enumeration, `Attribute` `System.Flags`
 - Rows name a RhinoCommon type as its namespace's members do (`PickStyle`, `DimensionStyle.ArrowType`), and their `Namespace` metadata reaches `--with-using`, which imports it at the generated file's top level, where `Rhino` names RhinoCommon's namespace and not `Rasm.Rhino`
 - Rows naming a type a global using already imports (`Rhino.Geometry`, `System`) state no namespace, and `System.Drawing` types keep their namespace, as importing it would make `Point` meet `Rhino.Geometry.Point` and `Font` meet `Rhino.DocObjects.Font`, which the font rows name simply
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
-- `Rasm.Metal.csproj` runs the same generator over `oidn.h` and `config.h` of the `xcode` tree's installed `oidn` port into `Rasm.Metal.Denoising.NativeMethods`, refusing a build where `nx build--cmake rasm-oidn` wrote no header
+- `Rasm.Metal.csproj` binds `oidn.h` and `config.h` of the `xcode` tree's installed `oidn` port into `Rasm.Metal.Denoising.NativeMethods`, refusing a build where `nx build--cmake rasm-oidn` wrote no header
 - The three `librasm-oidn` libraries are `NativeAsset` rows of the `xcode` and `xcode-asan` trees with implicit dependency `rasm-oidn`, copied beside `Rasm.Metal.dll`, where the core loads the Metal device module from its own folder
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
