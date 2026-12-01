@@ -39,17 +39,17 @@ internal sealed partial class SavedChannel {
     public static readonly SavedChannel Normals = new(RenderWindow.StandardChannels.NormalXYZ, "Normal", None,
         static (name, plane, reader, camera) => Seq(reader.Naming.Normals(name, plane, camera.Filter(_ => reader.View))));
     public static readonly SavedChannel Albedo = new(RenderWindow.StandardChannels.AlbedoRGB, "DiffCol", None,
-        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Standard.Rgb)));
+        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Rgb)));
     public static readonly SavedChannel MaterialIds = new(RenderWindow.StandardChannels.MaterialIds, "IndexMA",
         Some<Func<RhinoDoc, Seq<IdentitySource>>>(static document => toSeq(document.RenderMaterials).Map(static material => {
             using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
             return new IdentitySource((ushort)(material.RenderHash & IdMask), Conversions.Present(material.Name), Light(simulated.DiffuseColor));
         }).Strict()),
-        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Standard.V)));
+        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.V)));
     public static readonly SavedChannel ObjectIds = new(RenderWindow.StandardChannels.ObjectIds, "IndexOB",
         Some<Func<RhinoDoc, Seq<IdentitySource>>>(static document => toSeq(document.Objects.GetObjectList(ObjectType.AnyObject)).Map(found =>
             new IdentitySource((ushort)(RhinoMath.CRC32(0u, found.Id.ToByteArray()) & IdMask), Conversions.Present(found.Attributes.Name), Light(found.Attributes.DrawColor(document)))).Strict()),
-        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Standard.V)));
+        static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.V)));
     public static readonly SavedChannel WireframePoints = Wireframe(RenderWindow.StandardChannels.WireframePointsRGBA);
     public static readonly SavedChannel WireframeIsocurves = Wireframe(RenderWindow.StandardChannels.WireframeIsocurvesRGBA);
     public static readonly SavedChannel WireframeCurves = Wireframe(RenderWindow.StandardChannels.WireframeCurvesRGBA);
@@ -63,7 +63,7 @@ internal sealed partial class SavedChannel {
     public partial Seq<ExrLayer<PixelPass>> Layers(string name, PixelPass plane, LayerReader reader, Option<Camera> camera);
 
     private static SavedChannel Wireframe(RenderWindow.StandardChannels channel) =>
-        new(channel, channel.ToString(), None, static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Standard.Rgba)));
+        new(channel, channel.ToString(), None, static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Rgba)));
 
     private static Vector3 Light(Color color) => RampLight.Lights([new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B)], ChainScene.Working.Gamut)[0].AsVector3();
 

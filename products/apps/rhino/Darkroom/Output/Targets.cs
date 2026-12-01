@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Darkroom.Chain;
 using Darkroom.Queue;
 using Rasm.Imaging.Color;
@@ -36,7 +38,7 @@ internal sealed partial class TargetFile {
     public static readonly TargetFile Exr = new("exr", FileExtension.Create(".exr"), [OutputDepth.Float16, OutputDepth.Float32], Encoded(static (doc, source, target, _) =>
         target.Reader.Match(
                 Some: reader => Passes(doc, source, target, reader),
-                None: () => source.Linear.Map(beauty => Seq(new ExrLayer<PixelFrame>(None, beauty, target.Alpha ? ExrChannels.Standard.Rgba : ExrChannels.Standard.Rgb))))
+                None: () => source.Linear.Map(beauty => Seq(new ExrLayer<PixelFrame>(None, beauty, target.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb))))
             .Map(layers => (ImageFile)new ImageFile.Exr(
                 layers, target.ColorDepth, target.Codec, Some(ChainScene.Working.Gamut), Multipart: target.Reader.IsSome))));
     public static readonly TargetFile Dng = new("dng", FileExtension.Create(".dng"), [OutputDepth.Float32], Encoded(static (_, source, _, metadata) =>
@@ -92,7 +94,7 @@ internal sealed partial class TargetFile {
         from identities in channel.Identified(doc, source, frame)
         let named = identities.Map(static owner => (Name: Named(owner), Colors: Map((owner.Id, owner.Color))))
         let mattes = named.IsEmpty ? named : (Name: channel.Key.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
-        from painted in mattes.Traverse(matte => ImageFile.Matte(channel.Plane(frame), matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Standard.Rgba))).As()
+        from painted in mattes.Traverse(matte => ImageFile.Matte(channel.Plane(frame), matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba))).As()
         select channel.Layers(channel.PartName, channel.Plane(frame), reader, source.Scene.Camera) + painted;
 
     private static IO<ImageFile> Document(RhinoDoc doc, SaveSource source, OutputTarget target) =>
@@ -130,7 +132,14 @@ internal sealed record OutputBook(Lst<OutputTarget> Targets, OutputFolder Folder
 
     // --- [STATE]
 
-    private static readonly DictionaryCodec<OutputBook> Codec = ArchivableDictionaries.Json<OutputBook>(nameof(OutputBook), 5);
+    private static readonly DictionaryCodec<OutputBook> Codec = ArchivableDictionaries.Json(nameof(OutputBook), 6, Some(new RecordUpgrade<OutputBook>(static stored =>
+        from book in ArchivableDictionaries.Json<JsonObject>(nameof(OutputBook), 5).Decode(stored)
+        from read in ArchivableDictionaries.Decoded(nameof(OutputBook), () => {
+            foreach (JsonObject target in toSeq((book[nameof(Targets)] as JsonArray)?.OfType<JsonObject>()).Filter(static target => (string?)target[nameof(OutputTarget.Codec)] is "dwaa" or "dwab"))
+                target[nameof(OutputTarget.Codec)] = ExrCompression.Zip.Key;
+            return book.Deserialize<OutputBook>(ArchivableDictionaries.Options);
+        })
+        select read)));
 
     public static OutputBook Empty { get; } = new([OutputTarget.Default], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
 
