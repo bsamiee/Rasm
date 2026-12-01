@@ -174,15 +174,12 @@ auto DefinedObject<Base>::AddToDocNotification() -> void {
     if (!landed || !shown) {
         return;
     }
-    const bool replaces = this->ModelObjectId() == landed->source;
-    if (replaces) {
+    if (this->ModelObjectId() == landed->source) {
         static_cast<void>(input::drop(*shown->list, landed->held, std::nullopt));
     } else {
         for (input::Held& held : landed->held) {
             input::cancel(*shown->list, std::move(held));
         }
-    }
-    if (!replaces) {
         post([document = this->DocumentRuntimeSerialNumber(), copy = this->ModelObjectId()] {
             CRhinoDoc* const held = CRhinoDoc::FromRuntimeSerialNumber(document);
             if (const CRhinoObject* const object = held == nullptr ? nullptr : CRhinoObject::FromId(document, copy); object != nullptr) {

@@ -4,7 +4,6 @@
 #import <AppKit/NSEvent.h>
 
 #include <algorithm>
-#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -299,26 +298,9 @@ auto enabler_of(const ON_UUID& id) -> Enabler& {
     return *made.release();
 }
 
-auto replacement_of(const CRhinoObject& owner, display::List& list, std::vector<input::Held> held) -> CRhinoObject* {
-    const std::vector<double> values = list.values | std::views::transform(&display::Value::current) | std::ranges::to<std::vector>();
+auto replacement_of(const CRhinoObject&, display::List& list, std::vector<input::Held> held) -> CRhinoObject* {
     void* replacement = nullptr;
-    const RasmRhinoStatus status = input::raise(list,
-                                                {
-                                                    .values = values.data(),
-                                                    .text = nullptr,
-                                                    .replacement = &replacement,
-                                                    .value_count = values.size(),
-                                                    .text_count = 0U,
-                                                    .xform = std::bit_cast<RasmRhinoXform>(ON_Xform::IdentityTransformation),
-                                                    .point = std::bit_cast<RasmRhinoPoint>(ON_3dPoint::Origin),
-                                                    .object = identity_of(owner),
-                                                    .edit = 0U,
-                                                    .kind = RasmRhinoDisplayEventKindDropped,
-                                                });
-    for (input::Held& ended : held) {
-        input::cancel(list, std::move(ended));
-    }
-    return status == RasmRhinoStatusDone ? static_cast<CRhinoObject*>(replacement) : nullptr;
+    return input::drop(list, held, std::optional<void*&>{replacement}) == RasmRhinoStatusDone ? static_cast<CRhinoObject*>(replacement) : nullptr;
 }
 
 auto enable(CRhinoObject& owner, std::unique_ptr<CRhinoObjectGrips> grips) -> std::expected<void, Refusal> {
