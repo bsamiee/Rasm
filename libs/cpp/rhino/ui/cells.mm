@@ -1,5 +1,6 @@
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -62,6 +63,14 @@ auto extent_of(display::List& list, const RasmRhinoCell& row, display::Clock::ti
     return static_cast<float>(display::evaluate(list, display::viewless(list, now), 0U, row.extent));
 }
 
+auto size_of(const ON_2fSize& assigned, std::invocable auto natural) -> ON_2fSize {
+    const auto set = [](float side) { return side >= 1.0F; };
+    return set(assigned.cx) && set(assigned.cy) ? assigned : [&] {
+        const ON_2fSize measured = std::invoke(natural);
+        return ON_2fSize{set(assigned.cx) ? assigned.cx : measured.cx, set(assigned.cy) ? assigned.cy : measured.cy};
+    }();
+}
+
 auto spans(const display::List& list, const RasmRhinoCell& row) -> bool {
     return std::ranges::none_of(list.rows.cells, [&row](const RasmRhinoCell& other) { return other.panel == row.panel && other.row == row.row && other.column != 0U; });
 }
@@ -98,20 +107,22 @@ public:
 
     auto ComputeSize() const -> ON_2fSize override {
         const display::Clock::time_point now = display::Clock::now();
-        return found_of(overlay(), list_, cell_)
-            .transform([now](const Found& found) {
-                const RasmRhinoCell& row = found.row;
-                display::List& list = *found.list;
-                const float height = extent_of(list, row, now);
-                if (row.kind != RasmRhinoCellKindRow || row.caption.count == 0U || spans(list, row)) {
-                    return ON_2fSize{1.0F, height};
-                }
-                const display::Look look = display::style_look_of(list, display::viewless(list, now), row.style, RasmRhinoStyleStateIdle);
-                const RasmRhinoStyle& style = look.row;
-                const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size, static_cast<double>(style.tracking), style.flags);
-                return ON_2fSize{static_cast<float>(run.max.x - run.min.x) + (2.0F * style.inset_x), height};
-            })
-            .value_or(ON_2fSize{0.0F, 0.0F});
+        return size_of(Size(), [this, now] {
+            return found_of(overlay(), list_, cell_)
+                .transform([now](const Found& found) {
+                    const RasmRhinoCell& row = found.row;
+                    display::List& list = *found.list;
+                    const float height = extent_of(list, row, now);
+                    if (row.kind != RasmRhinoCellKindRow || row.caption.count == 0U || spans(list, row)) {
+                        return ON_2fSize{1.0F, height};
+                    }
+                    const display::Look look = display::style_look_of(list, display::viewless(list, now), row.style, RasmRhinoStyleStateIdle);
+                    const RasmRhinoStyle& style = look.row;
+                    const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size, static_cast<double>(style.tracking), style.flags);
+                    return ON_2fSize{static_cast<float>(run.max.x - run.min.x) + (2.0F * style.inset_x), height};
+                })
+                .value_or(ON_2fSize{0.0F, 0.0F});
+        });
     }
 
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override {
@@ -162,9 +173,11 @@ public:
         const display::Clock::time_point now = display::Clock::now();
         return commit_.visit(Overloaded{
             [this, now](const Edited& edited) {
-                return found_of(overlay_.lock(), edited.list, edited.cell)
-                    .transform([now](const Found& found) { return ON_2fSize{1.0F, extent_of(*found.list, found.row, now)}; })
-                    .value_or(ON_2fSize{1.0F, 0.0F});
+                return size_of(Size(), [this, now, &edited] {
+                    return found_of(overlay_.lock(), edited.list, edited.cell)
+                        .transform([now](const Found& found) { return ON_2fSize{1.0F, extent_of(*found.list, found.row, now)}; })
+                        .value_or(ON_2fSize{1.0F, 0.0F});
+                });
             },
             [this](const Typed&) { return CRhinoUserInterfaceTextBox::ComputeSize(); },
         });
@@ -319,7 +332,9 @@ public:
 
     auto ComputeSize() const -> ON_2fSize override {
         const display::Clock::time_point now = display::Clock::now();
-        return found_of(overlay_.lock(), list_, cell_).transform([now](const Found& found) { return ON_2fSize{1.0F, extent_of(*found.list, found.row, now)}; }).value_or(ON_2fSize{1.0F, 0.0F});
+        return size_of(Size(), [this, now] {
+            return found_of(overlay_.lock(), list_, cell_).transform([now](const Found& found) { return ON_2fSize{1.0F, extent_of(*found.list, found.row, now)}; }).value_or(ON_2fSize{1.0F, 0.0F});
+        });
     }
 
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override {
