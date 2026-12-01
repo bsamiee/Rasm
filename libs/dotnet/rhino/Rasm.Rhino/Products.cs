@@ -26,46 +26,40 @@ public static class Products {
     // --- [PRODUCTS]
 
     public static IO<T> Of<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        Maybe(call, member, line).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (member, line)))));
-
-    public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(call).Bind(product => Optional(product).Traverse(held => Validated(held, (member, line), None)).As());
-
-    public static IO<Seq<T>> Many<T>(Func<IEnumerable<T?>?> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(call).Bind(products => Listed(products, (member, line), required));
-
-    public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(Func<(IEnumerable<T?>? Values, TOut Out)> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(call).SelectMany(answered => Listed(answered.Values, (member, line), required), static (answered, values) => (values, answered.Out));
+        IO.lift(() => Checked(call(), (member, line), None));
 
     public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        IO.lift(call).Bind(answered => Optional(answered.Value).Match(
-            Some: held => Validated(held, (member, line), None).Map(valid => (valid, answered.Out)),
-            None: () => IO.fail<(T, TOut)>(Fault.Of(RhinoReason.Missing, (member, line)))));
+        IO.lift(() => call() switch { var (product, answer) => Checked(product, (member, line), None).Map(held => (held, answer)) });
+
+    public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
+        IO.lift(() => Optional(call()).Traverse(held => Checked(held, (member, line), None)).As());
+
+    public static IO<Seq<T>> Many<T>(Func<IEnumerable<T?>?> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
+        IO.lift(() => Listed(call(), (member, line), required));
+
+    public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(Func<(IEnumerable<T?>? Values, TOut Out)> call, bool required = true, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
+        IO.lift(() => call() switch { var (products, answer) => Listed(products, (member, line), required).Map(rows => (rows, answer)) });
 
     public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        IO.lift(Fin<TOut> () => call() switch {
-            (true, var value) => value,
-            _ => Fault.Of(RhinoReason.Declined, (member, line)),
-        });
+        IO.lift(() => call() switch { var (accepted, answer) => Fault.Unless(accepted, RhinoReason.Declined, (member, line)).Map(_ => answer) });
 
     public static IO<Unit> Accepted(Func<bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        IO.lift(() => call() ? Fin.Succ(unit) : Fault.Of(RhinoReason.Declined, (member, line)));
+        IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, (member, line)));
 
     public static IO<T> Copied<T>(T source) where T : GeometryBase =>
         IO.lift(() => Conversions.Required(source.Duplicate() as T, subject: source.ObjectType));
 
-    private static IO<Seq<T>> Listed<T>(IEnumerable<T?>? products, (string Member, int Line) caller, bool required) where T : class =>
-        Optional(products).Map(static rows => toSeq(rows).Strict()).Filter(rows => !required || !rows.IsEmpty).Match(
-            Some: rows => Each(rows.Map((row, index) => Optional(row).Match(
-                Some: held => Validated(held, caller, index),
-                None: () => IO.fail<T>(Fault.Of(RhinoReason.Missing, caller, index))))),
-            None: () => IO.fail<Seq<T>>(Fault.Of(RhinoReason.Missing, caller)));
+    private static Fin<Seq<T>> Listed<T>(IEnumerable<T?>? products, (string Member, int Line) caller, bool required) where T : class =>
+        Optional(products).Map(static rows => toSeq(rows).Strict()).Filter(rows => !required || !rows.IsEmpty)
+            .ToFin(Fault.Of(RhinoReason.Missing, caller))
+            .Bind(rows => Each(rows, (row, index) => Checked(row, caller, index)));
 
-    private static IO<T> Validated<T>(T product, (string Member, int Line) caller, Option<int> index) where T : class =>
-        IO.lift(() => product switch {
-            CommonObject geometry when !geometry.IsValidWithLog(out string log) => Fin.Fail<T>(Fault.Of(RhinoReason.Invalid, caller, index, Error.New(log))),
+    private static Fin<T> Checked<T>(T? product, (string Member, int Line) caller, Option<int> index) where T : class =>
+        product switch {
+            null => Fault.Of(RhinoReason.Missing, caller, index),
+            CommonObject geometry when !geometry.IsValidWithLog(out string log) => Fault.Of(RhinoReason.Invalid, caller, index, Error.New(log)),
             var held => held,
-        });
+        };
 
     // --- [SCOPES]
 
@@ -105,10 +99,19 @@ public static class Products {
 
     public static IO<Unit> Released(IO<Unit> release) => use(static () => new object(), _ => release).Map(unit);
 
-    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value) => Changed(read, write, _ => value);
+    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value) =>
+        IO.lift(read).Bind(prior => Released(() => write(prior)) >> IO.lift(() => write(value)));
 
-    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, Func<T, T> change) =>
-        IO.lift(read).Bind(prior => Released(() => write(prior)) >> IO.lift(() => write(change(prior))));
+    // --- [CELLS]
+
+    extension<T>(Ref<T> cell) {
+        public IO<T> Exchange(Func<T, T> next) =>
+            atomicIO(() => {
+                T held = cell.Value;
+                cell.Value = next(held);
+                return held;
+            });
+    }
 
     // --- [OWNERSHIP]
 
@@ -116,6 +119,11 @@ public static class Products {
 
     public static IO<T> Acquired<T>(IO<T> acquire, Func<T, IO<Unit>> release) =>
         IO.env.Bind(environment => use(acquire.Scoped(environment), release).Uninterruptible());
+
+    public static IO<Option<T>> Acquired<T>(IO<Option<T>> acquire) where T : IDisposable => Acquired(acquire.Map(static found => found.ToSeq())).Map(static held => held.Head);
+
+    public static IO<Seq<T>> Acquired<T>(IO<Seq<T>> acquire) where T : IDisposable =>
+        IO.env.Bind(environment => acquire.Scoped(environment).Bind(static rows => Released(Each(rows.Map(static row => IO.lift(row.Dispose))).Map(unit)).Map(_ => rows)).Uninterruptible());
 
     public static IO<Owned<T>> Owned<T>(IO<T> body) =>
         from parent in IO.env
@@ -155,37 +163,19 @@ public static class Products {
     public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable =>
         use(IO.lift(() => Conversions.Required(make(), member: member, line: line))).Bind(to).BracketFail();
 
-    public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) =>
-        Replaced(body, owned => {
-            Option<Owned<T>> held = slot.Value;
-            slot.Value = Some(owned);
-            return held;
-        });
+    public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));
 
     public static IO<T> Replace<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key, IO<T> body) =>
-        Replaced(body, owned => {
-            Option<Owned<T>> held = slots.Value.Find(key);
-            slots.Value = slots.Value.AddOrUpdate(key, owned);
-            return held;
-        });
+        Replaced(body, owned => slots.Exchange(held => held.AddOrUpdate(key, owned)).Map(held => held.Find(key)));
 
-    public static IO<Unit> Clear<T>(Ref<Option<Owned<T>>> slot) =>
-        atomicIO(() => {
-            Option<Owned<T>> held = slot.Value;
-            slot.Value = None;
-            return held;
-        }).Bind(Release);
+    public static IO<Unit> Clear<T>(Ref<Option<Owned<T>>> slot) => slot.Exchange(static _ => None).Bind(Release);
 
     public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key) =>
-        atomicIO(() => {
-            Option<Owned<T>> held = slots.Value.Find(key);
-            slots.Value = slots.Value.Remove(key);
-            return held;
-        }).Bind(Release);
+        slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release);
 
-    private static IO<T> Replaced<T>(IO<T> body, Func<Owned<T>, Option<Owned<T>>> swap) =>
+    private static IO<T> Replaced<T>(IO<T> body, Func<Owned<T>, IO<Option<Owned<T>>>> exchange) =>
         from fresh in Owned(body)
-        from prior in atomicIO(() => swap(fresh))
+        from prior in exchange(fresh)
         from released in Release(prior)
         select fresh.Value;
 
