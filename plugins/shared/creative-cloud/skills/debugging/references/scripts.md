@@ -24,6 +24,8 @@ Stops run through server `debugger` language `extendscript`, a Debug Adapter Pro
 - Breakpoints read `bound` once the engine lists them, and a breakpoint on a function's first line stands in for a function breakpoint
 - Uncaught throws stop as `exception` with their message, and a run then ends naming the thrown line
 - Conditions and hit counts run in the host, and logpoints print through `$.writeln` into the session output
+- Function frames hold scope `Local` and top-level frames `Global` alone, with script variables beside the host's, so `evaluate` reads them by name
+- Output lines `sandbox_extension_consume failed: 22 (Invalid argument)` are macOS warnings as Adobe's core lists installed apps, and no call failed
 - Frames of a body sent by `do javascript` name the script by a number and give its source by reference
 
 Host gates:
