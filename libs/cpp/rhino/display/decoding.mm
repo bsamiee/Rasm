@@ -896,14 +896,14 @@ auto values_of(std::span<const Value> live, std::span<const double> values, cons
     const auto rest = [](double value) { return Value{.current = value, .initial = value, .requested = value, .from = value, .changed = {}, .transition = {}}; };
     const auto defined = [&kept](const auto& row) {
         const auto& [index, shown, value] = row;
-        const bool settled = std::bit_cast<std::uint64_t>(shown.current) == std::bit_cast<std::uint64_t>(value);
+        const bool targeted = std::bit_cast<std::uint64_t>(shown.requested) == std::bit_cast<std::uint64_t>(value);
         return kept && kept->contains(index) ? shown
-                                             : Value{.current = value,
+                                             : Value{.current = targeted ? shown.current : value,
                                                      .initial = kept ? shown.initial : value,
-                                                     .requested = kept ? shown.requested : value,
-                                                     .from = settled ? shown.from : value,
-                                                     .changed = settled ? shown.changed : Clock::time_point{},
-                                                     .transition = settled ? shown.transition : RasmRhinoTransition{}};
+                                                     .requested = value,
+                                                     .from = targeted ? shown.from : value,
+                                                     .changed = targeted ? shown.changed : Clock::time_point{},
+                                                     .transition = targeted ? shown.transition : RasmRhinoTransition{}};
     };
     return live.size() != values.size()
                ? values | std::views::transform(rest) | std::ranges::to<std::vector>()
