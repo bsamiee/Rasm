@@ -121,7 +121,7 @@ struct Emitter {
 
     auto operator()(const ON_Circle& circle) const -> void {
         if (const std::optional<ON_Ellipse> moved = place(placement, ON_Ellipse{circle})) {
-            if (const auto [radius, _] = moved->radius; moved->IsCircle()) {
+            if (const auto& [radius, _] = moved->radius; moved->IsCircle()) {
                 cache.get().AddCircle(ON_Circle{moved->plane, radius}, object);
             } else {
                 cache.get().AddEllipse(*moved, object);
