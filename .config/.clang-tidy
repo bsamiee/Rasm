@@ -61,11 +61,6 @@ Checks:
     - -readability-named-parameter
 WarningsAsErrors: '*'
 
-# --- [HEADER_FILTERS]
-
-HeaderFilterRegex: '/(products|libs|tests)/'
-ExcludeHeaderFilterRegex: '/\.artifacts/'
-
 # --- [CHECK_OPTIONS]
 
 CheckOptions:
@@ -75,7 +70,7 @@ CheckOptions:
     bugprone-reserved-identifier.AllowedIdentifiers: '^__u[0-9]+$'
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
     bugprone-unsafe-functions.CustomFunctions: '^::memcpy$,,>copies object bytes, copy through std::ranges::copy or std::bit_cast;^::memset$,,>writes object bytes, value-initialize or fill through std::ranges::fill;^::strlen$,,>scans for a terminator, measure through std::string_view'
-    # A set value replaces the built-in list, so the value repeats it beside `rasm` functions
+    # A set value replaces the built-in list, so each value repeats it beside `rasm` functions and outcome types
     bugprone-unused-return-value.CheckedFunctions: >-
         ^::std::async$;^::std::launder$;^::std::remove$;^::std::remove_if$;^::std::unique$;^::std::unique_ptr::release$;^::std::basic_string::empty$;
         ^::std::vector::empty$;^::std::back_inserter$;^::std::distance$;^::std::find$;^::std::find_if$;^::std::inserter$;^::std::lower_bound$;
@@ -89,7 +84,9 @@ CheckOptions:
         ^::pthread_mutex_trylock$;^::readdir$;^::readlink$;^::recvmsg$;^::regexec$;^::scandir$;^::semget$;^::setjmp$;^::shm_open$;^::shmget$;
         ^::sigismember$;^::strcasecmp$;^::strsignal$;^::ttyname$;
         ^::rasm::.*$
-    bugprone-unused-return-value.CheckedReturnTypes: '^::std::(expected|optional|error_code|unique_ptr)$'
+    bugprone-unused-return-value.CheckedReturnTypes: '^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::boost::system::error_code$;^::std::optional$;^::std::unique_ptr$'
+    # Copy and move members a base deletes stay undeclared
+    cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
     # Macro bodies hold their author's conditionals, which the expanding function never wrote
@@ -136,8 +133,9 @@ CustomChecks:
             Message: 'Alternative read through `std::get` or `std::get_if`, fold the variant through its `visit` member'
     - Name: type-test
       Query: |
+          let same expr(anyOf(declRefExpr(to(varDecl(hasName("::std::is_same_v")))), unresolvedLookupExpr(hasAnyDeclaration(namedDecl(hasName("::std::is_same_v"))))))
           match callExpr(callee(functionDecl(anyOf(hasName("::std::holds_alternative"), cxxMethodDecl(hasName("index"), ofClass(hasName("::std::variant"))))))).bind("test")
-          match ifStmt(isConstexpr(), hasCondition(hasDescendant(expr(anyOf(declRefExpr(to(varDecl(hasName("::std::is_same_v")))), unresolvedLookupExpr(hasAnyDeclaration(namedDecl(hasName("::std::is_same_v"))))))))).bind("branch")
+          match ifStmt(isConstexpr(), hasCondition(anyOf(same, hasDescendant(same)))).bind("branch")
       Diagnostic:
           - BindName: test
             Message: 'Type test on a variant, fold the variant through its `visit` member'
@@ -146,7 +144,7 @@ CustomChecks:
     - Name: rtti
       Query: |
           let typeInfo qualType(hasDeclaration(cxxRecordDecl(hasName("::std::type_info"))))
-          let foreign cxxRecordDecl(isExpansionInSystemHeader())
+          let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
           match cxxDynamicCastExpr(unless(hasDestinationType(qualType(anyOf(pointsTo(foreign), references(foreign)))))).bind("query")
           match expr(hasType(typeInfo), unless(anyOf(declRefExpr(), memberExpr(), callExpr(), castExpr(), parenExpr(), unaryOperator(), binaryOperator(), conditionalOperator(), binaryConditionalOperator(), opaqueValueExpr(), cxxDefaultArgExpr(), materializeTemporaryExpr(), exprWithCleanups(), constantExpr(), substNonTypeTemplateParmExpr()))).bind("query")
       Diagnostic:
@@ -154,7 +152,7 @@ CustomChecks:
             Message: 'Run-time type query, fold a variant through its `visit` member or dispatch through a virtual member'
     - Name: const-cast
       Query: |
-          let foreign callExpr(callee(functionDecl(isExpansionInSystemHeader())))
+          let foreign callExpr(callee(functionDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))))
           match cxxConstCastExpr(unless(hasParent(foreign)), unless(hasParent(implicitCastExpr(hasParent(foreign))))).bind("cast")
       Diagnostic:
           - BindName: cast
@@ -163,7 +161,8 @@ CustomChecks:
       Query: |
           let stated hasMethod(cxxConstructorDecl(isCopyConstructor(), unless(isImplicit())))
           let deprecated hasMethod(cxxMethodDecl(anyOf(cxxDestructorDecl(), isCopyAssignmentOperator()), unless(isImplicit())))
-          let copyable cxxRecordDecl(anyOf(has(fieldDecl()), isDerivedFrom(cxxRecordDecl(has(fieldDecl())))), unless(hasMethod(cxxConstructorDecl(isCopyConstructor(), anyOf(isPrivate(), isDeleted())))), anyOf(stated, unless(deprecated)))
+          let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
+          let copyable cxxRecordDecl(anyOf(has(fieldDecl()), isDerivedFrom(cxxRecordDecl(has(fieldDecl())))), unless(hasMethod(cxxConstructorDecl(isCopyConstructor(), anyOf(isPrivate(), isDeleted())))), anyOf(stated, unless(deprecated), unless(foreign)))
           match cxxConstructorDecl(isCopyConstructor(), unless(isInstantiated()), hasAnyConstructorInitializer(cxxCtorInitializer(isBaseInitializer(), withInitializer(cxxConstructExpr(hasDeclaration(cxxConstructorDecl(isDefaultConstructor(), ofClass(copyable)))))))).bind("constructor")
       Diagnostic:
           - BindName: constructor
@@ -197,7 +196,7 @@ CustomChecks:
       Query: |
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
           let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())))
-          match parmVarDecl(hasType(pointer), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda())))))).bind("parameter")
+          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda())))))).bind("parameter")
           match functionDecl(signature, returns(pointer)).bind("return")
       Diagnostic:
           - BindName: parameter
@@ -218,7 +217,7 @@ CustomChecks:
             Message: '`std::pair` or `std::tuple` parameter, take an aggregate naming each field'
     - Name: sentinel-return
       Query: |
-          match returnStmt(hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral()))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound")))))))).bind("return")
+          match returnStmt(hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral(equals(1))))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound")))))))).bind("return")
       Diagnostic:
           - BindName: return
             Message: 'Sentinel return standing for absence or failure, return `std::optional` or `std::expected`'
@@ -255,10 +254,13 @@ CustomChecks:
     - Name: loop-accumulator
       Query: |
           let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
-          let reread hasDescendant(declRefExpr(to(varDecl(equalsBoundNode("accumulator")))))
+          let accumulated declRefExpr(to(varDecl(equalsBoundNode("accumulator"))))
+          let reread hasDescendant(accumulated)
           let control anyOf(forStmt(equalsBoundNode("loop"), hasCondition(reread)), whileStmt(equalsBoundNode("loop"), hasCondition(reread)), doStmt(equalsBoundNode("loop"), hasCondition(reread)))
           let growth cxxMethodDecl(hasAnyName("push_back", "emplace_back", "push_front", "emplace_front", "insert", "emplace", "append", "append_range", "insert_range", "prepend_range"))
-          match expr(hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), anyOf(binaryOperator(hasAnyOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="), hasLHS(ignoringParenImpCasts(accumulator))), unaryOperator(hasAnyOperatorName("++", "--"), hasUnaryOperand(ignoringParenImpCasts(accumulator))), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--"), hasArgument(0, ignoringParenImpCasts(accumulator))), binaryOperator(hasOperatorName("="), hasLHS(ignoringParenImpCasts(accumulator)), hasRHS(reread)), cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(accumulator)), hasArgument(1, reread)), cxxMemberCallExpr(callee(growth), on(ignoringParenImpCasts(accumulator)))), unless(hasAncestor(stmt(control)))).bind("step")
+          let fold expr(anyOf(binaryOperator(hasAnyOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="), hasLHS(ignoringParenImpCasts(accumulated))), unaryOperator(hasAnyOperatorName("++", "--"), hasUnaryOperand(ignoringParenImpCasts(accumulated))), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--"), hasArgument(0, ignoringParenImpCasts(accumulated))), binaryOperator(hasOperatorName("="), hasLHS(ignoringParenImpCasts(accumulated)), hasRHS(reread)), cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(accumulated)), hasArgument(1, reread)), cxxMemberCallExpr(callee(growth), on(ignoringParenImpCasts(accumulated)))))
+          let read stmt(equalsBoundNode("loop"), hasDescendant(expr(accumulated, unless(hasAncestor(fold)))))
+          match expr(hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), forEachDescendant(accumulator), fold, unless(hasAncestor(stmt(control))), unless(hasAncestor(read))).bind("step")
       Diagnostic:
           - BindName: step
             Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`'
