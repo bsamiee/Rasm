@@ -270,6 +270,7 @@ class _Plan(msgspec.Struct, frozen=True):
     size: tuple[int, int]
     limit: float
     model: str
+    watch: str | None
 
     @property
     def copy(self) -> Path:
@@ -822,25 +823,26 @@ def _pushed(push: dict[str, Any], name: str, /) -> _Fact | None:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-async def _watched(socket: Path, title: str, /) -> _Fact | None:
-    if shutil.which("zellij") is None:
+async def _watched(socket: Path, title: str, session: str | None, /) -> _Fact | None:
+    if session is None or shutil.which("zellij") is None:
         return None
     outside = {key: value for key, value in os.environ.items() if not key.startswith("ZELLIJ")}
     listed = (await anyio.run_process(("zellij", "list-sessions", "-n"), env=outside, check=False)).stdout
-    exited = re.search(rb"^agents \[.*EXITED", listed, re.MULTILINE) is not None
+    named = re.escape(session.encode())
+    exited = re.search(rb"^" + named + rb" \[.*EXITED", listed, re.MULTILINE) is not None
     if exited:
-        await anyio.run_process(("zellij", "delete-session", "--force", "agents"), env=outside, check=False)
-    if exited or re.search(rb"^agents \[", listed, re.MULTILINE) is None:
-        await anyio.run_process(("zellij", "attach", "--create-background", "agents"), env=outside, check=False)
+        await anyio.run_process(("zellij", "delete-session", "--force", session), env=outside, check=False)
+    if exited or re.search(rb"^" + named + rb" \[", listed, re.MULTILINE) is None:
+        await anyio.run_process(("zellij", "attach", "--create-background", session), env=outside, check=False)
     with anyio.move_on_after(_ANSWER):
-        while b"terminal_" not in (await anyio.run_process(("zellij", "--session", "agents", "action", "list-panes"), env=outside, check=False)).stdout:
+        while b"terminal_" not in (await anyio.run_process(("zellij", "--session", session, "action", "list-panes"), env=outside, check=False)).stdout:
             pass
     viewer = ("tmux", "-S", socket.name, "attach", "-f", "read-only,ignore-size", "-t", "preview")
-    opened = await anyio.run_process(("zellij", "--session", "agents", "run", "--close-on-exit", "--cwd", str(socket.parent), "--name", title, "--", *viewer), env=outside, check=False)
+    opened = await anyio.run_process(("zellij", "--session", session, "run", "--close-on-exit", "--cwd", str(socket.parent), "--name", title, "--", *viewer), env=outside, check=False)
     pane = opened.stdout.decode().strip()
     if opened.returncode or not pane:
         return _Fact("watch", f"zellij run failed, exit {opened.returncode}, {_cut(opened.stderr.decode().strip())}")
-    await anyio.run_process(("zellij", "--session", "agents", "action", "mute-pane", "--pane-id", pane), env=outside, check=False)
+    await anyio.run_process(("zellij", "--session", session, "action", "mute-pane", "--pane-id", pane), env=outside, check=False)
     return None
 
 
@@ -861,7 +863,7 @@ async def _live(plan: _Plan, layout: _Layout, /) -> _Live:
         try:
             client, pid = await terminal.client()
             await terminal.run(f"set-hook -g client-detached \"if -F '#{{==:#{{hook_client}},{client}}}' kill-server\"")
-            watched = await _watched(socket, f"preview {plan.name} {label}")
+            watched = await _watched(socket, f"preview {plan.name} {label}", plan.watch)
             for step in (None, *plan.steps):
                 mark = anyio.current_time()
                 await terminal.act(step)
@@ -1010,17 +1012,17 @@ def preview(
     layout: tuple[_Layout, ...] = (_Layout.FULLSCREEN, _Layout.MAIN),
     size: Annotated[tuple[int, int], Parameter(validator=Number(gt=0), negative="")] = (120, 40),
     limit: Annotated[float, Parameter(validator=Number(gt=_QUIET))] = 5.0,
+    watch: str | None = None,
 ) -> int:
     """Validate a built mod, run it in a terminal per layout beside a recorder, draw its sites in a headless session on the remote surfaces, mount them on each surface that raises them, and report each stage.
 
-    Each terminal run opens a read-only pane in Zellij session agents when zellij is installed.
-
     Args:
-        bundle: Built plugin folder holding .claude-plugin/plugin.json, as nx build writes it.
+        bundle: Built plugin folder holding .claude-plugin/plugin.json, as the bundle build writes it.
         step: key:KEYS as tmux names them (key:C-x Tab), type:TEXT typed then Enter, call:TOOL JSON and say:TEXT typed as prompts the model answers with that tool call or TEXT (a JSON string body), wait:REGEX over debug-log lines, or resize:COLUMNS ROWS; each step settles and adds a state.
         layout: Terminal layouts run, each a session of its own; --empty-layout runs none.
         size: Terminal columns and rows.
         limit: Seconds a step waits for activity and then quiet.
+        watch: Zellij session showing each terminal run in a read-only pane, created in the background when absent.
 
     Returns:
         1 on a validation error or a fault, 130 on an interrupt, else 0.
@@ -1037,7 +1039,7 @@ def preview(
     bodies: list[bytes] = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Endpoint, bodies))
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    plan = _Plan(work, name, step, size, limit, f"http://127.0.0.1:{server.server_address[1]}")
+    plan = _Plan(work, name, step, size, limit, f"http://127.0.0.1:{server.server_address[1]}", watch)
     body = anyio.run(_staged, plan, validation, layout, source, bodies) if validation.success else ()
     server.shutdown()
     _purged(work, work)

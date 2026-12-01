@@ -18,8 +18,8 @@ Hooks, declared tools, and agent types share one `host` call and one runtime. Te
 `host(on, mod, ...mods)` takes one or more mods, a library's (`enforce(policy)`) the same shape as a plugin's own:
 - Tables chain in argument order, the first outermost, so each mod's `next(e)` reaches the next mod's hook before the engine
 - Layers merge into one runtime, and hooks, `turn.step` streams, tools, and agent types merge across mods
-- The first mod alone declares `render` or `band`, and a later mod declaring either fails to type-check
-- `enforce(policy)` from `@rasm/claude-code/enforcement` is a mod: it judges tool calls and their output by a `@rasm/agent-policy` policy, its refusals and notes in report lines
+- `render` and `band` belong to the first mod alone, and a later mod declaring either fails to type-check
+- `enforce(policy)` from `@rasm/claude-code/enforcement` is a mod: it judges tool calls and their output by a policy, its refusals and notes in report lines
 
 ## [03]-[BUDGETS]
 
@@ -61,4 +61,3 @@ Every layer and handler reads the library's services and the platform services b
 - `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect's platform services over the engine's calls, one argument vector per spawn and no shell, each handle's `pid` 0
 - `Bash` from `@rasm/claude-code/bash`: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
 - `exec` of `Bash.shell` runs one parsed command as the Bash tool's shell would, its handle holding the program's pid, and needs the plugin's `hooks/main.wasm`
-- Service keys follow the deterministic form the Effect language service checks: `@rasm/<package>/<path>/<Name>`

@@ -131,7 +131,7 @@ host(on, {
 [TYPES]:
 - Tree helpers state their return type (`(call: Call): Element<Calls> =>`), or `_tag` widens to `string` and the tree fails to compile
 - Branches of `next()` and an own tree inside `Service.use` or `Effect.flatMap` state the union (`Effect.Effect<Element | RenderElement, F>`) or move into `Effect.gen`
-- Service keys follow the deterministic form `@rasm/<package>/<path>/<Name>`, which the Effect language service checks
+- Service keys follow the deterministic form `<package>/<path>/<Name>`, `<package>` the mod's `package.json` `name`, which the Effect language service checks
 - Nested calls take the pipe form the language service asks for: `held.pipe(SubscriptionRef.changes)`, `held.pipe(form, Effect.succeed)`
 - Log lines are a fixed subject and `Effect.annotateLogs` values (`Effect.logWarning('ask failed', cause).pipe(Effect.annotateLogs({ url }))`), never an interpolated subject
 
@@ -139,17 +139,17 @@ host(on, {
 
 Build from the smallest site that carries the fact, and add a site only when the fact outgrows it:
 1. Pick the reader and lifetime of each fact in `references/model.md`: a person's glance, a person's decision, a lasting view, or a model's fact
-2. Start the plugin from `plugins/claude/risman` (`package.json`, `vite.config.ts`, `hooks/hooks.json`, tsconfigs), keeping `@rasm/claude-code`, `@rasm/vite`, `effect`, `vite`, tag `host:claude-code`, and `nx.sync.ignoredDependencies: ["@rasm/vite"]`, with `vite.config.ts` exporting `defineConfig(claudeCodePlugin(import.meta.dirname))` of `@rasm/vite/claude-code-plugin`; `hooks/register.ts` declares `function register(on: On)` calling `host` and ends with `export { register }`
+2. Lay out the plugin as the kit of `references/preview.md`, `hooks/register.ts` declaring `function register(on: On)` that calls `host` and ending with `export { register }`
 3. Write the state owner: one service with a `SubscriptionRef` in `layer`, written by the hooks that observe the facts
 4. Draw one row: a decoration of an engine row (`references/transcript.md`, `templates/transcript.ts`) or a band row (`references/prompt.md`, `templates/above-prompt.ts`)
 5. Move a list that outgrows one row into a pane opened by a band press (`references/panes.md`, `templates/pane.ts`)
 6. Ask a decision only the person holds with `ask`, and send the answer on through the hook's own answer (`references/model.md`, `templates/ask.ts`)
 7. Declare model-callable tools and agent types the mod serves (`references/events.md`, `templates/runner-tool.ts`)
 8. Set a theme only on the person's ask, previewed before it stays (`references/themes.md`)
-9. Check: `nx run @rasm/<project>:check--tsc`, then `nx build @rasm/<project>`, then `scripts/preview.py` on the build with steps reaching every state the mod draws (`references/preview.md`)
+9. Check: `tsc --noEmit -p <tsconfig>`, then the bundle build, then `scripts/preview.py` on the bundle with steps reaching every state the mod draws (`references/preview.md`)
 10. Read each surface's trees and the `model` line before claiming a site works there, as the preview paints the terminal alone
 
-Templates compile against the library on every change through `nx run @rasm/sazandeh:check--tsc`; a template that fails is a library change to answer, never a template to delete.
+Templates compile against the library; a template that fails is a library change to answer, never a template to delete.
 
 ## [05]-[ASSETS]
 

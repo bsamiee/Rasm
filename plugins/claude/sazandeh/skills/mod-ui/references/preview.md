@@ -4,13 +4,15 @@
 
 ## [01]-[MOUNT]
 
-Templates and draft modules become mod bundles in a scratch kit under the repository's ignored `.cache/`, never committed:
-1. Kit: `.cache/mod-preview/<name>/` holding `.claude-plugin/plugin.json` (`name`, `version`, `description`), `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`), `hooks/register.ts` (the module), `package.json` (`name`, `private`, `type: module`), and `vite.config.ts` exporting `defineConfig(claudeCodePlugin(import.meta.dirname))` from `@rasm/vite/claude-code-plugin`
-2. Link: `ln -s ../../../plugins/claude/sazandeh/node_modules <kit>/node_modules`, as the plugin's `node_modules` holds `@rasm/claude-code`, `@rasm/vite`, `effect`, and `vite`
-3. Build: `node_modules/.bin/vite build --outDir dist --emptyOutDir` inside the kit
+Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folder git ignores, never committed:
+1. Kit: `<kit>/` holding `.claude-plugin/plugin.json` (`name`, `version`, `description`), `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`), `hooks/register.ts` (the module), and `package.json` (`name`, `private`, `type: module`)
+2. Dependencies: `<kit>/node_modules` holding `@rasm/claude-code` and `effect`, installed there or linked from a folder holding them
+3. Build: a bundler writing `<kit>/dist` with `.claude-plugin/plugin.json`, each module as `hooks/<name>.js`, and `hooks/hooks.json` naming those files
 4. Validate: `claude plugin validate <kit>/dist`, whose `author` warning changes nothing for a local mod
 5. Preview: `uv run --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
 6. Delete the kit once the report is read
+
+Bundles emit ES modules with `claude-code` external, modules preserved, and names unmangled, each file under 1 MiB, as `claude plugin validate` reads the bundled source.
 
 States reached only past auto mode take a kit `hooks/register.ts` wrapping the template in `template.ts`, one matched allow per tool, as validate refuses an unmatched `tool.check` beside another hook on it in one bundle:
 
@@ -27,11 +29,11 @@ function register(on: On) {
 export { register };
 ```
 
-Mods of the repository take their Nx build output in place of a kit: `.artifacts/vite/@rasm/<project>` after `nx build @rasm/<project>`.
+Built mod plugins take their bundle folder in place of a kit.
 
 ## [02]-[RUN]
 
-`preview.py <bundle> [--step KIND:VALUE]... [--layout fullscreen|main]... [--empty-layout] [--size COLUMNS ROWS] [--limit SECONDS]`:
+`preview.py <bundle> [--step KIND:VALUE]... [--layout fullscreen|main]... [--empty-layout] [--size COLUMNS ROWS] [--limit SECONDS] [--watch SESSION]`:
 
 | [INDEX] | [STEP]               | [EFFECT]                                                                     |
 | :-----: | :------------------- | :--------------------------------------------------------------------------- |
@@ -45,6 +47,7 @@ Mods of the repository take their Nx build output in place of a kit: `.artifacts
 - Both layouts run by default, at 120x40; `--size 160 40` docks panes and raises `BesidePrompt` in fullscreen, 110 columns being the dock's floor
 - `--limit` bounds each step, and a step under an animation or a dialog reads `unsettled after`
 - `--empty-layout` skips the terminal and runs validate, mount, and session alone, about 5 s
+- `--watch <session>` shows each terminal run in a read-only pane of that Zellij session, created in the background when absent
 - Fake model replies answer each `call:` and `say:` step once, in step order, and every other request with `PREVIEW-REPLY`, spending no tokens
 - Steps typed while a call runs join that call's result message, and each still gets its own answer
 - Agents read their prompt as a step, so `call:Agent {"prompt":"call:Bash {…}","run_in_background":true}` runs a call inside a background agent; four such steps hold four calls running at once
