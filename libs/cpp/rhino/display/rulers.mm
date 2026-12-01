@@ -2,6 +2,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -107,53 +108,51 @@ struct Glyphs {
 
 auto direction_of(ON_3dVector vector) -> ON_3dVector { return vector.Unitize() ? vector : ON_3dVector::ZeroVector; }
 
-auto last_place_of(int places) -> double { return places <= 0 ? 1.0 : places == 1 ? 1.0 / 60.0 : 1.0 / (3600.0 * std::pow(10.0, places - 2)); }
-
-auto resolution_of(double radians, int resolution) -> int {
-    const double degrees = radians * 180.0 / std::numbers::pi;
-    const auto rounded = [degrees](int places) { return std::round(degrees / last_place_of(places)) * last_place_of(places); };
-    const double exact = rounded(resolution);
-    return *std::ranges::find_if(std::views::iota(0, std::max(resolution, 0) + 1), [&](int places) { return std::fabs(rounded(places) - exact) <= 0.5 * last_place_of(resolution); });
+auto decimal(double base) {
+    return [base](int places) { return std::pow(base, -places); };
 }
 
-auto depth_of(double step, double base, int deepest) -> int {
-    const auto whole = [step, base](int places) {
-        const double scaled = step * std::pow(base, places);
-        return std::fabs(std::round(scaled) - scaled) <= ON_SQRT_EPSILON * std::max(1.0, std::fabs(scaled));
-    };
+auto sexagesimal(int places) -> double { return places <= 0 ? 1.0 : places == 1 ? 1.0 / 60.0 : 1.0 / (3600.0 * std::pow(10.0, places - 2)); }
+
+auto places_of(double value, int deepest, std::invocable<int> auto place) -> int {
+    const auto rounded = [value, &place](int places) { return std::round(value / place(places)) * place(places); };
+    const double exact = rounded(deepest);
+    const double tolerance = std::max(0.5 * place(deepest), ON_SQRT_EPSILON * std::fabs(value));
     const auto places = std::views::iota(0, std::max(deepest, 0) + 1);
-    const auto found = std::ranges::find_if(places, whole);
+    const auto found = std::ranges::find_if(places, [&](int held) { return std::fabs(rounded(held) - exact) <= tolerance; });
     return found == places.end() ? std::max(deepest, 0) : *found;
 }
 
 auto arc_digits_of(ON_DimStyle::angle_format display, double step) -> int {
     switch (display) {
     case ON_DimStyle::angle_format::DecimalDegrees:
-        return depth_of(step * 180.0 / std::numbers::pi, 10.0, 6);
+        return places_of(step * ON_RADIANS_TO_DEGREES, 6, decimal(10.0));
     case ON_DimStyle::angle_format::DegMinSec:
-        return resolution_of(step, 6);
+        return places_of(step * ON_RADIANS_TO_DEGREES, 6, sexagesimal);
     case ON_DimStyle::angle_format::Radians:
-        return depth_of(step, 10.0, 6);
+        return places_of(step, 6, decimal(10.0));
     case ON_DimStyle::angle_format::Grads:
-        return depth_of(step * 200.0 / std::numbers::pi, 10.0, 6);
+        return places_of(step * 200.0 / ON_PI, 6, decimal(10.0));
     }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
 
 auto digits_of(const RasmRhinoFormat& shown, double step, std::optional<const CRhinoDoc&> document) -> int {
     switch (shown.kind) {
     case RasmRhinoFormatKindLength: {
         const ON::OBSOLETE_DistanceDisplayMode display = (document ? document->Properties().ModelUnitsAndTolerances() : ON_3dmUnitsAndTolerances::Millimeters).DistanceDisplayMode();
-        return depth_of(step, shown.dimension <= 1 && display != ON::OBSOLETE_DistanceDisplayMode::Decimal ? 2.0 : 10.0, 7);
+        return places_of(step, 7, decimal(shown.dimension <= 1 && display != ON::OBSOLETE_DistanceDisplayMode::Decimal ? 2.0 : 10.0));
     }
     case RasmRhinoFormatKindAngle:
         return arc_digits_of(ON_DimStyle::AngleFormatFromUnsigned(shown.angle), step);
     case RasmRhinoFormatKindNumber:
-        return depth_of(step * shown.factor, 10.0, 7);
+        return places_of(step * shown.factor, 7, decimal(10.0));
     case RasmRhinoFormatKindSplit:
-        return depth_of(step, 10.0, 7);
+        return places_of(step, 7, decimal(10.0));
     case RasmRhinoFormatKindItem:
         return shown.digits;
     }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
 
 auto digest_of(const ON_SHA1& sha1) -> std::uint64_t {
@@ -719,7 +718,7 @@ auto angle_of(const RasmRhinoFormat& shown, double value, std::optional<const CR
     const ON_DimStyle::angle_format display = ON_DimStyle::AngleFormatFromUnsigned(shown.angle);
     const int resolution = shown.digits >= 0 ? shown.digits : style.AngleResolution();
     style.SetAngleFormat(display);
-    style.SetAngleResolution(display == ON_DimStyle::angle_format::DegMinSec ? resolution_of(value, resolution) : resolution);
+    style.SetAngleResolution(display == ON_DimStyle::angle_format::DegMinSec ? places_of(value * ON_RADIANS_TO_DEGREES, resolution, sexagesimal) : resolution);
     ON_wString text;
     ON_TextContent::FormatAngleMeasurement(value, &style, nullptr, text);
     return text;
