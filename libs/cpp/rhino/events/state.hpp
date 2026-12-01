@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <compare>
+#include <cstdint>
 #include <expected>
 #include <flat_map>
 #include <functional>
@@ -20,6 +22,7 @@ namespace rasm::rhino::events {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Watch {
+    std::array<std::uint8_t, sizeof(ON_UUID)> product;
     RasmRhinoEventKind kind;
     RasmRhinoHeadlessFlags headless;
 
@@ -87,9 +90,13 @@ public:
 private:
     auto start(const Watch& watch) -> std::expected<void, Refusal>;
 
+    auto claim(const Watch& watch) -> std::expected<Watcher, Refusal>;
+
     auto reconcile(const Watch& watch) -> void;
 
-    ON_UUID product_;
+    static inline constinit std::flat_multimap<Watch, Watcher>* idle_ = nullptr;
+
+    std::array<std::uint8_t, sizeof(ON_UUID)> product_;
     std::shared_ptr<Subscriptions> subscriptions_;
     std::flat_map<Watch, Watcher> watchers_;
 };

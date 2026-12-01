@@ -1,9 +1,11 @@
 #include <dispatch/dispatch.h>
 
+#include <array>
 #include <bit>
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <flat_map>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -129,6 +131,8 @@ public:
 
     ~Watching() override = default;
 
+    auto serve(const std::weak_ptr<Subscriptions>& subscriptions) -> void { subscriptions_ = subscriptions; }
+
 protected:
     auto emit(RasmRhinoEventKind kind, const RasmRhinoEventInput& input, std::shared_ptr<const void> read = nullptr) const -> void {
         if (kind != watch_.kind) {
@@ -148,13 +152,14 @@ protected:
         if (watch_.kind != RasmRhinoEventKindDeleteLayerCheck || !::RhinoIsMainThread()) {
             return std::nullopt;
         }
-        const std::shared_ptr<Subscriptions> held = subscriptions_.lock();
+        const std::weak_ptr<Subscriptions> subscriptions = subscriptions_;
+        const std::shared_ptr<Subscriptions> held = subscriptions.lock();
         RasmRhinoLayerDeletion decided = RasmRhinoLayerDeletionAll;
         for (const RasmRhinoHandle handle : held == nullptr ? std::vector<RasmRhinoHandle>{} : held->select(watch_)) {
             if (decided == RasmRhinoLayerDeletionNone) {
                 break;
             }
-            const RasmRhinoLayerDeletion answered = answer_of(subscriptions_, handle, document, layer_index_list, prompt);
+            const RasmRhinoLayerDeletion answered = answer_of(subscriptions, handle, document, layer_index_list, prompt);
             decided = answered == RasmRhinoLayerDeletionAll ? decided : answered;
         }
         return decided;
@@ -168,11 +173,12 @@ private:
     };
 
     auto deliver(const RasmRhinoEventInput& input) const -> void {
-        const std::shared_ptr<Subscriptions> held = subscriptions_.lock();
+        const std::weak_ptr<Subscriptions> subscriptions = subscriptions_;
+        const std::shared_ptr<Subscriptions> held = subscriptions.lock();
         RasmRhinoEventAnswer unread{.layer_index_list = nullptr, .layer_deletion = RasmRhinoLayerDeletionAll};
         const RasmRhinoEvent event{.input = input, .answer = &unread, .kind = watch_.kind};
         for (const RasmRhinoHandle handle : held == nullptr ? std::vector<RasmRhinoHandle>{} : held->select(watch_)) {
-            notify(subscriptions_, &Subscriptions::callbacks, handle, event);
+            notify(subscriptions, &Subscriptions::callbacks, handle, event);
         }
     }
 
@@ -343,7 +349,8 @@ auto enable(Watcher watcher, bool enabled) -> void {
     watcher.visit([enabled](auto defined) { defined.get().Enable(enabled); });
 }
 
-auto watcher_of(const Watch& watch, const std::weak_ptr<Subscriptions>& subscriptions, const ON_UUID& product) -> std::expected<Watcher, Refusal> {
+auto watcher_of(const Watch& watch, const std::weak_ptr<Subscriptions>& subscriptions) -> std::expected<Watcher, Refusal> {
+    const auto product = std::bit_cast<ON_UUID>(watch.product);
     const bool documents = has_flag(watch.headless, RasmRhinoHeadlessFlagBitsDocuments);
     const bool application = has_flag(watch.headless, RasmRhinoHeadlessFlagBitsApplication);
     switch (watch.kind) {
@@ -377,18 +384,23 @@ auto watcher_of(const Watch& watch, const std::weak_ptr<Subscriptions>& subscrip
 }
 
 State::State(const ON_UUID& product)
-    : product_{product}, subscriptions_{std::make_shared<Subscriptions>()} {}
+    : product_{std::bit_cast<std::array<std::uint8_t, sizeof(ON_UUID)>>(product)}, subscriptions_{std::make_shared<Subscriptions>()} {
+    if (idle_ == nullptr) {
+        idle_ = std::make_unique<std::flat_multimap<Watch, Watcher>>().release();
+    }
+}
 
 State::~State() {
-    for (const Watcher watcher : watchers_.values()) {
+    for (const auto& [watch, watcher] : watchers_) {
         enable(watcher, false);
+        idle_->emplace(watch, watcher);
     }
     subscriptions_->clear();
 }
 
 auto State::register_watcher(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
     return flag_set_of<RasmRhinoHeadlessFlagBitsDocuments, RasmRhinoHeadlessFlagBitsApplication>(headless).and_then([this, kind, callbacks](RasmRhinoHeadlessFlags flags) {
-        const Watch watch{.kind = kind, .headless = flags};
+        const Watch watch{.product = product_, .kind = kind, .headless = flags};
         return start(watch).and_then([this, &watch, callbacks] {
             const std::expected<RasmRhinoHandle, Refusal> added = subscriptions_->add(watch, callbacks);
             reconcile(watch);
@@ -402,7 +414,18 @@ auto State::unregister_watcher(RasmRhinoHandle watcher) -> std::expected<void, R
 }
 
 auto State::start(const Watch& watch) -> std::expected<void, Refusal> {
-    return watchers_.contains(watch) ? std::expected<void, Refusal>{} : watcher_of(watch, subscriptions_, product_).transform([this, &watch](Watcher watcher) { watchers_.emplace(watch, watcher); });
+    return watchers_.contains(watch) ? std::expected<void, Refusal>{} : claim(watch).transform([this, &watch](Watcher watcher) { watchers_.emplace(watch, watcher); });
+}
+
+auto State::claim(const Watch& watch) -> std::expected<Watcher, Refusal> {
+    const auto found = idle_->find(watch);
+    if (found == idle_->end()) {
+        return watcher_of(watch, subscriptions_);
+    }
+    const Watcher watcher = found->second;
+    idle_->erase(found);
+    watcher.visit([this](auto defined) { defined.get().serve(subscriptions_); });
+    return watcher;
 }
 
 auto State::reconcile(const Watch& watch) -> void { enable(watchers_.find(watch)->second, !subscriptions_->select(watch).empty()); }
