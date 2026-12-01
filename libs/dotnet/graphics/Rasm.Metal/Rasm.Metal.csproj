@@ -17,7 +17,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Apple Platforms">
+    <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(TargetFramework)/Microsoft.macOS.dll" Private="false" />
     </ItemGroup>
@@ -30,9 +30,12 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory and Hashing">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    <ItemGroup Label="Identifiers and Hashing">
         <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">
