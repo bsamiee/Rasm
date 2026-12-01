@@ -11,7 +11,7 @@ project(
     SPDX_LICENSE MIT
     DESCRIPTION "Rhino SDK capabilities RhinoCommon lacks, behind a C face"
     HOMEPAGE_URL "https://github.com/bsamiee/Rasm"
-    LANGUAGES OBJCXX
+    LANGUAGES C OBJCXX
 )
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
@@ -25,6 +25,7 @@ set_target_properties(rasm-rhino PROPERTIES EXPORT_NAME rhino)
 file(GLOB units CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.mm")
 file(GLOB private_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.hpp")
 file(GLOB faces CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.h")
+set_source_files_properties(${faces} PROPERTIES LANGUAGE C)
 target_sources(rasm-rhino PRIVATE ${units})
 target_sources(rasm-rhino PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/libs/cpp" FILES ${private_headers})
 target_sources(rasm-rhino PUBLIC FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/libs/cpp" FILES ${faces})

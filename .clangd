@@ -16,6 +16,12 @@ CompileFlags:
     Add: [-xobjective-c++-header]
 ---
 If:
+    PathMatch: libs/cpp/rhino/.*\.h
+CompileFlags:
+    Remove: [-x, -std=*, -include, -include-pch, -fobjc-arc]
+    Add: [-xc-header, -std=c17, -Wno-nullability-extension]
+---
+If:
     PathMatch: .*\.metal
 CompileFlags:
     Add: [-xc++, -std=c++17]
