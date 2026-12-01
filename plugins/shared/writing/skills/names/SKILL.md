@@ -59,12 +59,12 @@ Folders, categories, modules, and packages inside a product take plain terms the
 
 Each row names one place with a failing and a passing name:
 
-| [INDEX] | [FAILS]                      | [PASSES]                   | [REASON]                              |
-| :-----: | :--------------------------- | :------------------------- | :------------------------------------ |
-|  [01]   | `graphs/graph-layout`        | `graphs/layout`            | Child repeats parent                  |
-|  [02]   | `<product>-runtime`          | `<product>-worker`         | Consumers add a worker, not a runtime |
-|  [03]   | `apps/cli`, `apps/developer` | `apps/cli`, `apps/desktop` | Form and audience on one level        |
-|  [04]   | `<product>/foundry`          | `<product>/build`          | Figurative word inside structure      |
+| [INDEX] | [FAILS]                     | [PASSES]                  | [REASON]                              |
+| :-----: | :-------------------------- | :------------------------ | :------------------------------------ |
+|  [01]   | `parsers/parser-json`       | `parsers/json`            | Child repeats parent                  |
+|  [02]   | `<product>-runtime`         | `<product>-worker`        | Consumers add a worker, not a runtime |
+|  [03]   | `apps/web`, `apps/partners` | `apps/web`, `apps/mobile` | Form and audience on one level        |
+|  [04]   | `<product>/foundry`         | `<product>/build`         | Figurative word inside structure      |
 
 ## [03]-[PROCESS]
 
