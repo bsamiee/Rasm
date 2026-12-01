@@ -24,12 +24,6 @@ internal sealed record ContrastGrade(float Amount, float Pivot, float Vibrance, 
 internal sealed record Levels(float Black, float White) : IPixelStage<Levels> {
     public static Levels Default { get; } = new(0f, 0f);
 
-    public static IO<Levels> Auto(Func<Measurement, IO<MeasuredValue>> measure, Gamut working) =>
-        from white in IO.lift(FrameStatistic.White.Quantile.ToFin(Fault.Of(DarkroomReason.Missing, FrameStatistic.White)))
-        from measured in measure(new Measurement.Percentiles(0f, white, Some(working)))
-        from read in IO.lift(Optional(measured as MeasuredValue.Levels).ToFin(Fault.Of(DarkroomReason.Invalid, measured)))
-        select new Levels(read.Low, float.Log2(read.High - read.Low));
-
     public static Fin<Option<PixelPass>> Pass(Levels state, PixelPass input, PassContext context) =>
         state == Default ? None
             : Some<PixelPass>(new PixelPass.Point(input, new ColorTransform.Range(Some((state.Black, 0f)), Some((state.Black + float.Exp2(state.White), 1f)), Clamps: false)));
