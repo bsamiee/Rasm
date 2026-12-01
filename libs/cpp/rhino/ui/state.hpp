@@ -224,7 +224,7 @@ public:
 
 class Attachment final : public display::Host {
 public:
-    Attachment(RasmRhinoHandle list, std::shared_ptr<Overlay> overlay, input::Now& clock) noexcept;
+    Attachment(RasmRhinoHandle list, std::shared_ptr<Overlay> overlay, input::Now& clock);
     Attachment(const Attachment&) = delete("attachment detaches its list once");
     Attachment(Attachment&&) = delete("attachment detaches its list once");
     auto operator=(const Attachment&) -> Attachment& = delete("attachment detaches its list once");
@@ -238,6 +238,7 @@ public:
 private:
     std::shared_ptr<Overlay> overlay_;
     input::Now& clock_;
+    input::Gestures gestures_;
 };
 
 struct State {
@@ -253,8 +254,6 @@ auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObje
 auto retire(CRhinoUserInterfaceObject& object) -> void;
 
 // --- [GESTURES]
-
-auto modifiers() -> std::uint32_t;
 
 auto mouse_at(CRhinoViewport& viewport) -> CRhinoMouseEventArgs;
 

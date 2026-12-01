@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -65,8 +64,8 @@ struct Pointer {
     ON_3dPoint point;
     ON_Line ray;
     ON_2dPoint pixel;
-    std::optional<CRhinoSnapEvent> snap;
-    std::optional<double> typed;
+    std::optional<CRhinoSnapEvent> snap{};
+    std::optional<double> typed{};
     std::optional<double> pressure;
     display::Clock::time_point at;
     std::uint32_t modifiers;
@@ -108,32 +107,27 @@ private:
 // --- [HOLDING]
 
 struct Hold {
-    Settings settings;
+    Settings settings{};
     Lowering lowering;
-    ON_Xform outer;
     std::vector<std::uint32_t> components;
-    std::vector<std::uint32_t> carried;
+    std::vector<std::uint32_t> order{};
+    std::vector<std::uint32_t> carried{};
     std::vector<double> increments;
-    std::optional<Capture> capture;
-    ON_3dPoint start;
-    ON_3dPoint sampled;
-    ON_3dPoint geared;
-    std::array<double, 2> gears;
-    std::optional<std::uint32_t> part;
+    std::optional<Capture> capture{};
+    ON_3dPoint start{};
+    ON_3dPoint sampled{};
+    ON_3dPoint geared{};
+    std::optional<std::uint32_t> part{};
     std::uint32_t document;
-    std::uint32_t modifiers;
-    bool clamped;
+    std::uint32_t modifiers{};
+    bool clamped{};
 };
 
 // --- [GESTURES]
 
 class Gestures {
 public:
-    Gestures(std::weak_ptr<display::List> list, std::uint32_t document, std::function<void(std::uint32_t part)> entered, Now& clock);
-    Gestures(const Gestures&) = delete("AppKit monitor calls back through the captured state");
-    Gestures(Gestures&&) = delete("AppKit monitor calls back through the captured state");
-    auto operator=(const Gestures&) -> Gestures& = delete("AppKit monitor calls back through the captured state");
-    auto operator=(Gestures&&) -> Gestures& = delete("AppKit monitor calls back through the captured state");
+    Gestures(std::weak_ptr<display::List> list, std::uint32_t document, std::function<void(std::uint32_t part, CRhinoDoc& document)> entered, std::function<void(Hold held)> ended, Now& clock);
     ~Gestures();
 
 private:
@@ -202,6 +196,14 @@ auto increments_across(const display::List& list, std::uint32_t component) -> do
 
 auto rest_of(const display::List& list, std::uint32_t component) -> std::optional<double>;
 
+auto gear_of(std::uint32_t modifiers) -> double;
+
+// --- [POINTERS]
+
+auto modifiers() -> std::uint32_t;
+
+auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, display::Clock::time_point now) -> Pointer;
+
 // --- [GETTERS]
 
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void;
@@ -209,6 +211,8 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void;
 auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> void;
 
 // --- [EVENTS]
+
+auto event_of(RasmRhinoDisplayEventKind kind, RasmRhinoObject object, const ON_3dPoint& point, std::uint32_t edit) -> RasmRhinoDisplayEvent;
 
 auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoStatus;
 

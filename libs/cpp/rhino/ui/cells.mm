@@ -44,6 +44,11 @@ struct CellRow {
     std::reference_wrapper<const RasmRhinoCell> row;
 };
 
+struct EditStyle {
+    std::shared_ptr<display::List> list;
+    std::uint32_t style;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto cell_row_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell) -> std::optional<CellRow> {
@@ -81,12 +86,16 @@ auto ring(CRhinoDisplayPipeline& pipeline, display::List& list, std::uint32_t st
     display::outline(pipeline, rectangle, display::style_look_of(list, display::evaluation_of(list, pipeline, now), style, state));
 }
 
-auto items_of(const display::List& list, std::uint32_t component) -> std::vector<ON_wString> {
-    const RasmRhinoFormat& format = list.rows.formats[list.rows.components[component].format];
-    return display::slice(list.rows.texts, format.items) | std::views::transform([&list](RasmRhinoRange text) { return display::text_of(list.rows, text); }) | std::ranges::to<std::vector>();
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
+
+template <std::derived_from<CRhinoUserInterfaceControl> Control>
+class FocusableControl : public Control, public Focusable {
+public:
+    auto enter(CRhinoDoc& document, bool, FocusReason reason, display::Clock::time_point) -> bool override {
+        this->SetKeyboardFocus(&document, reason);
+        return true;
+    }
+};
 
 class Cell final : public DefinedUserInterfaceObject<CRhinoUserInterfaceLabel> {
 public:
@@ -160,7 +169,7 @@ private:
     std::uint32_t cell_;
 };
 
-class Entry final : public CRhinoUserInterfaceTextBox, public Focusable {
+class Entry final : public FocusableControl<CRhinoUserInterfaceTextBox> {
 public:
     Entry(std::weak_ptr<Overlay> overlay, Commit commit) noexcept
         : overlay_{std::move(overlay)}, commit_{commit} {}
@@ -181,7 +190,7 @@ public:
 
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override {
         const display::Clock::time_point now = display::Clock::now();
-        const std::optional<std::pair<std::shared_ptr<display::List>, std::uint32_t>> styled = edit_style();
+        const std::optional<EditStyle> styled = edit_style();
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
         if (!HasKeyboardFocus()) {
             commit_.visit(Overloaded{
@@ -190,15 +199,15 @@ public:
             });
         }
         if (styled) {
-            display::List& list = *styled->first;
+            display::List& list = *styled->list;
             const bool ringed = HasKeyboardFocus() && CRhinoUserInterfaceObject::KeyboardFocusReason() != FocusReason::Pointer;
-            const display::Look look = display::style_look_of(list, display::evaluation_of(list, pipeline, now), styled->second, state_of(list, refused_));
+            const display::Look look = display::style_look_of(list, display::evaluation_of(list, pipeline, now), styled->style, state_of(list, refused_));
             apply_colors(*this, look);
             SetBorderColor(display::with_opacity(look.stroke, look.opacity));
             SetSelectionColor(display::with_opacity(look.halo, look.opacity));
             CRhinoUserInterfaceTextBox::Draw(pipeline);
             if (ringed || refused_) {
-                ring(pipeline, list, styled->second, rectangle, refused_ ? RasmRhinoStyleStateFaulted : RasmRhinoStyleStateFocused, now);
+                ring(pipeline, list, styled->style, rectangle, refused_ ? RasmRhinoStyleStateFaulted : RasmRhinoStyleStateFocused, now);
             }
         } else {
             CRhinoUserInterfaceTextBox::Draw(pipeline);
@@ -247,11 +256,7 @@ public:
                     commit(*overlay,
                            mouse,
                            typed.part.list,
-                           input::press(list,
-                                        typed.part.part,
-                                        view->ActiveViewport(),
-                                        {.point = ON_3dPoint::Origin, .ray = {}, .pixel = {}, .snap = {}, .typed = *parsed, .pressure = {}, .at = now, .modifiers = modifiers()},
-                                        document->RuntimeSerialNumber()),
+                           input::press(list, typed.part.part, view->ActiveViewport(), input::pointer_of(mouse, mouse.MousePosition3d(), now), document->RuntimeSerialNumber()),
                            component,
                            display::typed_value(format, *parsed),
                            now);
@@ -279,11 +284,6 @@ public:
         refused_ = false;
     }
 
-    auto enter(CRhinoDoc& document, bool, FocusReason reason, display::Clock::time_point) -> bool override {
-        SetKeyboardFocus(&document, reason);
-        return true;
-    }
-
 private:
     auto reflect(const CellEdit& edited) -> void {
         if (const std::optional<CellRow> found = cell_row_of(overlay_.lock(), edited.list, edited.cell)) {
@@ -295,18 +295,19 @@ private:
         }
     }
 
-    auto edit_style() const -> std::optional<std::pair<std::shared_ptr<display::List>, std::uint32_t>> {
+    auto edit_style() const -> std::optional<EditStyle> {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        return overlay == nullptr ? std::nullopt
-                                  : commit_.visit(Overloaded{
-                                        [&overlay](const CellEdit& edited) {
-                                            return cell_row_of(overlay, edited.list, edited.cell).transform([](const CellRow& found) { return std::pair{found.list, found.row.get().style}; });
-                                        },
-                                        [&overlay](const ReadoutEdit& typed) {
-                                            const std::shared_ptr<display::List> list = overlay->list_of(typed.part.list);
-                                            return list == nullptr ? std::nullopt : std::optional{std::pair{list, list->rows.parts[typed.part.part].readout_style}};
-                                        },
-                                    });
+        return overlay == nullptr
+                   ? std::nullopt
+                   : commit_.visit(Overloaded{
+                         [&overlay](const CellEdit& edited) {
+                             return cell_row_of(overlay, edited.list, edited.cell).transform([](const CellRow& found) { return EditStyle{.list = found.list, .style = found.row.get().style}; });
+                         },
+                         [&overlay](const ReadoutEdit& typed) {
+                             const std::shared_ptr<display::List> list = overlay->list_of(typed.part.list);
+                             return list == nullptr ? std::nullopt : std::optional{EditStyle{.list = list, .style = list->rows.parts[typed.part.part].readout_style}};
+                         },
+                     });
     }
 
     auto end(Overlay& overlay) -> void {
@@ -318,10 +319,10 @@ private:
 
     std::weak_ptr<Overlay> overlay_;
     Commit commit_;
-    bool refused_ = false;
+    bool refused_{};
 };
 
-class Choice final : public CRhinoUserInterfaceDropDown, public Focusable {
+class Choice final : public FocusableControl<CRhinoUserInterfaceDropDown> {
 public:
     Choice(std::weak_ptr<Overlay> overlay, RasmRhinoHandle list, std::uint32_t cell) noexcept
         : overlay_{std::move(overlay)}, list_{list}, cell_{cell} {}
@@ -344,10 +345,9 @@ public:
         }
         display::List& list = *found->list;
         const RasmRhinoCell& row = found->row;
-        const std::vector<ON_wString> items = items_of(list, row.component);
-        const bool listed = std::cmp_equal(items.size(), ItemCount())
-                            && std::ranges::all_of(std::views::zip(std::views::iota(0), items), [this](const auto& item) { return Item(std::get<0>(item)) == std::get<1>(item); });
-        if (!listed) {
+        const auto items = display::slice(list.rows.texts, list.rows.formats[list.rows.components[row.component].format].items)
+                           | std::views::transform([&list](RasmRhinoRange text) -> const ON_wString& { return display::text_of(list.rows, text); });
+        if (!std::ranges::equal(items, std::views::indices(ItemCount()) | std::views::transform([this](int index) { return Item(index); }))) {
             RemoveAllItems();
             for (const ON_wString& item : items) {
                 static_cast<void>(AddItem(item.Array()));
@@ -358,9 +358,7 @@ public:
         }
         const int chosen = static_cast<int>(std::lround(list.values[row.component].current));
         if (!IsListOpen() && chosen != SelectedIndex()) {
-            choosing_ = true;
             SetSelectedIndex(chosen);
-            choosing_ = false;
         }
         const display::Look look = display::style_look_of(list, display::evaluation_of(list, pipeline, now), row.style, state_of(list, false));
         apply_colors(*this, look);
@@ -378,7 +376,7 @@ public:
         const std::optional<CellRow> found = cell_row_of(overlay, list_, cell_);
         const CRhinoView* const view = RhinoApp().ActiveView();
         const CRhinoDoc* const document = view == nullptr ? nullptr : view->GetDocument();
-        if (choosing_ || overlay == nullptr || !found || document == nullptr || SelectedIndex() < 0) {
+        if (overlay == nullptr || !found || document == nullptr || SelectedIndex() < 0) {
             return;
         }
         const std::uint32_t component = found->row.get().component;
@@ -391,16 +389,10 @@ public:
                now);
     }
 
-    auto enter(CRhinoDoc& document, bool, FocusReason reason, display::Clock::time_point) -> bool override {
-        SetKeyboardFocus(&document, reason);
-        return true;
-    }
-
 private:
     std::weak_ptr<Overlay> overlay_;
     RasmRhinoHandle list_;
     std::uint32_t cell_;
-    bool choosing_ = false;
 };
 
 }

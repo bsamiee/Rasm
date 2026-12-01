@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -119,9 +118,9 @@ public:
 
     // --- [SLOTS]
 
-    auto placement() const noexcept -> const RasmRhinoPanel& { return placement_; }
+    auto placement() const noexcept [[clang::lifetimebound]] -> const RasmRhinoPanel& { return placement_; }
 
-    auto slots() const noexcept -> const std::vector<Slot>& { return slots_; }
+    auto slots() const noexcept [[clang::lifetimebound]] -> const std::vector<Slot>& { return slots_; }
 
     auto assign(std::vector<Slot> slots) -> void {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
@@ -137,7 +136,7 @@ public:
             if (list == nullptr) {
                 continue;
             }
-            const auto cells = display::indices_of(RasmRhinoRange{.first = 0U, .count = static_cast<std::uint32_t>(list->rows.cells.size())})
+            const auto cells = std::views::indices(static_cast<std::uint32_t>(list->rows.cells.size()))
                                | std::views::filter([&](std::uint32_t cell) { return list->rows.cells[cell].panel == slot.panel; }) | std::ranges::to<std::vector>();
             for (const auto run : cells | std::views::chunk_by([&](std::uint32_t left, std::uint32_t right) { return list->rows.cells[left].row == list->rows.cells[right].row; })) {
                 std::vector<ui::Child> children;
@@ -225,13 +224,8 @@ private:
         const bool axes = viewport.ShowWorldAxes() && vertical == ControlVerticalAlignment::Bottom && horizontal == ControlHorizontalAlignment::Left;
         const float inset_x = panel.inset_x + (axes ? static_cast<float>(settings.WorldCoordIconAxisSize() + settings.WorldCoordIconLabelSize()) : 0.0F);
         const float inset_y = panel.inset_y + (titled ? static_cast<float>(look.extent) : 0.0F);
-        int left = 0;
-        int right = 0;
-        int bottom = 0;
-        int top = 0;
-        const float width = has_flag(panel.flags, RasmRhinoPanelFlagBitsFillsWidth) && viewport.VP().GetScreenPort(&left, &right, &bottom, &top)
-                                ? (static_cast<float>(std::abs(right - left)) / pipeline.DpiScale()) - (2.0F * panel.inset_x)
-                                : panel.width;
+        const float width =
+            has_flag(panel.flags, RasmRhinoPanelFlagBitsFillsWidth) ? (static_cast<float>(viewport.VP().ScreenPortWidth()) / pipeline.DpiScale()) - (2.0F * panel.inset_x) : panel.width;
         SetSize(width, 0.0F);
         if (has_flag(panel.flags, RasmRhinoPanelFlagBitsAtPointer) && pointer && pointer->viewport == viewport.RuntimeSerialNumber()) {
             SetLocation(ON_2fPoint{pointer->at.x + panel.inset_x, pointer->at.y + panel.inset_y}, ControlHorizontalAlignment::Left, ControlVerticalAlignment::Top);
@@ -257,14 +251,7 @@ public:
     explicit PointerCallback(std::weak_ptr<Overlay> overlay) noexcept
         : overlay_{std::move(overlay)} {}
 
-    auto OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void override {
-        const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
-        if (overlay != nullptr && found != nullptr) {
-            overlay->pointer = PointerPosition{.viewport = found->ActiveViewport().RuntimeSerialNumber(), .at = ON_2fPoint{static_cast<float>(point.x), static_cast<float>(point.y)}};
-            found->Redraw();
-        }
-    }
+    auto OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void override;
 
     auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
         const ProtectedRegion region;
@@ -307,6 +294,21 @@ struct Panels {
     std::vector<Revision> revisions;
     PointerCallback pointer_callback;
 };
+
+namespace {
+
+auto PointerCallback::OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void {
+    const std::shared_ptr<Overlay> overlay = overlay_.lock();
+    CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
+    if (overlay != nullptr && found != nullptr) {
+        overlay->pointer = PointerPosition{.viewport = found->ActiveViewport().RuntimeSerialNumber(), .at = ON_2fPoint{static_cast<float>(point.x), static_cast<float>(point.y)}};
+        if (std::ranges::any_of(overlay->panels->grids, [](const std::shared_ptr<Panel>& grid) { return grid->Visible() && has_flag(grid->placement().flags, RasmRhinoPanelFlagBitsAtPointer); })) {
+            found->Redraw();
+        }
+    }
+}
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
