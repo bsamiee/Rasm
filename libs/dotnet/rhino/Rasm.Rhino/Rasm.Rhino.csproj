@@ -115,7 +115,7 @@
         <_FaceType Include="System.Drawing.Rectangle" Face="ViewportRectangle" />
         <_FaceType Include="System.Drawing.SizeF" Face="Size2f" />
         <_FaceType Include="PickStyle;PickMode" Face="%(Identity)" Namespace="Rhino.Input.Custom" />
-        <_FaceType Include="ObjectType;TextHorizontalAlignment;TextVerticalAlignment" Face="%(Identity)" Namespace="Rhino.DocObjects" />
+        <_FaceType Include="ObjectType;TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Face="%(Identity)" Namespace="Rhino.DocObjects" />
         <_FaceType Include="DimensionStyle.ArrowType" Face="ArrowType" Namespace="Rhino.DocObjects" />
         <_FaceType Include="DimensionStyle.AngleDisplayFormat" Face="AngleFormat" Namespace="Rhino.DocObjects" />
         <_FaceType Include="Font.FontWeight" Face="FontWeight" Namespace="Rhino.DocObjects" />
