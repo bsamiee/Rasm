@@ -83,7 +83,7 @@ public sealed class PassEncoder {
     private static UInt128 Contents(ImageSource source) =>
         source.Switch(
             frame: static held => Textures.Digest(held.Data),
-            file: static file => Textures.Digest(file, File.GetLastWriteTimeUtc(file.Path)));
+            file: static file => Textures.Digest(file, new FileInfo(file.Path)));
 
     // --- [READ_BACKS]
 
@@ -119,16 +119,16 @@ public sealed class PassEncoder {
     private static IO<(PixelExtent Extent, ReadOnlyMemory<Vector4> Texels)> ReadBack(PixelPass pass, Reporting reporting) =>
         from device in IO.lift(() => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
         from encoder in For(device)
-        from buffer in encoder.Opened()
-        from read in (from root in encoder.Encoded(buffer, None, pass, new Output.ReadBack(), reporting)
+        from read in (from buffer in use(encoder.Opened())
+                      from root in encoder.Encoded(buffer, None, pass, new Output.ReadBack(), reporting)
                       from extent in root.Colored
-                      from shared in IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent)))
+                      from shared in use(IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent))))
                       from texels in IO.lift(Committed(buffer, root, shared, extent))
-                      select (Extent: extent, Texels: texels)).MapFail(buffer.Abandoned)
+                      select (Extent: extent, Texels: texels)).Bracket()
         select read;
 
     private static unsafe Fin<ReadOnlyMemory<Vector4>> Committed(MPSCommandBuffer buffer, MPSImage root, IMTLBuffer shared, PixelExtent extent) {
-        IMTLBlitCommandEncoder blit = buffer.BlitCommandEncoder;
+        using IMTLBlitCommandEncoder blit = buffer.BlitCommandEncoder;
         blit.CopyFromTexture(root.Texture, 0, 0, new MTLOrigin(0, 0, 0), new MTLSize(extent.Width, extent.Height, 1), shared, 0, (nuint)(extent.Width * sizeof(Vector4)), (nuint)extent.Width * (nuint)extent.Height * (nuint)sizeof(Vector4));
         blit.EndEncoding();
         buffer.Commit();
@@ -272,7 +272,7 @@ internal sealed class CommandScope {
         node.Work.Switch(
             frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
             guide: guide => Bound(frame.Bind(bound => bound.Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
-            data: data => Uploaded(data.Source).Bind(texture => Placed(new MPSImage(texture, 4), output)),
+            data: data => Uploaded(node.Digest, data.Source).Bind(texture => Placed(new MPSImage(texture, 4), output)),
             cached: cached => Placed(new MPSImage(cached.Texture, 4 * cached.Texture.ArrayLength), output),
             program: program =>
                 from source in Image(program.Source)
@@ -393,7 +393,7 @@ internal sealed class CommandScope {
             None: () => IO.pure(image));
 
     private MPSImage Copied(MPSImage source, MPSImage target) {
-        IMTLBlitCommandEncoder blit = Buffer.BlitCommandEncoder;
+        using IMTLBlitCommandEncoder blit = Buffer.BlitCommandEncoder;
         blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), new MTLSize((nint)source.Width, (nint)source.Height, 1), target.Texture, 0, 0, new MTLOrigin(0, 0, 0));
         blit.EndEncoding();
         return target;
@@ -406,13 +406,10 @@ internal sealed class CommandScope {
     private IO<IMTLTexture> Content(TextureKey key, IO<IMTLTexture> made) =>
         IO.lift(() => lease.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => lease.Made(key, texture))));
 
-    private IO<IMTLTexture> Uploaded(ImageSource source) =>
-        source.Switch(
-            frame: held => Content(new TextureKey(typeof(ImageSource.Frame), Textures.Digest(held.Data)), IO.lift(() => encoder.Textures.Uploaded(held.Data))),
-            file: file =>
-                from written in IO.lift(() => File.GetLastWriteTimeUtc(file.Path))
-                from texture in Content(new TextureKey(typeof(ImageSource.File), Textures.Digest(file, written)), Decoded(file).Bind(decoded => IO.lift(encoder.Textures.Uploaded(decoded))))
-                select texture);
+    private IO<IMTLTexture> Uploaded(UInt128 digest, ImageSource source) =>
+        Content(TextureKey.Pass(digest), source.Switch(
+            frame: held => IO.lift(() => encoder.Textures.Uploaded(held.Data)),
+            file: file => Decoded(file).Bind(decoded => IO.lift(encoder.Textures.Uploaded(decoded)))));
 
     private IO<PixelFrame> Decoded(ImageSource.File file) =>
         ImageFile.Read(file.Path, file.Layer)
@@ -430,10 +427,10 @@ internal sealed class CommandScope {
     // --- [ENCODING]
 
     private IO<Unit> Dispatched(string name, Option<UInt128> node, IMTLComputePipelineState pipeline, Terms terms, long taps, MPSImage destination, Seq<MPSImage> textures) =>
-        from handles in Handles(terms.Bindings)
-        from arguments in IO.lift(() => Arguments(terms.Bytes, handles))
-        from _ in IO.lift(() => Issued(name, node, pipeline, taps, destination, textures, arguments, handles))
-        select unit;
+        Handles(terms.Bindings).Bind(handles =>
+            (from arguments in use(IO.lift(() => Arguments(terms.Bytes, handles)))
+             from _ in IO.lift(() => Issued(name, node, pipeline, taps, destination, textures, arguments, handles))
+             select unit).Bracket());
 
     private unsafe Fin<IMTLBuffer> Arguments(ImmutableArray<byte> terms, Seq<(int Offset, MPSImage Image)> handles) {
         byte[] bytes = new byte[(int.Max(terms.Length, Terms.Span) + Terms.Span - 1) / Terms.Span * Terms.Span];
@@ -451,7 +448,7 @@ internal sealed class CommandScope {
         foreach ((int index, MTLRegion region) in regions.Index()) {
             GridOrigin origin = new() { X = (uint)region.Origin.X, Y = (uint)region.Origin.Y };
             ignore(Buffer.Spent(region.Size.Width * region.Size.Height * taps));
-            IMTLComputeCommandEncoder pass = recording.Pass(Buffer, name, node, opens: index is 0, closes: index == regions.Count - 1);
+            using IMTLComputeCommandEncoder pass = recording.Pass(Buffer, name, node, opens: index is 0, closes: index == regions.Count - 1);
             pass.SetComputePipelineState(pipeline);
             pass.SetTexture(destination.Texture, 0);
             foreach ((int at, MPSImage image) in textures.Index())

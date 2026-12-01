@@ -130,8 +130,8 @@ internal sealed class Textures(IMTLDevice device) {
         Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
 
     internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels) {
-        MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(
-            buffer, MPSImageDescriptor.GetImageDescriptor(MPSImageFeatureChannelFormat.Float32, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1, Usage));
+        using MPSImageDescriptor descriptor = MPSImageDescriptor.GetImageDescriptor(MPSImageFeatureChannelFormat.Float32, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1, Usage);
+        MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(buffer, descriptor);
         image.ReadCount = (nuint)readers;
         return image;
     }
@@ -139,10 +139,13 @@ internal sealed class Textures(IMTLDevice device) {
     internal Fin<IMTLTexture> Persistent(PixelExtent extent, int channels) => Created(extent.Width, extent.Height, MTLStorageMode.Private, channels / 4);
 
     private Fin<IMTLTexture> Created(int width, int height, MTLStorageMode storage, int layers) =>
-        PixelExtent.Validated(width, height).Bind(Bounded).Bind(extent => Optional(device.CreateTexture(new MTLTextureDescriptor {
-            TextureType = layers > 1 ? MTLTextureType.k2DArray : MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)extent.Width, Height = (nuint)extent.Height,
-            ArrayLength = (nuint)layers, Usage = Usage, StorageMode = storage,
-        })).ToFin(Fault.Of(MetalReason.Refused, (width, height, layers))));
+        PixelExtent.Validated(width, height).Bind(Bounded).Bind(extent => {
+            using MTLTextureDescriptor descriptor = new() {
+                TextureType = layers > 1 ? MTLTextureType.k2DArray : MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)extent.Width, Height = (nuint)extent.Height,
+                ArrayLength = (nuint)layers, Usage = Usage, StorageMode = storage,
+            };
+            return Optional(device.CreateTexture(descriptor)).ToFin(Fault.Of(MetalReason.Refused, (width, height, layers)));
+        });
 
     // --- [UPLOADS]
 
@@ -182,10 +185,14 @@ internal sealed class Textures(IMTLDevice device) {
     // --- [DIGESTS]
 
     internal static UInt128 Digest(PixelFrame frame) =>
-        Memoized(frame, static frame => Hashed(static (digest, held) => digest.Integer(held.Size.Width).Integer(held.Size.Height).Bytes(MemoryMarshal.AsBytes(held.Block)), frame));
+        Memoized(frame, static frame => Hashed(static (digest, held) =>
+            toSeq(Range(0, held.Size.Height)).Fold(digest.Integer(held.Size.Width).Integer(held.Size.Height), (rows, row) => rows.Bytes(MemoryMarshal.AsBytes(held.View.Span.GetRowSpan(row)))), frame));
 
-    internal static UInt128 Digest(ImageSource.File file, DateTime written) =>
-        Hashed(static (digest, held) => digest.Text(held.File.Path).Text(held.File.Layer.IfNone(string.Empty)).Integer(held.Written.Ticks), (File: file, Written: written));
+    internal static UInt128 Digest(ImageSource.File file, FileInfo stamp) =>
+        Hashed(static (digest, held) => held.File.Layer.Fold(digest.Text(held.File.Path).Flag(held.File.Layer.IsSome), static (named, layer) => named.Text(layer)) switch {
+            var named when held.Stamp.Exists => named.Integer(held.Stamp.LastWriteTimeUtc.Ticks).Integer(held.Stamp.Length),
+            var named => named,
+        }, (File: file, Stamp: stamp));
 
     internal static UInt128 Digest(Table.Texels table) => Hashed(static (digest, table) => digest.Integer(table.Width).Bytes(MemoryMarshal.AsBytes(table.Values.AsSpan())), table);
 
