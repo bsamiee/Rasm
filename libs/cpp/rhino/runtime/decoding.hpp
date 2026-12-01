@@ -76,7 +76,7 @@ auto elements_of(const Element* _Nullable first, std::size_t count) noexcept -> 
 #pragma clang unsafe_buffer_usage end
 }
 
-template <typename Element, std::invocable<const Element&> Decode, typename Value = typename std::invoke_result_t<Decode&, const Element&>::value_type>
+template <typename Element, std::invocable<const Element&> Decode, typename Value = std::invoke_result_t<Decode&, const Element&>::value_type>
 auto decode_each(std::span<const Element> elements, Decode decode) -> std::expected<std::vector<Value>, Refusal> {
     std::vector<Value> values;
     values.reserve(elements.size());
