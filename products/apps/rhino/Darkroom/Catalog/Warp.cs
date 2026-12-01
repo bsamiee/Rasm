@@ -86,8 +86,7 @@ internal sealed record Turbulence(
 }
 
 internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount, Angle Rotation, Resampling Resampling) : IPixelStage<MapDisplacement> {
-    private static readonly Func<(string Path, DateTime Written), Fin<PixelFrame>> Maps =
-        memoUnsafe(static ((string Path, DateTime Written) source) => ImageFile.Read(source.Path).Map(static read => read.Frame).RunSafe());
+    private static readonly LatestFile<PixelFrame> Maps = new(static path => ImageFile.Read(path).Map(static read => read.Frame));
 
     public static MapDisplacement Default { get; } = new(ShortSideLength.Create(0.015f * ReferenceFrame.GreaterSide), Vector2.Zero, Angle.Zero, Resampling.Default) {
         Reading = Some(MapReading.Gradient),
@@ -100,7 +99,7 @@ internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount,
     public static Fin<Option<PixelPass>> Pass(MapDisplacement state, PixelPass input, PassContext context) =>
         state.Reading.Match<Fin<Option<PixelPass>>>(
             Some: reading => state.Amount == Vector2.Zero ? Option<PixelPass>.None
-                : from map in state.Source.Traverse(path => Try.lift(() => File.GetLastWriteTimeUtc(path)).Run().Bind(written => Maps((path, written)))).As()
+                : from map in state.Source.Traverse(static path => Maps.Read(path).RunSafe()).As()
                   from displaced in reading.Pass(
                       input, context.Extent, map, state.TileSize, state.Softness, state.Amount, (float)state.Rotation.Radians, context.Working.Luminance, (float)context.Exposure, state.Resampling.Sampling, state.Resampling.Wrap)
                   select Some(displaced),
