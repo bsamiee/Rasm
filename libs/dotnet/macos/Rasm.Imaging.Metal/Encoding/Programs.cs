@@ -279,13 +279,14 @@ public static class Calls {
 
     // --- [QUANTIZATION]
 
-    public static Call Threshold(QuantizationScheme.Threshold threshold) =>
-        Terms.Empty.Scalar(threshold.Levels.MaxCode).Scalar(threshold.Amount).Scalar(threshold.PreserveHue).Scalar(threshold.Cell).Thresholds(threshold.Thresholds)
-            .Called(Named(threshold, threshold.Thresholds));
+    public static Call Uniform(QuantizationScheme.Uniform uniform) =>
+        uniform.Method.Pattern.Match(
+            Left: thresholds => Terms.Empty.Scalar(uniform.Levels.MaxCode).Scalar(uniform.Amount).Thresholds(thresholds).Called(Named(uniform, thresholds)),
+            Right: diffusion => Terms.Empty.Scalar(uniform.Levels.MaxCode).Scalar(uniform.Amount).Count((uint)diffusion.Weights.Width).Count((uint)diffusion.Weights.Height).Signed(diffusion.Offset)
+                .Texture(Texels(diffusion.Weights)).Called(Named(uniform, diffusion)));
 
-    public static Call Diffused(QuantizationScheme.Diffused diffused) =>
-        Terms.Empty.Scalar(diffused.Levels.MaxCode).Scalar(diffused.Amount).Count((uint)diffused.Kernel.Weights.Width).Count((uint)diffused.Kernel.Weights.Height).Signed(diffused.Kernel.Offset)
-            .Texture(Texels(diffused.Kernel.Weights)).Called(Named(diffused));
+    public static Call Posterized(QuantizationScheme.Posterized posterized) =>
+        Terms.Empty.Scalar(posterized.Levels.MaxCode).Scalar(posterized.Amount).Scalar(posterized.PreserveHue).Scalar(posterized.Cell).Thresholds(ThresholdMap.Bayer8).Called(Named(posterized));
 
     public static Call Jpeg(QuantizationScheme.Jpeg jpeg) =>
         Terms.Empty.Signed(jpeg.Codec.Quality).Count(KernelCodes.Ordinal(JpegColor.Items, jpeg.Codec.Color)).Signed(jpeg.Generations).Flag(jpeg.Coded.IsSome)
@@ -521,7 +522,7 @@ public static class Calls {
             map.Switch(
                 terms,
                 stMap: static (written, st) => written.Record(content => content.Header(st).Texture(new Table.Pass(st.Coordinates))),
-                offsets: static (written, offsets) => written.Record(content => content.Header(offsets).Texture(new Table.Pass(offsets.Plane))),
+                offsets: static (written, offsets) => written.Record(content => content.Header(offsets).Texture(new Table.Pass(offsets.Plane)).Matrix(offsets.Gain)),
                 gradient: static (written, gradient) => written.Record(content => content.Header(gradient).Texture(new Table.Pass(gradient.Height)).Matrix(new Matrix4x4(gradient.Gain))
                     .Texture(gradient.Plane.Map(static plane => (Table)new Table.Pass(plane)))),
                 composed: static (written, composed) => written.Mapped(composed.Second).Mapped(composed.First),

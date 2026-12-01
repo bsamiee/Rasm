@@ -147,8 +147,10 @@ public static class Plan {
             composited: static composited => new Work.Library(Calls.Composited(composited), [composited.Backdrop, composited.Layer], None),
             measured: static measured => new Work.Measured(measured),
             quantized: static quantized => quantized.Scheme.Switch<PixelPass.Quantized, Work>(quantized,
-                threshold: static (owner, threshold) => new Work.Program(Resolved(owner.Input), [Calls.Unpremultiply, Calls.Threshold(threshold), Calls.Premultiply]),
-                diffused: static (owner, diffused) => new Work.Library(Calls.Diffused(diffused), [owner.Input], None),
+                uniform: static (owner, uniform) => uniform.Method.Pattern.Match<Work>(
+                    Left: _ => new Work.Program(Resolved(owner.Input), [Calls.Unpremultiply, Calls.Uniform(uniform), Calls.Premultiply]),
+                    Right: _ => new Work.Library(Calls.Uniform(uniform), [owner.Input], None)),
+                posterized: static (owner, posterized) => new Work.Program(Resolved(owner.Input), [Calls.Unpremultiply, Calls.Posterized(posterized), Calls.Premultiply]),
                 palette: static (owner, palette) => new Work.Palettized(owner.Input, palette),
                 jpeg: static (owner, jpeg) => new Work.Library(Calls.Jpeg(jpeg), [owner.Input], None)),
             sorted: static sorted => new Work.Sorted(sorted),
