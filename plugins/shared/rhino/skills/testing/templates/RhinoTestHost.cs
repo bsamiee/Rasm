@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rhino;
@@ -79,7 +80,7 @@ public static partial class RhinoProcess {
 
     internal const string Alerts = "RHINO_TEST_ALERTS";
 
-    private static readonly TimeSpan Startup = TimeSpan.FromMinutes(2);
+    private static TimeSpan Startup => Debugger.IsAttached ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);
     private static readonly TaskCompletionSource Booted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(AppContext.GetData(nameof(RhinoMode)) as string ?? nameof(RhinoMode.Headless));

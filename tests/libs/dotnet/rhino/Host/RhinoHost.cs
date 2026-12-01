@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Rhino.Document.Files;
@@ -116,7 +117,7 @@ public static class Expect<E> where E : Error {
 
 public static partial class RhinoProcess {
 
-    private static readonly TimeSpan Startup = TimeSpan.FromMinutes(2);
+    private static TimeSpan Startup => Debugger.IsAttached ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);
     private static readonly Atom<Option<TaskCompletionSource>> Started = Atom(Option<TaskCompletionSource>.None);
 
     public static RhinoMode Mode { get; } = AppContext.GetData(nameof(RhinoMode)) is string mode ? Enum.Parse<RhinoMode>(mode) : throw new InvalidOperationException($"runtime option {nameof(RhinoMode)} is absent, build through a configuration of the project");
