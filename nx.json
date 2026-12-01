@@ -96,9 +96,6 @@
         }
     },
     "targetDefaults": {
-        "build--dotnet": {
-            "dependsOn": ["...", "^build--cmake"]
-        },
         "@nx/js:release-publish": {
             "executor": "@rasm/nx:publish",
             "dependsOn": ["pack--*"],
