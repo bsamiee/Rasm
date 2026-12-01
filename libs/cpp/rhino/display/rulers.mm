@@ -528,6 +528,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.defined);
     accumulate(sha1, evaluation, view);
+    sha1.AccumulateBool(evaluation.dark);
     sha1.AccumulateDoubleArray(read.size(), read.data());
     for (const RasmRhinoScalar& scalar : scalars(rail.places)) {
         sha1.AccumulateDouble(value(scalar));
@@ -651,10 +652,16 @@ auto ruler_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part
 
 auto marks_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
     Marks& marks = evaluation.marks[primitive];
+    const View placed = [&view, &model = pipeline.ModelTransform()] {
+        View held = view;
+        held.device = view.device * model;
+        held.local = model.Inverse() * view.local;
+        return held;
+    }();
     if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
-        rule(list, evaluation, primitive, pipeline, view, marks);
+        rule(list, evaluation, primitive, pipeline, placed, marks);
     }
-    dash_strokes(list, evaluation, primitive, look, view, pipeline, marks);
+    dash_strokes(list, evaluation, primitive, look, placed, pipeline, marks);
     return marks;
 }
 

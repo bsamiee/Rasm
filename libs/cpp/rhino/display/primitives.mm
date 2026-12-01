@@ -221,6 +221,7 @@ auto cache_digest_of(const List& list, Evaluation& evaluation, std::uint32_t par
         const RasmRhinoStyleState state = evaluation.placements[part].state;
         const std::span<const RasmRhinoReadoutRun> runs = slice(rows.readout_runs, row.data.label.readout);
         sha1.AccumulateUnsigned32(std::to_underlying(state));
+        sha1.AccumulateBool(evaluation.dark);
         sha1.AccumulateDouble(evaluation.dpi);
         read(std::span{style_of(list, evaluation, rows.parts[part].style).states}[state].font_size);
         std::ranges::for_each(runs, read, &RasmRhinoReadoutRun::value);
