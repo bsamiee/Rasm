@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 #include "rhino/runtime/runtime.h"
 
 #ifdef __cplusplus
@@ -21,19 +23,16 @@ typedef enum RasmRhinoPickMode {
 } RasmRhinoPickMode;
 
 typedef enum RasmRhinoPickFlagBits {
-    RasmRhinoPickFlagBitsSubobjectSelection = 1U << 0U,
-    RasmRhinoPickFlagBitsGroupSelection = 1U << 1U,
+    RasmRhinoPickFlagBitsSubObjectSelection = 1U << 0U,
+    RasmRhinoPickFlagBitsPickGroups = 1U << 1U,
 } RasmRhinoPickFlagBits;
 
 typedef uint32_t RasmRhinoPickFlags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct RasmRhinoPickFilterHandle {
-    RasmRhinoHandle handle;
-} RasmRhinoPickFilterHandle;
-
 typedef struct RasmRhinoPickFilterEvent {
+    uint32_t* _Nonnull accepted;
     uint32_t object;
     uint32_t object_type;
     uint32_t view;
@@ -50,9 +49,7 @@ typedef struct RasmRhinoPickFilterCallbacks {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_add(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoPickFilterHandle* _Nonnull filter);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_remove(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterHandle filter);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* _Nonnull filter);
 
 #ifdef __cplusplus
 }
