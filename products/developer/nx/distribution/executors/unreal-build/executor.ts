@@ -85,11 +85,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
                 const results = yield* Effect.tryPromise({
                     try: () => {
                         const { env = {} } = readTargetOptions<{ readonly env?: Readonly<Record<string, string>> }>(target, context);
-                        return runExecutor<{ readonly success: boolean }>(
-                            target,
-                            { args: [INSTALL.argument, quoteShellArg(prefix)], env: { ...env, [INSTALL.variable]: root, [INSTALL.identity]: hashArray([env[INSTALL.identity] ?? '', stamp, process.env[INSTALL.sdk] ?? '']) } },
-                            context,
-                        );
+                        return runExecutor<{ readonly success: boolean }>(target, { args: [INSTALL.argument, quoteShellArg(prefix)], env: { ...env, [INSTALL.variable]: root, [INSTALL.identity]: hashArray([env[INSTALL.identity] ?? '', stamp, process.env[INSTALL.sdk] ?? '']) } }, context);
                     },
                     catch: (cause) => new Cause.UnknownError(cause, `${target.project} does not run ${target.target}`),
                 });
