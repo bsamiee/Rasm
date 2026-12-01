@@ -23,6 +23,7 @@
 #include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
 
@@ -33,9 +34,6 @@ namespace rasm::rhino::events {
 using Start = auto (*)(const Watch& watch) -> std::expected<std::reference_wrapper<Watcher>, Refusal>;
 
 namespace {
-
-template <typename Unit, typename Code>
-using Conversion = auto(int, const Unit*, int, Code*, int, unsigned int*, unsigned int, ON__UINT32, const Unit**) -> int;
 
 template <typename Notification>
 class Concrete final : public Notification {
@@ -163,22 +161,6 @@ struct Event {
         return ids;
     }
 
-    template <typename Unit, typename Code>
-    static auto transcoded(Conversion<Unit, Code>& convert, std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
-        const auto into = [&convert, units](std::span<Code> codes) {
-            const ON_UnicodeErrorParameters& masked = ON_UnicodeErrorParameters::MaskErrors;
-            return static_cast<std::size_t>(
-                std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr), 0));
-        };
-        std::vector<Code> codes(into({}));
-        codes.resize(into(codes));
-        return codes;
-    }
-
-    static auto utf16(const ON_wString& text) -> std::vector<std::uint16_t> {
-        return transcoded(ON_ConvertUTF32ToUTF16, transcoded(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
-    }
-
     // --- [CLASSIC]
 
     static auto of() -> Event { return {}; }
@@ -193,7 +175,7 @@ struct Event {
 
     static auto of(RasmRhinoAliasEvent event, int alias_index, const CRhinoCommandAlias& old_settings) -> Event {
         return {
-            .text = std::array{utf16(old_settings.m_alias), utf16(old_settings.m_macro)} | std::views::join_with(std::uint16_t{0}) | std::ranges::to<std::vector>(),
+            .text = std::array{utf16_of(old_settings.m_alias), utf16_of(old_settings.m_macro)} | std::views::join_with(std::uint16_t{0}) | std::ranges::to<std::vector>(),
             .value = static_cast<std::uint32_t>(event),
             .index = alias_index,
             .flag = old_settings.IsInstant(),

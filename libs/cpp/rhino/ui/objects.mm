@@ -57,9 +57,6 @@ namespace rasm::rhino::ui {
 
 namespace {
 
-template <typename Unit, typename Code>
-using Conversion = auto(int, const Unit*, int, Code*, int, unsigned int*, unsigned int, ON__UINT32, const Unit**) -> int;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::chrono::milliseconds quiet{250};
@@ -231,22 +228,6 @@ auto gear_of(std::uint32_t held) -> double {
 }
 
 // --- [TEXT]
-
-template <typename Unit, typename Code>
-auto transcoded(Conversion<Unit, Code>& convert, std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
-    const auto into = [&convert, units](std::span<Code> codes) {
-        const ON_UnicodeErrorParameters& masked = ON_UnicodeErrorParameters::MaskErrors;
-        return static_cast<std::size_t>(
-            std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr), 0));
-    };
-    std::vector<Code> codes(into({}));
-    codes.resize(into(codes));
-    return codes;
-}
-
-auto utf16_of(const ON_wString& text) -> std::vector<std::uint16_t> {
-    return transcoded(ON_ConvertUTF32ToUTF16, transcoded(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
-}
 
 auto string_of(const ON_wString& text) -> NSString* _Nullable {
     return [[NSString alloc] initWithBytes:text.Array() length:static_cast<NSUInteger>(text.Length()) * sizeof(wchar_t) encoding:NSUTF32LittleEndianStringEncoding];
