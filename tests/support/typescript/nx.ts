@@ -184,18 +184,6 @@ const spanned = (from: number, to: number): unknown => {
     return expect.schemaMatching(Schema.toStandardSchemaV1(Schema.Struct({ startTime: instant, endTime: instant }).check(Schema.makeFilter(({ startTime, endTime }) => startTime <= endTime || `ends at ${endTime} before it starts at ${startTime}`))));
 };
 
-const unaggregated = (graph: ProjectGraph) =>
-    Object.values(graph.nodes)
-        .flatMap(({ name: project, data: { targets = {} } }) => Record.collect(targets, (target, { inputs = [] }) => ({ project, target, inputs, targets, verb: target.slice(0, target.indexOf('--')) })))
-        .filter(({ target }) => target.includes('--'))
-        .map(({ project, target, inputs, targets, verb }) => ({
-            project,
-            target,
-            runs: (targets[verb]?.dependsOn ?? []).some((on) => Predicate.isObject(on) && on.target === `${verb}--*` && on.params === 'forward'),
-            unhashed: inputs.filter((input) => Predicate.isString(input) && !(targets[verb]?.inputs ?? []).includes(input)),
-        }))
-        .filter(({ runs, unhashed }) => !runs || unhashed.length > 0);
-
 const unportable = (graph: ProjectGraph) => {
     const stated = Object.values(graph.nodes).flatMap(({ name, data: { root, targets = {} } }) => [
         { project: name, field: 'root', path: root },
@@ -335,4 +323,4 @@ const it = test
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { answered, bounded, environment, it, listen, outputs, pathed, refusing, remote, shimmed, spanned, targetOptions, taskGraph, typescript, unaggregated, unportable, Workspace };
+export { answered, bounded, environment, it, listen, outputs, pathed, refusing, remote, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, Workspace };
