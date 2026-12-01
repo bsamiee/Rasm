@@ -36,7 +36,7 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
 internal static partial class Catalog {
     private static readonly Seq<string> Pinning = Seq("PackageVersion", "GlobalPackageReference");
 
-    [GeneratedRegex("^g?[0-9a-f]{7,40}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex("^(?![0-9]+$)g?[0-9a-f]{7,40}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Commit { get; }
 
     public static IO<int> Upgrade(string root, string solution, bool dry) =>

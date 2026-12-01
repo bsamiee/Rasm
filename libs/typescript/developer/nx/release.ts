@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { createProjectFileMapUsingProjectGraph, type ExecutorContext, readCachedProjectGraph, type Tree } from '@nx/devkit';
 import { createTaskId, matchGlobPaths } from '@nx/devkit/internal';
-import { Array, Cause, Config, DateTime, Effect, FileSystem, Function, Graph, Option, Order, PlatformError, Record, Schema, SemVer, String, Struct } from 'effect';
+import { Array, Cause, Config, DateTime, Effect, FileSystem, Function, Graph, Option, Order, PlatformError, Predicate, Record, Schema, SemVer, String, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
@@ -125,7 +125,9 @@ const newest = <A extends { readonly version: SemVer.SemVer; readonly published:
         Array.findFirst(releases, ({ version }) => SemVer.equals(version, current)),
         Struct.get('published'),
     );
-    const counted = releases.filter(({ version, published }) => SemVer.isGreaterThan(version, current) && (!SemVer.isPrerelease(version) || (!version.prerelease.some((id) => COMMIT.test(`${id}`)) && Option.match(since, { onNone: () => true, onSome: (at) => DateTime.isGreaterThanOrEqualTo(published, at) }))));
+    const counted = releases.filter(
+        ({ version, published }) => SemVer.isGreaterThan(version, current) && (!SemVer.isPrerelease(version) || (!version.prerelease.some((id) => Predicate.isString(id) && COMMIT.test(id)) && Option.match(since, { onNone: () => true, onSome: (at) => DateTime.isGreaterThanOrEqualTo(published, at) }))),
+    );
     return Option.map(Option.liftPredicate(counted, Array.isReadonlyArrayNonEmpty<A>), Array.max(Order.mapInput(SemVer.Order, ({ version }: A) => version)));
 };
 
