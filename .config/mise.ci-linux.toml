@@ -1,3 +1,8 @@
+# --- [ENV] ------------------------------------------------------------------------------
+
+[env]
+NX_CMAKE_DISABLE = "true" # Jobs on this environment hold no C++ toolchain to configure CMake trees with, which ci-llvm supplies
+
 # --- [DEPS] -----------------------------------------------------------------------------
 
 [deps]
