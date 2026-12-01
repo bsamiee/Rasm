@@ -10,17 +10,11 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum RasmRhinoPickStyle {
-    RasmRhinoPickStyleNone,
-    RasmRhinoPickStylePointPick,
-    RasmRhinoPickStyleWindowPick,
-    RasmRhinoPickStyleCrossingPick,
-} RasmRhinoPickStyle;
+typedef uint32_t RasmRhinoPickStyle;
 
-typedef enum RasmRhinoPickMode {
-    RasmRhinoPickModeWireframe = 1,
-    RasmRhinoPickModeShaded = 2,
-} RasmRhinoPickMode;
+typedef uint32_t RasmRhinoPickMode;
+
+typedef uint32_t RasmRhinoObjectType;
 
 typedef enum RasmRhinoPickFlagBits {
     RasmRhinoPickFlagBitsSubObjectSelection = 1U << 0U,
@@ -34,7 +28,7 @@ typedef uint32_t RasmRhinoPickFlags;
 typedef struct RasmRhinoPickFilterEvent {
     uint32_t* _Nonnull accepted;
     uint32_t object;
-    uint32_t object_type;
+    RasmRhinoObjectType object_type;
     uint32_t view;
     RasmRhinoPickStyle style;
     RasmRhinoPickMode mode;
