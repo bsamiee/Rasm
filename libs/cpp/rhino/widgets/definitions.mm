@@ -112,13 +112,13 @@ template <typename Surface, typename Face>
         { face.texture } -> std::convertible_to<std::uint32_t>;
         { face.transparency } -> std::convertible_to<double>;
     }
-auto surface_texture_of(const Face& face, std::span<const ON_Texture> textures, const std::expected<Surface, Refusal>& surface, const RasmRhinoInterval& horizontal, const RasmRhinoInterval& vertical)
+auto surface_texture_of(const Face& face, std::span<const ON_Texture> textures, std::expected<Surface, Refusal> surface, const RasmRhinoInterval& horizontal, const RasmRhinoInterval& vertical)
     -> std::expected<SurfaceTexture<Surface>, Refusal> {
     return build_from(
         [](const Surface& held, const ON_Texture& texture, const ON_Interval& across, const ON_Interval& along, double transparency) {
             return SurfaceTexture<Surface>{.surface = held, .texture = texture, .horizontal = across, .vertical = along, .transparency = transparency};
         },
-        surface,
+        std::move(surface),
         pick(textures, face.texture),
         interval_of(horizontal),
         interval_of(vertical),

@@ -243,7 +243,7 @@ public:
     }
 
     void AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) override {
-        const std::shared_ptr<const OldAlias> old = old_settings == nullptr ? nullptr : std::make_shared<const OldAlias>(old_settings->m_alias, old_settings->m_macro);
+        const std::shared_ptr<const OldAlias> old = old_settings == nullptr ? nullptr : std::make_shared<const OldAlias>(OldAlias{.alias = old_settings->m_alias, .macro = old_settings->m_macro});
         const RasmRhinoAliasTable alias_table{
             .old_alias = old == nullptr ? nullptr : &old->alias,
             .old_macro = old == nullptr ? nullptr : &old->macro,
