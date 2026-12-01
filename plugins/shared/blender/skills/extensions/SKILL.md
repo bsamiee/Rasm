@@ -29,7 +29,7 @@ Acquisitions follow Blender dependency order and releases reverse it, an attachm
 |  [02]   | Parent panel    | Panel naming it in `bl_parent_id`                        | `RuntimeError` at registration                |
 |  [03]   | Operator        | Keymap item calling it                                   | Item property writes raising `AttributeError` |
 
-`register` acquires in that order: groups before the attachments and operators naming them, operators before the keymap items calling them, each panel after its `bl_parent_id` panel. Each release joins one stack, `unregister` closing it in reverse. Acquisitions sit in an extension module, the package `__init__.py` re-exporting `register` and `unregister`:
+`register` acquires in table order and pushes each release onto one stack, `unregister` closing it in reverse. Acquisitions sit in an extension module, the package `__init__.py` re-exporting `register` and `unregister`:
 
 ```python
 class Settings(bpy.types.PropertyGroup):
@@ -77,15 +77,17 @@ def register() -> None:
 
 def unregister() -> None:
     HELD.close()
+    for manager in option.of_optional(bpy.context.window_manager).to_list():
+        manager.keyconfigs.update(keep_properties=True)
 ```
 
-`register` acquires `Settings` before pointing `Scene.<id>_item` at it and `RunItem` before the `J` item calling it, and `loaded` is a `persistent` `load_post` handler. A raise inside the `with` block leaves the stack unpopped, releasing every earlier acquisition before the raise reaches Blender.
+`annotated` and `Returns` come from `blender:coding` typing, and `loaded` is a `persistent` `load_post` handler. A raise inside the `with` block leaves the stack unpopped, releasing every earlier acquisition before the raise reaches Blender.
 
 Attachments:
 - `setattr(<host type>, "<id>_<key>", bpy.props.PointerProperty(type=<group>))` attaches a registered group, `delattr` releasing it
 - Group storage on an ID starts at its first read, saves with files, and outlives a release, reading back once the group attaches again
 - Static RNA members (`render`, `frame_current`) refuse an attachment with `ValueError`, and `name`, RNA functions, and `bl_rna` take a shadowing one
-- Second attachments under one name replace the first with no raise, and a name `<host type>.bl_rna.properties` lists belongs to another extension
+- Second attachments under one name replace the first with no raise, and a name `<host type>.bl_rna.properties` lists is a built-in member or an earlier attachment
 
 ## [02]-[CLASSES]
 
@@ -132,7 +134,7 @@ Presets resolve through Blenders paths:
 - User presets save under `utils.user_resource('SCRIPTS', path="presets/<extension id>/<key>")`, which uninstall leaves
 - Stock presets are records in code or JSON files of the package folder the extension registers as a preset path
 - Operators with `PRESET` in `bl_options` read presets from `presets/operator/<category>.<name>`, each holding every property without `SKIP_PRESET`
-- Typed saves replace a held user file and refuse a stock name with a `TAKEN` fault
+- Typed saves replace a held user file and return a fault for a stock name
 - `AddPresetBase` adds under a name any preset path holds cancel with a warning
 
 ## [04]-[COMMANDS]
@@ -209,7 +211,7 @@ Lifecycle events treat extension state by host rule, `disable` and `enable` nami
 Code reloads follow host rules:
 - Reload Scripts runs from a timer after the calling script returns and never in background runs
 - Reload Scripts reruns an edited top `__init__.py` twice, and module bodies hold declarations alone
-- `importlib.reload` of an enabled package rebinds its module-level `held` stack, and the next `unregister()` releases nothing acquired before
+- `importlib.reload` of an enabled package rebinds its module-level `HELD` stack, and the next `unregister()` releases nothing acquired before
 - Blender writes bytecode beside extension sources and checks it by source size and whole-second mtime, and an edit keeping both loads the old code
 - Extensions with a manifest range excluding the running Blender raise `RuntimeError` at each enable without importing and keep their preference row
 

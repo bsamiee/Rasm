@@ -8,8 +8,8 @@ Blender's Python 3.13 evaluates module, class, and signature annotations as thei
 - Signatures name earlier declarations and aliases, a quote holding a later declaration
 - Unresolvable annotations raise at `register_class` on `PropertyGroup` and `AddonPreferences` classes or bases, and leave `Operator` with no property
 - Registrable classes annotate properties and runtime-bound names alone
-- Classes declare `Annotated[<value type>, <bpy.props definition>]`, and the class `register_class` takes is `type(<name>, (<class>,), {"__annotations__": annotated(<class>)})`
-- Classes a script registers through `bpy.utils.register_class` (MCP runs, `blender:host` scripts) take the bare `bpy.props` call
+- Extension classes declare `Annotated[<value type>, <bpy.props definition>]` and register as `type(<name>, (<class>,), {"__annotations__": annotated(<class>)})`
+- Classes an MCP run or `blender:host` script registers take the bare `bpy.props` call
 - `register_class` registers nothing from an `Annotated` hint and prints no error, and a bare call takes `# ty: ignore[invalid-type-form]`
 - Blender's main thread flushes subnormal floats to zero where worker threads keep them, and `msgspec.Meta(gt=0.0)` accepts `0.0` on the main thread
 - Positive bounds take `ge=sys.float_info.min` for one result on every thread

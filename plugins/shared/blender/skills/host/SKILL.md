@@ -41,7 +41,7 @@ Server `blender` reaches the GUI through extension `bl_ext.blender_lab.mcp` on p
 |  [19]   | `generate_3d` on `mcp-for-blender`          | "Generate a model from a prompt or image"                     |
 
 Pictures come from the source that draws current state:
-- `look` draws offscreen at call time with `target` naming objects, else frames every object, a large ground plane filling the frame
+- `look` draws offscreen at call time with `target` naming objects, else frames every object, a ground plane included
 - `look` `mode` `frames` frames target at its current-frame position, and `view` `camera` on a camera covering the path reads motion
 - Window and area images show the last drawn frame, for popups and layout
 - State reads come from data or `look`
@@ -71,7 +71,7 @@ Script-driven task GUIs run a runner script:
 - `--enable-event-simulate` enables `window.event_simulate` and discards real keyboard and mouse input, the call otherwise raising `RuntimeError`
 - Runners end with `bpy.ops.wm.quit_blender()` under a `temp_override` naming the first window
 
-Startup files a user saved set state a session reads before relying on factory values:
+User startup files replace factory values, and sessions read each listed member before relying on one:
 - `scene.unit_settings` (`system`, `length_unit`, `scale_length`) sets the display unit over data in meters
 - Objects of the startup scene (a ground plane with `hide_select` on) join every new file
 - Exposure set for physical sun and sky (`view_settings.exposure` near -5) renders `render.opengl` and Workbench near black, Cycles and EEVEE daylight
