@@ -147,7 +147,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
         type switch {
             IArrayTypeSymbol array => Spaces(array.ElementType),
             IPointerTypeSymbol pointer => Spaces(pointer.PointedAtType),
-            INamedTypeSymbol named => [named.ContainingNamespace, .. named.TypeArguments.SelectMany(Spaces), .. (named.ContainingType is { } outer ? Spaces(outer) : [])],
+            INamedTypeSymbol named => [named.ContainingNamespace, .. named.TypeArguments.SelectMany(Spaces), .. named.ContainingType is { } outer ? Spaces(outer) : []],
             _ => [],
         };
 
