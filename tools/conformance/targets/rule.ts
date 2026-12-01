@@ -12,8 +12,8 @@ import { combineOptionsForExecutor } from 'nx/src/utils/params';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolves = (graph: ProjectGraph, names: readonly string[], entry: string | TargetDependencyConfig, expanded: readonly NormalizedTargetDependencyConfig[]) =>
-    isGlobPattern(Predicate.isString(entry) ? entry : entry.target) ? Array.isReadonlyArrayNonEmpty(expanded) : expanded.some(({ target, projects, dependencies = false }) => (dependencies ? names.includes(target) : projects.some((held) => target in (graph.nodes[held]?.data.targets ?? {}))));
+const resolves = (graph: ProjectGraph, entry: string | TargetDependencyConfig, expanded: readonly NormalizedTargetDependencyConfig[]) =>
+    isGlobPattern(Predicate.isString(entry) ? entry : entry.target) ? Array.isReadonlyArrayNonEmpty(expanded) : expanded.some(({ target, projects, dependencies = false }) => dependencies || projects.some((held) => target in (graph.nodes[held]?.data.targets ?? {})));
 
 const same = <A extends object>(own: A, read: A) => isDeepStrictEqual(own, read) || (Predicate.hasProperty(read, 'dependentTasksOutputFiles') && isDeepStrictEqual(own, { ...read, transitive: true }));
 
@@ -53,7 +53,7 @@ export default createConformanceRule({
     name: 'targets',
     category: 'consistency',
     description:
-        "Holds every project under Nx's project schema and the options of every target and configuration under its executor's schema, resolves every dependsOn entry to a target, as Nx warns on each task holding an entry that reaches no task, and, for each target name forwarding the parameters of the run to a glob of targets and matching no such glob itself, gives a project an nx:noop target of that name exactly where it holds targets the glob matches, depending on them alone with its parameters forwarded and hashing exactly the inputs Nx hashes for them, with no other target depending on it, as Nx forwards the parameters of the run to its tool targets",
+        "Holds every project under Nx's project schema and the options of every target and configuration under its executor's schema, resolves every dependsOn entry to a target, as an entry reaching none plans nothing, an exact ^ entry excepted, which Nx plans over the graph edges of each platform without a warning, and, for each target name forwarding the parameters of the run to a glob of targets and matching no such glob itself, gives a project an nx:noop target of that name exactly where it holds targets the glob matches, depending on them alone with its parameters forwarded and hashing exactly the inputs Nx hashes for them, with no other target depending on it, as Nx forwards the parameters of the run to its tool targets",
     implementation: ({ tree, projectGraph }) => {
         const faulted = aggregated(projectGraph, readNxJson(tree) ?? {});
         const validator = new Ajv({ strict: false, allErrors: true });
@@ -80,7 +80,7 @@ export default createConformanceRule({
                 Array.map(({ name, label, configuration, named }) => ({ name, label, checked: Result.try((): unknown => combineOptionsForExecutor({}, named, configuration, getExecutorInformation(...parseExecutor(configuration.executor ?? 'nx:run-commands'), tree.root, projects).schema, null, null)) })),
                 Array.filterMap(({ name, label, checked }) => Result.map(Result.flip(checked), (cause) => ({ sourceProject: name, message: `${label} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` }))),
             ),
-            ...entries.filter(({ entry, expanded }) => !resolves(projectGraph, names, entry, expanded)).map(({ name, target, entry }) => ({ sourceProject: name, message: `${name}:${target} dependsOn ${JSON.stringify(entry)} names no target, name an existing target or drop the entry` })),
+            ...entries.filter(({ entry, expanded }) => !resolves(projectGraph, entry, expanded)).map(({ name, target, entry }) => ({ sourceProject: name, message: `${name}:${target} dependsOn ${JSON.stringify(entry)} names no target, name an existing target or drop the entry` })),
             ...entries.flatMap(({ name, target, expanded }) =>
                 expanded.flatMap(({ target: depended }) => (patterns[depended] ?? []).map(({ pattern }) => ({ sourceProject: name, message: `${name} ${target} depends on ${depended}, which forwards the parameters of the run to its tool targets, depend on ${pattern} in its place` }))),
             ),
