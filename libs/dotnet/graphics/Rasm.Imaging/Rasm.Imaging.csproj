@@ -45,7 +45,6 @@
 
     <ItemGroup Label="Imaging">
         <PackageReference Include="BitMiracle.LibTiff.NET" />
-        <PackageReference Include="Emgu.CV" />
         <PackageReference Include="SixLabors.ImageSharp" />
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
