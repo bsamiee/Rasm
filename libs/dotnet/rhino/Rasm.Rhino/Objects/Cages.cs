@@ -46,7 +46,7 @@ public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
     private static unsafe IO<Option<CageCapture>> Captured(RhinoDoc doc, Guid id, Seq<Guid> joining) =>
         (from joined in use(() => new SimpleArrayGuid(joining))
          from held in use(static () => new SimpleArrayGuid())
-         from control in Native.Find<Guid>(id, (_, found) => NativeMethods.rasm_rhino_document_captives_capture(
+         from control in Native.Find<Guid>(id, (_, found) => NativeMethods.rasm_rhino_cages_captives_capture(
              new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, (void*)joined.ConstPointer(), (void*)held.NonConstPointer(), found))
          select control.Map(found => new CageCapture(found, toSeq(held.ToArray())))).Bracket();
 }
@@ -59,7 +59,7 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
     public unsafe IO<Guid> Set(RhinoDoc doc, Option<Guid> replaced) =>
         from lowered in IO.lift(Lower)
         from id in Native.Call<Guid>((doc.RuntimeSerialNumber, replaced), (_, placed) =>
-            NativeMethods.rasm_rhino_document_cage_set(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, lowered, placed))
+            NativeMethods.rasm_rhino_cages_cage_set(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, lowered, placed))
         select id;
 
     [SupportedOSPlatform("macos27.0")]
@@ -79,7 +79,7 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
         from control in Native.Made<MorphControl>(this, (_, made) => {
             RasmRhinoLocalizer[] rows = [.. localizers.Map(static localizer => localizer.Lowered)];
             fixed (RasmRhinoLocalizer* first = rows)
-                return NativeMethods.rasm_rhino_document_morph_control_create(lowered, first, (nuint)rows.Length, (void**)made);
+                return NativeMethods.rasm_rhino_cages_morph_control_create(lowered, first, (nuint)rows.Length, (void**)made);
         })
         select control;
 
@@ -102,7 +102,7 @@ public sealed record CageState(CageDefinition Definition, Seq<ControlPoint> Poin
         (from points in use(static () => new SimpleArrayPoint3d())
          from weights in use(static () => new SimpleArrayDouble())
          from definition in Native.Call<RasmRhinoCage>(cage.ObjectType, (_, read) => {
-             RasmRhinoStatus status = NativeMethods.rasm_rhino_document_cage_read((void*)Interop.NativeGeometryConstPointer(cage), read, (void*)points.NonConstPointer(), (void*)weights.NonConstPointer());
+             RasmRhinoStatus status = NativeMethods.rasm_rhino_cages_cage_read((void*)Interop.NativeGeometryConstPointer(cage), read, (void*)points.NonConstPointer(), (void*)weights.NonConstPointer());
              GC.KeepAlive(cage);
              return status;
          })

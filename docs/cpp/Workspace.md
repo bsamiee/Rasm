@@ -140,7 +140,7 @@ mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at
 ## [05]-[RASM_RHINO]
 
 Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, and covers what RhinoCommon cannot reach, a capability C# reaches staying in C#:
-- Concept folders are `runtime`, `input`, `ui`, `display`, `document`, `events`, `grips`, `gumball`, `modeling`, and `widgets`, each holding its interface header `<concept>/<concept>.h` and its `.mm` units, and `display` also the display list header `lists.h`
+- Concept folders are `runtime`, `input`, `ui`, `display`, `document`, `events`, `grips`, `gumball`, `cages`, `modeling`, and `widgets`, each holding its interface header `<concept>/<concept>.h` and its `.mm` units, and `display` also the display list header `lists.h`
 - `input`, `ui`, `display`, `events`, `grips`, and `widgets` hold what lives between calls in a `state.hpp`, and `runtime/library.mm` constructs each state
 - `runtime/session.hpp` forward-declares those states, and `runtime/library.mm`, constructing each, includes every `state.hpp`
 - `runtime/runtime.h` is the shared interface header, with the status, session, and value aggregates every concept reads

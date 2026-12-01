@@ -1,3 +1,5 @@
+#include "rhino/cages/cages.h"
+
 #include <stdckdint.h>
 
 #include <algorithm>
@@ -14,12 +16,11 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/document/document.h"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/status.hpp"
 
-namespace rasm::rhino::document {
+namespace rasm::rhino::cages {
 
 namespace {
 
@@ -193,9 +194,9 @@ auto capture_joining(const RasmRhinoObject& target, const ON_SimpleArray<ON_UUID
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* id) noexcept { return status_of(set_cage(object, cage), *id); }
+extern "C" RasmRhinoStatus rasm_rhino_cages_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* id) noexcept { return status_of(set_cage(object, cage), *id); }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_read(const void* geometry, RasmRhinoCage* cage, void* points, void* weights) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_cages_cage_read(const void* geometry, RasmRhinoCage* cage, void* points, void* weights) noexcept {
     return status_of(nurbs_cage_of(*static_cast<const ON_Geometry*>(geometry)).and_then(form_of).transform([cage, points, weights](CageForm form) noexcept {
         *cage = form.definition;
         static_cast<ON_SimpleArray<ON_3dPoint>&>(*static_cast<ON_3dPointArray*>(points)) = std::move(form.points);
@@ -203,11 +204,11 @@ extern "C" RasmRhinoStatus rasm_rhino_document_cage_read(const void* geometry, R
     }));
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_morph_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_cages_morph_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control) noexcept {
     return status_of(elements_of(localizers, count).and_then([&cage](std::span<const RasmRhinoLocalizer> rows) { return create_morph_control(cage, rows); }), *control);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_captives_capture(RasmRhinoObject object, const void* joining, void* captives, RasmRhinoUuid* control) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_cages_captives_capture(RasmRhinoObject object, const void* joining, void* captives, RasmRhinoUuid* control) noexcept {
     return status_of(capture_joining(object, *static_cast<const ON_SimpleArray<ON_UUID>*>(joining)).transform([captives](const CRhinoMorphControl& found) {
         ON_SimpleArray<const CRhinoObject*> captive_objects;
         RhinoGetCaptiveObjects(&found, captive_objects);
