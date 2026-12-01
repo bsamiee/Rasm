@@ -18,7 +18,7 @@ using Drop = std::function<std::unique_ptr<CRhinoObject>(const CRhinoObject& own
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Shown {
+struct ListAccess {
     std::shared_ptr<display::State> state;
     std::shared_ptr<display::List> list;
 };
@@ -59,10 +59,10 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto shown_of(const std::weak_ptr<display::State>& display, RasmRhinoHandle list) -> std::optional<Shown> {
+inline auto access_of(const std::weak_ptr<display::State>& display, RasmRhinoHandle list) -> std::optional<ListAccess> {
     std::shared_ptr<display::State> state = display.lock();
     const auto found = state == nullptr ? std::unexpected{Refusal::Missing} : state->lists.find(list);
-    return found ? std::optional{Shown{.state = std::move(state), .list = found->get()}} : std::nullopt;
+    return found ? std::optional{ListAccess{.state = std::move(state), .list = found->get()}} : std::nullopt;
 }
 
 inline auto hit_of(display::List& list, const CRhinoPickContext& context, const display::Selection& selection) -> std::optional<display::Hit> {

@@ -15,8 +15,8 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<Residence>& residence, const State& widgets) -> std::expected<ON_UUID, Refusal> {
-    auto made = std::make_unique<DefinedPhantomObject>(residence, widgets.phantom(), document.DefaultObjectAttributes());
+auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<ObjectBinding>& binding, const State& widgets) -> std::expected<ON_UUID, Refusal> {
+    auto made = std::make_unique<DefinedPhantomObject>(binding, widgets.phantom(), document.DefaultObjectAttributes());
     if (!document.AddObject(made.get())) {
         return std::unexpected{Refusal::Declined};
     }
@@ -29,12 +29,12 @@ auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<Residence>& resid
 
 auto DefinedPhantomObject::AddToDocNotification() -> void {
     CRhinoPhantomObject::AddToDocNotification();
-    land(display::Clock::now());
+    complete_drop(display::Clock::now());
 }
 
 auto DefinedPhantomObject::DeleteFromDocNotification() -> void {
     CRhinoPhantomObject::DeleteFromDocNotification();
-    post([residence = residence()] { raise_ended(residence, RasmRhinoDisplayEventKindRemoved); });
+    post([binding = binding()] { notify_end(binding, RasmRhinoDisplayEventKindRemoved); });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

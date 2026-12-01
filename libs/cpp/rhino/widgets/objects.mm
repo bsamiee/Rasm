@@ -77,7 +77,7 @@ auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassI
     return *std::make_unique<ON_ClassId>(class_name.c_str(), name.data(), nullptr, ON_UuidToString(id, id_text)).release();
 }
 
-auto event_of(RasmRhinoDisplayEventKind kind, const Residence& residence, const ON_Xform& xform) -> RasmRhinoDisplayEvent {
+auto event_of(RasmRhinoDisplayEventKind kind, const ObjectBinding& binding, const ON_Xform& xform) -> RasmRhinoDisplayEvent {
     return {
         .values = nullptr,
         .text = nullptr,
@@ -86,13 +86,13 @@ auto event_of(RasmRhinoDisplayEventKind kind, const Residence& residence, const 
         .text_count = 0U,
         .xform = std::bit_cast<RasmRhinoXform>(xform),
         .point = std::bit_cast<RasmRhinoPoint>(ON_3dPoint::Origin),
-        .object = {.document = residence.document, .id = std::bit_cast<RasmRhinoUuid>(residence.object)},
+        .object = {.document = binding.document, .id = std::bit_cast<RasmRhinoUuid>(binding.object)},
         .edit = 0U,
         .kind = kind,
     };
 }
 
-auto entry_of(const CRhinoDoc& document, const grips::Shown& shown, std::uint32_t index, display::Clock::time_point now) -> CRhinoCommand::result {
+auto edit_values(const CRhinoDoc& document, const grips::ListAccess& shown, std::uint32_t index, display::Clock::time_point now) -> CRhinoCommand::result {
     display::List& list = *shown.list;
     const RasmRhinoPart& part = list.rows.parts[index];
     const std::optional<const CRhinoDoc&> held_document{document};
@@ -123,9 +123,9 @@ auto entry_of(const CRhinoDoc& document, const grips::Shown& shown, std::uint32_
     return input::drop(list, std::span{&held, 1U}, std::nullopt, now) == RasmRhinoStatusDone ? CRhinoCommand::success : CRhinoCommand::failure;
 }
 
-class Entry final : public CRhinoCommand {
+class EditCommand final : public CRhinoCommand {
 public:
-    Entry(const CRhinoPlugIn& plugin, const ON_UUID& id, ON_wString name, std::weak_ptr<State> state)
+    EditCommand(const CRhinoPlugIn& plugin, const ON_UUID& id, ON_wString name, std::weak_ptr<State> state)
         : CRhinoCommand{false, true, &plugin, false}, id_{id}, name_{std::move(name)}, state_{std::move(state)} {}
 
     auto CommandUUID() -> UUID override { return id_; }
@@ -134,10 +134,11 @@ public:
 
     auto RunCommand(const CRhinoCommandContext& context) -> CRhinoCommand::result override {
         const std::shared_ptr<State> state = state_.lock();
-        const std::optional<Pending> pending = state == nullptr ? std::nullopt : state->take();
-        const std::optional<grips::Shown> shown = pending.and_then([](const Pending& held) { return grips::shown_of(held.residence->display, held.residence->list); });
+        const std::optional<PendingEdit> pending = state == nullptr ? std::nullopt : state->take();
+        const std::optional<grips::ListAccess> shown = pending.and_then([](const PendingEdit& held) { return grips::access_of(held.binding->display, held.binding->list); });
         const CRhinoDoc* const document = context.Document();
-        return pending && shown && document != nullptr && pending->part < shown->list->rows.parts.size() ? entry_of(*document, *shown, pending->part, display::Clock::now()) : CRhinoCommand::nothing;
+        return pending && shown && document != nullptr && pending->part < shown->list->rows.parts.size() ? edit_values(*document, *shown, pending->part, display::Clock::now())
+                                                                                                         : CRhinoCommand::nothing;
     }
 
 private:
@@ -146,7 +147,7 @@ private:
     std::weak_ptr<State> state_;
 };
 
-auto registration(const ON_UUID& product, std::weak_ptr<State> state) -> std::optional<ON_wString> {
+auto register_command(const ON_UUID& product, std::weak_ptr<State> state) -> std::optional<ON_wString> {
     const CRhinoPlugInRecord* const record = CRhinoPlugIn::GetLoadedPlugIn(product);
     const CRhinoPlugIn* const plugin = record == nullptr ? nullptr : record->PlugIn();
     if (plugin == nullptr) {
@@ -154,13 +155,13 @@ auto registration(const ON_UUID& product, std::weak_ptr<State> state) -> std::op
     }
     const std::wstring_view named{plugin->PlugInName()};
     ON_wString name = ON_wString{(named | std::views::filter([](wchar_t letter) { return std::iswalnum(static_cast<wint_t>(letter)) != 0; }) | std::ranges::to<std::wstring>()).c_str()} + L"EditValue";
-    auto made = std::make_unique<Entry>(*plugin, identity_of(product, "CRhinoCommand"), std::move(name), std::move(state));
+    auto made = std::make_unique<EditCommand>(*plugin, identity_of(product, "CRhinoCommand"), std::move(name), std::move(state));
     return RhinoApp().RegisterCommand(made.get()) != 0 ? std::optional{ON_wString{made.release()->EnglishCommandName()}} : std::nullopt;
 }
 
-auto residence_of(const RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, const CRhinoDoc& document, std::span<const RasmRhinoUuid> associated)
-    -> std::shared_ptr<Residence> {
-    return std::make_shared<Residence>(Residence{
+auto object_binding_of(const RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, const CRhinoDoc& document, std::span<const RasmRhinoUuid> associated)
+    -> std::shared_ptr<ObjectBinding> {
+    return std::make_shared<ObjectBinding>(ObjectBinding{
         .display = session.display,
         .widgets = session.widgets,
         .list = list,
@@ -173,13 +174,13 @@ auto residence_of(const RasmRhinoSession& session, RasmRhinoHandle list, const R
     });
 }
 
-auto resident_of(std::shared_ptr<Residence> residence, const ON_UUID& object) -> std::unique_ptr<display::Host> {
-    residence->object = object;
-    return std::make_unique<Resident>(std::move(residence));
+auto object_host_of(std::shared_ptr<ObjectBinding> binding, const ON_UUID& object) -> std::unique_ptr<display::Host> {
+    binding->object = object;
+    return std::make_unique<ObjectHost>(std::move(binding));
 }
 
-auto insert_widget(CRhinoDoc& document, const std::shared_ptr<Residence>& residence, const State& widgets) -> std::expected<ON_UUID, Refusal> {
-    auto made = std::make_unique<DefinedWidget>(residence, widgets.widget(), widgets.geometry());
+auto insert_widget(CRhinoDoc& document, const std::shared_ptr<ObjectBinding>& binding, const State& widgets) -> std::expected<ON_UUID, Refusal> {
+    auto made = std::make_unique<DefinedWidget>(binding, widgets.widget(), widgets.geometry());
     DefinedWidget* const widget = made.get();
     const ON_UUID id = RhCreateWidget(document, made.release());
     const CRhinoObject* const found = CRhinoObject::FromId(document.RuntimeSerialNumber(), id);
@@ -206,12 +207,12 @@ State::State(const ON_UUID& product)
       geometry_{class_of(product, ON_CLASS_RTTI(CRhinoWidgetGeometry))},
       phantom_{class_of(product, ON_CLASS_RTTI(CRhinoPhantomObject))} {}
 
-auto State::edit(std::shared_ptr<Residence> residence, std::uint32_t part) -> ON_wString {
-    command_ = command_.or_else([this] { return registration(product_, weak_from_this()); });
+auto State::edit(std::shared_ptr<ObjectBinding> binding, std::uint32_t part) -> ON_wString {
+    command_ = command_.or_else([this] { return register_command(product_, weak_from_this()); });
     if (!command_) {
         return {};
     }
-    pending_ = Pending{.residence = std::move(residence), .part = part};
+    pending_edit_ = PendingEdit{.binding = std::move(binding), .part = part};
     return ON_wString{L"_-"} + *command_;
 }
 
@@ -222,16 +223,16 @@ auto State::intern(const ON_wString& name) -> const ON_wString& {
 
 // --- [RESIDENT]
 
-Resident::~Resident() {
-    residence_->hosted = false;
-    CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(residence_->document);
-    if (const CRhinoObject* const object = document == nullptr ? nullptr : CRhinoObject::FromId(residence_->document, residence_->object); object != nullptr) {
+ObjectHost::~ObjectHost() {
+    binding_->hosted = false;
+    CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(binding_->document);
+    if (const CRhinoObject* const object = document == nullptr ? nullptr : CRhinoObject::FromId(binding_->document, binding_->object); object != nullptr) {
         document->DeleteObject(CRhinoObjRef{object}, true, true);
     }
 }
 
-auto Resident::shows(const CRhinoViewport& viewport) const -> bool {
-    const CRhinoObject* const object = viewport.DocumentRuntimeSerialNumber() == residence_->document ? CRhinoObject::FromId(residence_->document, residence_->object) : nullptr;
+auto ObjectHost::shows(const CRhinoViewport& viewport) const -> bool {
+    const CRhinoObject* const object = viewport.DocumentRuntimeSerialNumber() == binding_->document ? CRhinoObject::FromId(binding_->document, binding_->object) : nullptr;
     return object != nullptr && object->IsVisible() && object->IsActiveInViewport(viewport);
 }
 
@@ -244,9 +245,9 @@ auto DefinedObject<Base>::EnableGrips(bool enabled) -> void {
         return;
     }
     std::unique_ptr<CRhinoObjectGrips> made = grips::grips_of(
-        residence_->display,
-        residence_->list,
-        residence_->grips,
+        binding_->display,
+        binding_->list,
+        binding_->grips,
         input::hold_inputs,
         [this](const CRhinoObject&, display::List&, std::vector<input::Hold> held, display::Clock::time_point) { return candidate(std::move(held)); },
         display::Clock::now());
@@ -262,14 +263,14 @@ auto DefinedObject<Base>::candidate(std::vector<input::Hold> held) const -> std:
         return nullptr;
     }
     const ON_UUID source = this->ModelObjectId();
-    static_cast<DefinedObject&>(*copied).dropped_ = Dropped{.source = source, .held = std::move(held)};
+    static_cast<DefinedObject&>(*copied).pending_drop_ = PendingDrop{.source = source, .held = std::move(held)};
     return std::unique_ptr<CRhinoObject>{static_cast<DefinedObject*>(copied.release())};
 }
 
 template <std::derived_from<CRhinoObject> Base>
-auto DefinedObject<Base>::land(display::Clock::time_point now) -> void {
-    std::optional<Dropped> landed = std::exchange(dropped_, std::nullopt);
-    const std::optional<grips::Shown> shown = this->shown();
+auto DefinedObject<Base>::complete_drop(display::Clock::time_point now) -> void {
+    std::optional<PendingDrop> landed = std::exchange(pending_drop_, std::nullopt);
+    const std::optional<grips::ListAccess> shown = this->access();
     if (!landed || !shown) {
         return;
     }
@@ -294,14 +295,14 @@ template class DefinedObject<CRhinoPhantomObject>;
 // --- [WIDGETS]
 
 auto DefinedWidget::ApplyTransformation(const ON_Xform& xform) -> void {
-    if (const std::optional<grips::Shown> shown = this->shown(); shown && residence()->hosted) {
-        input::notify(*shown->list, event_of(RasmRhinoDisplayEventKindTransformed, *residence(), xform));
+    if (const std::optional<grips::ListAccess> shown = this->access(); shown && binding()->hosted) {
+        input::notify(*shown->list, event_of(RasmRhinoDisplayEventKindTransformed, *binding(), xform));
     }
 }
 
 auto DefinedWidget::AddToDocNotification() -> void {
     CRhinoWidget::AddToDocNotification();
-    land(display::Clock::now());
+    complete_drop(display::Clock::now());
     post([document = DocumentRuntimeSerialNumber(), id = ModelObjectId()] {
         if (const CRhinoObject* const object = CRhinoObject::FromId(document, id); object != nullptr && object->GripsOn() == 0) {
             const_cast<CRhinoObject&>(*object).EnableGrips(true);
@@ -310,7 +311,7 @@ auto DefinedWidget::AddToDocNotification() -> void {
 }
 
 auto DefinedWidget::GumballHack(const CRhinoDoc&, CRhinoGumball& gumball, bool) const -> bool {
-    const std::optional<grips::Shown> shown = this->shown();
+    const std::optional<grips::ListAccess> shown = this->access();
     const RasmRhinoRange frame = shown ? shown->list->rows.frame : RasmRhinoRange{.first = 0U, .count = 0U};
     if (frame.count != display::plane_components) {
         return false;
@@ -332,7 +333,7 @@ auto DefinedWidget::GumballHack(const CRhinoDoc&, CRhinoGumball& gumball, bool) 
 
 auto DefinedWidget::DeleteFromDocNotification() -> void {
     CRhinoWidget::DeleteFromDocNotification();
-    post([residence = residence(), kind = std::exchange(deleted_, false) ? RasmRhinoDisplayEventKindRemoved : RasmRhinoDisplayEventKindDetached] { raise_ended(residence, kind); });
+    post([binding = binding(), kind = std::exchange(deleted_, false) ? RasmRhinoDisplayEventKindRemoved : RasmRhinoDisplayEventKindDetached] { notify_end(binding, kind); });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -343,8 +344,8 @@ auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResi
         return build_from(
             [&](CRhinoDoc& document, std::span<const RasmRhinoUuid> associated) {
                 return display->hosts.add([&](RasmRhinoHandle) {
-                    const std::shared_ptr<Residence> residence = residence_of(session, list, resident, document, associated);
-                    return insert(document, residence, *session.widgets).transform(std::bind_front(resident_of, residence));
+                    const std::shared_ptr<ObjectBinding> binding = object_binding_of(session, list, resident, document, associated);
+                    return insert(document, binding, *session.widgets).transform(std::bind_front(object_host_of, binding));
                 });
             },
             document_of(resident.document),
@@ -361,9 +362,9 @@ auto post(std::function<void()> work) -> void {
     CFRunLoopWakeUp(main);
 }
 
-auto raise_ended(const std::shared_ptr<Residence>& residence, RasmRhinoDisplayEventKind kind) -> void {
-    if (const std::optional<grips::Shown> shown = grips::shown_of(residence->display, residence->list); shown && residence->hosted) {
-        input::notify(*shown->list, event_of(kind, *residence, ON_Xform::IdentityTransformation));
+auto notify_end(const std::shared_ptr<ObjectBinding>& binding, RasmRhinoDisplayEventKind kind) -> void {
+    if (const std::optional<grips::ListAccess> shown = grips::access_of(binding->display, binding->list); shown && binding->hosted) {
+        input::notify(*shown->list, event_of(kind, *binding, ON_Xform::IdentityTransformation));
     }
 }
 

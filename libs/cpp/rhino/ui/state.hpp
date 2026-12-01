@@ -183,7 +183,7 @@ extern template class DefinedUserInterfaceObject<CRhinoUserInterfaceObject>;
 
 extern template class DefinedUserInterfaceObject<CRhinoUserInterfaceLabel>;
 
-class Surface;
+class Canvas;
 
 struct Panels;
 
@@ -209,7 +209,7 @@ public:
     std::weak_ptr<display::State> display;
     Binding binding;
     std::vector<RasmRhinoHandle> lists;
-    std::shared_ptr<Surface> surface;
+    std::shared_ptr<Canvas> canvas;
     std::shared_ptr<Panels> panels;
     std::shared_ptr<CRhinoUserInterfaceTextBox> typed;
     Gesture gesture;

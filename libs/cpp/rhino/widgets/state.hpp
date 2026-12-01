@@ -25,13 +25,13 @@ namespace rasm::rhino::widgets {
 
 inline constexpr std::uint32_t body_inputs = ~input::hold_inputs;
 
-inline constexpr std::uint32_t entered_inputs = input::hold_inputs | (1U << std::to_underlying(RasmRhinoInputKindChoose));
+inline constexpr std::uint32_t entry_inputs = input::hold_inputs | (1U << std::to_underlying(RasmRhinoInputKindChoose));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class State;
 
-struct Residence {
+struct ObjectBinding {
     std::weak_ptr<display::State> display;
     std::weak_ptr<State> widgets;
     RasmRhinoHandle list;
@@ -43,12 +43,12 @@ struct Residence {
     bool hosted;
 };
 
-struct Pending {
-    std::shared_ptr<Residence> residence;
+struct PendingEdit {
+    std::shared_ptr<ObjectBinding> binding;
     std::uint32_t part;
 };
 
-struct Dropped {
+struct PendingDrop {
     ON_UUID source;
     std::vector<input::Hold> held;
 };
@@ -72,9 +72,9 @@ public:
 
     auto intern(const ON_wString& name) [[clang::lifetimebound]] -> const ON_wString&;
 
-    auto edit(std::shared_ptr<Residence> residence, std::uint32_t part) -> ON_wString;
+    auto edit(std::shared_ptr<ObjectBinding> binding, std::uint32_t part) -> ON_wString;
 
-    auto take() noexcept -> std::optional<Pending> { return std::exchange(pending_, std::nullopt); }
+    auto take() noexcept -> std::optional<PendingEdit> { return std::exchange(pending_edit_, std::nullopt); }
 
 private:
     ON_UUID product_;
@@ -83,37 +83,37 @@ private:
     std::reference_wrapper<const ON_ClassId> phantom_;
     std::deque<ON_wString> names_;
     std::optional<ON_wString> command_;
-    std::optional<Pending> pending_;
+    std::optional<PendingEdit> pending_edit_;
 };
 
-class Resident final : public display::Host {
+class ObjectHost final : public display::Host {
 public:
-    explicit Resident(std::shared_ptr<Residence> residence) noexcept
-        : display::Host{residence->list}, residence_{std::move(residence)} {}
+    explicit ObjectHost(std::shared_ptr<ObjectBinding> binding) noexcept
+        : display::Host{binding->list}, binding_{std::move(binding)} {}
 
-    Resident(const Resident&) = delete("the host pool holds a host by address");
-    Resident(Resident&&) = delete("the host pool holds a host by address");
-    auto operator=(const Resident&) -> Resident& = delete("the host pool holds a host by address");
-    auto operator=(Resident&&) -> Resident& = delete("the host pool holds a host by address");
-    ~Resident() override;
+    ObjectHost(const ObjectHost&) = delete("the host pool holds a host by address");
+    ObjectHost(ObjectHost&&) = delete("the host pool holds a host by address");
+    auto operator=(const ObjectHost&) -> ObjectHost& = delete("the host pool holds a host by address");
+    auto operator=(ObjectHost&&) -> ObjectHost& = delete("the host pool holds a host by address");
+    ~ObjectHost() override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
 
     auto extends(const CRhinoViewport&) const -> bool override { return false; }
 
 private:
-    std::shared_ptr<Residence> residence_;
+    std::shared_ptr<ObjectBinding> binding_;
 };
 
 template <std::derived_from<CRhinoObject> Base>
 class DefinedObject : public Base {
 public:
     template <typename... Arguments>
-    DefinedObject(std::shared_ptr<Residence> residence, const ON_ClassId& identity, Arguments&&... arguments)
-        : Base{std::forward<Arguments>(arguments)...}, residence_{std::move(residence)}, identity_{identity} {}
+    DefinedObject(std::shared_ptr<ObjectBinding> binding, const ON_ClassId& identity, Arguments&&... arguments)
+        : Base{std::forward<Arguments>(arguments)...}, binding_{std::move(binding)}, identity_{identity} {}
 
     DefinedObject(const DefinedObject& other)
-        : Base{}, residence_{other.residence_}, identity_{other.identity_} {
+        : Base{}, binding_{other.binding_}, identity_{other.identity_} {
         Base::operator=(other);
     }
 
@@ -132,13 +132,13 @@ public:
         }
         const auto& other = static_cast<const DefinedObject&>(*source);
         Base::operator=(other);
-        residence_ = other.residence_;
+        binding_ = other.binding_;
         return true;
     }
 
     auto ShortDescription(bool plural) const -> const wchar_t* override {
-        const std::optional<grips::Shown> shown = this->shown();
-        const std::shared_ptr<State> widgets = residence_->widgets.lock();
+        const std::optional<grips::ListAccess> shown = this->access();
+        const std::shared_ptr<State> widgets = binding_->widgets.lock();
         const RasmRhinoRange name = shown ? (plural ? shown->list->rows.plural : shown->list->rows.singular) : RasmRhinoRange{};
         return widgets != nullptr && name.count != 0U ? static_cast<const wchar_t*>(widgets->intern(display::text_of(shown->list->rows, name))) : L"";
     }
@@ -146,7 +146,7 @@ public:
     // --- [DISPLAY]
 
     auto Draw(CRhinoDisplayPipeline& pipeline) const -> void override {
-        if (const std::optional<grips::Shown> shown = this->shown()) {
+        if (const std::optional<grips::ListAccess> shown = this->access()) {
             display::List& list = *shown->list;
             const std::uint32_t inputs = inputs_of();
             for (const std::uint32_t part :
@@ -158,19 +158,19 @@ public:
     }
 
     auto BoundingBox() const -> ON_BoundingBox override {
-        const std::optional<grips::Shown> shown = this->shown();
+        const std::optional<grips::ListAccess> shown = this->access();
         return shown ? display::bounds_of(*shown->list, std::nullopt, display::Clock::now()) : ON_BoundingBox::EmptyBoundingBox;
     }
 
     auto BoundingBox(const CRhinoViewport* viewport) const -> ON_BoundingBox override {
-        const std::optional<grips::Shown> shown = this->shown();
+        const std::optional<grips::ListAccess> shown = this->access();
         return shown ? display::bounds_of(*shown->list, viewport == nullptr ? std::nullopt : std::optional<const CRhinoViewport&>{*viewport}, display::Clock::now()) : ON_BoundingBox::EmptyBoundingBox;
     }
 
     // --- [SELECTION]
 
     auto Pick(const CRhinoPickContext& context, CRhinoObjRefArray& picked) const -> int override {
-        const std::optional<grips::Shown> shown = this->shown();
+        const std::optional<grips::ListAccess> shown = this->access();
         bool inside = false;
         if (!shown || !context.PickBox(display::bounds_of(*shown->list, std::nullopt, display::Clock::now()), &inside)) {
             return 0;
@@ -192,21 +192,21 @@ public:
     }
 
     auto OnDoubleClick(const CRhinoDoubleClickContext& context) const -> ON_wString override {
-        const std::optional<grips::Shown> shown = this->shown();
-        const std::shared_ptr<State> widgets = residence_->widgets.lock();
+        const std::optional<grips::ListAccess> shown = this->access();
+        const std::shared_ptr<State> widgets = binding_->widgets.lock();
         const CRhinoPickContext* const pick = context.PickContext();
         const std::optional<display::Hit> hit =
             shown && pick != nullptr
                 ? grips::hit_of(
                       *shown->list,
                       *pick,
-                      {.port = std::nullopt, .inputs = entered_inputs, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(shown->list->rows.parts.size())}, .depth = display::Depth::Every})
+                      {.port = std::nullopt, .inputs = entry_inputs, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(shown->list->rows.parts.size())}, .depth = display::Depth::Every})
                 : std::nullopt;
-        return hit && widgets != nullptr ? widgets->edit(residence_, hit->part) : ON_wString{};
+        return hit && widgets != nullptr ? widgets->edit(binding_, hit->part) : ON_wString{};
     }
 
     auto SnapTo(const CRhinoSnapContext& context, CRhinoSnapEvent& event) const -> bool override {
-        const std::optional<grips::Shown> shown = this->shown();
+        const std::optional<grips::ListAccess> shown = this->access();
         const CRhinoViewport* const viewport = context.m_view != nullptr ? &context.m_view->ActiveViewport() : CRhinoViewport::FromViewportId(context.m_snap_viewport_id);
         if (!shown || viewport == nullptr) {
             return false;
@@ -232,30 +232,30 @@ public:
 protected:
     // --- [DOCUMENT]
 
-    auto land(display::Clock::time_point now) -> void;
+    auto complete_drop(display::Clock::time_point now) -> void;
 
     // --- [RESIDENCE]
 
     auto InternalVirtual_IsSelectable(bool selection, bool grips, bool locking, bool visibility) const -> bool override {
-        return shown().has_value() && Base::InternalVirtual_IsSelectable(selection, grips, locking, visibility);
+        return access().has_value() && Base::InternalVirtual_IsSelectable(selection, grips, locking, visibility);
     }
 
-    auto shown() const -> std::optional<grips::Shown> { return grips::shown_of(residence_->display, residence_->list); }
+    auto access() const -> std::optional<grips::ListAccess> { return grips::access_of(binding_->display, binding_->list); }
 
-    auto residence() const noexcept -> const std::shared_ptr<Residence>& { return residence_; }
+    auto binding() const noexcept -> const std::shared_ptr<ObjectBinding>& { return binding_; }
 
     auto identity() const noexcept -> const ON_ClassId& { return identity_; }
 
 private:
-    std::shared_ptr<Residence> residence_;
+    std::shared_ptr<ObjectBinding> binding_;
     std::reference_wrapper<const ON_ClassId> identity_;
-    std::optional<Dropped> dropped_;
+    std::optional<PendingDrop> pending_drop_;
 
     static auto takes(const display::List& list, std::uint32_t inputs, std::uint32_t part) noexcept -> bool {
         return ((inputs >> static_cast<std::uint32_t>(list.rows.parts[part].input.kind)) & 1U) != 0U;
     }
 
-    auto inputs_of() const -> std::uint32_t { return this->m_grips != nullptr && this->m_grips->IsCustom(residence_->grips) ? body_inputs : ~0U; }
+    auto inputs_of() const -> std::uint32_t { return this->m_grips != nullptr && this->m_grips->IsCustom(binding_->grips) ? body_inputs : ~0U; }
 
     auto selection_of(const display::List& list) const -> display::Selection {
         return {.port = std::nullopt, .inputs = inputs_of(), .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = display::Depth::Every};
@@ -291,8 +291,8 @@ private:
 
 class DefinedWidget final : public DefinedObject<CRhinoWidget> {
 public:
-    DefinedWidget(std::shared_ptr<Residence> residence, const ON_ClassId& identity, const ON_ClassId& geometry)
-        : DefinedObject{std::move(residence), identity}, geometry_{geometry} {}
+    DefinedWidget(std::shared_ptr<ObjectBinding> binding, const ON_ClassId& identity, const ON_ClassId& geometry)
+        : DefinedObject{std::move(binding), identity}, geometry_{geometry} {}
 
     DefinedWidget(const DefinedWidget& other)
         : DefinedObject{other}, geometry_{other.geometry_} {}
@@ -304,9 +304,9 @@ public:
 
     // --- [ASSOCIATION]
 
-    auto IsAssociatedWithObject(const CRhinoObject& object) const -> bool override { return std::ranges::contains(residence()->associated, object.ModelObjectId()); }
+    auto IsAssociatedWithObject(const CRhinoObject& object) const -> bool override { return std::ranges::contains(binding()->associated, object.ModelObjectId()); }
 
-    auto MovesWithAssociatedObjects() const -> bool override { return residence()->follows; }
+    auto MovesWithAssociatedObjects() const -> bool override { return binding()->follows; }
 
     // --- [TRANSFORMS]
 
@@ -374,12 +374,12 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-using Insert = auto(CRhinoDoc& document, const std::shared_ptr<Residence>& residence, const State& widgets) -> std::expected<ON_UUID, Refusal>;
+using Insert = auto(CRhinoDoc& document, const std::shared_ptr<ObjectBinding>& binding, const State& widgets) -> std::expected<ON_UUID, Refusal>;
 
 auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, Insert& insert) -> std::expected<RasmRhinoHandle, Refusal>;
 
 auto post(std::function<void()> work) -> void;
 
-auto raise_ended(const std::shared_ptr<Residence>& residence, RasmRhinoDisplayEventKind kind) -> void;
+auto notify_end(const std::shared_ptr<ObjectBinding>& binding, RasmRhinoDisplayEventKind kind) -> void;
 
 }
