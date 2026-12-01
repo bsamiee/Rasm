@@ -3,6 +3,7 @@
 #include <compare>
 #include <expected>
 #include <flat_map>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -35,8 +36,10 @@ class DefinedRdkEventWatcher;
 class DefinedDisplayModeSettingsChanged;
 class DefinedOnBeforePostReadViewUpdate;
 
-using Watcher =
-    std::variant<std::unique_ptr<DefinedEventWatcher>, std::unique_ptr<DefinedRdkEventWatcher>, std::unique_ptr<DefinedDisplayModeSettingsChanged>, std::unique_ptr<DefinedOnBeforePostReadViewUpdate>>;
+using Watcher = std::variant<std::reference_wrapper<DefinedEventWatcher>,
+                             std::reference_wrapper<DefinedRdkEventWatcher>,
+                             std::reference_wrapper<DefinedDisplayModeSettingsChanged>,
+                             std::reference_wrapper<DefinedOnBeforePostReadViewUpdate>>;
 
 class Subscriptions {
 public:
@@ -68,10 +71,10 @@ class State {
 public:
     explicit State(const ON_UUID& product);
 
-    State(const State&) = delete("one session owns the watchers Rhino calls");
-    State(State&&) = delete("one session owns the watchers Rhino calls");
-    auto operator=(const State&) -> State& = delete("one session owns the watchers Rhino calls");
-    auto operator=(State&&) -> State& = delete("one session owns the watchers Rhino calls");
+    State(const State&) = delete("one session disables the watchers Rhino keeps");
+    State(State&&) = delete("one session disables the watchers Rhino keeps");
+    auto operator=(const State&) -> State& = delete("one session disables the watchers Rhino keeps");
+    auto operator=(State&&) -> State& = delete("one session disables the watchers Rhino keeps");
 
     ~State();
 

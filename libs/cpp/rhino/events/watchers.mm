@@ -2,6 +2,7 @@
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -305,9 +306,13 @@ auto listen(CRhinoEventWatcherEx& watcher) -> bool { return watcher.Register(); 
 auto listen(const CRhRdkEventWatcher& watcher) -> bool { return watcher.IsEnabled(); }
 
 template <typename Defined>
-    requires std::constructible_from<Watcher, std::unique_ptr<Defined>>
+    requires std::constructible_from<Watcher, std::reference_wrapper<Defined>>
 auto start_watcher(std::unique_ptr<Defined> defined) -> std::expected<Watcher, Refusal> {
-    return listen(*defined) ? std::expected<Watcher, Refusal>{std::move(defined)} : std::unexpected{Refusal::Declined};
+    return listen(*defined) ? std::expected<Watcher, Refusal>{std::ref(*defined.release())} : std::unexpected{Refusal::Declined};
+}
+
+auto enable(Watcher watcher, bool enabled) -> void {
+    watcher.visit([enabled](auto defined) { defined.get().Enable(enabled); });
 }
 
 auto watcher_of(const Watch& watch, const std::weak_ptr<Subscriptions>& subscriptions, const ON_UUID& product) -> std::expected<Watcher, Refusal> {
@@ -346,7 +351,12 @@ auto watcher_of(const Watch& watch, const std::weak_ptr<Subscriptions>& subscrip
 State::State(const ON_UUID& product)
     : product_{product}, subscriptions_{std::make_shared<Subscriptions>()} {}
 
-State::~State() { subscriptions_->clear(); }
+State::~State() {
+    for (const Watcher watcher : watchers_.values()) {
+        enable(watcher, false);
+    }
+    subscriptions_->clear();
+}
 
 auto State::register_watcher(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
     return flag_set_of<RasmRhinoHeadlessFlagBitsDocuments, RasmRhinoHeadlessFlagBitsApplication>(headless).and_then([this, kind, callbacks](RasmRhinoHeadlessFlags flags) {
@@ -364,14 +374,10 @@ auto State::unregister_watcher(RasmRhinoHandle watcher) -> std::expected<void, R
 }
 
 auto State::start(const Watch& watch) -> std::expected<void, Refusal> {
-    return watchers_.contains(watch) ? std::expected<void, Refusal>{}
-                                     : watcher_of(watch, subscriptions_, product_).transform([this, &watch](Watcher watcher) { watchers_.emplace(watch, std::move(watcher)); });
+    return watchers_.contains(watch) ? std::expected<void, Refusal>{} : watcher_of(watch, subscriptions_, product_).transform([this, &watch](Watcher watcher) { watchers_.emplace(watch, watcher); });
 }
 
-auto State::reconcile(const Watch& watch) -> void {
-    const bool watched = !subscriptions_->select(watch).empty();
-    watchers_.find(watch)->second.visit([watched](const auto& defined) { defined->Enable(watched); });
-}
+auto State::reconcile(const Watch& watch) -> void { enable(watchers_.find(watch)->second, !subscriptions_->select(watch).empty()); }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
