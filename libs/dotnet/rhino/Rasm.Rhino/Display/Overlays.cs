@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Metal;
 using ObjCRuntime;
@@ -15,7 +16,9 @@ namespace Rasm.Rhino.Display;
 public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
     [SupportedOSPlatform("macos27.0")]
     public static IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination) =>
-        image.Acquire().Map(handle => new Overlay(BoundingBox.Empty, pipeline => DisplayImage.Draw(pipeline, handle, destination(pipeline)).Run()));
+        from handle in image.Acquire()
+        from reported in IO.lift(static () => Ref(false))
+        select new Overlay(BoundingBox.Empty, pipeline => Overlays.Drawn(reported, DisplayImage.Draw(pipeline, handle, destination(pipeline)), unit));
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -68,13 +71,14 @@ public sealed record Frame {
     // --- [READING]
 
     public static unsafe IO<Frame> Read(DisplayPipeline pipeline, double tolerance) =>
-        Native.Call<RasmRhinoFrame>(pipeline, (_, frame) => NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame))
-            .Map(static facts => new Frame {
-                Facts = facts,
-                Print = Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info)),
-                Queue = Optional(Runtime.GetINativeObject<IMTLCommandQueue>((nint)facts.command_queue, owns: false)),
-                Encoder = Optional(Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)facts.render_encoder, owns: false)),
-            });
+        from facts in Native.Call<RasmRhinoFrame>(pipeline, (_, frame) => NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame))
+        from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
+        select new Frame {
+            Facts = facts,
+            Print = print,
+            Queue = Optional(Runtime.GetINativeObject<IMTLCommandQueue>((nint)facts.command_queue, owns: false)),
+            Encoder = Optional(Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)facts.render_encoder, owns: false)),
+        };
 
     // --- [PASSES]
 
@@ -162,30 +166,35 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
         });
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, bool clearsDepth) =>
-        new((pipeline, draw) => {
-            pipeline.Flush();
-            nint prior = Native.Call<nint>(pipeline, (_, held) => {
-                using SimpleArrayGeometryPointer? listed = lights.Map(static list => new SimpleArrayGeometryPointer(list)).ValueUnsafe();
-                return NativeMethods.rasm_rhino_display_frame_push(
-                    (void*)Interop.NativeNonConstPointer(pipeline),
-                    (void*)projection.Map(static viewport => Interop.NativeNonConstPointer(viewport)).IfNone(nint.Zero),
-                    (void*)(listed?.ConstPointer() ?? nint.Zero),
-                    Convert.ToByte(clearsDepth),
-                    (RasmRhinoPriorFrame**)held);
-            }).Run();
-            try {
-                draw(pipeline);
-            } finally {
+    private static unsafe RenderState Framed(Option<ViewportInfo> projection, Option<Seq<Light>> lights, bool clearsDepth, [CallerMemberName] string member = "") =>
+        Ref(false) switch {
+            var reported => new((pipeline, draw) => {
                 pipeline.Flush();
-                Native.Call<Unit>(pipeline, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (RasmRhinoPriorFrame*)prior)).Run();
-            }
-        });
+                Option<nint> prior = Overlays.Drawn(reported, Native.Call<nint>(pipeline, (_, held) => {
+                    using SimpleArrayGeometryPointer? listed = lights.Map(static list => new SimpleArrayGeometryPointer(list)).ValueUnsafe();
+                    return NativeMethods.rasm_rhino_display_frame_push(
+                        (void*)Interop.NativeNonConstPointer(pipeline),
+                        (void*)projection.Map(static viewport => Interop.NativeNonConstPointer(viewport)).IfNone(nint.Zero),
+                        (void*)(listed?.ConstPointer() ?? nint.Zero),
+                        Convert.ToByte(clearsDepth),
+                        (RasmRhinoPriorFrame**)held);
+                }).Map(static held => Some(held)), Option<nint>.None, member);
+                try {
+                    draw(pipeline);
+                } finally {
+                    pipeline.Flush();
+                    prior.Iter(held => Overlays.Drawn(reported, Native.Call<Unit>(pipeline, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (RasmRhinoPriorFrame*)held)), unit, member));
+                }
+            }),
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Overlays {
+
+    // --- [OVERLAYS]
+
     public static IO<Unit> Show(Atom<Seq<Overlay>> overlays, Func<Action<DrawEventArgs>, ConduitChannel> stage, ConduitBinding binding, RedrawPolicy redraw) =>
         from enabled in Conduits.Enable(
             new ConduitDefinition(Seq(
@@ -195,4 +204,9 @@ public static class Overlays {
         from redrawn in Subscriptions.Changed(overlays).Attach(_ =>
             binding.Documents.Bind(docs => Products.Each(docs.Map(doc => Commits.WithinRedraw(doc, redraw, IO.pure(unit))))).Map(unit))
         select unit;
+
+    // --- [DRAWING]
+
+    internal static T Drawn<T>(Ref<bool> reported, IO<T> step, T skipped, [CallerMemberName] string member = "") =>
+        Session.Run(step | @catch(error => reported.Exchange(static _ => true).Bind(prior => prior ? IO.pure(skipped) : IO.fail<T>(error))), skipped, member);
 }
