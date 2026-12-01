@@ -1,3 +1,4 @@
+#include <cmath>
 #include <concepts>
 #include <functional>
 #include <memory>
@@ -24,7 +25,9 @@ DefinedWidgetGeometry::DefinedWidgetGeometry(std::shared_ptr<WidgetEngine> engin
 }
 
 DefinedWidgetGeometry::DefinedWidgetGeometry(const DefinedWidgetGeometry& other)
-    : CRhinoWidgetGeometry{other}, engine_{other.engine_}, frame_{other.frame_} {}
+    : CRhinoWidgetGeometry{other}, engine_{other.engine_}, frame_{other.frame_} {
+    CRhinoWidgetGeometry::operator=(other);
+}
 
 DefinedWidgetGeometry::~DefinedWidgetGeometry() = default;
 
@@ -62,10 +65,17 @@ auto place(const ON_Xform& xform, ON_Arc arc) -> std::optional<ON_Arc> { return 
 auto place(const ON_Xform& xform, ON_Sphere sphere) -> std::optional<ON_Sphere> { return sphere.Transform(xform) ? std::optional{sphere} : std::nullopt; }
 
 auto place(const ON_Xform& xform, const ON_Ellipse& ellipse) -> std::optional<ON_Ellipse> {
+    if (!xform.IsAffine()) {
+        return std::nullopt;
+    }
     const auto [first, second] = ellipse.radius;
-    return place(xform, ellipse.plane).transform([&xform, &ellipse, first, second](const ON_Plane& plane) {
-        return ON_Ellipse{plane, first * stretch_of(xform, ellipse.plane.xaxis), second * stretch_of(xform, ellipse.plane.yaxis)};
-    });
+    const ON_3dVector conjugate_a = xform * (first * ellipse.plane.xaxis);
+    const ON_3dVector conjugate_b = xform * (second * ellipse.plane.yaxis);
+    const double angle = 0.5 * std::atan2(2.0 * (conjugate_a * conjugate_b), (conjugate_a * conjugate_a) - (conjugate_b * conjugate_b));
+    const ON_3dVector major = (std::cos(angle) * conjugate_a) + (std::sin(angle) * conjugate_b);
+    const ON_3dVector minor = (std::cos(angle) * conjugate_b) - (std::sin(angle) * conjugate_a);
+    const ON_Ellipse placed{ON_Plane{xform * ellipse.plane.origin, major, minor}, major.Length(), minor.Length()};
+    return placed.IsValid() ? std::optional{placed} : std::nullopt;
 }
 
 auto place(const ON_Xform& xform, const ON_Cylinder& cylinder) -> std::optional<ON_Cylinder> {
@@ -83,7 +93,9 @@ auto place(const ON_Xform& xform, const ON_Cylinder& cylinder) -> std::optional<
 struct Emitter {
     std::reference_wrapper<DefinedWidgetGeometry> geometry;
     std::reference_wrapper<IRhWidgetDrawCache> cache;
-    std::optional<IRhWidgetDrawCacheEx3&> extended;
+    std::optional<IRhWidgetDrawCacheEx&> text_cache;
+    std::optional<IRhWidgetDrawCacheEx2&> texture_cache;
+    std::optional<IRhWidgetDrawCacheEx3&> cap_cache;
     std::reference_wrapper<const ON_Font> font;
     ON_Xform placement;
     ON_UUID object;
@@ -108,8 +120,12 @@ struct Emitter {
     }
 
     auto operator()(const ON_Circle& circle) const -> void {
-        if (const std::optional<ON_Circle> moved = place(placement, circle)) {
-            cache.get().AddCircle(*moved, object);
+        if (const std::optional<ON_Ellipse> moved = place(placement, ON_Ellipse{circle})) {
+            if (moved->IsCircle()) {
+                cache.get().AddCircle(ON_Circle{moved->plane, moved->radius[0]}, object);
+            } else {
+                cache.get().AddEllipse(*moved, object);
+            }
         }
     }
 
@@ -125,37 +141,37 @@ struct Emitter {
 
     auto operator()(const Text& text) const -> void {
         const std::optional<ON_Plane> plane = place(placement, text.plane);
-        if (extended && plane) {
-            extended->AddText(static_cast<const wchar_t*>(text.text), *plane, text.height * stretch_of(placement, text.plane.yaxis), &font.get(), object);
+        if (text_cache && plane) {
+            text_cache->AddText(static_cast<const wchar_t*>(text.text), *plane, text.height * stretch_of(placement, text.plane.yaxis), &font.get(), object);
         }
     }
 
     auto operator()(const PlaneTexture& texture) const -> void {
         const std::optional<ON_Plane> plane = place(placement, texture.plane);
-        if (extended && plane) {
-            extended->AddTexture(
+        if (texture_cache && plane) {
+            texture_cache->AddTexture(
                 *plane, scale(texture.x, stretch_of(placement, texture.plane.xaxis)), scale(texture.y, stretch_of(placement, texture.plane.yaxis)), texture.texture, object, texture.transparency);
         }
     }
 
     auto operator()(const SphereTexture& texture) const -> void {
         const std::optional<ON_Sphere> sphere = place(placement, texture.sphere);
-        if (extended && sphere) {
-            extended->AddTexture(*sphere, texture.horizontal[0], texture.horizontal[1], texture.vertical[0], texture.vertical[1], texture.texture, object, texture.transparency);
+        if (texture_cache && sphere) {
+            texture_cache->AddTexture(*sphere, texture.horizontal[0], texture.horizontal[1], texture.vertical[0], texture.vertical[1], texture.texture, object, texture.transparency);
         }
     }
 
     auto operator()(const CylinderTexture& texture) const -> void {
         const std::optional<ON_Cylinder> cylinder = place(placement, texture.cylinder);
-        if (extended && cylinder) {
-            extended->AddTexture(*cylinder, texture.horizontal[0], texture.horizontal[1], texture.texture, object, texture.transparency);
+        if (texture_cache && cylinder) {
+            texture_cache->AddTexture(*cylinder, texture.horizontal[0], texture.horizontal[1], texture.texture, object, texture.transparency);
         }
     }
 
     auto operator()(const CylinderCapTexture& texture) const -> void {
         const std::optional<ON_Cylinder> cylinder = place(placement, texture.cylinder);
-        if (extended && cylinder) {
-            extended->AddTextureCap(*cylinder, texture.top, texture.texture, object, texture.transparency);
+        if (cap_cache && cylinder) {
+            cap_cache->AddTextureCap(*cylinder, texture.top, texture.texture, object, texture.transparency);
         }
     }
 
@@ -182,13 +198,18 @@ struct Emitter {
 }
 
 auto DefinedWidgetGeometry::Transform(const ON_Xform& xform) -> bool {
-    frame_ = xform * frame_;
-    return CRhinoWidgetGeometry::Transform(xform);
+    const bool transformed = CRhinoWidgetGeometry::Transform(xform);
+    if (transformed) {
+        frame_ = xform * frame_;
+    }
+    return transformed;
 }
 
 auto DefinedWidgetGeometry::AddToDrawCache(IRhWidgetDrawCache& cache, const ON_Xform& local, const UUID& object) -> bool {
     const ON_Xform placement = local * frame_;
-    IRhWidgetDrawCacheEx3* const extended = dynamic_cast<IRhWidgetDrawCacheEx3*>(&cache);
+    auto* const text_cache = dynamic_cast<IRhWidgetDrawCacheEx*>(&cache);
+    auto* const texture_cache = dynamic_cast<IRhWidgetDrawCacheEx2*>(&cache);
+    auto* const cap_cache = dynamic_cast<IRhWidgetDrawCacheEx3*>(&cache);
     const CRhinoDoc* const document = Document();
     const ON_Font& font = document == nullptr ? ON_Font::Default : document->m_dimstyle_table.CurrentDimStyle().Font();
     for (const Primitive& primitive : engine_->definition().primitives) {
@@ -200,7 +221,9 @@ auto DefinedWidgetGeometry::AddToDrawCache(IRhWidgetDrawCache& cache, const ON_X
         primitive.shape.visit(Emitter{
             .geometry = *this,
             .cache = cache,
-            .extended = extended == nullptr ? std::nullopt : std::optional<IRhWidgetDrawCacheEx3&>{*extended},
+            .text_cache = text_cache == nullptr ? std::nullopt : std::optional<IRhWidgetDrawCacheEx&>{*text_cache},
+            .texture_cache = texture_cache == nullptr ? std::nullopt : std::optional<IRhWidgetDrawCacheEx2&>{*texture_cache},
+            .cap_cache = cap_cache == nullptr ? std::nullopt : std::optional<IRhWidgetDrawCacheEx3&>{*cap_cache},
             .font = font,
             .placement = placement,
             .object = owner,

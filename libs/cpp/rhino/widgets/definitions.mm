@@ -120,21 +120,23 @@ auto plane_texture_of(const RasmRhinoWidgetPlaneTexture& face, std::span<const O
 }
 
 auto sphere_texture_of(const RasmRhinoWidgetSphereTexture& face, std::span<const ON_Texture> textures) -> std::expected<SphereTexture, Refusal> {
-    return sphere_of(face.sphere).and_then([&face, textures](const ON_Sphere& sphere) {
-        return pick(textures, face.texture).and_then([&face, &sphere](const ON_Texture& texture) {
-            return unit(face.transparency).transform([&face, &sphere, &texture](double transparency) {
-                return SphereTexture{.sphere = sphere,
-                                     .texture = texture,
-                                     .horizontal = std::bit_cast<ON_Interval>(face.horizontal),
-                                     .vertical = std::bit_cast<ON_Interval>(face.vertical),
-                                     .transparency = transparency};
+    return validate(std::bit_cast<ON_Interval>(face.horizontal).IsValid() && std::bit_cast<ON_Interval>(face.vertical).IsValid())
+        .and_then([&face] { return sphere_of(face.sphere); })
+        .and_then([&face, textures](const ON_Sphere& sphere) {
+            return pick(textures, face.texture).and_then([&face, &sphere](const ON_Texture& texture) {
+                return unit(face.transparency).transform([&face, &sphere, &texture](double transparency) {
+                    return SphereTexture{.sphere = sphere,
+                                         .texture = texture,
+                                         .horizontal = std::bit_cast<ON_Interval>(face.horizontal),
+                                         .vertical = std::bit_cast<ON_Interval>(face.vertical),
+                                         .transparency = transparency};
+                });
             });
         });
-    });
 }
 
 auto cylinder_texture_of(const RasmRhinoWidgetCylinderTexture& face, std::span<const ON_Texture> textures) -> std::expected<CylinderTexture, Refusal> {
-    return cylinder_of(face.cylinder).and_then([&face, textures](const ON_Cylinder& cylinder) {
+    return validate(std::bit_cast<ON_Interval>(face.horizontal).IsValid()).and_then([&face] { return cylinder_of(face.cylinder); }).and_then([&face, textures](const ON_Cylinder& cylinder) {
         return pick(textures, face.texture).and_then([&face, &cylinder](const ON_Texture& texture) {
             return unit(face.transparency).transform([&face, &cylinder, &texture](double transparency) {
                 return CylinderTexture{.cylinder = cylinder, .texture = texture, .horizontal = std::bit_cast<ON_Interval>(face.horizontal), .transparency = transparency};

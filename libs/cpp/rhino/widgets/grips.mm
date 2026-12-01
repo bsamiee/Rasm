@@ -24,7 +24,7 @@ DefinedWidgetGrip::DefinedWidgetGrip(std::shared_ptr<WidgetEngine> engine, int i
 
 DefinedWidgetGrip::DefinedWidgetGrip(const DefinedWidgetGrip& other)
     : engine_{other.engine_}, index_{other.index_} {
-    CRhinoWidgetGrip::CopyFrom(&other);
+    CRhinoGripObject::operator=(other);
     SetGripColor(other.GripColor());
 }
 
@@ -39,7 +39,7 @@ auto DefinedWidgetGrip::CopyFrom(const ON_Object* source) -> bool {
     if (!other) {
         return false;
     }
-    CRhinoWidgetGrip::CopyFrom(source);
+    CRhinoGripObject::operator=(*other);
     engine_ = other->engine_;
     index_ = other->index_;
     SetGripColor(other->GripColor());
@@ -132,11 +132,10 @@ auto snapped(const CRhinoViewport& viewport, const ON_Line& line, const Placemen
     if (view == nullptr || targets.empty()) {
         return std::nullopt;
     }
-    const ON_Xform screen = [&viewport] {
-        ON_Xform xform = ON_Xform::IdentityTransformation;
-        viewport.VP().GetXform(ON::world_cs, ON::screen_cs, xform);
-        return xform;
-    }();
+    ON_Xform screen = ON_Xform::IdentityTransformation;
+    if (!viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen)) {
+        return std::nullopt;
+    }
     const ON_3dPoint mouse = screen * line.from;
     CRhinoSnapContext context;
     if (!context.SetSnapXform(view, mouse.x, mouse.y)) {
@@ -144,8 +143,11 @@ auto snapped(const CRhinoViewport& viewport, const ON_Line& line, const Placemen
     }
     return std::ranges::fold_left(targets | std::views::transform([&context, &grip, &placement](const ON_3dPoint& target) { return point_snap(context, grip, placement.xform * target); }),
                                   std::optional<CRhinoSnapEvent>{},
-                                  [](std::optional<CRhinoSnapEvent> best, std::optional<CRhinoSnapEvent> candidate) {
-                                      return candidate && (!best || candidate->m_snap_distance < best->m_snap_distance) ? candidate : best;
+                                  [](std::optional<CRhinoSnapEvent> best, const std::optional<CRhinoSnapEvent>& candidate) {
+                                      if (best && candidate) {
+                                          best->CompareAndUpdate(*candidate);
+                                      }
+                                      return best ? best : candidate;
                                   })
         .transform([](const CRhinoSnapEvent& event) { return event.m_snap___point; });
 }

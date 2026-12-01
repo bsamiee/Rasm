@@ -22,7 +22,9 @@ namespace rasm::rhino::widgets {
 // --- [LIFETIME]
 
 DefinedPhantomObject::DefinedPhantomObject(std::shared_ptr<PhantomEngine> engine, const ON_3dmObjectAttributes& attributes)
-    : CRhinoPhantomObject{attributes}, engine_{std::move(engine)} {}
+    : CRhinoPhantomObject{attributes}, engine_{std::move(engine)} {
+    UpdateBoundingBox();
+}
 
 DefinedPhantomObject::DefinedPhantomObject(const DefinedPhantomObject& other)
     : CRhinoPhantomObject{other}, engine_{other.engine_} {}
@@ -39,9 +41,10 @@ auto DefinedPhantomObject::CopyFrom(const ON_Object* source) -> bool {
         return false;
     }
     CRhinoPhantomObject::operator=(*other);
+    const bool attached = engine_->attached(*this);
     engine_->detach(*this);
     engine_ = other->engine_;
-    if (Document() != nullptr) {
+    if (attached) {
         engine_->attach(*this);
     }
     return true;
@@ -96,7 +99,9 @@ auto point_hit(const CRhinoPickContext& context, const ON_3dPoint& point) -> std
 }
 
 auto nearest_hit(const CRhinoPickContext& context, const PhantomDefinition& definition) -> std::optional<Hit> {
-    const auto nearer = [](std::optional<Hit> best, std::optional<Hit> candidate) { return candidate && (!best || candidate->distance < best->distance) ? candidate : best; };
+    const auto nearer = [](std::optional<Hit> best, std::optional<Hit> candidate) {
+        return candidate && (!best || candidate->distance < best->distance || (!(best->distance < candidate->distance) && candidate->depth > best->depth)) ? candidate : best;
+    };
     const std::optional<Hit> curved = std::ranges::fold_left(definition.curves | std::views::transform(std::bind_front(curve_hit, std::cref(context))), std::optional<Hit>{}, nearer);
     return std::ranges::fold_left(definition.points | std::views::transform(std::bind_front(point_hit, std::cref(context))), curved, nearer);
 }
@@ -168,6 +173,10 @@ auto DefinedPhantomObject::DeleteFromDocNotification() -> void {
     CRhinoPhantomObject::DeleteFromDocNotification();
 }
 
+// --- [DEFINITION]
+
+auto DefinedPhantomObject::redefine() -> void { UpdateBoundingBox(); }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto point_snap(const CRhinoSnapContext& context, const CRhinoObject& object, const ON_3dPoint& point) -> std::optional<CRhinoSnapEvent> {
@@ -204,7 +213,14 @@ auto add_phantom(const std::shared_ptr<State>& state, std::uint32_t document, co
 
 auto define_phantom(State& state, RasmRhinoHandle handle, const RasmRhinoPhantomDefinition& face) -> std::expected<void, Refusal> {
     return phantom_definition_of(face).and_then([&state, handle](PhantomDefinition definition) {
-        return find<PhantomEngine>(state, handle).transform([&definition](const std::shared_ptr<PhantomEngine>& engine) { engine->define(std::move(definition)); });
+        return find<PhantomEngine>(state, handle).transform([&definition](const std::shared_ptr<PhantomEngine>& engine) {
+            engine->define(std::move(definition));
+            for (const unsigned int serial : engine->live()) {
+                if (const std::optional<DefinedPhantomObject&> phantom = engine->object(serial)) {
+                    phantom->redefine();
+                }
+            }
+        });
     });
 }
 
@@ -230,7 +246,7 @@ rasm_rhino_widgets_phantom_object_define(RasmRhinoSession* _Nonnull session, Ras
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_phantom_object_delete(RasmRhinoSession* _Nonnull session, RasmRhinoPhantomObjectHandle phantom) noexcept {
-    return status_of(remove<PhantomEngine>(*session->widgets, phantom.handle));
+    return status_of(remove<PhantomEngine>(session->widgets, phantom.handle));
 }
 
 }

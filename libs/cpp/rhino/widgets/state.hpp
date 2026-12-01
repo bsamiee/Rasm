@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -196,7 +197,14 @@ public:
 
     auto detach(const Object& object) noexcept -> void { std::erase(live_, &object); }
 
-    auto live() const -> std::vector<Object*> { return live_; }
+    auto attached(const Object& object) const noexcept -> bool { return std::ranges::contains(live_, &object); }
+
+    auto live() const -> std::vector<unsigned int> { return live_ | std::views::transform(&Object::RuntimeSerialNumber) | std::ranges::to<std::vector>(); }
+
+    auto object(unsigned int serial) const -> std::optional<Object&> {
+        const auto found = std::ranges::find(live_, serial, &Object::RuntimeSerialNumber);
+        return found == live_.end() ? std::nullopt : std::optional<Object&>{**found};
+    }
 
 private:
     Definition definition_;
@@ -419,9 +427,14 @@ public:
     auto Pick(const CRhinoPickContext& context, CRhinoObjRefArray& picked) const -> int override;
     auto SnapTo(const CRhinoSnapContext& context, CRhinoSnapEvent& event) const -> bool override;
 
-protected:
+    // --- [DOCUMENT]
+
     auto AddToDocNotification() -> void override;
     auto DeleteFromDocNotification() -> void override;
+
+    // --- [DEFINITION]
+
+    auto redefine() -> void;
 
 private:
     auto Internal_DeepCopy() const -> ON_Object* override;
@@ -464,14 +477,18 @@ auto find(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr
 }
 
 template <typename EngineType>
-auto remove(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {
-    return find<EngineType>(state, handle).transform([&state, handle](const std::shared_ptr<EngineType>& engine) {
-        for (auto* const object : engine->live()) {
-            if (CRhinoDoc* const document = object->Document(); document != nullptr) {
-                document->DeleteObject(CRhinoObjRef{object});
+auto remove(std::shared_ptr<State> state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {
+    return find<EngineType>(*state, handle).and_then([&state, handle](const std::shared_ptr<EngineType>& engine) -> std::expected<void, Refusal> {
+        for (const unsigned int serial : engine->live()) {
+            if (const auto object = engine->object(serial); object && object->Document() != nullptr) {
+                object->Document()->DeleteObject(CRhinoObjRef{&*object}, true, true);
             }
         }
-        state.pool<EngineType>().release(handle);
+        if (!engine->live().empty()) {
+            return std::unexpected{Refusal::Declined};
+        }
+        state->pool<EngineType>().release(handle);
+        return {};
     });
 }
 

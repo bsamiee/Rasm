@@ -48,14 +48,11 @@ State::State(const ON_UUID& product)
 // --- [LIFETIME]
 
 DefinedWidget::DefinedWidget(std::shared_ptr<WidgetEngine> engine, const ON_Xform& frame)
-    : engine_{std::move(engine)}, frame_{frame} {
-    SetTextureTransparency(engine_->definition().transparency);
-}
+    : engine_{std::move(engine)}, frame_{frame} {}
 
 DefinedWidget::DefinedWidget(const DefinedWidget& other)
     : engine_{other.engine_}, frame_{other.frame_} {
     CRhinoWidget::operator=(other);
-    SetTextureTransparency(other.TextureTransparency());
 }
 
 DefinedWidget::~DefinedWidget() { engine_->detach(*this); }
@@ -70,13 +67,13 @@ auto DefinedWidget::CopyFrom(const ON_Object* source) -> bool {
         return false;
     }
     CRhinoWidget::operator=(*other);
+    const bool attached = engine_->attached(*this);
     engine_->detach(*this);
     engine_ = other->engine_;
     frame_ = other->frame_;
-    if (Document() != nullptr) {
+    if (attached) {
         engine_->attach(*this);
     }
-    SetTextureTransparency(other->TextureTransparency());
     return true;
 }
 
@@ -200,9 +197,7 @@ auto DefinedWidget::NewGeometryForMovedGrip(const CRhinoWidgetGrip& grip) const 
         CalculateXformForMovedGrip(grip, xform);
         return xform;
     }();
-    std::unique_ptr<DefinedWidgetGeometry> geometry = geometry_at(frame_);
-    geometry->Transform(moved);
-    return geometry.release();
+    return geometry_at(moved * frame_).release();
 }
 
 auto DefinedWidget::geometry_at(const ON_Xform& frame) const -> std::unique_ptr<DefinedWidgetGeometry> {
@@ -222,14 +217,21 @@ auto DefinedWidget::adopt(const ON_Xform& frame) -> void {
 
 // --- [FEEDBACK]
 
-auto DefinedWidget::DrawFeedback(const ON_Xform&, CRhinoDisplayPipeline&) const -> void {}
+auto DefinedWidget::DrawFeedback(const ON_Xform& xform, CRhinoDisplayPipeline& pipeline) const -> void {
+    pipeline.PushModelTransform(xform * pipeline.ModelTransform());
+    Draw(pipeline);
+    pipeline.PopModelTransform();
+}
 
 auto DefinedWidget::UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_Xform&) const -> void {}
 
 // --- [DEFINITION]
 
 auto DefinedWidget::redefine() -> void {
-    SetTextureTransparency(engine_->definition().transparency);
+    if (m_geometry != nullptr) {
+        SetTextureTransparency(engine_->definition().transparency);
+    }
+    UpdateBoundingBox();
     RefreshGrips();
 }
 
@@ -274,7 +276,7 @@ auto DefinedWidget::ask(RasmRhinoWidgetEventKind kind, RasmRhinoWidgetInput inpu
     const unsigned int serial = RuntimeSerialNumber();
     const RasmRhinoStatus status = engine->ask(event_of(kind, input, answer));
     const ON_Xform answered = std::bit_cast<ON_Xform>(answer);
-    const bool present = !document || CRhinoObject::FromRuntimeSerialNumber(*document, serial) == this;
+    const bool present = !document || (CRhinoObject::FromRuntimeSerialNumber(*document, serial) == this && !IsDeleted());
     return status == RasmRhinoStatusDone && present && answered.IsValid() ? std::optional{answered} : std::nullopt;
 }
 
@@ -300,8 +302,10 @@ auto create_widget(const std::shared_ptr<State>& state, std::uint32_t document, 
 
 auto redefine_engine(WidgetDefinition definition, const std::shared_ptr<WidgetEngine>& engine) -> void {
     engine->define(std::move(definition));
-    for (DefinedWidget* const widget : engine->live()) {
-        widget->redefine();
+    for (const unsigned int serial : engine->live()) {
+        if (const std::optional<DefinedWidget&> widget = engine->object(serial)) {
+            widget->redefine();
+        }
     }
 }
 
@@ -368,7 +372,7 @@ extern "C" RasmRhinoStatus rasm_rhino_widgets_define(RasmRhinoSession* _Nonnull 
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_delete(RasmRhinoSession* _Nonnull session, RasmRhinoWidgetHandle widget) noexcept {
-    return status_of(remove<WidgetEngine>(*session->widgets, widget.handle));
+    return status_of(remove<WidgetEngine>(session->widgets, widget.handle));
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_find(RasmRhinoObject object, void* _Nonnull widgets) noexcept {
