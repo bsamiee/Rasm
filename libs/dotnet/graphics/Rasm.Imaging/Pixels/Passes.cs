@@ -138,6 +138,7 @@ public abstract partial record PixelPass {
             frame: static _ => [],
             guide: static _ => [],
             image: static _ => [],
+            data: static _ => [],
             point: static point => [point.Input],
             positional: static positional => positional.Input.Cons(positional.Operation.Inputs),
             filtered: static filtered => filtered.Input.Cons(filtered.Filter.Inputs),
@@ -158,6 +159,7 @@ public abstract partial record PixelPass {
     public sealed record Frame : PixelPass;
     public sealed record Guide(GuideRole Role) : PixelPass;
     public sealed record Image(ImageSource Source) : PixelPass;
+    public sealed record Data(ImageSource Source) : PixelPass;
     public sealed record Point(PixelPass Input, ColorTransform Transform) : PixelPass;
     public sealed record Positional(PixelPass Input, PositionalOperation Operation) : PixelPass;
     public sealed record Filtered(PixelPass Input, ImageFilter Filter) : PixelPass;
