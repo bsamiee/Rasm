@@ -1,6 +1,7 @@
 import type { ProjectGraph } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-cmake';
 import { Cmake, execute } from '@rasm/nx-cmake/executors/cmake';
+import { Configure, execute as configure } from '@rasm/nx-cmake/executors/configure';
 import { targetOptions, type Workspace } from '@rasm/testing/nx';
 import { Option, Record } from 'effect';
 
@@ -33,6 +34,15 @@ const presets = (configurations: Readonly<Record<string, Readonly<Record<string,
 
 const ran = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, configuration?: string) => targetOptions(Cmake, graph, project, target, configuration).then((options) => execute(options, workspace.context(graph, project, target, configuration)));
 
+const typegens = (workspace: Workspace, graph: ProjectGraph) =>
+    Promise.all(Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.['typegen--cmake'] !== undefined)).map((project) => targetOptions(Configure, graph, project, 'typegen--cmake').then((options) => configure(options, workspace.context(graph, project, 'typegen--cmake')))));
+
+const configuredGraph = (workspace: Workspace, options?: { readonly outputPath?: string }) =>
+    workspace
+        .graph(cmake, options)
+        .then((graph) => typegens(workspace, graph))
+        .then(() => workspace.graph(cmake, options));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { cmake, presets, ran, tree };
+export { cmake, configuredGraph, presets, ran, tree, typegens };

@@ -5,23 +5,19 @@
     "properties": {
         "tree": {
             "type": "string",
-            "description": "Folder holding the presets file, relative to the workspace root, where cmake and cpack run"
+            "description": "Folder holding the presets file, relative to the workspace root, where cmake, ctest, and cpack run"
         },
         "configure": {
             "type": "string",
-            "description": "Configure preset writing the tree, run first where its binary folder holds no CMakeCache.txt"
+            "description": "Configure preset cmake --preset runs before every other command, recording the tree it writes for the graph"
         },
         "build": {
             "type": "string",
-            "description": "Build preset cmake --build runs under, the binary folder alone where absent"
-        },
-        "folder": {
-            "type": "string",
-            "description": "Binary folder the configure preset writes, relative to the workspace root"
+            "description": "Build preset cmake --build runs under, the build folder of the configure preset alone where absent"
         },
         "targets": {
             "type": "array",
-            "description": "Targets cmake --build builds, none where the project imports the packages its configure installs and builds nothing",
+            "description": "Targets cmake --build builds, none where absent or empty, as for a project importing the packages its configure installs",
             "items": {
                 "type": "string"
             }
@@ -32,6 +28,34 @@
             "items": {
                 "type": "string"
             }
+        },
+        "test": {
+            "type": "object",
+            "properties": {
+                "preset": {
+                    "type": "string",
+                    "description": "Test preset ctest runs under"
+                },
+                "directory": {
+                    "type": "string",
+                    "description": "Build folder of the project ctest runs the tests of, relative to the workspace root"
+                }
+            },
+            "required": ["preset", "directory"],
+            "additionalProperties": true,
+            "description": "Runs the tests of the project with ctest under a test preset"
+        },
+        "install": {
+            "type": "object",
+            "properties": {
+                "directory": {
+                    "type": "string",
+                    "description": "Build folder of the project cmake --install installs, relative to the workspace root"
+                }
+            },
+            "required": ["directory"],
+            "additionalProperties": true,
+            "description": "Installs the built project with cmake --install under the install prefix of its configure preset"
         },
         "package": {
             "type": "object",
@@ -76,7 +100,7 @@
             },
             "required": ["variables"],
             "additionalProperties": true,
-            "description": "Builds the targets in a tree of their own under clang-tidy-fixes of the binary folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format"
+            "description": "Builds the targets in a tree of their own under clang-tidy-fixes of the build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format"
         },
         "__unparsed__": {
             "type": "array",
@@ -91,8 +115,8 @@
             }
         }
     },
-    "required": ["tree", "configure", "folder", "targets"],
+    "required": ["tree", "configure"],
     "additionalProperties": true,
     "title": "Cmake",
-    "description": "Builds targets of a CMake tree with cmake --build, configuring the tree first where its binary folder holds no CMakeCache.txt, then packs the project with cpack under a package preset, or builds them in a tree of its own under clang-tidy-fixes with clang-tidy fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command"
+    "description": "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build, runs the project's tests with ctest, installs it with cmake --install, or packs it with cpack under a package preset, or builds the targets in a tree of its own under clang-tidy-fixes with clang-tidy fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command"
 }

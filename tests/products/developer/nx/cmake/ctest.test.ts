@@ -1,6 +1,6 @@
 import { it, taskGraph } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-import { cmake, presets, ran } from '#/fixtures';
+import { configuredGraph, presets, ran } from '#/fixtures';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -21,7 +21,7 @@ const tree = {
 
 describe('test--ctest', () => {
     it('runs for each project holding tests after that project builds, building no other project', async ({ workspace }) => {
-        const graph = await workspace.write(tree).graph(cmake);
+        const graph = await configuredGraph(workspace.write(tree));
 
         const { tasks } = taskGraph(graph, ['passing'], ['test']);
 
@@ -36,10 +36,13 @@ describe('test--ctest', () => {
         { case: 'holds a failing test', member: 'failing', tests: {}, passed: false },
         { case: 'holds tests its test preset filters out, stating no tests an error', member: 'passing', tests: { filter: { include: { name: 'absent' } }, execution: { noTestsAction: 'error' } }, passed: false },
     ])('decides ($passed) a built project that $case, running no test of another project', async ({ member, tests, passed }, { workspace }) => {
-        const graph = await workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }, { testPresets: [{ name: 'default', configurePreset: 'default', ...tests }] }) }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }, { testPresets: [{ name: 'default', configurePreset: 'default', ...tests }] }) }));
         const built = await ran(workspace, graph, member, 'build--cmake');
 
-        const { success } = await workspace.run(graph, member, 'test--ctest');
+        const success = await ran(workspace, graph, member, 'test--ctest').then(
+            (result) => result.success,
+            (error: unknown) => (Error.isError(error) && error.message.startsWith('ctest ') ? false : Promise.reject(error)),
+        );
 
         expect([built.success, success]).toStrictEqual([true, passed]);
     });

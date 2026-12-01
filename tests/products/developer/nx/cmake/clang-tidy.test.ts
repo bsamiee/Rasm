@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { it } from '@rasm/testing/nx';
 import { Predicate } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { cmake, presets, ran } from '#/fixtures';
+import { configuredGraph, presets, ran } from '#/fixtures';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -22,7 +22,7 @@ describe('clang-tidy targets', () => {
         { case: 'sets a clang-tidy launcher', cacheVariables: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy' }, inferred: true },
         { case: 'sets no clang-tidy launcher', cacheVariables: {}, inferred: false },
     ])('exist only where the configure preset of a workflow $case', async ({ cacheVariables, inferred }, { workspace }) => {
-        const graph = await workspace.write({ ...tree, 'CMakePresets.json': presets({ default: cacheVariables }) }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: cacheVariables }) }));
 
         const targets = graph.nodes['fixture_core']?.data.targets ?? {};
         expect(['check--clang-tidy' in targets, 'fix--clang-tidy' in targets]).toStrictEqual([inferred, inferred]);
@@ -32,7 +32,7 @@ describe('clang-tidy targets', () => {
         { case: 'the file its --config-file names', launcher: 'clang-tidy;--config-file=${sourceDir}/tools/tidy.yaml', files: ['{workspaceRoot}/tools/tidy.yaml'] },
         { case: 'each .clang-tidy above or inside the project folder', launcher: 'clang-tidy', files: ['{workspaceRoot}/.clang-tidy', '{workspaceRoot}/libs/.clang-tidy', '{workspaceRoot}/libs/core/**/.clang-tidy'] },
     ])('hashes in check--clang-tidy $case', async ({ launcher, files }, { workspace }) => {
-        const graph = await workspace.write({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: launcher } }) }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: launcher } }) }));
 
         const { inputs = [] } = graph.nodes['fixture_core']?.data.targets?.['check--clang-tidy'] ?? {};
         expect(
@@ -44,7 +44,7 @@ describe('clang-tidy targets', () => {
     });
 
     it('fix--clang-tidy rewrites the project source with the fixes clang-tidy exports, leaving the tree of its preset as configured', async ({ workspace }) => {
-        const graph = await workspace.write({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=*' } }) }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=*' } }) }));
 
         const { success } = await ran(workspace, graph, 'fixture_core', 'fix--clang-tidy');
 

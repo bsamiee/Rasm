@@ -1,6 +1,6 @@
 import { it } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-import { cmake, presets } from '#/fixtures';
+import { configuredGraph, presets } from '#/fixtures';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -24,19 +24,19 @@ const root = 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX
 
 describe('link edges', () => {
     it('makes a link to an alias, or through a function a module declares, a static edge from the list file opening the call', async ({ workspace }) => {
-        const graph = await workspace.write({ ...members, 'CMakeLists.txt': root, 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_link_libraries(core PRIVATE fixture::clients)\n' }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...members, 'CMakeLists.txt': root, 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_link_libraries(core PRIVATE fixture::clients)\n' }));
 
         expect([graph.dependencies['core'], graph.dependencies['fuzz']]).toStrictEqual([[{ source: 'core', target: 'clients', type: 'static' }], [{ source: 'fuzz', target: 'core', type: 'static' }]]);
     });
 
     it('makes a link an ancestor list file states an implicit edge, as its file lies outside the source project', async ({ workspace }) => {
-        const graph = await workspace.write({ ...members, 'CMakeLists.txt': `${root}target_link_libraries(core PRIVATE clients)\n` }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...members, 'CMakeLists.txt': `${root}target_link_libraries(core PRIVATE clients)\n` }));
 
         expect(graph.dependencies['core']).toStrictEqual([{ source: 'core', target: 'clients', type: 'implicit' }]);
     });
 
     it('hashes the headers of an interface library a project links, which no project of its own builds', async ({ workspace }) => {
-        const graph = await workspace.write({ ...members, 'CMakeLists.txt': root, 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_link_libraries(core PRIVATE headers)\n' }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...members, 'CMakeLists.txt': root, 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_link_libraries(core PRIVATE headers)\n' }));
 
         expect(graph.nodes['core']?.data.namedInputs?.['default']).toContain('{workspaceRoot}/headers/headers.hpp');
     });

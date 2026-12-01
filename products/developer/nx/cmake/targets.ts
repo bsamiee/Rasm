@@ -50,12 +50,20 @@ const edges = ({ configurations }: Entry) =>
 
 const varied = <R extends Row, A>(rows: readonly R[], each: (row: R) => A) => Option.map(Array.head(rows), (first) => ({ options: each(first), configurations: Record.fromIterableWith(rows, (row) => [row.configuration.name, each(row)] as const), defaultConfiguration: first.configuration.name }));
 
-const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.NonEmptyReadonlyArray<Row>, { outputPath }: Options, declared: Stated, versioned: boolean, context: CreateNodesContext, anchor: Anchor): Option.Option<ProjectConfiguration> => {
-    const { name, root } = Array.headNonEmpty(rows).member;
+const memberProject = (
+    { tree, presets, planned, configurations }: Entry,
+    { name, root }: { readonly name: string | undefined; readonly root: string },
+    rows: readonly Row[],
+    { outputPath }: Options,
+    declared: Stated,
+    versioned: boolean,
+    context: CreateNodesContext,
+    anchor: Anchor,
+): Option.Option<ProjectConfiguration> => {
     const contained = rows.filter(({ configuration }) => inside('.')(configuration.folder));
     const building = preferred(contained.filter(({ member }) => Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts)));
-    const built = (row: Row) => ({ tree, configure: row.configuration.configure, ...(row.configuration.build !== undefined && { build: row.configuration.build }), folder: row.configuration.folder, targets: row.member.targets });
-    const run = (argv: readonly string[]) => ({ cwd: tree, command: line(argv) });
+    const configured = (row: Row) => ({ tree, configure: row.configuration.configure });
+    const built = (row: Row) => ({ ...configured(row), ...(row.configuration.build !== undefined && { build: row.configuration.build }), targets: row.member.targets });
     const linted = building.filter(({ member, configuration }) => Array.isReadonlyArrayNonEmpty(member.targets) && Array.isReadonlyArrayNonEmpty(configuration.tidy));
     const roots = Array.dedupe(configurations.flatMap(({ members }) => members.map(Struct.get('root')))).filter((other) => other !== root && other !== tree);
     const owners = (manifest: string) =>
@@ -67,7 +75,7 @@ const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.Non
             root,
         );
     const manifests = Array.dedupe(configurations.flatMap(({ inputs }) => inputs.filter((file) => posix.basename(file) === REGISTRY.manifest && owners(file))));
-    const typed = rows.filter(({ member, configuration }) => member.top && configuration.database);
+    const configures = root === tree ? Array.dedupe(planned.map(Struct.get('configure'))) : [];
     const packing = Array.dedupeWith(
         building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))),
         (left, right) => left.preset === right.preset,
@@ -96,7 +104,7 @@ const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.Non
                     cache: true,
                     parallelism: false,
                     inputs: SOURCES,
-                    metadata: { description: `Builds the targets of ${name} with cmake --build in the tree its configure preset writes, configuring the tree first where it holds no CMakeCache.txt`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } },
+                    metadata: { description: `Configures the tree of its configure preset with cmake --preset, then builds the targets of ${name} there with cmake --build`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } },
                 }),
             ),
         }),
@@ -107,7 +115,7 @@ const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.Non
                 cache: true,
                 parallelism: false,
                 inputs: [...SOURCES, ...configs.map(templated('.')), ...programs.map((program) => ({ runtime: line([program, '--version']) }))],
-                metadata: { description: `Builds the targets of ${name} in the tree of a configure preset setting CMAKE_<LANG>_CLANG_TIDY, whose compiles run clang-tidy and report its findings`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } },
+                metadata: { description: `Configures the tree of a configure preset setting CMAKE_<LANG>_CLANG_TIDY with cmake --preset, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } },
             })),
         }),
         fix: Record.getSomes({
@@ -130,7 +138,7 @@ const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.Non
                     parallelism: false,
                     inputs: SOURCES,
                     metadata: {
-                        description: `Configures a tree of its own under the build folder of a configure preset setting CMAKE_<LANG>_CLANG_TIDY, with clang-tidy findings as warnings and fixes exported through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, builds the targets of ${name} there, and applies the fixes with clang-apply-replacements --format`,
+                        description: `Configures the tree of a configure preset setting CMAKE_<LANG>_CLANG_TIDY with cmake --preset, then a tree of its own under its build folder, with clang-tidy findings as warnings and fixes exported through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, builds the targets of ${name} there, and applies the fixes with clang-apply-replacements --format`,
                         help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } },
                     },
                 }),
@@ -138,16 +146,17 @@ const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.Non
         }),
         test: Record.getSomes({
             ctest: Option.map(
-                varied(tested, (row) => run(['ctest', '--preset', row.preset, '--test-dir', posix.relative(tree, row.member.directory)])),
+                varied(tested, (row) => ({ ...configured(row), test: { preset: row.preset, directory: row.member.directory } })),
                 (row): TargetConfiguration => {
                     const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && Array.isReadonlyArrayNonEmpty(other.targets) && below(member.directory)(other.directory)).map(Struct.get('name'))));
                     return {
-                        executor: 'nx:run-commands',
+                        executor: CMAKE.cmake,
                         ...row,
                         cache: true,
+                        parallelism: false,
                         dependsOn: [...(Array.isReadonlyArrayNonEmpty(building) ? ['build--cmake'] : []), ...(Array.isReadonlyArrayNonEmpty(covered) ? [{ projects: covered, target: 'build--cmake' }] : [])],
                         inputs: [...SOURCES, ...(Array.isReadonlyArrayNonEmpty(covered) ? [{ input: 'default', projects: covered }] : [])],
-                        metadata: { description: `Runs the tests of the build folder of ${name} with ctest under the test preset of its workflow`, help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
+                        metadata: { description: `Configures the tree of its configure preset with cmake --preset, then runs the tests of the build folder of ${name} with ctest under the test preset of its workflow`, help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
                     };
                 },
             ),
@@ -156,14 +165,18 @@ const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.Non
             cmake: Option.map(
                 varied(
                     building.filter(({ member }) => member.install),
-                    (row) => run(['cmake', '--install', posix.relative(tree, row.member.directory)]),
+                    (row) => ({ ...configured(row), install: { directory: row.member.directory } }),
                 ),
                 (row): TargetConfiguration => ({
-                    executor: 'nx:run-commands',
+                    executor: CMAKE.cmake,
                     ...row,
+                    parallelism: false,
                     dependsOn: ['build--cmake'],
                     inputs: SOURCES,
-                    metadata: { description: `Installs the build of ${name} under the install prefix its configure preset states, or the --prefix a run passes, with cmake --install`, help: { command: 'cmake --install', example: { args: ['--prefix', 'stage'] } } },
+                    metadata: {
+                        description: `Configures the tree of its configure preset with cmake --preset, then installs the build of ${name} under the install prefix that preset states, or the --prefix a run passes, with cmake --install`,
+                        help: { command: 'cmake --install', example: { args: ['--prefix', 'stage'] } },
+                    },
                 }),
             ),
         }),
@@ -177,21 +190,29 @@ const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.Non
                     parallelism: false,
                     outputs: ['{options.package.archives}'],
                     inputs: SOURCES,
-                    metadata: { description: `Builds the targets of ${name}, empties its archive folder, and packs its install tree with cpack under the package preset, which names the archive`, help: { command: 'cpack --help', example: { args: ['--verbose'] } } },
+                    metadata: {
+                        description: `Empties the archive folder of ${name}, configures the tree of its configure preset with cmake --preset, builds its targets, and packs its install tree with cpack under the package preset, which names the archive`,
+                        help: { command: 'cpack --help', example: { args: ['--verbose'] } },
+                    },
                 }),
             ),
         }),
-        typegen: Record.getSomes({
-            cmake: Option.map(
-                varied(typed, (row) => run(['cmake', '--preset', row.configuration.configure])),
-                (row): TargetConfiguration => ({
-                    executor: 'nx:run-commands',
-                    ...row,
+        typegen: Array.match(configures, {
+            onEmpty: () => ({}),
+            onNonEmpty: (held) => ({
+                cmake: {
+                    executor: CMAKE.configure,
+                    options: { tree, presets: held },
+                    configurations: Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [plan.configure] }] as const),
                     parallelism: false,
                     inputs: SOURCES,
-                    metadata: { description: 'Configures the tree of a configure preset with cmake --preset, which writes the compile_commands.json clangd and clang-tidy read', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
-                }),
-            ),
+                    metadata: {
+                        description:
+                            'Configures the tree of each available configure preset in turn with cmake --preset, or of the one a configuration names, which installs the packages the preset states, writes the compile_commands.json clangd and clang-tidy read, and records the tree whose File API reply the graph reads',
+                        help: { command: 'cmake --help', example: { args: ['--fresh'] } },
+                    },
+                },
+            }),
         }),
         upgrade: Array.match(manifests, {
             onEmpty: () => ({}),
@@ -210,7 +231,7 @@ const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.Non
     const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration }) => configuration.inputs.filter((file) => !roots.some((other) => inside(other)(file)))), ...rows.flatMap(({ member }) => member.inputs)]).filter((file) => !inside(root)(file));
     return Option.liftPredicate(
         projected(root, 'cmake', tools, declared, anchor, {
-            name,
+            ...(name !== undefined && { name }),
             tags: [...(Array.isReadonlyArrayNonEmpty(building) ? ['technology:cmake'] : []), ...(released ? tagged(context.nxJsonConfiguration) : [])],
             ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
             namedInputs: { default: [...(getNamedInputs(root, context)['default'] ?? ['{projectRoot}/**/*']), ...files.map(templated('.')), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM] },

@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { it, outputs, taskGraph } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-import { cmake, presets, ran, tree } from '#/fixtures';
+import { configuredGraph, presets, ran, tree } from '#/fixtures';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -28,7 +28,7 @@ const packaged = (configurePreset: string) => ({
 
 describe('release of a packaged project', () => {
     it('releases a project whose folder holds CPack configuration and whose project() states VERSION, attaching after it packs', async ({ workspace }) => {
-        const graph = await workspace.write(packaged('default')).graph(cmake);
+        const graph = await configuredGraph(workspace.write(packaged('default')));
 
         const { tasks } = taskGraph(graph, ['fixture_tool'], ['attach']);
 
@@ -50,7 +50,7 @@ describe('release of a packaged project', () => {
             workflowPresets: [{ name: 'default', steps: [{ type: 'configure', name: 'default' }] }],
             packagePresets: [{ name: 'archive', configurePreset: 'elsewhere', generators: ['TGZ'] }],
         };
-        const graph = await workspace.write({ ...packaged('elsewhere'), 'CMakePresets.json': JSON.stringify(elsewhere) }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...packaged('elsewhere'), 'CMakePresets.json': JSON.stringify(elsewhere) }));
 
         expect(['pack--cpack' in (graph.nodes['fixture_tool']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.tags]).toStrictEqual([false, ['technology:cmake']]);
     });
@@ -61,7 +61,7 @@ describe('pack--cpack', () => {
         { case: 'packages in the project build folder without outputPath', options: {}, folder: 'build/default/libs/tool/packages' },
         { case: '<outputPath>/cpack with outputPath', options: { outputPath: '.artifacts/cmake/{projectName}' }, folder: '.artifacts/cmake/fixture_tool/cpack' },
     ])('builds the project and writes its archive to $case, the folder it declares', async ({ options, folder }, { workspace }) => {
-        const graph = await workspace.write(packaged('default')).graph(cmake, options);
+        const graph = await configuredGraph(workspace.write(packaged('default')), options);
 
         const { success } = await ran(workspace, graph, 'fixture_tool', 'pack--cpack');
 

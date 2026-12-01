@@ -1,10 +1,9 @@
 import { join } from 'node:path';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { refused } from '@rasm/testing/errors';
 import { it, pathed, unaggregated, unportable } from '@rasm/testing/nx';
 import { Predicate, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { cmake, presets, tree } from '#/fixtures';
+import { cmake, configuredGraph, presets, tree, typegens } from '#/fixtures';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -16,18 +15,19 @@ const configured = { ...tree, 'CMakePresets.json': presets({ default: {}, exampl
 
 describe('inferred projects', () => {
     it('infers a project for each project() call owning a target cmake builds, named and rooted as its codemodel states, with the links its list files state', async ({ workspace }) => {
-        const graph = await workspace.write(configured).graph(cmake);
+        const graph = await configuredGraph(workspace.write(configured));
 
         expect({ roots: Record.map(graph.nodes, ({ data }) => data.root), links: graph.dependencies['fixture_tool'] }).toStrictEqual({
-            roots: { fixture_core: 'libs/core', fixture_examples: 'examples', fixture_tool: 'libs/tool' },
+            roots: { Fixture: '.', fixture_core: 'libs/core', fixture_examples: 'examples', fixture_tool: 'libs/tool' },
             links: [{ source: 'fixture_tool', target: 'fixture_core', type: 'static' }],
         });
     });
 
     it('gives each project the configurations whose preset adds it, the first holding its tests by default', async ({ workspace }) => {
-        const graph = await workspace.write(configured).graph(cmake);
+        const graph = await configuredGraph(workspace.write(configured));
 
         expect(Record.map(graph.nodes, ({ data }) => [data.targets?.['build--cmake']?.defaultConfiguration, Record.keys(data.targets?.['build--cmake']?.configurations ?? {})])).toStrictEqual({
+            Fixture: [undefined, []],
             fixture_core: ['default', ['default', 'examples']],
             fixture_examples: ['examples', ['examples']],
             fixture_tool: ['default', ['default', 'examples']],
@@ -35,38 +35,39 @@ describe('inferred projects', () => {
     });
 
     it('builds a project whose one list file adds its targets', async ({ workspace }) => {
-        const graph = await workspace.write({ 'CMakePresets.json': presets({ default: {} }), 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(single LANGUAGES CXX)\nadd_executable(single main.cpp)\n', 'main.cpp': 'int main() { return 0; }\n' }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ 'CMakePresets.json': presets({ default: {} }), 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(single LANGUAGES CXX)\nadd_executable(single main.cpp)\n', 'main.cpp': 'int main() { return 0; }\n' }));
 
         expect(graph.nodes['single']?.data.targets?.['build--cmake']?.options).toMatchObject({ targets: ['single'], outputs: ['build/default/single'] });
     });
 
     it('gives upgrade--vcpkg to the project owning a vcpkg.json the configure reads', async ({ workspace }) => {
-        const graph = await workspace.write({ ...configured, 'CMakeLists.txt': `${configured['CMakeLists.txt']}set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS vcpkg.json)\n`, 'vcpkg.json': '{ "name": "fixture", "dependencies": [] }\n' }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ ...configured, 'CMakeLists.txt': `${configured['CMakeLists.txt']}set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS vcpkg.json)\n`, 'vcpkg.json': '{ "name": "fixture", "dependencies": [] }\n' }));
 
         expect(graph.nodes['Fixture']?.data.targets?.['upgrade--vcpkg']).toMatchObject({ options: { cwd: '.', commands: [{ apply: ['vcpkg', 'x-update-baseline', '--x-manifest-root=.'], preview: ['vcpkg', 'x-update-baseline', '--x-manifest-root=.', '--dry-run', '--quiet'] }] } });
     });
 
-    it('fails the presets file whose configure cmake refuses, naming its message', async ({ workspace }) => {
-        const read = workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake);
+    it('fails typegen--cmake alone where cmake refuses the configure, the graph keeping the tree project that runs it', async ({ workspace }) => {
+        const refused = typegens(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
 
-        await expect(read).rejects.toSatisfy(refused(/fixture refusal/u));
+        await expect(refused).rejects.toThrow(/^cmake --preset default exited/u);
+        expect(Record.keys((await workspace.graph(cmake)).nodes)).toStrictEqual(['Fixture']);
     });
 
     it('infers nothing from a CMakePresets.json with no CMakeLists.txt beside it', async ({ workspace }) => {
-        const graph = await workspace.write({ 'CMakePresets.json': presets({ default: {} }), 'lib/CMakeLists.txt': tree['libs/tool/CMakeLists.txt'] }).graph(cmake);
+        const graph = await configuredGraph(workspace.write({ 'CMakePresets.json': presets({ default: {} }), 'lib/CMakeLists.txt': tree['libs/tool/CMakeLists.txt'] }));
 
         expect(graph.nodes).toStrictEqual({});
     });
 });
 
 describe('graph cache', () => {
-    it('serves the graph with no process while nothing cmake read changes, and configures again once a list file changes', async ({ workspace }) => {
-        const tooled = await workspace.write(configured).graph(cmake);
+    it('serves the graph with no process while nothing cmake read changes, and reads the reply of the next configure once a list file changes', async ({ workspace }) => {
+        const tooled = await configuredGraph(workspace.write(configured));
         pathed(join(workspace.root, '.bin'), {});
         const bare = await workspace.graph(cmake);
         vi.unstubAllEnvs();
 
-        const edited = await workspace.write({ 'libs/core/CMakeLists.txt': `${configured['libs/core/CMakeLists.txt']}add_executable(fixture_core_tool test.cpp)\n` }).graph(cmake);
+        const edited = await configuredGraph(workspace.write({ 'libs/core/CMakeLists.txt': `${configured['libs/core/CMakeLists.txt']}add_executable(fixture_core_tool test.cpp)\n` }));
 
         expect({ nodes: bare.nodes, dependencies: bare.dependencies }).toStrictEqual({ nodes: tooled.nodes, dependencies: tooled.dependencies });
         expect(edited.nodes['fixture_core']?.data.targets?.['build--cmake']?.options).toMatchObject({ targets: ['fixture_core', 'fixture_core_test', 'fixture_core_tool'] });
@@ -85,7 +86,7 @@ describe('files Nx hands the plugin', () => {
 
 describe('hashing', () => {
     it('hashes the project folder, the presets, and each list file and module cmake read outside other projects', async ({ workspace }) => {
-        const graph = await workspace.write(configured).graph(cmake);
+        const graph = await configuredGraph(workspace.write(configured));
 
         expect(graph.nodes['fixture_tool']?.data.namedInputs?.['default']).toStrictEqual([
             '{projectRoot}/**/*',
@@ -101,7 +102,7 @@ describe('hashing', () => {
 
 describe('graph laws', () => {
     it('hashes every tool input in its verb, forwards the verb to each tool, and states every path workspace-relative and posix', async ({ workspace }) => {
-        const graph = await workspace.write(configured).graph(cmake, { outputPath: '.artifacts/cmake/{projectName}' });
+        const graph = await configuredGraph(workspace.write(configured), { outputPath: '.artifacts/cmake/{projectName}' });
 
         expect(Object.keys(graph.nodes['fixture_tool']?.data.targets ?? {}).filter((target) => target.includes('--'))).toStrictEqual(expect.arrayContaining(['build--cmake', 'install--cmake', 'clean--cmake']));
         expect(graph.nodes['fixture_core']?.data.namedInputs?.['default']?.filter(Predicate.isString).some((input) => input.includes('libs/tool'))).toBe(false);

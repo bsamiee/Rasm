@@ -2,7 +2,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { it, outputs } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-import { cmake, presets, ran, tree } from '#/fixtures';
+import { configuredGraph, presets, ran, tree } from '#/fixtures';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -17,7 +17,7 @@ describe('build--cmake', () => {
         { configuration: undefined, folder: 'nested/proj/build/default' },
         { configuration: 'release', folder: 'nested/proj/build/release' },
     ])('builds the artifact it declares in the tree of configuration $configuration, writing nothing outside that tree', async ({ configuration, folder }, { workspace }) => {
-        const graph = await workspace.write(nested).graph(cmake);
+        const graph = await configuredGraph(workspace.write(nested));
         const before = workspace.files();
 
         const { success } = await ran(workspace, graph, 'fixture_tool', 'build--cmake', configuration);
@@ -26,7 +26,7 @@ describe('build--cmake', () => {
     });
 
     it('configures the tree of its preset where the workspace holds none, as a restored graph cache leaves it', async ({ workspace }) => {
-        const graph = await workspace.write(nested).graph(cmake);
+        const graph = await configuredGraph(workspace.write(nested));
         rmSync(join(workspace.root, 'nested/proj/build'), { recursive: true });
 
         const { success } = await ran(workspace, graph, 'fixture_tool', 'build--cmake');
@@ -37,10 +37,10 @@ describe('build--cmake', () => {
 
 describe('install--cmake', () => {
     it('installs the executable a built project states under bin of the prefix its configure preset states', async ({ workspace }) => {
-        const graph = await workspace.write(nested).graph(cmake);
+        const graph = await configuredGraph(workspace.write(nested));
         await ran(workspace, graph, 'fixture_tool', 'build--cmake');
 
-        const { success } = await workspace.run(graph, 'fixture_tool', 'install--cmake');
+        const { success } = await ran(workspace, graph, 'fixture_tool', 'install--cmake');
 
         expect([success, existsSync(join(workspace.root, 'nested/proj/stage/bin/fixture_tool')), 'install--cmake' in (graph.nodes['fixture_core']?.data.targets ?? {})]).toStrictEqual([true, true, false]);
     });

@@ -1,10 +1,11 @@
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
-import { normalizePath } from '@nx/devkit';
-import { isCI, workspaceDataDirectory } from '@nx/devkit/internal';
+import { hashArray, normalizePath } from '@nx/devkit';
+import { emitPluginWorkerLog, workspaceDataDirectory } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Duration, Effect, FileSystem, Option, Order, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Option, Order, Record, Result, Schema, SemVer, Stdio, Struct } from 'effect';
+import plugin from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,16 +20,17 @@ type Scope = ReturnType<typeof scoped>;
 const MANIFEST = 'CMakeLists.txt';
 const PRESETS = 'CMakePresets.json';
 const REGISTRY = { manifest: 'vcpkg.json', configuration: 'vcpkg-configuration.json' } as const;
-const KINDS = ['codemodel-v2', 'cmakeFiles-v1', 'toolchains-v1', 'cache-v2'] as const;
+const CLIENT = `client-${posix.basename(plugin.name)}`;
+const API = ['.cmake', 'api', 'v1'] as const;
 const WRITTEN = /^-- Build files have been written to: (?<folder>.+)$/mu;
 const QUOTED = /^ {2}"(?<name>.+)"$/gmu;
 const ENVIRONMENT = /\$p?env\{(?<name>\w+)\}/gu;
+const REFERENCE = /\$(?:ENV|CACHE)?\{/u;
 const TIDY = /^CMAKE_(?:C|CXX|OBJC|OBJCXX)_CLANG_TIDY$/u;
 const TOKEN = /#\[(?<comment>=*)\[[\s\S]*?\]\k<comment>\]|#[^\n]*|\[(?<bracket>=*)\[[\s\S]*?\]\k<bracket>\]|"(?<quoted>(?:\\[\s\S]|[^"\\])*)"|(?<head>[A-Za-z_]\w*)[ \t]*\(|[^\s()#"]+|[()]/gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Timeout = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_CMAKE_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600));
 const Preset = Schema.Struct({ name: Schema.String, hidden: Schema.optionalKey(Schema.Boolean), configurePreset: Schema.optionalKey(Schema.String) });
 const Presets = Schema.fromJsonString(
     Schema.Struct({
@@ -39,8 +41,10 @@ const Presets = Schema.fromJsonString(
         workflowPresets: Schema.Struct({ name: Schema.String, steps: Schema.NonEmptyArray(Schema.Struct({ type: Schema.Literals(['configure', 'build', 'test', 'package']), name: Schema.String })) }).pipe(Schema.Array, Schema.optionalKey),
     }),
 );
+const Recorded = Schema.fromJsonString(Schema.Struct({ folder: Schema.String })).annotate({ description: 'The build folder the configure of one preset of one tree wrote, relative to the workspace root' });
 const Replied = Schema.Struct({ jsonFile: Schema.String });
-const Index = Schema.fromJsonString(Schema.Struct({ cmake: Schema.Struct({ paths: Schema.Struct({ root: Schema.String }) }), reply: Schema.Struct({ 'codemodel-v2': Replied, 'cmakeFiles-v1': Replied, 'toolchains-v1': Replied, 'cache-v2': Replied }) }));
+const Kinds = Schema.Struct({ 'codemodel-v2': Replied, 'cmakeFiles-v1': Replied, 'toolchains-v1': Replied, 'cache-v2': Replied });
+const Index = Schema.fromJsonString(Schema.Struct({ cmake: Schema.Struct({ paths: Schema.Struct({ root: Schema.String }) }), reply: Schema.Record(Schema.String, Schema.Unknown) }));
 const Listed = Schema.Struct({ id: Schema.String, name: Schema.String, jsonFile: Schema.String, projectIndex: Schema.Int });
 const Project = Schema.Struct({ name: Schema.String, directoryIndexes: Schema.NonEmptyArray(Schema.Int), targetIndexes: Schema.Int.pipe(Schema.Array, Schema.optionalKey), abstractTargetIndexes: Schema.Int.pipe(Schema.Array, Schema.optionalKey) });
 const Codemodel = Schema.fromJsonString(
@@ -87,8 +91,8 @@ const Tests = Schema.fromJsonString(Schema.Struct({ backtraceGraph: Backtraced, 
 
 const located = (workspaceRoot: string) => (base: string) => (at: string) => normalizePath(relative(workspaceRoot, resolve(base, at))) || '.';
 
-const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string, text?: string) =>
-    Effect.flatMap(text === undefined ? FileSystem.FileSystem.use((fs) => fs.readFileString(file)) : Effect.succeed(text), Schema.decodeEffect(schema)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} holds no JSON in the form cmake writes it`)));
+const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string, value?: unknown) =>
+    Effect.flatMap(value === undefined ? FileSystem.FileSystem.use((fs) => fs.readFileString(file)) : Effect.succeed(value), Schema.decodeUnknownEffect(schema)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} holds no JSON in the form cmake writes it`)));
 
 const included = (workspaceRoot: string, tree: string, file: string): Effect.Effect<readonly { readonly file: string; readonly text: string; readonly presets: typeof Presets.Type }[], Error, FileSystem.FileSystem> =>
     Effect.gen(function* () {
@@ -101,12 +105,79 @@ const included = (workspaceRoot: string, tree: string, file: string): Effect.Eff
         return [{ file, text, presets }, ...nested.flat()];
     });
 
-const queried = Effect.fnUntraced(function* (workspaceRoot: string) {
+const recorded = (workspaceRoot: string, tree: string, preset: string) => resolve(workspaceRoot, workspaceDataDirectory, 'cmake', `${hashArray([tree, preset])}.json`);
+
+const folderOf = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string) {
     const fs = yield* FileSystem.FileSystem;
-    const queries = resolve(workspaceRoot, workspaceDataDirectory, 'cmake');
-    yield* fs.makeDirectory(join(queries, 'api', 'v1', 'query'), { recursive: true });
-    yield* Effect.forEach(KINDS, (kind) => fs.writeFileString(join(queries, 'api', 'v1', 'query', kind), ''), { discard: true });
-    return queries;
+    const file = recorded(workspaceRoot, tree, preset);
+    return yield* fs.readFileString(file).pipe(
+        Effect.flatMap((text) => decoded(Recorded, file, text)),
+        Effect.map(({ folder }) => Option.some(resolve(workspaceRoot, folder))),
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+    );
+});
+
+const listed = Effect.fnUntraced(function* (folder: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const reply = join(folder, ...API, 'reply');
+    const names = yield* fs.readDirectory(reply).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
+    const newest = (prefix: string) =>
+        Array.match(
+            Array.filterMap(names, (name) => (name.startsWith(prefix) ? Result.succeed(name.slice(prefix.length)) : Result.failVoid)),
+            { onEmpty: () => Option.none<string>(), onNonEmpty: (stamps) => Option.some(Array.max(stamps, Order.String)) },
+        );
+    return { reply, index: newest('index-'), error: newest('error-') };
+});
+
+const indexed = Effect.fnUntraced(function* (folder: string) {
+    const { reply, index, error } = yield* listed(folder);
+    const file = Option.map(index, (stamp) => join(reply, `index-${stamp}`));
+    const read = yield* Effect.transposeOption(Option.map(file, (at) => decoded(Index, at)));
+    const kinds = yield* Effect.transposeOption(
+        Option.zipWith(
+            file,
+            Option.flatMapNullishOr(read, ({ reply: replies }) => replies[CLIENT]),
+            (at, entry) => decoded(Kinds, at, entry),
+        ),
+    );
+    const failed = Option.filter(error, (stamp) => Option.exists(index, (kept) => Order.isGreaterThan(Order.String)(stamp, kept)));
+    return Option.zipWith(read, kinds, ({ cmake }, held) => ({ folder, reply, root: cmake.paths.root, kinds: held, failed: Option.map(failed, (stamp) => join(reply, `error-${stamp}`)) }));
+});
+
+const held = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string) {
+    const folder = yield* folderOf(workspaceRoot, tree, preset);
+    const index = yield* Effect.transposeOption(Option.map(folder, indexed));
+    return Option.map(Option.flatten(index), (read) => ({ preset, ...read }));
+});
+
+const watched = Effect.fnUntraced(function* (workspaceRoot: string, { tree, planned }: { readonly tree: string; readonly planned: readonly { readonly configure: string }[] }) {
+    return yield* Effect.forEach(
+        Array.dedupe(planned.map(Struct.get('configure'))),
+        Effect.fnUntraced(function* (preset) {
+            const folder = yield* folderOf(workspaceRoot, tree, preset);
+            const seen = yield* Effect.transposeOption(Option.map(folder, listed));
+            return [preset, ...Option.toArray(folder), ...Option.toArray(Option.flatMap(seen, Struct.get('index'))).map((stamp) => `index-${stamp}`), ...Option.toArray(Option.flatMap(seen, Struct.get('error'))).map((stamp) => `error-${stamp}`)].join(' ');
+        }),
+    );
+});
+
+const cached = Effect.fnUntraced(function* (folder: string) {
+    const { reply, kinds } = yield* Effect.flatMap(indexed(folder), Effect.fromOption).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${folder} holds no File API reply ${CLIENT} asked for`)));
+    return (yield* decoded(Cache, join(reply, kinds['cache-v2'].jsonFile))).entries;
+});
+
+const configure = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string, words: readonly string[]) {
+    const [fs, stdio] = yield* Effect.all([FileSystem.FileSystem, Stdio.Stdio]);
+    const run = (argv: Array.NonEmptyReadonlyArray<string>) => spawned(argv, { cwd: join(workspaceRoot, tree), tee: stdio.stdout({ endOnDone: false }), stderr: 'inherit' });
+    const printed = yield* run(['cmake', '--preset', preset, ...words]);
+    const folder = yield* Effect.mapError(Effect.fromNullishOr(WRITTEN.exec(printed)?.groups?.['folder']), (cause) => new Cause.UnknownError(cause, `cmake --preset ${preset} printed no build folder`));
+    const queries = join(folder, ...API, 'query', CLIENT);
+    const missing = yield* Effect.filter(Record.keys(Kinds.fields), (kind) => Effect.map(fs.exists(join(queries, kind)), (asked) => !asked));
+    yield* Effect.when(fs.makeDirectory(queries, { recursive: true }).pipe(Effect.andThen(Effect.forEach(missing, (kind) => fs.writeFileString(join(queries, kind), ''), { discard: true })), Effect.andThen(run(['cmake', folder]))), Effect.succeed(Array.isReadonlyArrayNonEmpty(missing)));
+    const file = recorded(workspaceRoot, tree, preset);
+    yield* fs.makeDirectory(dirname(file), { recursive: true });
+    yield* fs.writeFileString(file, yield* Effect.orDie(Schema.encodeEffect(Recorded)({ folder: located(workspaceRoot)(workspaceRoot)(folder) })));
+    return folder;
 });
 
 const rooted =
@@ -122,30 +193,24 @@ const traced =
             Option.flatMapNullishOr((node) => files[nodes[node]?.file ?? -1]),
         );
 
-const replied = Effect.fnUntraced(function* (folder: string, preset: string, queries: string, seconds: number) {
-    const fs = yield* FileSystem.FileSystem;
-    const configured = yield* spawned(['cmake', '--preset', preset], { cwd: folder, env: { CMAKE_CONFIG_DIR: queries }, within: Duration.seconds(seconds) });
-    const built = yield* Effect.mapError(Effect.fromNullishOr(WRITTEN.exec(configured)?.groups?.['folder']), (cause) => new Cause.UnknownError(cause, `cmake --preset ${preset} printed no build folder`));
-    const reply = join(built, '.cmake', 'api', 'v1', 'reply');
-    const indexes = (yield* fs.readDirectory(reply)).filter((at) => at.startsWith('index-'));
-    const { cmake, reply: kinds } = yield* decoded(Index, join(reply, Array.match(indexes, { onEmpty: () => '', onNonEmpty: Array.max(Order.String) })));
-    const [codemodel, files, toolchains, cache, listed] = yield* Effect.all(
+const replied = Effect.fnUntraced(function* ({ folder, reply, root, kinds }: { readonly folder: string; readonly reply: string; readonly root: string; readonly kinds: typeof Kinds.Type }, cwd: string) {
+    const [codemodel, files, toolchains, cache, tests] = yield* Effect.all(
         [
             decoded(Codemodel, join(reply, kinds['codemodel-v2'].jsonFile)),
             decoded(Inputs, join(reply, kinds['cmakeFiles-v1'].jsonFile)),
             decoded(Toolchains, join(reply, kinds['toolchains-v1'].jsonFile)),
             decoded(Cache, join(reply, kinds['cache-v2'].jsonFile)),
-            Effect.flatMap(spawned(['ctest', '--test-dir', built, '--show-only=json-v1'], { cwd: folder, within: Duration.seconds(seconds) }), (printed) => decoded(Tests, `ctest --test-dir ${built}`, printed)),
+            Effect.flatMap(spawned(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), (printed) => decoded(Tests, `ctest --test-dir ${folder}`, printed)),
         ],
         { concurrency: 'unbounded' },
     );
-    const held = Array.dedupeWith(
+    const reached = Array.dedupeWith(
         codemodel.configurations.flatMap(({ targets, abstractTargets = [] }) => [...targets, ...abstractTargets]),
         (left, right) => left.jsonFile === right.jsonFile,
     );
-    const targets = new Map(yield* Effect.forEach(held, ({ jsonFile }) => Effect.map(decoded(Target, join(reply, jsonFile)), (target) => [jsonFile, target] as const), { concurrency: 'unbounded' }));
-    const tested = Array.dedupe(Array.getSomes(listed.tests.map(({ backtrace }) => traced(listed.backtraceGraph)(backtrace))).map(dirname));
-    return { root: cmake.paths.root, codemodel, files, toolchains, cache, targets, tested };
+    const targets = new Map(yield* Effect.forEach(reached, ({ jsonFile }) => Effect.map(decoded(Target, join(reply, jsonFile)), (target) => [jsonFile, target] as const), { concurrency: 'unbounded' }));
+    const tested = Array.dedupe(Array.getSomes(tests.tests.map(({ backtrace }) => traced(tests.backtraceGraph)(backtrace))).map(dirname));
+    return { root, codemodel, files, toolchains, cache, targets, tested };
 });
 
 const commanded = ({ isGeneratorProvided, imported, backtrace, backtraceGraph }: typeof Target.Type) => isGeneratorProvided !== true && imported !== true && (backtrace === undefined || backtraceGraph.nodes[backtrace]?.command !== undefined);
@@ -154,7 +219,7 @@ const scoped = (workspaceRoot: string, { codemodel, targets }: Reading) => {
     const [source, built] = [located(workspaceRoot)(codemodel.paths.source), located(workspaceRoot)(codemodel.paths.build)];
     const folder = built('.');
     const [first, ...others] = codemodel.configurations;
-    const read = (held: typeof Listed.Type) => Option.filter(Option.fromUndefinedOr(targets.get(held.jsonFile)), commanded);
+    const read = (listed: typeof Listed.Type) => Option.filter(Option.fromUndefinedOr(targets.get(listed.jsonFile)), commanded);
     return {
         source,
         built,
@@ -162,14 +227,14 @@ const scoped = (workspaceRoot: string, { codemodel, targets }: Reading) => {
         first,
         others,
         read,
-        installed: (held: typeof Listed.Type) =>
-            Option.fromUndefinedOr(targets.get(held.jsonFile)).pipe(
+        installed: (listed: typeof Listed.Type) =>
+            Option.fromUndefinedOr(targets.get(listed.jsonFile)).pipe(
                 Option.filter(({ imported }) => imported === true),
                 Option.map(({ artifacts = [] }) => artifacts.map(({ path }) => built(path)).filter(inside(folder))),
             ),
         owned: (at: string) => inside('.')(at) && !inside(folder)(at),
-        ids: new Map([...first.targets, ...(first.abstractTargets ?? [])].map((held) => [held.id, held] as const)),
-        closures: new Map(first.targets.map((held) => [held.id, new Set(Option.toArray(read(held)).flatMap(({ dependencies = [] }) => dependencies.flatMap(({ id }) => Array.fromNullishOr(id))))] as const)),
+        ids: new Map([...first.targets, ...(first.abstractTargets ?? [])].map((listed) => [listed.id, listed] as const)),
+        closures: new Map(first.targets.map((listed) => [listed.id, new Set(Option.toArray(read(listed)).flatMap(({ dependencies = [] }) => dependencies.flatMap(({ id }) => Array.fromNullishOr(id))))] as const)),
         tops: first.projects.map(({ directoryIndexes }) => Option.map(Array.get(first.directories, Array.headNonEmpty(directoryIndexes)), (top) => ({ root: source(top.source), directory: built(top.build) }))),
     };
 };
@@ -184,7 +249,7 @@ const reduced = (scope: Scope, references: typeof Referenced.Type = []) =>
                     other.id !== id &&
                     Option.exists(
                         Option.flatMapNullishOr(Option.fromUndefinedOr(other.id), (key) => scope.closures.get(key)),
-                        (held) => held.has(id ?? ''),
+                        (closure) => closure.has(id ?? ''),
                     ),
             ),
     );
@@ -202,7 +267,7 @@ const referenced = (scope: Scope, index: number) => (target: typeof Target.Type)
 const produced = (scope: Scope, buildable: ReadonlySet<string>) =>
     [scope.first, ...scope.others]
         .flatMap(({ targets }) => targets.filter(({ id }) => buildable.has(id)))
-        .flatMap((held) => Option.toArray(scope.read(held)))
+        .flatMap((listed) => Option.toArray(scope.read(listed)))
         .flatMap(({ artifacts = [] }) => artifacts.map(({ path }) => scope.built(path)));
 
 const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof Project.Type, index: number) =>
@@ -211,8 +276,8 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
         Option.map(({ root, directory }) => {
             const own = (project.targetIndexes ?? []).flatMap((at) => Array.fromNullishOr(scope.first.targets[at]));
             const abstract = (project.abstractTargetIndexes ?? []).flatMap((at) => Array.fromNullishOr(scope.first.abstractTargets?.[at]));
-            const made = [...own, ...abstract].flatMap((held) => Option.toArray(scope.read(held)).map((target) => ({ held, target })));
-            const buildable = new Set(made.filter(({ held }) => own.includes(held)).map(({ held }) => held.id));
+            const made = [...own, ...abstract].flatMap((listed) => Option.toArray(scope.read(listed)).map((target) => ({ listed, target })));
+            const buildable = new Set(made.filter(({ listed }) => own.includes(listed)).map(({ listed }) => listed.id));
             const installed = Option.all(abstract.map(scope.installed)).pipe(
                 Option.filter(() => Array.isReadonlyArrayEmpty(own)),
                 Option.map(Array.flatten),
@@ -230,11 +295,10 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
                 name: project.name,
                 root,
                 directory,
-                top: index === 0,
                 targets: Array.dedupe(own.filter(({ id }) => buildable.has(id)).map(Struct.get('name'))),
                 artifacts: Array.dedupe([...produced(scope, buildable), ...installed]),
                 install: project.directoryIndexes.some((at) => scope.first.directories[at]?.hasInstallRule === true),
-                tested: project.directoryIndexes.some((at) => Option.exists(Array.get(scope.first.directories, at), (held) => tested.has(scope.source(held.source)) || tested.has(scope.built(held.build)))),
+                tested: project.directoryIndexes.some((at) => Option.exists(Array.get(scope.first.directories, at), (directory) => tested.has(scope.source(directory.source)) || tested.has(scope.built(directory.build)))),
                 inputs: Array.dedupe([...made.flatMap(({ target }) => [...sourced(scope, target.sources), ...sourced(scope, target.interfaceSources), ...target.backtraceGraph.files.map(scope.source)]), ...linked.flatMap(({ found }) => sourced(scope, found.interfaceSources))]).filter(
                     (file) => scope.owned(file) && !inside(root)(file),
                 ),
@@ -252,44 +316,8 @@ const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { r
         ...plan,
         folder: scope.folder,
         tidy: reading.cache.entries.filter(({ name, value }) => TIDY.test(name) && value !== '').map(({ name, value }) => ({ variable: name, launcher: value.split(';') })),
-        database: yield* fs.exists(join(workspaceRoot, scope.folder, 'compile_commands.json')),
         inputs: Array.dedupe(reading.files.inputs.filter(({ isGenerated, isExternal, isCMake }) => isGenerated !== true && isExternal !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned),
-        members: members.map((held) => ({ ...held, packed: packed.has(held.directory) })),
-    };
-});
-
-const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const tree = posix.dirname(file);
-    const cwd = join(workspaceRoot, tree);
-    const user = posix.join(tree, 'CMakeUserPresets.json');
-    const read = Array.dedupeWith((yield* Effect.forEach([file, ...((yield* fs.exists(join(workspaceRoot, user))) ? [user] : [])], (at) => included(workspaceRoot, tree, at))).flat(), (left, right) => left.file === right.file);
-    const named = (key: 'buildPresets' | 'testPresets' | 'packagePresets', configure: string) => Option.getOrUndefined(Array.findFirst(read, ({ presets }) => Array.findFirst(presets[key] ?? [], (preset) => (preset.hidden !== true && preset.configurePreset === configure ? Option.some(preset.name) : Option.none()))));
-    const workflows = read.flatMap(({ presets }) => presets.workflowPresets ?? []);
-    const shown = new Set((yield* spawned(['cmake', `--list-presets=${Array.isReadonlyArrayNonEmpty(workflows) ? 'workflow' : 'configure'}`], { cwd })).matchAll(QUOTED).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])));
-    const planned = Array.isReadonlyArrayNonEmpty(workflows)
-        ? workflows
-              .filter(({ name }) => shown.has(name))
-              .map(({ name, steps }) => {
-                  const step = (type: (typeof steps)[number]['type']) => steps.find((each) => each.type === type)?.name;
-                  const configure = Array.headNonEmpty(steps).name;
-                  return { name, configure, build: step('build'), test: step('test'), package: step('package') ?? named('packagePresets', configure) };
-              })
-        : [...shown].map((configure) => ({ name: configure, configure, build: named('buildPresets', configure), test: named('testPresets', configure), package: named('packagePresets', configure) }));
-    const [queries, seconds] = yield* Effect.all([queried(workspaceRoot), Timeout]);
-    const readings = yield* Effect.forEach(Array.dedupe(planned.map(Struct.get('configure'))), (preset) => Effect.map(replied(cwd, preset, queries, seconds), (reading) => ({ preset, reading })), { concurrency: 'unbounded' });
-    const configurations = yield* Effect.forEach(planned, (plan) => Effect.flatMap(Effect.fromOption(Array.findFirst(readings, ({ preset }) => preset === plan.configure)), ({ reading }) => configured(workspaceRoot, plan, reading)), { concurrency: 'unbounded' });
-    const presets = read.map(Struct.get('file'));
-    return {
-        tree,
-        presets,
-        sources: Array.dedupe([...presets, ...configurations.flatMap(({ inputs }) => inputs)]),
-        installed: Array.dedupe(
-            readings.flatMap(({ reading: { root, files, toolchains } }) => [...files.inputs.filter(({ isExternal, isCMake, path }) => isExternal === true && isCMake !== true && !inside(root)(path)).map(Struct.get('path')), ...toolchains.toolchains.flatMap(({ compiler }) => Array.fromNullishOr(compiler.path))]),
-        ),
-        globbed: Array.dedupe(readings.flatMap(({ reading }) => (reading.files.globsDependent ?? []).map(({ expression, recurse }) => located(workspaceRoot)(dirname(expression))(recurse === true ? posix.join('**', posix.basename(expression)) : posix.basename(expression))))).filter(inside('.')),
-        variables: Array.dedupe(read.flatMap(({ text }) => [...text.matchAll(ENVIRONMENT)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])))),
-        configurations,
+        members: members.map((listed) => ({ ...listed, packed: packed.has(listed.directory) })),
     };
 });
 
@@ -310,15 +338,81 @@ const tokens = (text: string) => {
     return read;
 };
 
-const findVersion = (text: string, at: string) => {
+const called = (text: string) => {
     const read = tokens(text);
-    return Array.findFirst(read, ({ head }) => head === 'project').pipe(
-        Option.map(({ call }) => read.filter((token) => token.call === call).flatMap(({ argument }) => Array.fromNullishOr(argument))),
+    return Option.map(
+        Array.findFirst(read, ({ head }) => head === 'project'),
+        ({ call }) => read.filter((token) => token.call === call).flatMap(({ argument }) => Array.fromNullishOr(argument)),
+    );
+};
+
+const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const tree = posix.dirname(file);
+    const cwd = join(workspaceRoot, tree);
+    const [user, manifest] = [posix.join(tree, 'CMakeUserPresets.json'), posix.join(tree, MANIFEST)];
+    const read = Array.dedupeWith((yield* Effect.forEach([file, ...((yield* fs.exists(join(workspaceRoot, user))) ? [user] : [])], (at) => included(workspaceRoot, tree, at))).flat(), (left, right) => left.file === right.file);
+    const named = (key: 'buildPresets' | 'testPresets' | 'packagePresets', configure: string) => Option.getOrUndefined(Array.findFirst(read, ({ presets }) => Array.findFirst(presets[key] ?? [], (preset) => (preset.hidden !== true && preset.configurePreset === configure ? Option.some(preset.name) : Option.none()))));
+    const workflows = read.flatMap(({ presets }) => presets.workflowPresets ?? []);
+    const shown = new Set((yield* spawned(['cmake', `--list-presets=${Array.isReadonlyArrayNonEmpty(workflows) ? 'workflow' : 'configure'}`], { cwd })).matchAll(QUOTED).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])));
+    const planned = Array.isReadonlyArrayNonEmpty(workflows)
+        ? workflows
+              .filter(({ name }) => shown.has(name))
+              .map(({ name, steps }) => {
+                  const step = (type: (typeof steps)[number]['type']) => steps.find((each) => each.type === type)?.name;
+                  const configure = Array.headNonEmpty(steps).name;
+                  return { name, configure, build: step('build'), test: step('test'), package: step('package') ?? named('packagePresets', configure) };
+              })
+        : [...shown].map((configure) => ({ name: configure, configure, build: named('buildPresets', configure), test: named('testPresets', configure), package: named('packagePresets', configure) }));
+    const presetted = Array.dedupe(planned.map(Struct.get('configure')));
+    const found = yield* Effect.filterMapEffect(presetted, (preset) => Effect.map(held(workspaceRoot, tree, preset), Result.fromOption(Function.constVoid)));
+    yield* Array.match(Array.difference(presetted, found.map(Struct.get('preset'))), {
+        onEmpty: () => Effect.void,
+        onNonEmpty: (unread) => Effect.sync(() => emitPluginWorkerLog('warn', `${file} lists no projects of configure presets ${unread.join(', ')}, as no tree a configure recorded for them holds a File API reply; nx run-many -t typegen--cmake configures them`)),
+    });
+    const readings = yield* Effect.forEach(found, (index) => Effect.map(replied(index, cwd), (reading) => ({ preset: index.preset, failed: index.failed, reading })));
+    yield* Effect.forEach(
+        readings.flatMap(({ preset, failed, reading }) => Option.toArray(Option.map(failed, (error) => ({ preset, error, project: Array.headNonEmpty(reading.codemodel.configurations).projects[0]?.name ?? tree })))),
+        ({ preset, error, project }) => Effect.sync(() => emitPluginWorkerLog('warn', `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run ${project}:typegen--cmake configures it again and prints the failure`)),
+        { discard: true },
+    );
+    const configurations = yield* Effect.filterMapEffect(planned, (plan) =>
+        Option.match(
+            Array.findFirst(readings, ({ preset }) => preset === plan.configure),
+            {
+                onNone: () => Effect.succeed(Result.failVoid),
+                onSome: ({ reading }) => Effect.map(configured(workspaceRoot, plan, reading), Result.succeed),
+            },
+        ),
+    );
+    const presets = read.map(Struct.get('file'));
+    const top = Option.flatMap(called(yield* fs.readFileString(join(workspaceRoot, manifest))), Array.head);
+    return {
+        tree,
+        name: Option.getOrUndefined(
+            Option.map(
+                Option.filter(top, ({ value }) => !REFERENCE.test(value)),
+                Struct.get('value'),
+            ),
+        ),
+        presets,
+        planned,
+        sources: Array.dedupe([...presets, manifest, ...configurations.flatMap(({ inputs }) => inputs)]),
+        installed: Array.dedupe(
+            readings.flatMap(({ reading: { root, files, toolchains } }) => [...files.inputs.filter(({ isExternal, isCMake, path }) => isExternal === true && isCMake !== true && !inside(root)(path)).map(Struct.get('path')), ...toolchains.toolchains.flatMap(({ compiler }) => Array.fromNullishOr(compiler.path))]),
+        ),
+        globbed: Array.dedupe(readings.flatMap(({ reading }) => (reading.files.globsDependent ?? []).map(({ expression, recurse }) => located(workspaceRoot)(dirname(expression))(recurse === true ? posix.join('**', posix.basename(expression)) : posix.basename(expression))))).filter(inside('.')),
+        variables: Array.dedupe(read.flatMap(({ text }) => [...text.matchAll(ENVIRONMENT)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])))),
+        configurations,
+    };
+});
+
+const findVersion = (text: string, at: string) =>
+    called(text).pipe(
         Option.flatMap((args) => Array.findFirst(args, ({ value }, index) => (value === 'VERSION' ? Array.get(args, index + 1) : Option.none()))),
         Effect.fromOption,
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} states no VERSION in a project() call, which nx release reads and writes`)),
     );
-};
 
 const writeVersion = Effect.fnUntraced(function* (text: string, version: string, at: string) {
     yield* Effect.fromResult(SemVer.parse(version)).pipe(
@@ -331,4 +425,4 @@ const writeVersion = Effect.fnUntraced(function* (text: string, version: string,
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Configuration, type Entry, evaluated, findVersion, MANIFEST, type Member, PRESETS, queried, REGISTRY, replied, Timeout, writeVersion };
+export { cached, type Configuration, configure, type Entry, evaluated, findVersion, MANIFEST, type Member, PRESETS, REGISTRY, watched, writeVersion };

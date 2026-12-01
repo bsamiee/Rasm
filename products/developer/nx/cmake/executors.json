@@ -3,7 +3,12 @@
         "cmake": {
             "implementation": "./dist/executors/cmake/executor#execute",
             "schema": "./executors/cmake/schema.json",
-            "description": "Builds targets of a CMake tree with cmake --build, configuring the tree first where its binary folder holds no CMakeCache.txt, then packs the project with cpack under a package preset, or builds them in a tree of its own under clang-tidy-fixes with clang-tidy fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command"
+            "description": "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build, runs the project's tests with ctest, installs it with cmake --install, or packs it with cpack under a package preset, or builds the targets in a tree of its own under clang-tidy-fixes with clang-tidy fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command"
+        },
+        "configure": {
+            "implementation": "./dist/executors/configure/executor#execute",
+            "schema": "./executors/configure/schema.json",
+            "description": "Configures a CMake tree under each configure preset in turn with cmake --preset, which installs the packages the preset states, and records each tree with the File API queries whose reply the graph reads, words after -- reaching each cmake --preset"
         }
     }
 }

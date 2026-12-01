@@ -46,7 +46,7 @@ tests/libs/cpp/
 - `HWY_DYNAMIC_DISPATCH` indexes its target table in the calling unit, so a dispatch call sits inside its package's `unsafe_buffer_usage` region
 - `vcpkg-configuration` names `.config/cmake/triplets` as the overlay triplets and `.config/cmake/ports` as the overlay ports, and hk step `vcpkg` formats the file through `vcpkg format-manifest`
 - Overlay port `oidn` builds Open Image Denoise from its release source archive, which holds the trained weights its tag archive leaves out, as vcpkg's registry holds no `oidn` port
-- Preset `tree` stages ports under `.cache/vcpkg/<preset>`, as graph creation configures every available preset at once
+- Preset `tree` stages ports under `.cache/vcpkg/<preset>`, as each C++ task configures its preset first and tasks of several presets run at once
 
 ## [02]-[FAMILIES]
 
@@ -70,7 +70,9 @@ Each family builds what its toolchain serves:
 - `xcode` builds portable packages, OS packages, and `libs/cpp/rhino`
 - `unreal` builds the portable packages an Unreal plug-in names in its `.uplugin` `nx.packages`
 - Portable packages build in every family, so they hold members each family's library and standard has, and import no named module
-- Graphs configure each available workflow preset, and a project takes as Nx configuration each workflow holding its `project()` with a target or test (`@rasm/nx-cmake`)
+- `typegen--cmake` configures each available workflow preset and records its tree, graphs read the File API reply of each recorded tree, and a project takes as Nx configuration each workflow holding its `project()` with a target or test (`@rasm/nx-cmake`)
+- Workspace data holding no recorded tree (a clone, `nx reset`) lists no C++ project until `nx run-many -t typegen--cmake` runs
+- Every C++ task runs `cmake --preset` first, so a refused configure fails that task alone and graphs keep the last reply
 - Projects holding imported targets alone (`rasm-oidn`) take a `build--cmake` that configures the tree and outputs the libraries vcpkg installed
 - Each target defaults to its first workflow holding the project's tests, else its first, and `typegen--cmake` alone takes a workflow building outside the workspace
 - Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their calls and linked members require, as configure refuses either
