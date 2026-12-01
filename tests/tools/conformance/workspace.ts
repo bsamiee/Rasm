@@ -14,7 +14,7 @@ interface Workspace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const project = (name: string, data: Omit<ProjectConfiguration, 'root'> & { readonly root?: string } = {}, files: readonly string[] = [], depends: readonly string[] = []): ProjectNodesWithFiles => ({
+const project = (name: string, data: Omit<ProjectConfiguration, 'root'> & { readonly root?: string } = {}, files: readonly string[] = [], depends: NonNullable<ProjectNodesWithFiles['projectFiles']>[number]['depsItCreates'] = []): ProjectNodesWithFiles => ({
     projectNode: { name, type: 'lib', data: { root: `libs/${name}`, ...data } },
     projectFiles: files.map((file, at) => ({ projectRootRelativeFile: file, depsItCreates: at === 0 ? [...depends] : [] })),
 });
