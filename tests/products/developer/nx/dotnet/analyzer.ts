@@ -37,6 +37,7 @@ const node = (file: string, stated: Record.ReadonlyRecord<string, unknown> = {})
     implicit: [],
     tags: [],
     environment: [],
+    runtime: [],
     external: [],
     releases: null,
     ...stated,
