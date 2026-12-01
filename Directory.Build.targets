@@ -77,7 +77,6 @@
 
     <ItemGroup Label="Native Assets">
         <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
-        <ProjectReferenceTargets Include="Build;Rebuild" Targets="GetNativeAssets" SkipNonexistentTargets="true" Condition="'$(IsGraphBuild)' == 'true'" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -109,26 +108,27 @@
 
     <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true'">
         <ItemGroup>
-            <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->Distinct())" />
+            <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" />
+            <_RuntimeNativeAsset Condition="'%(_RuntimeNativeAsset.Preset)' != ''" Switch=" -c %(_RuntimeNativeAsset.Preset)" />
         </ItemGroup>
-        <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build--cmake %(_RuntimeNativeAsset.NxImplicitDependency) writes" />
+        <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build--cmake %(_RuntimeNativeAsset.NxImplicitDependency)%(_RuntimeNativeAsset.Switch) writes" />
         <ItemGroup>
             <ReferenceCopyLocalPaths Include="@(_RuntimeNativeAsset)" />
         </ItemGroup>
-    </Target>
-
-    <Target Name="ResolveReferencedNativeSymbols" AfterTargets="ResolveReferencedNativeAssets" Condition="'$(DebugSymbols)' == 'true' and '@(_RuntimeNativeAsset)' != ''">
-        <ItemGroup>
+        <ItemGroup Condition="'$(DebugSymbols)' == 'true' and '@(_RuntimeNativeAsset)' != ''">
             <ReferenceCopyLocalPaths Include="%(_RuntimeNativeAsset.FullPath).dSYM/**" SymbolsBundle="%(_RuntimeNativeAsset.Filename)%(_RuntimeNativeAsset.Extension).dSYM/" />
             <ReferenceCopyLocalPaths Update="@(ReferenceCopyLocalPaths)" DestinationSubDirectory="%(ReferenceCopyLocalPaths.DestinationSubDirectory)%(ReferenceCopyLocalPaths.SymbolsBundle)%(ReferenceCopyLocalPaths.RecursiveDir)" Condition="'%(ReferenceCopyLocalPaths.SymbolsBundle)' != ''" />
         </ItemGroup>
     </Target>
 
-    <Target Name="PackNativeAssets" Condition="'@(NativeAsset)' != ''">
-        <Error Condition="'%(NativeAsset.RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)'" Text="$(MSBuildProjectName) packs %(NativeAsset.Filename)%(NativeAsset.Extension) for %(NativeAsset.RuntimeIdentifier), which a $(NETCoreSdkRuntimeIdentifier) host does not build" />
-        <Error Condition="!Exists('%(NativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(NativeAsset.FullPath), which nx build--cmake %(NativeAsset.NxImplicitDependency) writes" />
+    <Target Name="PackNativeAssets" Condition="'@(NativeAsset->WithMetadataValue('Preset', ''))' != ''">
         <ItemGroup>
-            <TfmSpecificPackageFile Include="@(NativeAsset)" PackagePath="runtimes/%(NativeAsset.RuntimeIdentifier)/native/" />
+            <_PackedNativeAsset Include="@(NativeAsset->WithMetadataValue('Preset', ''))" />
+        </ItemGroup>
+        <Error Condition="'%(_PackedNativeAsset.RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)'" Text="$(MSBuildProjectName) packs %(_PackedNativeAsset.Filename)%(_PackedNativeAsset.Extension) for %(_PackedNativeAsset.RuntimeIdentifier), which a $(NETCoreSdkRuntimeIdentifier) host does not build" />
+        <Error Condition="!Exists('%(_PackedNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_PackedNativeAsset.FullPath), which nx build--cmake %(_PackedNativeAsset.NxImplicitDependency) writes" />
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="@(_PackedNativeAsset)" PackagePath="runtimes/%(_PackedNativeAsset.RuntimeIdentifier)/native/" />
         </ItemGroup>
     </Target>
 
