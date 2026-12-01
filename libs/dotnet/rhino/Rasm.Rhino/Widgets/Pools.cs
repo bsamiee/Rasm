@@ -36,7 +36,7 @@ internal sealed class Pool<T> : Pool where T : unmanaged {
     public ReadOnlySpan<T> Rows => rows.WrittenSpan;
 
     public uint Add(T row) {
-        rows.Write(row);
+        Reserve(1)[0] = row;
         return (uint)rows.WrittenCount - 1u;
     }
 
@@ -47,7 +47,7 @@ internal sealed class Pool<T> : Pool where T : unmanaged {
     }
 
     public RasmRhinoRange Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) {
-        using SpanOwner<T> lowered = SpanOwner<T>.Allocate(sources.Count);
+        using SpanOwner<T> lowered = SpanOwner<T>.Allocate(sources.Count, AllocationMode.Clear);
         int at = 0;
         foreach (TSource source in sources)
             lowered.Span[at++] = row(source);
@@ -63,6 +63,7 @@ internal sealed class Pool<T> : Pool where T : unmanaged {
 
     public Span<T> Reserve(int count) {
         Span<T> reserved = rows.GetSpan(count)[..count];
+        reserved.Clear();
         rows.Advance(count);
         return reserved;
     }
@@ -305,7 +306,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     private RasmRhinoCell Lay(PanelField.Drawn drawn, WidgetSheet chain, WidgetSheet over) {
         uint component = Declared(Cell);
-        Values.Reserve(Cell.Components.Count).Clear();
+        _ = Values.Reserve(Cell.Components.Count);
         Parameter<(double First, double Second)> size = new(Cell, component, string.Empty);
         Widget cell = drawn.Of(new CellSize(size[0], size[1]));
         uint first = (uint)lowering.Parts.Count;
