@@ -40,8 +40,11 @@ public sealed class Reading {
 
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadingRun.Value(value, FormatOf(value).IfNone(Plain)));
 
+    private static readonly ReadingRun Separator = new ReadingRun.Text(", ");
+
     private static Seq<ReadingRun> Valued(Parameter value) =>
-        value.Measure.Components.Map((component, index) => (ReadingRun)new ReadingRun.Value(value[index], component.Format));
+        value.Measure.Components.Map((component, index) => (Run: (ReadingRun)new ReadingRun.Value(value[index], component.Format), First: index is 0))
+            .Bind(static held => held.First ? Seq(held.Run) : Seq(Separator, held.Run));
 
     private static Option<ValueFormat> FormatOf(Scalar scalar) =>
         scalar.Switch(
