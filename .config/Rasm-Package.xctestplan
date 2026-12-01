@@ -12,77 +12,77 @@
   "testTargets": [
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "EncodingTests",
         "name": "EncodingTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "RPCTests",
         "name": "RPCTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "ConcurrencyTests",
         "name": "ConcurrencyTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "FilesTests",
         "name": "FilesTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "ProcessesTests",
         "name": "ProcessesTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "DiagnosticsTests",
         "name": "DiagnosticsTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "HostTests",
         "name": "HostTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "TelemetryTests",
         "name": "TelemetryTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "UpdaterTests",
         "name": "UpdaterTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "AppleEventsTests",
         "name": "AppleEventsTests"
       }
     },
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "AutomationTests",
         "name": "AutomationTests"
       }

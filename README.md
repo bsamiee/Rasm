@@ -37,7 +37,6 @@ Rasm/
 ├── infra/                    # Pulumi programs for the repository, machines, and hosting
 ├── plugins/                  # Agent harness plugins, shared or per host
 ├── docs/                     # Repo guides and standards by topic and language
-├── Rasm.xcworkspace/         # Swift, one Xcode build folder and package clone for every app and root package
 ├── Package.swift             # Swift workspace and central package catalog
 ├── nx.json                   # Nx plugins, release, and conformance
 ├── package.json              # TypeScript
@@ -65,7 +64,7 @@ Rasm/
 ├── rust-toolchain.toml       # Rust
 ├── .cargo/                   # Rust
 ├── .github/
-├── .config/                  # Tool configuration
+├── .config/                  # Tool configuration and Xcode workspace of every app and root package
 ├── .claude-plugin/           # Marketplace for Claude Code and Codex
 ├── .vscode/
 ├── CLAUDE.md                 # Agent standards, linked as AGENTS.md
@@ -173,10 +172,10 @@ Roots split, nest, or hold more where a host or tool decides:
 - .NET runs but Rhino suites build Release unless they name `debug`, which reaches references and Yak packages, and assemblies embed their PDB
 - Projects reach ImageSharp through `Rasm.Imaging`, as ImageSharp fails unsigned Release builds and `.config/licenses/sixlabors.lic` signs it alone
 - Swift modules, app code included, are root `Package.swift` targets, and Xcode app targets hold bundle, icon, and signing over their app module
-- Xcode app projects build through root `Rasm.xcworkspace`, as projects built apart each clone every package and compile it again
+- Xcode app projects build through `.config/Rasm.xcworkspace`, as projects built apart each clone every package and compile it again
 - Root `Package.swift` builds and tests in that workspace through shared scheme `Rasm-Package`, which lists every module, in place of SwiftPM
 - Scheme `Rasm-Package` tests through default plan `.config/Rasm-Package.xctestplan`, and `.config/Performance.xctestplan` measures
-- Nx project `Rasm-Package` at `Rasm.xcworkspace` holds the root package's Swift and Xcode targets, and root project `rasm` holds none
+- Nx project `Rasm-Package` at `.config/Rasm.xcworkspace` holds the root package's Swift and Xcode targets, and root project `rasm` holds none
 - Workspace `Package.resolved` links to the root one, which `swift package update` moves and `xcodebuild` reads and writes through the link
 - User default `IDEPackageOnlyUseVersionsFromResolvedFile` of mise `[bootstrap]` holds Xcode windows to resolved versions, as builds are
 - `.config/xcode.xcconfig` turns on the Xcode compilation cache and holds settings every target takes, and cache hits need an unchanged build folder

@@ -110,7 +110,7 @@ rg -ic '<job words>' "$SDK"/System/Library/Frameworks/*/{Headers,Frameworks/*/He
 fd -e swiftinterface arm64e-apple-macos "$SDK/System/Library/Frameworks/<Framework>.framework" "$SDK/usr/lib/swift/<Module>.swiftmodule"
 xcrun swift-synthesize-interface -module-name <Framework> -sdk "$SDK" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -include-submodules > <scratch>/<Framework>.swift
 swift package dump-package | jq -r '.targets[] | select(.type != "test") | .name + " " + (.path // "")'
-rg -n '^\s*(@_exported import|public |open )' .cache/nx/workspace-data/xcode-packages/Rasm.xcworkspace/checkouts/<package>/Sources
+rg -n '^\s*(@_exported import|public |open )' .cache/nx/workspace-data/xcode-packages/.config/Rasm.xcworkspace/checkouts/<package>/Sources
 dyld_info -exports /System/Library/PrivateFrameworks/<Framework>.framework/<Framework>
 ```
 

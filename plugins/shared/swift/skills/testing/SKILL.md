@@ -5,7 +5,7 @@ description: "Use when writing, running, or debugging Swift tests, covering Swif
 
 # [SWIFT_TESTING]
 
-Covers tests of root `Package.swift` test targets, which `xcodebuild` runs through `Rasm.xcworkspace` with Swift Testing as runner and XCTest for measurement alone. Use `code:test` for test design: oracles, cases, structure, independence, doubles, generated-input kinds, and grading.
+Covers tests of root `Package.swift` test targets, which `xcodebuild` runs through `.config/Rasm.xcworkspace` with Swift Testing as runner and XCTest for measurement alone. Use `code:test` for test design: oracles, cases, structure, independence, doubles, generated-input kinds, and grading.
 
 Tests use each module below before a hand form:
 

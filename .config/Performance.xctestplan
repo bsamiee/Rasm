@@ -12,7 +12,7 @@
   "testTargets": [
     {
       "target": {
-        "containerPath": "container:",
+        "containerPath": "container:..",
         "identifier": "DiagnosticsPerformanceTests",
         "name": "DiagnosticsPerformanceTests"
       }

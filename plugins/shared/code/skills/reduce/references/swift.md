@@ -1,9 +1,9 @@
 # [SWIFT]
 
-Swift targets hold `.swift` files of root `Package.swift` modules, which `xcodebuild` builds through `Rasm.xcworkspace`, and of nested SwiftPM root `products/developer/nx/apple/analyzer`. Placeholders: `<Module>` names a target as `Package.swift` and `nx show projects` print it, `<package>` its checkout folder, `<paths>` files each pass edits, `<dir>` session scratch folder, `<roots>` `libs products tests`, `$D` this checkout's Xcode build folder, `$B` its built products, `$MM` module map arguments a built module's symbol graph reads, and `sg <Module> <level>` writes one module's symbol graph at one access level to `<dir>/sg/<Module>/`, with a row per symbol (path, kind, level, first doc line) in `<dir>/sg/<Module>.tsv`:
+Swift targets hold `.swift` files of root `Package.swift` modules, which `xcodebuild` builds through `.config/Rasm.xcworkspace`, and of nested SwiftPM root `products/developer/nx/apple/analyzer`. Placeholders: `<Module>` names a target as `Package.swift` and `nx show projects` print it, `<package>` its checkout folder, `<paths>` files each pass edits, `<dir>` session scratch folder, `<roots>` `libs products tests`, `$D` this checkout's Xcode build folder, `$B` its built products, `$MM` module map arguments a built module's symbol graph reads, and `sg <Module> <level>` writes one module's symbol graph at one access level to `<dir>/sg/<Module>/`, with a row per symbol (path, kind, level, first doc line) in `<dir>/sg/<Module>.tsv`:
 
 ```bash
-D=$(dirname "$(rg -l -a -F "$PWD/Rasm.xcworkspace<" ~/Library/Developer/Xcode/DerivedData/Rasm-*/info.plist)") && B="$D/Build/Products/Debug"
+D=$(dirname "$(rg -l -a -F "$PWD/.config/Rasm.xcworkspace<" ~/Library/Developer/Xcode/DerivedData/Rasm-*/info.plist)") && B="$D/Build/Products/Debug"
 MM=$(fd -e modulemap . "$D/SourcePackages/checkouts" libs/swift/macos/SPI "$D/Build/Intermediates.noindex/GeneratedModuleMaps" | sed 's/^/-Xcc -fmodule-map-file=/')
 sg() { mkdir -p <dir>/sg/$1 && xcrun swift-symbolgraph-extract -module-name "$1" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -sdk "$(xcrun --show-sdk-path)" \
     -I "$B" -F "$B" $MM -minimum-access-level "$2" -skip-synthesized-members -output-dir <dir>/sg/$1 &&
