@@ -27,6 +27,10 @@ Checks:
     - -readability-magic-numbers
     # Supported compilers accept headers starting with `#pragma once`
     - -portability-avoid-pragma-once
+    # An explicit instantiation declaration matches as a specialization with unused virtual members, while its definition in one unit instantiates every member
+    - -portability-template-virtual-member-function
+    # An Objective-C boxed expression `@(...)` takes its parentheses as syntax
+    - -readability-redundant-parentheses
     # libc++ hardening checks container subscript bounds
     - -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
     # `std::from_chars` and `std::to_chars` report success with `std::errc{}`
@@ -51,7 +55,7 @@ Checks:
     - -misc-multiple-inheritance
     # `custom-leading-return` exempts C declarations inside `extern "C"`
     - -modernize-use-trailing-return-type
-    # `custom-const-cast` exempts a cast passed straight to a function a system header declares
+    # `custom-const-cast` exempts a cast passed straight to a function or member a system header declares
     - -cppcoreguidelines-pro-type-const-cast
     # `custom-base-copy` exempts a base whose implicit copy constructor the standard deprecates
     - -bugprone-copy-constructor-init
@@ -154,10 +158,11 @@ CustomChecks:
     - Name: const-cast
       Query: |-
           let foreign callExpr(callee(functionDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))))
-          match cxxConstCastExpr(unless(hasParent(foreign)), unless(hasParent(implicitCastExpr(hasParent(foreign))))).bind("cast")
+          let receiver memberExpr(hasParent(cxxMemberCallExpr(callee(cxxMethodDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))))))
+          match cxxConstCastExpr(unless(hasParent(foreign)), unless(hasParent(implicitCastExpr(hasParent(foreign)))), unless(hasParent(receiver)), unless(hasParent(parenExpr(hasParent(receiver))))).bind("cast")
       Diagnostic:
           - BindName: cast
-            Message: '`const_cast` outside an argument of a system header function, take the object through a mutable reference from its owner'
+            Message: '`const_cast` outside an argument or receiver of a system header function, take the object through a mutable reference from its owner'
     # Implicit copy constructors copy an owning pointer as a value, so a copy default-constructs such a base of a system header
     - Name: base-copy
       Query: |-
@@ -198,7 +203,7 @@ CustomChecks:
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
-          let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())))
+          let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()))))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
           let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(asString("std::size_t"))), view)))
           match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(counted)).bind("parameter")
@@ -275,7 +280,7 @@ CustomChecks:
     # Host callbacks override a system header method or, in a template over a parameter base, one unknown until instantiation
     - Name: ambient-input
       Query: |-
-          let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), allOf(isOverride(), unless(forEachOverridden(anything())))))))
+          let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), forEachOverridden(forEachOverridden(isExpansionInSystemHeader())), allOf(isOverride(), unless(forEachOverridden(anything())))))))
           let site stmt(unless(forCallable(entry)), unless(isInTemplateInstantiation()))
           match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::getenv", "::secure_getenv", "::setlocale", "::localeconv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::rand", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), site).bind("read")
           match cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::std::random_device")))), site).bind("read")
