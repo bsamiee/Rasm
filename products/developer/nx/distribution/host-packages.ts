@@ -206,7 +206,7 @@ const routed = (file: string, text: string) =>
 const zipped = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'names'>, file: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const entries = yield* Effect.forEach(names.toSorted(), (name) => Effect.map(fs.stat(path.join(at, name)), (info) => ({ name, info })));
-    yield* Stream.fromIterable(entries.filter(({ info }) => info.type === 'File')).pipe(
+    yield* Stream.fromIterable(entries.filter(({ name, info }) => info.type === 'File' && path.extname(name) !== '.map')).pipe(
         Stream.map(({ name, info }) => Zip.fileStream(name.split(path.sep).join('/'), fs.stream(path.join(at, name)), { mode: info.mode & (constants.S_IRWXU + constants.S_IRWXG + constants.S_IRWXO) })),
         Stream.pipeThroughChannel(Zip.encode()),
         Stream.run(fs.sink(file)),

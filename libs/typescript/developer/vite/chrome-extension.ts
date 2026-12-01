@@ -59,7 +59,8 @@ const chrome = (directory: string): UserConfigFnPromise =>
                     target: `chrome${manifest.minimum_chrome_version}`,
                     assetsInlineLimit: () => true,
                     modulePreload: { polyfill: false },
-                    rolldownOptions: { input: [`${parse(manifest.background.service_worker).name}.ts`, ...pages].map((entry) => join(directory, entry)), output: { entryFileNames: '[name].js' } },
+                    sourcemap: true,
+                    rolldownOptions: { input: [`${parse(manifest.background.service_worker).name}.ts`, ...pages].map((entry) => join(directory, entry)), output: { entryFileNames: '[name].js', sourcemapExcludeSources: true } },
                 },
                 plugins: [
                     checks(),
