@@ -21,7 +21,7 @@ const listFiles = (fs: FileSystem.FileSystem, root: string, pattern: string) =>
 export default Effect.fnUntraced(
     function* () {
         const directory = import.meta.dirname;
-        const fs = yield* FileSystem.FileSystem;
+        const [fs, context] = yield* Effect.all([FileSystem.FileSystem, Effect.context<never>()]);
         const compiler = Effect.map(Effect.fromNullishOr(findPackageJSON(`@typescript/typescript-${process.platform}-${process.arch}`, import.meta.resolve('@typescript/native/package.json'))), (found) => join(dirname(found), 'lib'));
         const assets = Effect.gen(function* () {
             const [vendors, root] = yield* Effect.all([
@@ -40,9 +40,9 @@ export default Effect.fnUntraced(
                 return Effect.flatMap(
                     assets,
                     Effect.forEach((asset) => Effect.sync(() => this.emitFile({ type: 'asset', ...asset })), { discard: true }),
-                ).pipe(Effect.runPromise);
+                ).pipe(Effect.runPromiseWith(context));
             },
-            writeBundle: ({ dir = directory }) => Effect.runPromise(Effect.flatMap(compiler, (root) => fs.copyFile(join(root, 'tsc.original'), join(dir, 'tsc')))),
+            writeBundle: ({ dir = directory }) => Effect.runPromiseWith(context)(Effect.flatMap(compiler, (root) => fs.copyFile(join(root, 'tsc.original'), join(dir, 'tsc')))),
         } satisfies Plugin;
         return {
             build: { rolldownOptions: { output: { codeSplitting: false } } },
