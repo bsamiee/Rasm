@@ -9,16 +9,15 @@
 #include <utility>
 #include <vector>
 
-#include "scripting/documents.hpp"
-#include "scripting/handles.hpp"
-#include "scripting/interop.hpp"
-#include "scripting/session.hpp"
-#include "widgets/engines.hpp"
+#include "runtime/handles.hpp"
+#include "runtime/interop.hpp"
+#include "runtime/session.hpp"
+#include "widgets/state.hpp"
 #include "widgets/widgets.h"
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 namespace rasm::rhino::widgets {
+
+// --- [SERVICES] ------------------------------------------------------------------------
 
 // --- [LIFETIME]
 
@@ -141,13 +140,20 @@ auto DefinedPhantomObject::SnapTo(const CRhinoSnapContext& context, CRhinoSnapEv
     if (!context.SnapToBBox(definition.box)) {
         return false;
     }
-    const bool curved =
-        std::ranges::fold_left(definition.curves, false, [this, &context, &event](bool snapped, const ON_NurbsCurve& curve) { return RhinoSnapToNurbsCurve(this, curve, context, event) || snapped; });
-    const bool pointed = (context.m_snap_mode & static_cast<unsigned int>(CRhinoAppSettings::os_point)) != 0U
-                         && std::ranges::fold_left(definition.points, false, [this, &context, &event](bool snapped, const ON_3dPoint& point) {
-                                return point_snap(context, *this, point).transform([&event](const CRhinoSnapEvent& candidate) { return event.CompareAndUpdate(candidate); }).value_or(false) || snapped;
-                            });
-    return curved || pointed;
+    bool snapped = false;
+    for (const ON_NurbsCurve& curve : definition.curves) {
+        if (RhinoSnapToNurbsCurve(this, curve, context, event)) {
+            snapped = true;
+        }
+    }
+    if ((context.m_snap_mode & static_cast<unsigned int>(CRhinoAppSettings::os_point)) != 0U) {
+        for (const ON_3dPoint& point : definition.points) {
+            if (point_snap(context, *this, point).transform([&event](const CRhinoSnapEvent& candidate) { return event.CompareAndUpdate(candidate); }).value_or(false)) {
+                snapped = true;
+            }
+        }
+    }
+    return snapped;
 }
 
 // --- [DOCUMENT]
@@ -162,11 +168,7 @@ auto DefinedPhantomObject::DeleteFromDocNotification() -> void {
     CRhinoPhantomObject::DeleteFromDocNotification();
 }
 
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace rasm::rhino::widgets {
 
 auto point_snap(const CRhinoSnapContext& context, const CRhinoObject& object, const ON_3dPoint& point) -> std::optional<CRhinoSnapEvent> {
     if (!context.SnapToPoint(point, context.m_bCheckVisibility)) {
@@ -185,52 +187,50 @@ auto point_snap(const CRhinoSnapContext& context, const CRhinoObject& object, co
 
 namespace {
 
-auto add_object(State& state, CRhinoDoc& document, const Enlisted<PhantomEngine>& enlisted) -> std::expected<Created, Refusal> {
-    auto phantom = std::make_unique<DefinedPhantomObject>(enlisted.engine, document.DefaultObjectAttributes());
-    if (document.AddObject(phantom.get())) {
-        return Created{.handle = enlisted.handle, .id = phantom.release()->ModelObjectId()};
+auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<PhantomEngine>& engine) -> std::expected<ON_UUID, Refusal> {
+    auto phantom = std::make_unique<DefinedPhantomObject>(engine, document.DefaultObjectAttributes());
+    if (!document.AddObject(phantom.get())) {
+        return std::unexpected{Refusal::Declined};
     }
-    enlisted.engine->disarm();
-    state.retire<PhantomEngine>(enlisted.handle);
-    return std::unexpected{Refusal::Declined};
+    return phantom.release()->ModelObjectId();
 }
 
-auto add(State& state, std::uint32_t document, const RasmRhinoPhantomDefinition& face, const RasmRhinoPhantomCallbacks& callbacks) -> std::expected<Created, Refusal> {
+auto add_phantom(const std::shared_ptr<State>& state, std::uint32_t document, const RasmRhinoPhantomDefinition& face, const RasmRhinoPhantomCallbacks& callbacks) -> std::expected<Created, Refusal> {
     return phantom_definition_of(face).and_then([&state, document, &callbacks](PhantomDefinition definition) {
-        return document_of(document).and_then([&state, &callbacks, &definition](CRhinoDoc& target) {
-            return state.enlist<PhantomEngine>(std::move(definition), callbacks).and_then(std::bind_front(add_object, std::ref(state), std::ref(target)));
-        });
+        return document_of(document).and_then(
+            [&state, &callbacks, &definition](CRhinoDoc& target) { return add<PhantomEngine>(state, std::move(definition), callbacks, std::bind_front(insert_phantom, std::ref(target))); });
     });
 }
 
-auto define(State& state, RasmRhinoHandle handle, const RasmRhinoPhantomDefinition& face) -> std::expected<void, Refusal> {
+auto define_phantom(State& state, RasmRhinoHandle handle, const RasmRhinoPhantomDefinition& face) -> std::expected<void, Refusal> {
     return phantom_definition_of(face).and_then([&state, handle](PhantomDefinition definition) {
-        return state.find<PhantomEngine>(handle).transform([&definition](const std::shared_ptr<PhantomEngine>& engine) { engine->define(std::move(definition)); });
+        return find<PhantomEngine>(state, handle).transform([&definition](const std::shared_ptr<PhantomEngine>& engine) { engine->define(std::move(definition)); });
     });
-}
-
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-RasmRhinoStatus rasm_rhino_widgets_phantom_object_add(RasmRhinoSession* _Nonnull session,
-                                                      uint32_t document,
-                                                      const RasmRhinoPhantomDefinition* _Nonnull definition,
-                                                      RasmRhinoPhantomCallbacks callbacks,
-                                                      RasmRhinoPhantomObjectHandle* _Nonnull phantom,
-                                                      RasmRhinoUuid* _Nonnull id) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::widgets::add(*session->widgets, document, *definition, callbacks).transform([phantom, id](const rasm::rhino::widgets::Created& created) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_widgets_phantom_object_add(RasmRhinoSession* _Nonnull session,
+                                                                 uint32_t document,
+                                                                 const RasmRhinoPhantomDefinition* _Nonnull definition,
+                                                                 RasmRhinoPhantomCallbacks callbacks,
+                                                                 RasmRhinoPhantomObjectHandle* _Nonnull phantom,
+                                                                 RasmRhinoUuid* _Nonnull id) noexcept {
+    return status_of(add_phantom(session->widgets, document, *definition, callbacks).transform([phantom, id](const Created& created) noexcept {
         *phantom = {.handle = created.handle};
         *id = std::bit_cast<RasmRhinoUuid>(created.id);
     }));
 }
 
-RasmRhinoStatus rasm_rhino_widgets_phantom_object_define(RasmRhinoSession* _Nonnull session, RasmRhinoPhantomObjectHandle phantom, const RasmRhinoPhantomDefinition* _Nonnull definition) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::widgets::define(*session->widgets, phantom.handle, *definition));
+extern "C" RasmRhinoStatus
+rasm_rhino_widgets_phantom_object_define(RasmRhinoSession* _Nonnull session, RasmRhinoPhantomObjectHandle phantom, const RasmRhinoPhantomDefinition* _Nonnull definition) noexcept {
+    return status_of(define_phantom(*session->widgets, phantom.handle, *definition));
 }
 
-RasmRhinoStatus rasm_rhino_widgets_phantom_object_delete(RasmRhinoSession* _Nonnull session, RasmRhinoPhantomObjectHandle phantom) noexcept {
-    return rasm::rhino::status_of(session->widgets->remove<rasm::rhino::widgets::PhantomEngine>(phantom.handle));
+extern "C" RasmRhinoStatus rasm_rhino_widgets_phantom_object_delete(RasmRhinoSession* _Nonnull session, RasmRhinoPhantomObjectHandle phantom) noexcept {
+    return status_of(remove<PhantomEngine>(*session->widgets, phantom.handle));
+}
+
 }

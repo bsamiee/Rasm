@@ -4,44 +4,14 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <utility>
 #include <variant>
 
-#include "scripting/handles.hpp"
-#include "workspace/workspace.h"
+#include "input/input.h"
+#include "runtime/handles.hpp"
 
-namespace rasm::rhino::workspace {
+namespace rasm::rhino::input {
 
 // --- [SERVICES] ------------------------------------------------------------------------
-
-template <typename Callbacks>
-class [[clang::trivial_abi]] Registration {
-public:
-    explicit Registration(Callbacks callbacks) noexcept
-        : callbacks_{callbacks} {}
-
-    Registration(Registration&& other) noexcept
-        : callbacks_{std::exchange(other.callbacks_, std::nullopt)} {}
-
-    auto operator=(Registration&& other) noexcept -> Registration& {
-        std::swap(callbacks_, other.callbacks_);
-        return *this;
-    }
-
-    Registration(const Registration&) = delete("a registration releases its context once");
-    auto operator=(const Registration&) -> Registration& = delete("a registration releases its context once");
-
-    ~Registration() {
-        if (callbacks_) {
-            callbacks_->released(callbacks_->context);
-        }
-    }
-
-    auto callbacks() const noexcept -> std::optional<Callbacks> { return callbacks_; }
-
-private:
-    std::optional<Callbacks> callbacks_;
-};
 
 class UserInterfaceEngine;
 struct State;

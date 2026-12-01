@@ -1,0 +1,49 @@
+#include <rhinoSdkPlugInDeclare.h>
+
+#include <bit>
+#include <cstdint>
+#include <expected>
+#include <memory>
+
+#include "display/state.hpp"
+#include "events/state.hpp"
+#include "input/state.hpp"
+#include "runtime/handles.hpp"
+#include "runtime/interop.hpp"
+#include "runtime/runtime.h"
+#include "runtime/session.hpp"
+#include "widgets/state.hpp"
+
+namespace rasm::rhino::runtime {
+
+namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto session_of(const ON_UUID& product) -> std::unique_ptr<RasmRhinoSession> {
+    return std::make_unique<RasmRhinoSession>(RasmRhinoSession{
+        .product = product,
+        .widgets = std::make_shared<widgets::State>(product),
+        .input = std::make_shared<input::State>(),
+        .events = std::make_shared<events::State>(product),
+        .display = std::make_shared<display::State>(),
+    });
+}
+
+auto open_session(std::uint32_t abi, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
+    return abi != RASM_RHINO_ABI || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
+           : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
+                                   : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{session_of(product)};
+}
+
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+extern "C" RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session) noexcept {
+    return status_of(open_session(abi, std::bit_cast<ON_UUID>(product)), *session);
+}
+
+extern "C" void rasm_rhino_close(RasmRhinoSession* _Nonnull session) noexcept { std::default_delete<RasmRhinoSession>{}(session); }
+
+}

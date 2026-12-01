@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scripting/scripting.h"
+#include "runtime/runtime.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -7,14 +7,14 @@
 #include <utility>
 
 #include "modeling/modeling.h"
-#include "scripting/handles.hpp"
-#include "scripting/interop.hpp"
+#include "runtime/handles.hpp"
+#include "runtime/interop.hpp"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace rasm::rhino {
+namespace rasm::rhino::modeling {
 
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto positive(double tolerance) noexcept -> bool { return std::isfinite(tolerance) && tolerance > 0.0; }
 
@@ -80,44 +80,40 @@ auto linearize(const ON_NurbsSurface& surface, double tolerance) -> std::expecte
 
 }
 
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-RasmRhinoStatus rasm_rhino_modeling_straighten(const void* _Nonnull geometry, double tolerance, void* _Nullable* _Nonnull straightened) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_modeling_geometry_straighten(const void* _Nonnull geometry, double tolerance, void* _Nullable* _Nonnull straightened) noexcept {
     const ON_Geometry& source = *static_cast<const ON_Geometry*>(geometry);
     const ON_Brep* const brep = ON_Brep::Cast(&source);
-    return rasm::rhino::status_of(brep != nullptr ? rasm::rhino::straighten(*brep, tolerance)
-                                                  : rasm::rhino::cast<ON_Surface>(source).and_then([tolerance](const ON_Surface& surface) { return rasm::rhino::straighten(surface, tolerance); }),
-                                  *straightened);
+    return status_of(brep != nullptr ? straighten(*brep, tolerance) : cast<ON_Surface>(source).and_then([tolerance](const ON_Surface& surface) { return straighten(surface, tolerance); }),
+                     *straightened);
 }
 
-RasmRhinoStatus rasm_rhino_modeling_merge_faces(const void* _Nonnull brep, int32_t face0, int32_t face1, double tolerance, double angle_tolerance, void* _Nullable* _Nonnull merged) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::cast<ON_Brep>(*static_cast<const ON_Geometry*>(brep)).and_then([face0, face1, tolerance, angle_tolerance](const ON_Brep& source) {
-        return rasm::rhino::merge_faces(source, face0, face1, tolerance, angle_tolerance);
+extern "C" RasmRhinoStatus
+rasm_rhino_modeling_faces_merge(const void* _Nonnull brep, int32_t face0, int32_t face1, double tolerance, double angle_tolerance, void* _Nullable* _Nonnull merged) noexcept {
+    return status_of(cast<ON_Brep>(*static_cast<const ON_Geometry*>(brep)).and_then([face0, face1, tolerance, angle_tolerance](const ON_Brep& source) {
+        return merge_faces(source, face0, face1, tolerance, angle_tolerance);
     }),
-                                  *merged);
+                     *merged);
 }
 
-RasmRhinoStatus rasm_rhino_modeling_combine_topology(const void* _Nonnull brep,
-                                                     const int32_t* _Nullable vertex_marks,
-                                                     size_t vertex_count,
-                                                     const int32_t* _Nullable edge_marks,
-                                                     size_t edge_count,
-                                                     double tolerance,
-                                                     void* _Nullable* _Nonnull combined) noexcept {
-#pragma clang unsafe_buffer_usage begin
-    const std::span<const std::int32_t> vertices{vertex_marks, vertex_count};
-    const std::span<const std::int32_t> edges{edge_marks, edge_count};
-#pragma clang unsafe_buffer_usage end
-    return rasm::rhino::status_of(rasm::rhino::cast<ON_Brep>(*static_cast<const ON_Geometry*>(brep)).and_then([vertices, edges, tolerance](const ON_Brep& source) {
-        return rasm::rhino::combine_topology(source, vertices, edges, tolerance);
+extern "C" RasmRhinoStatus rasm_rhino_modeling_topology_combine(const void* _Nonnull brep,
+                                                                const int32_t* _Nullable vertex_marks,
+                                                                size_t vertex_count,
+                                                                const int32_t* _Nullable edge_marks,
+                                                                size_t edge_count,
+                                                                double tolerance,
+                                                                void* _Nullable* _Nonnull combined) noexcept {
+    return status_of(elements_of(vertex_marks, vertex_count).and_then([edge_marks, edge_count, brep, tolerance](std::span<const std::int32_t> vertices) {
+        return elements_of(edge_marks, edge_count).and_then([vertices, brep, tolerance](std::span<const std::int32_t> edges) {
+            return cast<ON_Brep>(*static_cast<const ON_Geometry*>(brep)).and_then([vertices, edges, tolerance](const ON_Brep& source) { return combine_topology(source, vertices, edges, tolerance); });
+        });
     }),
-                                  *combined);
+                     *combined);
 }
 
-RasmRhinoStatus rasm_rhino_modeling_linearize(const void* _Nonnull surface, double tolerance, void* _Nullable* _Nonnull linear) noexcept {
-    return rasm::rhino::status_of(
-        rasm::rhino::cast<ON_NurbsSurface>(*static_cast<const ON_Geometry*>(surface)).and_then([tolerance](const ON_NurbsSurface& source) { return rasm::rhino::linearize(source, tolerance); }),
-        *linear);
+extern "C" RasmRhinoStatus rasm_rhino_modeling_surface_linearize(const void* _Nonnull surface, double tolerance, void* _Nullable* _Nonnull linear) noexcept {
+    return status_of(cast<ON_NurbsSurface>(*static_cast<const ON_Geometry*>(surface)).and_then([tolerance](const ON_NurbsSurface& source) { return linearize(source, tolerance); }), *linear);
+}
+
 }

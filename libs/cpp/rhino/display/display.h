@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scripting/scripting.h"
+#include "runtime/runtime.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -59,7 +59,7 @@ typedef struct RasmRhinoScreenPoint {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal* _Nonnull metal);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_metal_read(void* _Nonnull pipeline, RasmRhinoMetal* _Nonnull metal);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_attributes_save(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoDisplayAttributes* _Nonnull saved);
 

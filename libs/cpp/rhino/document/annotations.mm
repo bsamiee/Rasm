@@ -3,13 +3,14 @@
 #include <optional>
 
 #include "document/document.h"
-#include "scripting/documents.hpp"
+#include "runtime/handles.hpp"
+#include "runtime/interop.hpp"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace rasm::rhino {
+namespace rasm::rhino::document {
 
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto dimension_layer(const CRhinoDoc& document) -> std::expected<RasmRhinoUuid, Refusal> {
     const auto& properties = document.Properties();
@@ -30,15 +31,15 @@ auto set_dimension_layer(CRhinoDoc& document, const std::optional<ON_UUID>& laye
 
 }
 
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-RasmRhinoStatus rasm_rhino_document_dimension_layer(uint32_t document, RasmRhinoUuid* _Nonnull layer) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::document_of(document).and_then(rasm::rhino::dimension_layer), *layer);
+extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* _Nonnull layer) noexcept {
+    return status_of(document_of(document).and_then(dimension_layer), *layer);
 }
 
-RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, const RasmRhinoUuid* _Nullable layer) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, const RasmRhinoUuid* _Nullable layer) noexcept {
     const auto chosen = layer == nullptr ? std::optional<ON_UUID>{} : std::optional{std::bit_cast<ON_UUID>(*layer)};
-    return rasm::rhino::status_of(rasm::rhino::document_of(document).and_then([&chosen](CRhinoDoc& found) { return rasm::rhino::set_dimension_layer(found, chosen); }));
+    return status_of(document_of(document).and_then([&chosen](CRhinoDoc& found) { return set_dimension_layer(found, chosen); }));
+}
+
 }

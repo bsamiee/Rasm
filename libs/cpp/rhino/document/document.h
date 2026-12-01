@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scripting/scripting.h"
+#include "runtime/runtime.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,11 +20,11 @@ typedef struct RasmRhinoCage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_display_material(RasmRhinoObject object, RasmRhinoUuid viewport, RasmRhinoUuid* _Nonnull material);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_display_material_read(RasmRhinoObject object, RasmRhinoUuid viewport, RasmRhinoUuid* _Nonnull material);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_display_material_remove(RasmRhinoObject object, RasmRhinoUuid viewport);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer(uint32_t document, RasmRhinoUuid* _Nonnull layer);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* _Nonnull layer);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, const RasmRhinoUuid* _Nullable layer);
 
@@ -35,15 +35,15 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_replace(RasmRh
 __attribute__((nothrow)) RasmRhinoStatus
 rasm_rhino_document_cage_read(RasmRhinoObject object, RasmRhinoCageStructure* _Nonnull structure, void* _Nonnull points, void* _Nonnull weights, void* _Nonnull knots);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_create_control(RasmRhinoCage cage, void* _Nullable* _Nonnull control);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_control_create(RasmRhinoCage cage, void* _Nullable* _Nonnull control);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_capture(RasmRhinoObject control, RasmRhinoUuid captive);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_turn_on_captive_grips(RasmRhinoObject control, RasmRhinoUuid captive);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_captive_grips_turn_on(RasmRhinoObject control, RasmRhinoUuid captive);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_read_control(RasmRhinoObject captive, RasmRhinoUuid* _Nonnull control);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_control_read(RasmRhinoObject captive, RasmRhinoUuid* _Nonnull control);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_read_captives(RasmRhinoObject control, void* _Nonnull captives);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_captives_read(RasmRhinoObject control, void* _Nonnull captives);
 
 #ifdef __cplusplus
 }

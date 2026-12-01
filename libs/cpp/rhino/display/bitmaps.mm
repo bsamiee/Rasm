@@ -6,14 +6,15 @@
 
 #include "display/display.h"
 #include "display/state.hpp"
-#include "scripting/handles.hpp"
-#include "scripting/session.hpp"
+#include "runtime/handles.hpp"
+#include "runtime/interop.hpp"
+#include "runtime/session.hpp"
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-namespace rasm::rhino {
+namespace rasm::rhino::display {
 
 namespace {
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Format {
     CRhinoDisplayEngine::PixelFormat pixel_format;
@@ -25,15 +26,7 @@ struct Layout {
     bool bottom_up;
 };
 
-}
-
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace rasm::rhino {
-
-namespace {
 
 auto format_of(RasmRhinoPixelFormat format) noexcept -> std::expected<Format, Refusal> {
     switch (format) {
@@ -45,16 +38,6 @@ auto format_of(RasmRhinoPixelFormat format) noexcept -> std::expected<Format, Re
         return Format{.pixel_format = CRhinoDisplayEngine::PixelFormat::RGBA8, .pixel_size = 4};
     case RasmRhinoPixelFormatBGRA8:
         return Format{.pixel_format = CRhinoDisplayEngine::PixelFormat::BGRA8, .pixel_size = 4};
-    }
-    return std::unexpected{Refusal::Invalid};
-}
-
-auto bottom_up_of(RasmRhinoRowOrder order) noexcept -> std::expected<bool, Refusal> {
-    switch (order) {
-    case RasmRhinoRowOrderTopDown:
-        return false;
-    case RasmRhinoRowOrderBottomUp:
-        return true;
     }
     return std::unexpected{Refusal::Invalid};
 }
@@ -77,12 +60,13 @@ auto check_extent(const RasmRhinoBitmap& bitmap, std::size_t pixel_size) noexcep
 
 auto layout_of(const RasmRhinoBitmap& bitmap) noexcept -> std::expected<Layout, Refusal> {
     return format_of(bitmap.format)
-        .and_then([&bitmap](Format format) { return bottom_up_of(bitmap.row_order).transform([format](bool bottom_up) { return Layout{.format = format, .bottom_up = bottom_up}; }); })
+        .and_then([&bitmap](Format format) {
+            return boolean_of<RasmRhinoRowOrderTopDown, RasmRhinoRowOrderBottomUp>(bitmap.row_order).transform([format](bool bottom_up) { return Layout{.format = format, .bottom_up = bottom_up}; });
+        })
         .and_then([&bitmap](Layout layout) { return check_extent(bitmap, layout.format.pixel_size).transform([layout] { return layout; }); });
 }
 
-auto draw_bitmap(display::State& state, CRhinoDisplayPipeline& pipeline, RasmRhinoHandle cache, const RasmRhinoBitmap& bitmap, const RasmRhinoViewportRectangle& destination)
-    -> std::expected<void, Refusal> {
+auto draw_bitmap(State& state, CRhinoDisplayPipeline& pipeline, RasmRhinoHandle cache, const RasmRhinoBitmap& bitmap, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal> {
     return layout_of(bitmap).and_then([&state, &pipeline, cache, &bitmap, &destination](const Layout& layout) {
         return state.caches.find(cache).and_then([&pipeline, &bitmap, &destination, &layout](CRhinoCacheHandle& handle) {
             CRhinoDisplayEngine* const engine = pipeline.Engine();
@@ -106,24 +90,24 @@ auto draw_bitmap(display::State& state, CRhinoDisplayPipeline& pipeline, RasmRhi
 
 }
 
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-RasmRhinoStatus rasm_rhino_display_cache_handle_add(RasmRhinoSession* _Nonnull session, RasmRhinoCacheHandle* _Nonnull cache) noexcept {
-    return rasm::rhino::status_of(
-        session->display.caches.add([](RasmRhinoHandle) { return CRhinoCacheHandle{}; }).transform([](RasmRhinoHandle handle) { return RasmRhinoCacheHandle{.handle = handle}; }), *cache);
+extern "C" RasmRhinoStatus rasm_rhino_display_cache_handle_add(RasmRhinoSession* _Nonnull session, RasmRhinoCacheHandle* _Nonnull cache) noexcept {
+    return status_of(session->display->caches.add([](RasmRhinoHandle) { return CRhinoCacheHandle{}; }).transform([](RasmRhinoHandle handle) { return RasmRhinoCacheHandle{.handle = handle}; }),
+                     *cache);
 }
 
-RasmRhinoStatus rasm_rhino_display_cache_handle_reset(RasmRhinoSession* _Nonnull session, RasmRhinoCacheHandle cache) noexcept {
-    return rasm::rhino::status_of(session->display.caches.find(cache.handle).transform([](CRhinoCacheHandle& handle) { handle.Reset(); }));
+extern "C" RasmRhinoStatus rasm_rhino_display_cache_handle_reset(RasmRhinoSession* _Nonnull session, RasmRhinoCacheHandle cache) noexcept {
+    return status_of(session->display->caches.find(cache.handle).transform([](CRhinoCacheHandle& handle) { handle.Reset(); }));
 }
 
-RasmRhinoStatus rasm_rhino_display_cache_handle_remove(RasmRhinoSession* _Nonnull session, RasmRhinoCacheHandle cache) noexcept {
-    return rasm::rhino::status_of(session->display.caches.remove(cache.handle));
+extern "C" RasmRhinoStatus rasm_rhino_display_cache_handle_remove(RasmRhinoSession* _Nonnull session, RasmRhinoCacheHandle cache) noexcept {
+    return status_of(session->display->caches.remove(cache.handle));
 }
 
-RasmRhinoStatus
+extern "C" RasmRhinoStatus
 rasm_rhino_display_bitmap_draw(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoCacheHandle cache, RasmRhinoBitmap bitmap, RasmRhinoViewportRectangle destination) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::draw_bitmap(session->display, *static_cast<CRhinoDisplayPipeline*>(pipeline), cache.handle, bitmap, destination));
+    return status_of(draw_bitmap(*session->display, *static_cast<CRhinoDisplayPipeline*>(pipeline), cache.handle, bitmap, destination));
+}
+
 }

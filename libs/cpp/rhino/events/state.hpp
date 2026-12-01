@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "events/events.h"
-#include "scripting/handles.hpp"
+#include "runtime/handles.hpp"
 
 namespace rasm::rhino::events {
 
@@ -32,9 +32,14 @@ struct Watch {
     friend constexpr auto operator<=>(const Watch&, const Watch&) = default;
 };
 
+struct Subscription {
+    Registration<RasmRhinoEventWatcherCallbacks> registration;
+    RasmRhinoEventKind kind;
+    RasmRhinoHeadless headless;
+};
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Registration;
 class ContinuousMainLoop;
 class DefinedEventWatcher;
 class DefinedRdkEventWatcher;
@@ -44,16 +49,16 @@ class DefinedBeforePostReadViewWatcher;
 using DefinedWatcher =
     std::variant<std::unique_ptr<DefinedEventWatcher>, std::unique_ptr<DefinedRdkEventWatcher>, std::unique_ptr<DefinedDisplayModeSettingsWatcher>, std::unique_ptr<DefinedBeforePostReadViewWatcher>>;
 
-class Registrations {
+class Subscriptions {
 public:
-    Registrations() = default;
+    Subscriptions() = default;
 
-    Registrations(const Registrations&) = delete("watchers read registrations through the pointer their state shares");
-    Registrations(Registrations&&) = delete("watchers read registrations through the pointer their state shares");
-    auto operator=(const Registrations&) -> Registrations& = delete("watchers read registrations through the pointer their state shares");
-    auto operator=(Registrations&&) -> Registrations& = delete("watchers read registrations through the pointer their state shares");
+    Subscriptions(const Subscriptions&) = delete("watchers read subscriptions through the pointer their state shares");
+    Subscriptions(Subscriptions&&) = delete("watchers read subscriptions through the pointer their state shares");
+    auto operator=(const Subscriptions&) -> Subscriptions& = delete("watchers read subscriptions through the pointer their state shares");
+    auto operator=(Subscriptions&&) -> Subscriptions& = delete("watchers read subscriptions through the pointer their state shares");
 
-    ~Registrations() = default;
+    ~Subscriptions() = default;
 
     __attribute__((locks_excluded(mutex_))) auto add(RasmRhinoEventKind kind, RasmRhinoHeadless headless, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal>;
 
@@ -61,13 +66,13 @@ public:
 
     __attribute__((locks_excluded(mutex_))) auto clear() -> void;
 
-    __attribute__((locks_excluded(mutex_))) auto find(RasmRhinoHandle handle) -> std::expected<std::shared_ptr<const Registration>, Refusal>;
+    __attribute__((locks_excluded(mutex_))) auto find(RasmRhinoHandle handle) -> std::expected<std::shared_ptr<const Subscription>, Refusal>;
 
     __attribute__((locks_excluded(mutex_))) auto select(RasmRhinoEventKind kind, RasmRhinoHeadless headless) -> std::vector<RasmRhinoHandle>;
 
 private:
     std::mutex mutex_;
-    Pool<std::shared_ptr<const Registration>> pool_ __attribute__((guarded_by(mutex_)));
+    Pool<std::shared_ptr<const Subscription>> pool_ __attribute__((guarded_by(mutex_)));
 };
 
 class State {
@@ -93,7 +98,7 @@ private:
     auto start(const Watch& watch) -> std::expected<void, Refusal>;
 
     ON_UUID product_;
-    std::shared_ptr<Registrations> registrations_;
+    std::shared_ptr<Subscriptions> subscriptions_;
     std::flat_map<Watch, DefinedWatcher> watchers_;
     std::weak_ptr<const ContinuousMainLoop> continuous_;
     Pool<std::shared_ptr<const ContinuousMainLoop>> loops_;

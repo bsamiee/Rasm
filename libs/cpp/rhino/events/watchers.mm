@@ -14,14 +14,15 @@
 
 #include "events/events.h"
 #include "events/state.hpp"
-#include "scripting/interop.hpp"
-#include "scripting/session.hpp"
-
-// --- [MODELS] --------------------------------------------------------------------------
+#include "runtime/handles.hpp"
+#include "runtime/interop.hpp"
+#include "runtime/session.hpp"
 
 namespace rasm::rhino::events {
 
 namespace {
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Headless {
     bool documents;
@@ -30,11 +31,7 @@ struct Headless {
 
 }
 
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
-
-namespace rasm::rhino::events {
 
 // --- [DECODING]
 
@@ -195,95 +192,79 @@ auto content_of(const CRhRdkContent& content) -> RasmRhinoContent {
 
 }
 
-// --- [REGISTRATIONS]
+// --- [SUBSCRIPTIONS]
 
-class Registration {
-public:
-    Registration(RasmRhinoEventKind kind, RasmRhinoHeadless headless, RasmRhinoEventWatcherCallbacks callbacks) noexcept
-        : kind_{kind}, headless_{headless}, callbacks_{callbacks} {}
-
-    Registration(const Registration&) = delete("released runs once for the context a registration took");
-    Registration(Registration&&) = delete("released runs once for the context a registration took");
-    auto operator=(const Registration&) -> Registration& = delete("released runs once for the context a registration took");
-    auto operator=(Registration&&) -> Registration& = delete("released runs once for the context a registration took");
-
-    ~Registration() { callbacks_.released(callbacks_.context); }
-
-    auto watches(RasmRhinoEventKind kind, RasmRhinoHeadless headless) const noexcept -> bool { return kind_ == kind && headless_ == headless; }
-
-    auto deliver(const RasmRhinoEvent& event) const -> void { callbacks_.on(callbacks_.context, &event); }
-
-    auto answer(std::uint32_t document, ON_SimpleArray<int>& layer_index_list, RasmRhinoPrompt prompt) const -> std::optional<RasmRhinoLayerDeletion> {
-        RasmRhinoLayerDeletion deletion = RasmRhinoLayerDeletionAll;
-        const RasmRhinoEvent event{
-            .kind = RasmRhinoEventKindDeleteLayerCheck,
-            .input = {.delete_layer_check = {.layer_index_list = layer_index_list.Array(), .count = layer_index_list.UnsignedCount(), .answer = &deletion, .document = document, .prompt = prompt}},
-        };
-        return callbacks_.on(callbacks_.context, &event) == RasmRhinoStatusDone ? layer_deletion_of(deletion) : std::nullopt;
-    }
-
-private:
-    RasmRhinoEventKind kind_;
-    RasmRhinoHeadless headless_;
-    RasmRhinoEventWatcherCallbacks callbacks_;
-};
-
-auto Registrations::add(RasmRhinoEventKind kind, RasmRhinoHeadless headless, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
+auto Subscriptions::add(RasmRhinoEventKind kind, RasmRhinoHeadless headless, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
     const std::scoped_lock lock{mutex_};
-    return pool_.add([kind, headless, callbacks](RasmRhinoHandle) { return std::make_shared<const Registration>(kind, headless, callbacks); });
+    return pool_.add(
+        [kind, headless, callbacks](RasmRhinoHandle) { return std::make_shared<const Subscription>(Subscription{.registration = Registration{callbacks}, .kind = kind, .headless = headless}); });
 }
 
-auto Registrations::remove(RasmRhinoHandle handle) -> std::expected<void, Refusal> {
+auto Subscriptions::remove(RasmRhinoHandle handle) -> std::expected<void, Refusal> {
     const auto removed = [this, handle] {
         const std::scoped_lock lock{mutex_};
-        const auto found = pool_.find(handle).transform([](std::reference_wrapper<std::shared_ptr<const Registration>> held) { return held.get(); });
+        const auto found = pool_.find(handle).transform([](std::reference_wrapper<std::shared_ptr<const Subscription>> held) { return held.get(); });
         return pool_.remove(handle).and_then([&found] { return found; });
     }();
-    return removed.transform([](const std::shared_ptr<const Registration>&) {});
+    return removed.transform([](const std::shared_ptr<const Subscription>&) {});
 }
 
-auto Registrations::clear() -> void {
+auto Subscriptions::clear() -> void {
     const auto vacated = [this] {
         const std::scoped_lock lock{mutex_};
         return std::exchange(pool_, {});
     }();
 }
 
-auto Registrations::find(RasmRhinoHandle handle) -> std::expected<std::shared_ptr<const Registration>, Refusal> {
+auto Subscriptions::find(RasmRhinoHandle handle) -> std::expected<std::shared_ptr<const Subscription>, Refusal> {
     const std::scoped_lock lock{mutex_};
-    return pool_.find(handle).transform([](std::reference_wrapper<std::shared_ptr<const Registration>> held) { return held.get(); });
+    return pool_.find(handle).transform([](std::reference_wrapper<std::shared_ptr<const Subscription>> held) { return held.get(); });
 }
 
-auto Registrations::select(RasmRhinoEventKind kind, RasmRhinoHeadless headless) -> std::vector<RasmRhinoHandle> {
+auto Subscriptions::select(RasmRhinoEventKind kind, RasmRhinoHeadless headless) -> std::vector<RasmRhinoHandle> {
     const std::scoped_lock lock{mutex_};
-    return pool_.entries() | std::views::filter([kind, headless](const auto& entry) { return entry.value.get()->watches(kind, headless); })
-           | std::views::transform(&Pool<std::shared_ptr<const Registration>>::Entry::handle) | std::ranges::to<std::vector>();
+    return pool_.entries() | std::views::filter([kind, headless](const auto& entry) { return entry.value.get()->kind == kind && entry.value.get()->headless == headless; })
+           | std::views::transform(&Pool<std::shared_ptr<const Subscription>>::Entry::handle) | std::ranges::to<std::vector>();
 }
 
 // --- [DELIVERY]
 
 namespace {
 
-auto notify(const std::weak_ptr<Registrations>& registrations, RasmRhinoHeadless headless, const RasmRhinoEvent& event) -> void {
-    if (const std::shared_ptr<Registrations> held = registrations.lock()) {
+auto notify(const std::weak_ptr<Subscriptions>& subscriptions, RasmRhinoHeadless headless, const RasmRhinoEvent& event) -> void {
+    if (const std::shared_ptr<Subscriptions> held = subscriptions.lock()) {
         for (const RasmRhinoHandle handle : held->select(event.kind, headless)) {
-            if (const auto registration = held->find(handle)) {
-                (*registration)->deliver(event);
+            if (const std::optional<RasmRhinoEventWatcherCallbacks> callbacks =
+                    held->find(handle).transform([](const std::shared_ptr<const Subscription>& subscription) { return subscription->registration.callbacks(); }).value_or(std::nullopt)) {
+                callbacks->on(callbacks->context, &event);
             }
         }
     }
 }
 
-auto decide_layer_deletion(Registrations& registrations, RasmRhinoHeadless headless, std::uint32_t document, ON_SimpleArray<int>& layer_index_list, RasmRhinoPrompt prompt) -> RasmRhinoLayerDeletion {
-    return std::ranges::fold_left(registrations.select(RasmRhinoEventKindDeleteLayerCheck, headless), RasmRhinoLayerDeletionAll, [&](RasmRhinoLayerDeletion held, RasmRhinoHandle handle) {
-        return held == RasmRhinoLayerDeletionNone
-                   ? held
-                   : combine(held,
-                             registrations.find(handle)
-                                 .transform([&](const std::shared_ptr<const Registration>& registration) { return registration->answer(document, layer_index_list, prompt); })
-                                 .value_or(std::nullopt)
-                                 .value_or(RasmRhinoLayerDeletionAll));
-    });
+auto answer_of(const Subscription& subscription, std::uint32_t document, ON_SimpleArray<int>& layer_index_list, RasmRhinoPrompt prompt) -> std::optional<RasmRhinoLayerDeletion> {
+    RasmRhinoLayerDeletion deletion = RasmRhinoLayerDeletionAll;
+    const RasmRhinoEvent event{
+        .kind = RasmRhinoEventKindDeleteLayerCheck,
+        .input = {.delete_layer_check = {.layer_index_list = layer_index_list.Array(), .count = layer_index_list.UnsignedCount(), .answer = &deletion, .document = document, .prompt = prompt}},
+    };
+    const std::optional<RasmRhinoEventWatcherCallbacks> callbacks = subscription.registration.callbacks();
+    return callbacks && callbacks->on(callbacks->context, &event) == RasmRhinoStatusDone ? layer_deletion_of(deletion) : std::nullopt;
+}
+
+auto decide_layer_deletion(Subscriptions& subscriptions, RasmRhinoHeadless headless, std::uint32_t document, ON_SimpleArray<int>& layer_index_list, RasmRhinoPrompt prompt) -> RasmRhinoLayerDeletion {
+    RasmRhinoLayerDeletion held = RasmRhinoLayerDeletionAll;
+    for (const RasmRhinoHandle handle : subscriptions.select(RasmRhinoEventKindDeleteLayerCheck, headless)) {
+        if (held == RasmRhinoLayerDeletionNone) {
+            break;
+        }
+        held = combine(held,
+                       subscriptions.find(handle)
+                           .transform([&](const std::shared_ptr<const Subscription>& subscription) { return answer_of(*subscription, document, layer_index_list, prompt); })
+                           .value_or(std::nullopt)
+                           .value_or(RasmRhinoLayerDeletionAll));
+    }
+    return held;
 }
 
 }
@@ -292,8 +273,8 @@ auto decide_layer_deletion(Registrations& registrations, RasmRhinoHeadless headl
 
 class DefinedEventWatcher final : public CRhinoEventWatcher {
 public:
-    DefinedEventWatcher(std::weak_ptr<Registrations> registrations, RasmRhinoHeadless headless, Headless aware)
-        : CRhinoEventWatcher{aware.documents, aware.application}, registrations_{std::move(registrations)}, headless_{headless} {
+    DefinedEventWatcher(std::weak_ptr<Subscriptions> subscriptions, RasmRhinoHeadless headless, Headless aware)
+        : CRhinoEventWatcher{aware.documents, aware.application}, subscriptions_{std::move(subscriptions)}, headless_{headless} {
         Register();
         Enable();
     }
@@ -309,19 +290,19 @@ public:
 
     void OnUpdateObjectMesh(CRhinoDoc&, CRhinoObject& object, ON::mesh_type mesh_type) override {
         if (const auto type = mesh_type_of(mesh_type)) {
-            notify(registrations_, headless_, {.kind = RasmRhinoEventKindUpdateObjectMesh, .input = {.update_object_mesh = {.object = identity_of(object), .mesh_type = *type}}});
+            notify(subscriptions_, headless_, {.kind = RasmRhinoEventKindUpdateObjectMesh, .input = {.update_object_mesh = {.object = identity_of(object), .mesh_type = *type}}});
         }
     }
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
-        const std::shared_ptr<Registrations> held = registrations_.lock();
+        const std::shared_ptr<Subscriptions> held = subscriptions_.lock();
         return layer_deletion_code(held ? decide_layer_deletion(*held, headless_, doc.RuntimeSerialNumber(), layer_index_list, quiet ? RasmRhinoPromptQuiet : RasmRhinoPromptAllowed)
                                         : RasmRhinoLayerDeletionAll);
     }
 
     void AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) override {
         if (const auto changed = alias_event_of(event)) {
-            notify(registrations_,
+            notify(subscriptions_,
                    headless_,
                    {.kind = RasmRhinoEventKindAliasTable,
                     .input = {.alias_table = {.old_alias = old_settings == nullptr ? nullptr : &old_settings->m_alias,
@@ -332,14 +313,14 @@ public:
     }
 
 private:
-    std::weak_ptr<Registrations> registrations_;
+    std::weak_ptr<Subscriptions> subscriptions_;
     RasmRhinoHeadless headless_;
 };
 
 class DefinedRdkEventWatcher final : public CRhRdkEventWatcher {
 public:
-    explicit DefinedRdkEventWatcher(std::weak_ptr<Registrations> registrations)
-        : CRhRdkEventWatcher{false}, registrations_{std::move(registrations)} {
+    explicit DefinedRdkEventWatcher(std::weak_ptr<Subscriptions> subscriptions)
+        : CRhRdkEventWatcher{false}, subscriptions_{std::move(subscriptions)} {
         Enable(true);
     }
 
@@ -354,38 +335,38 @@ public:
 
     void OnRenderingSettingsChanged(const CRhRdkDocument& document, rendering_info info, const void*) override {
         if (const auto changed = rendering_info_of(info)) {
-            notify(registrations_,
+            notify(subscriptions_,
                    RasmRhinoHeadlessNone,
                    {.kind = RasmRhinoEventKindRenderingSettingsChanged, .input = {.rendering_settings = {.document = document.RhinoDocSerial(), .info = *changed}}});
         }
     }
 
     void OnPostEffectSettingsChanged(const CRhRdkDocument& document, const void*) override {
-        notify(registrations_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindPostEffectSettingsChanged, .input = {.document = document.RhinoDocSerial()}});
+        notify(subscriptions_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindPostEffectSettingsChanged, .input = {.document = document.RhinoDocSerial()}});
     }
 
-    void OnDisplayUpdateBegin() override { notify(registrations_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindDisplayUpdateBegin, .input = {}}); }
+    void OnDisplayUpdateBegin() override { notify(subscriptions_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindDisplayUpdateBegin, .input = {}}); }
 
-    void OnDisplayUpdateEnded() override { notify(registrations_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindDisplayUpdateEnded, .input = {}}); }
+    void OnDisplayUpdateEnded() override { notify(subscriptions_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindDisplayUpdateEnded, .input = {}}); }
 
     void OnContentNotesChanging(const CRhRdkContent& content) override {
-        notify(registrations_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindContentNotesChanging, .input = {.content = content_of(content)}});
+        notify(subscriptions_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindContentNotesChanging, .input = {.content = content_of(content)}});
     }
 
     void OnContentNotesChanged(const CRhRdkContent& content) override {
-        notify(registrations_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindContentNotesChanged, .input = {.content = content_of(content)}});
+        notify(subscriptions_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindContentNotesChanged, .input = {.content = content_of(content)}});
     }
 
     void OnContentTagsChanging(const CRhRdkContent& content) override {
-        notify(registrations_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindContentTagsChanging, .input = {.content = content_of(content)}});
+        notify(subscriptions_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindContentTagsChanging, .input = {.content = content_of(content)}});
     }
 
     void OnContentTagsChanged(const CRhRdkContent& content) override {
-        notify(registrations_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindContentTagsChanged, .input = {.content = content_of(content)}});
+        notify(subscriptions_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindContentTagsChanged, .input = {.content = content_of(content)}});
     }
 
     void OnRenderingFinished(const IRhRdkRenderSession& session, bool success) override {
-        notify(registrations_,
+        notify(subscriptions_,
                RasmRhinoHeadlessNone,
                {.kind = RasmRhinoEventKindRenderingFinished,
                 .input = {.rendering_finished = {.render_session = std::bit_cast<RasmRhinoUuid>(session.RenderSessionId()),
@@ -394,41 +375,41 @@ public:
     }
 
     void OnRenderEngineStateChanged(bool busy) override {
-        notify(registrations_,
+        notify(subscriptions_,
                RasmRhinoHeadlessNone,
                {.kind = RasmRhinoEventKindRenderEngineStateChanged, .input = {.render_engine_state = busy ? RasmRhinoRenderEngineStateBusy : RasmRhinoRenderEngineStateIdle}});
     }
 
     void OnModifyObjectTextureMapping(const CRhRdkDocument&, const CRhinoObject& object) override {
-        notify(registrations_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindModifyObjectTextureMapping, .input = {.object = identity_of(object)}});
+        notify(subscriptions_, RasmRhinoHeadlessNone, {.kind = RasmRhinoEventKindModifyObjectTextureMapping, .input = {.object = identity_of(object)}});
     }
 
     void OnDecalAdded(const CRhinoObject& object, const IRhRdkDecal& decal) override {
-        notify(registrations_,
+        notify(subscriptions_,
                RasmRhinoHeadlessNone,
                {.kind = RasmRhinoEventKindDecalAdded, .input = {.decal = {.object = identity_of(object), .decal_crc = decal.CRC(), .old_decal_crc = RDK_NIL_DECAL_CRC}}});
     }
 
     void OnDecalDeleted(const CRhinoObject& object, RDK_DECAL_CRC old_decal_crc) override {
-        notify(registrations_,
+        notify(subscriptions_,
                RasmRhinoHeadlessNone,
                {.kind = RasmRhinoEventKindDecalDeleted, .input = {.decal = {.object = identity_of(object), .decal_crc = RDK_NIL_DECAL_CRC, .old_decal_crc = old_decal_crc}}});
     }
 
     void OnDecalModified(const CRhinoObject& object, const IRhRdkDecal& decal, RDK_DECAL_CRC old_decal_crc) override {
-        notify(registrations_,
+        notify(subscriptions_,
                RasmRhinoHeadlessNone,
                {.kind = RasmRhinoEventKindDecalModified, .input = {.decal = {.object = identity_of(object), .decal_crc = decal.CRC(), .old_decal_crc = old_decal_crc}}});
     }
 
 private:
-    std::weak_ptr<Registrations> registrations_;
+    std::weak_ptr<Subscriptions> subscriptions_;
 };
 
 class DefinedDisplayModeSettingsWatcher final : public CRhinoDisplayModeSettingsChanged {
 public:
-    DefinedDisplayModeSettingsWatcher(std::weak_ptr<Registrations> registrations, RasmRhinoHeadless headless, Headless aware, const ON_UUID& product)
-        : CRhinoDisplayModeSettingsChanged{product, aware.documents, aware.application}, registrations_{std::move(registrations)}, headless_{headless} {
+    DefinedDisplayModeSettingsWatcher(std::weak_ptr<Subscriptions> subscriptions, RasmRhinoHeadless headless, Headless aware, const ON_UUID& product)
+        : CRhinoDisplayModeSettingsChanged{product, aware.documents, aware.application}, subscriptions_{std::move(subscriptions)}, headless_{headless} {
         Register();
     }
 
@@ -442,18 +423,18 @@ public:
     auto is_registered() const -> bool { return IsRegistered(); }
 
     void Notify(const CParameters& params) override {
-        notify(registrations_, headless_, {.kind = RasmRhinoEventKindDisplayModeSettingsChanged, .input = {.display_mode = std::bit_cast<RasmRhinoUuid>(params.m_changed_display_mode_id)}});
+        notify(subscriptions_, headless_, {.kind = RasmRhinoEventKindDisplayModeSettingsChanged, .input = {.display_mode = std::bit_cast<RasmRhinoUuid>(params.m_changed_display_mode_id)}});
     }
 
 private:
-    std::weak_ptr<Registrations> registrations_;
+    std::weak_ptr<Subscriptions> subscriptions_;
     RasmRhinoHeadless headless_;
 };
 
 class DefinedBeforePostReadViewWatcher final : public CRhinoOnBeforePostReadViewUpdate {
 public:
-    DefinedBeforePostReadViewWatcher(std::weak_ptr<Registrations> registrations, RasmRhinoHeadless headless, Headless aware, const ON_UUID& product)
-        : CRhinoOnBeforePostReadViewUpdate{product, aware.documents, aware.application}, registrations_{std::move(registrations)}, headless_{headless} {
+    DefinedBeforePostReadViewWatcher(std::weak_ptr<Subscriptions> subscriptions, RasmRhinoHeadless headless, Headless aware, const ON_UUID& product)
+        : CRhinoOnBeforePostReadViewUpdate{product, aware.documents, aware.application}, subscriptions_{std::move(subscriptions)}, headless_{headless} {
         Register();
     }
 
@@ -468,7 +449,7 @@ public:
 
     void Notify(const CParameters& params) override {
         if (params.m_fro != nullptr) {
-            notify(registrations_,
+            notify(subscriptions_,
                    headless_,
                    {.kind = RasmRhinoEventKindBeforePostReadViewUpdate,
                     .input = {.post_read_view_update = {.document = params.m_fro->DestinationDocumentSerialNumber(), .read = params.m_fro->Merge() ? RasmRhinoFileReadMerge : RasmRhinoFileReadOpen}}});
@@ -476,7 +457,7 @@ public:
     }
 
 private:
-    std::weak_ptr<Registrations> registrations_;
+    std::weak_ptr<Subscriptions> subscriptions_;
     RasmRhinoHeadless headless_;
 };
 
@@ -488,16 +469,16 @@ auto confirm(std::unique_ptr<Defined> defined) -> std::expected<DefinedWatcher, 
     return defined->is_registered() ? std::expected<DefinedWatcher, Refusal>{std::move(defined)} : std::unexpected{Refusal::Declined};
 }
 
-auto define(const Watch& watch, Headless aware, const ON_UUID& product, const std::weak_ptr<Registrations>& registrations) -> std::expected<DefinedWatcher, Refusal> {
+auto define(const Watch& watch, Headless aware, const ON_UUID& product, const std::weak_ptr<Subscriptions>& subscriptions) -> std::expected<DefinedWatcher, Refusal> {
     switch (watch.watcher) {
     case Watcher::EventWatcher:
-        return confirm(std::make_unique<DefinedEventWatcher>(registrations, watch.headless, aware));
+        return confirm(std::make_unique<DefinedEventWatcher>(subscriptions, watch.headless, aware));
     case Watcher::RdkEventWatcher:
-        return confirm(std::make_unique<DefinedRdkEventWatcher>(registrations));
+        return confirm(std::make_unique<DefinedRdkEventWatcher>(subscriptions));
     case Watcher::DisplayModeSettingsChanged:
-        return confirm(std::make_unique<DefinedDisplayModeSettingsWatcher>(registrations, watch.headless, aware, product));
+        return confirm(std::make_unique<DefinedDisplayModeSettingsWatcher>(subscriptions, watch.headless, aware, product));
     case Watcher::OnBeforePostReadViewUpdate:
-        return confirm(std::make_unique<DefinedBeforePostReadViewWatcher>(registrations, watch.headless, aware, product));
+        return confirm(std::make_unique<DefinedBeforePostReadViewWatcher>(subscriptions, watch.headless, aware, product));
     }
     std::unreachable();
 }
@@ -528,17 +509,17 @@ public:
 // --- [STATE]
 
 State::State(const ON_UUID& product)
-    : product_{product}, registrations_{std::make_shared<Registrations>()} {}
+    : product_{product}, subscriptions_{std::make_shared<Subscriptions>()} {}
 
-State::~State() { registrations_->clear(); }
+State::~State() { subscriptions_->clear(); }
 
 auto State::register_watcher(RasmRhinoEventKind kind, RasmRhinoHeadless headless, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
     return watch_of(kind, headless).and_then([this](const Watch& watch) { return start(watch); }).and_then([this, kind, headless, callbacks] {
-        return registrations_->add(kind, headless, callbacks);
+        return subscriptions_->add(kind, headless, callbacks);
     });
 }
 
-auto State::unregister_watcher(RasmRhinoHandle watcher) -> std::expected<void, Refusal> { return registrations_->remove(watcher); }
+auto State::unregister_watcher(RasmRhinoHandle watcher) -> std::expected<void, Refusal> { return subscriptions_->remove(watcher); }
 
 auto State::enable_continuous_main_loop() -> std::expected<RasmRhinoHandle, Refusal> {
     const std::shared_ptr<const ContinuousMainLoop> current = continuous_.lock();
@@ -556,29 +537,28 @@ auto State::disable_continuous_main_loop(RasmRhinoHandle loop) -> std::expected<
 auto State::start(const Watch& watch) -> std::expected<void, Refusal> {
     return watchers_.contains(watch)
                ? std::expected<void, Refusal>{}
-               : headless_of(watch.headless).and_then([this, &watch](Headless aware) { return define(watch, aware, product_, registrations_); }).transform([this, &watch](DefinedWatcher watcher) {
+               : headless_of(watch.headless).and_then([this, &watch](Headless aware) { return define(watch, aware, product_, subscriptions_); }).transform([this, &watch](DefinedWatcher watcher) {
                      watchers_.emplace(watch, std::move(watcher));
                  });
 }
 
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-RasmRhinoStatus rasm_rhino_events_watcher_register(
+extern "C" RasmRhinoStatus rasm_rhino_events_watcher_register(
     RasmRhinoSession* _Nonnull session, RasmRhinoEventKind kind, RasmRhinoHeadless headless, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoEventWatcherHandle* _Nonnull watcher) noexcept {
-    return rasm::rhino::status_of(session->events->register_watcher(kind, headless, callbacks).transform([](RasmRhinoHandle handle) { return RasmRhinoEventWatcherHandle{.handle = handle}; }),
-                                  *watcher);
+    return status_of(session->events->register_watcher(kind, headless, callbacks).transform([](RasmRhinoHandle handle) { return RasmRhinoEventWatcherHandle{.handle = handle}; }), *watcher);
 }
 
-RasmRhinoStatus rasm_rhino_events_watcher_unregister(RasmRhinoSession* _Nonnull session, RasmRhinoEventWatcherHandle watcher) noexcept {
-    return rasm::rhino::status_of(session->events->unregister_watcher(watcher.handle));
+extern "C" RasmRhinoStatus rasm_rhino_events_watcher_unregister(RasmRhinoSession* _Nonnull session, RasmRhinoEventWatcherHandle watcher) noexcept {
+    return status_of(session->events->unregister_watcher(watcher.handle));
 }
 
-RasmRhinoStatus rasm_rhino_events_continuous_main_loop_enable(RasmRhinoSession* _Nonnull session, RasmRhinoContinuousMainLoopHandle* _Nonnull loop) noexcept {
-    return rasm::rhino::status_of(session->events->enable_continuous_main_loop().transform([](RasmRhinoHandle handle) { return RasmRhinoContinuousMainLoopHandle{.handle = handle}; }), *loop);
+extern "C" RasmRhinoStatus rasm_rhino_events_continuous_main_loop_enable(RasmRhinoSession* _Nonnull session, RasmRhinoContinuousMainLoopHandle* _Nonnull loop) noexcept {
+    return status_of(session->events->enable_continuous_main_loop().transform([](RasmRhinoHandle handle) { return RasmRhinoContinuousMainLoopHandle{.handle = handle}; }), *loop);
 }
 
-RasmRhinoStatus rasm_rhino_events_continuous_main_loop_disable(RasmRhinoSession* _Nonnull session, RasmRhinoContinuousMainLoopHandle loop) noexcept {
-    return rasm::rhino::status_of(session->events->disable_continuous_main_loop(loop.handle));
+extern "C" RasmRhinoStatus rasm_rhino_events_continuous_main_loop_disable(RasmRhinoSession* _Nonnull session, RasmRhinoContinuousMainLoopHandle loop) noexcept {
+    return status_of(session->events->disable_continuous_main_loop(loop.handle));
+}
+
 }

@@ -22,7 +22,7 @@ typedef enum RasmRhinoConstraintKind {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-#define RASM_RHINO_ABI UINT32_C(1)
+#define RASM_RHINO_ABI UINT32_C(2)
 
 // --- [MODELS] --------------------------------------------------------------------------
 

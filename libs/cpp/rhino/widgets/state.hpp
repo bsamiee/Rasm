@@ -13,8 +13,8 @@
 #include <variant>
 #include <vector>
 
-#include "scripting/handles.hpp"
-#include "scripting/interop.hpp"
+#include "runtime/handles.hpp"
+#include "runtime/interop.hpp"
 #include "widgets/widgets.h"
 
 namespace rasm::rhino::widgets {
@@ -154,53 +154,23 @@ struct Classes {
     std::reference_wrapper<const ON_ClassId> phantom;
 };
 
-template <typename EngineType>
-class Registration {
-public:
-    explicit Registration(std::weak_ptr<EngineType> engine) noexcept
-        : engine_{std::move(engine)} {}
+class State;
 
-    Registration(Registration&&) noexcept = default;
-
-    Registration(const Registration&) = delete("a registration releases its engine's context once");
-    auto operator=(const Registration&) -> Registration& = delete("a registration releases its engine's context once");
-    auto operator=(Registration&&) -> Registration& = delete("pools construct registrations in place and never assign one");
-
-    ~Registration() {
-        if (const std::shared_ptr<EngineType> engine = engine_.lock()) {
-            engine->release();
-        }
-    }
-
-    auto engine() const -> std::expected<std::shared_ptr<EngineType>, Refusal> {
-        std::shared_ptr<EngineType> engine = engine_.lock();
-        return engine ? std::expected<std::shared_ptr<EngineType>, Refusal>{std::move(engine)} : std::unexpected{Refusal::Missing};
-    }
-
-private:
-    std::weak_ptr<EngineType> engine_;
-};
-
-template <typename Definition, typename Callbacks, typename Object>
+template <typename Definition, Releasing Callbacks, typename Object>
 class Engine {
 public:
     using DefinitionType = Definition;
     using CallbacksType = Callbacks;
 
-    Engine(Definition definition, Callbacks callbacks, Classes classes, std::weak_ptr<Pool<Registration<Engine>>> pool)
-        : definition_{std::move(definition)}, callbacks_{callbacks}, classes_{std::move(classes)}, pool_{std::move(pool)} {}
+    Engine(Definition definition, Classes classes, std::weak_ptr<State> state, RasmRhinoHandle handle)
+        : definition_{std::move(definition)}, classes_{std::move(classes)}, state_{std::move(state)}, handle_{handle} {}
 
     Engine(const Engine&) = delete("objects Rhino holds share one engine by address");
     Engine(Engine&&) = delete("objects Rhino holds share one engine by address");
     auto operator=(const Engine&) -> Engine& = delete("objects Rhino holds share one engine by address");
     auto operator=(Engine&&) -> Engine& = delete("objects Rhino holds share one engine by address");
 
-    ~Engine() {
-        if (const std::shared_ptr<Pool<Registration<Engine>>> pool = pool_.lock()) {
-            pool->release(handle_);
-        }
-        release();
-    }
+    ~Engine();
 
     // --- [DEFINITION]
 
@@ -212,17 +182,9 @@ public:
 
     // --- [CALLBACKS]
 
-    auto callbacks() const noexcept -> std::optional<Callbacks> { return callbacks_; }
-
-    auto enlist(RasmRhinoHandle handle) noexcept -> void { handle_ = handle; }
-
-    auto disarm() noexcept -> void { callbacks_.reset(); }
-
-    auto release() noexcept -> void {
-        if (const std::optional<Callbacks> taken = std::exchange(callbacks_, std::nullopt)) {
-            taken->released(taken->context);
-        }
-    }
+    template <typename Event>
+        requires Answering<Callbacks, Event>
+    auto ask(const Event& event) const -> RasmRhinoStatus;
 
     // --- [OBJECTS]
 
@@ -238,10 +200,9 @@ public:
 
 private:
     Definition definition_;
-    std::optional<Callbacks> callbacks_;
     Classes classes_;
-    std::weak_ptr<Pool<Registration<Engine>>> pool_;
-    RasmRhinoHandle handle_{};
+    std::weak_ptr<State> state_;
+    RasmRhinoHandle handle_;
     std::vector<Object*> live_;
 };
 
@@ -252,12 +213,12 @@ using WidgetEngine = Engine<WidgetDefinition, RasmRhinoWidgetCallbacks, DefinedW
 using PhantomEngine = Engine<PhantomDefinition, RasmRhinoPhantomCallbacks, DefinedPhantomObject>;
 
 template <typename EngineType>
-struct Enlisted {
-    std::shared_ptr<EngineType> engine;
-    RasmRhinoHandle handle;
+struct Record {
+    Registration<typename EngineType::CallbacksType> registration;
+    std::weak_ptr<EngineType> engine;
 };
 
-class State : public std::enable_shared_from_this<State> {
+class State {
 public:
     explicit State(const ON_UUID& product);
 
@@ -268,44 +229,34 @@ public:
 
     ~State() = default;
 
-    template <typename EngineType>
-    auto enlist(typename EngineType::DefinitionType definition, typename EngineType::CallbacksType callbacks) -> std::expected<Enlisted<EngineType>, Refusal> {
-        Pool<Registration<EngineType>>& pool = std::get<Pool<Registration<EngineType>>>(pools_);
-        auto engine = std::make_shared<EngineType>(std::move(definition), callbacks, classes_, std::shared_ptr<Pool<Registration<EngineType>>>{shared_from_this(), &pool});
-        return pool
-            .add([&engine](RasmRhinoHandle handle) {
-                engine->enlist(handle);
-                return Registration<EngineType>{engine};
-            })
-            .transform([&engine](RasmRhinoHandle handle) { return Enlisted<EngineType>{.engine = std::move(engine), .handle = handle}; });
-    }
+    auto classes() const noexcept [[clang::lifetimebound]] -> const Classes& { return classes_; }
 
     template <typename EngineType>
-    auto find(RasmRhinoHandle handle) -> std::expected<std::shared_ptr<EngineType>, Refusal> {
-        return std::get<Pool<Registration<EngineType>>>(pools_).find(handle).and_then([](std::reference_wrapper<Registration<EngineType>> registration) { return registration.get().engine(); });
-    }
-
-    template <typename EngineType>
-    auto retire(RasmRhinoHandle handle) noexcept -> void {
-        std::get<Pool<Registration<EngineType>>>(pools_).release(handle);
-    }
-
-    template <typename EngineType>
-    auto remove(RasmRhinoHandle handle) -> std::expected<void, Refusal> {
-        return find<EngineType>(handle).transform([this, handle](const std::shared_ptr<EngineType>& engine) {
-            for (auto* const object : engine->live()) {
-                if (CRhinoDoc* const document = object->Document(); document != nullptr) {
-                    document->DeleteObject(CRhinoObjRef{object});
-                }
-            }
-            retire<EngineType>(handle);
-        });
+    auto pool() noexcept [[clang::lifetimebound]] -> Pool<Record<EngineType>>& {
+        return std::get<Pool<Record<EngineType>>>(pools_);
     }
 
 private:
     Classes classes_;
-    std::tuple<Pool<Registration<WidgetEngine>>, Pool<Registration<PhantomEngine>>> pools_;
+    std::tuple<Pool<Record<WidgetEngine>>, Pool<Record<PhantomEngine>>> pools_;
 };
+
+template <typename Definition, Releasing Callbacks, typename Object>
+Engine<Definition, Callbacks, Object>::~Engine() {
+    if (const std::shared_ptr<State> state = state_.lock()) {
+        state->pool<Engine>().release(handle_);
+    }
+}
+
+template <typename Definition, Releasing Callbacks, typename Object>
+template <typename Event>
+    requires Answering<Callbacks, Event>
+auto Engine<Definition, Callbacks, Object>::ask(const Event& event) const -> RasmRhinoStatus {
+    const std::shared_ptr<State> state = state_.lock();
+    const std::optional<Callbacks> callbacks =
+        state == nullptr ? std::nullopt : state->pool<Engine>().find(handle_).transform([](const Record<Engine>& record) { return record.registration.callbacks(); }).value_or(std::nullopt);
+    return callbacks ? rhino::ask(state->pool<Engine>(), handle_, *callbacks, event) : RasmRhinoStatusDeclined;
+}
 
 class DefinedWidgetGeometry final : public CRhinoWidgetGeometry {
 public:
@@ -431,6 +382,7 @@ private:
     auto Internal_DeepCopy() const -> ON_Object* override;
     auto geometry_at(const ON_Xform& frame) const -> std::unique_ptr<DefinedWidgetGeometry>;
     auto adopt(const ON_Xform& frame) -> void;
+    auto document_serial() const -> std::optional<unsigned int>;
     auto event_of(RasmRhinoWidgetEventKind kind, RasmRhinoWidgetInput input, RasmRhinoXform& answer) const -> RasmRhinoWidgetEvent;
     auto notify(RasmRhinoWidgetEventKind kind, RasmRhinoWidgetInput input) const -> void;
     auto ask(RasmRhinoWidgetEventKind kind, RasmRhinoWidgetInput input) const -> std::optional<ON_Xform>;
@@ -488,6 +440,39 @@ auto kind_of(Base& object [[clang::lifetimebound]], const ON_ClassId& identity) 
 inline auto grip_of(const WidgetDefinition& definition [[clang::lifetimebound]], int index) -> std::optional<const Grip&> {
     return std::in_range<std::size_t>(index) && static_cast<std::size_t>(index) < definition.grips.size() ? std::optional<const Grip&>{definition.grips[static_cast<std::size_t>(index)]}
                                                                                                           : std::nullopt;
+}
+
+template <typename EngineType, std::invocable<const std::shared_ptr<EngineType>&> Insert>
+    requires std::same_as<std::invoke_result_t<Insert, const std::shared_ptr<EngineType>&>, std::expected<ON_UUID, Refusal>>
+auto add(const std::shared_ptr<State>& state, typename EngineType::DefinitionType definition, typename EngineType::CallbacksType callbacks, Insert insert) -> std::expected<Created, Refusal> {
+    std::expected<ON_UUID, Refusal> inserted{std::unexpected{Refusal::Declined}};
+    return state->pool<EngineType>()
+        .add([&state, &definition, callbacks, &insert, &inserted](RasmRhinoHandle handle) {
+            const auto engine = std::make_shared<EngineType>(std::move(definition), state->classes(), state, handle);
+            inserted = std::invoke(insert, engine);
+            return inserted.transform([&engine, callbacks](const ON_UUID&) { return Record<EngineType>{.registration = Registration{callbacks}, .engine = engine}; });
+        })
+        .and_then([&inserted](RasmRhinoHandle handle) { return inserted.transform([handle](const ON_UUID& id) { return Created{.handle = handle, .id = id}; }); });
+}
+
+template <typename EngineType>
+auto find(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<EngineType>, Refusal> {
+    return state.pool<EngineType>().find(handle).and_then([](const Record<EngineType>& record) {
+        std::shared_ptr<EngineType> engine = record.engine.lock();
+        return engine ? std::expected<std::shared_ptr<EngineType>, Refusal>{std::move(engine)} : std::unexpected{Refusal::Missing};
+    });
+}
+
+template <typename EngineType>
+auto remove(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {
+    return find<EngineType>(state, handle).transform([&state, handle](const std::shared_ptr<EngineType>& engine) {
+        for (auto* const object : engine->live()) {
+            if (CRhinoDoc* const document = object->Document(); document != nullptr) {
+                document->DeleteObject(CRhinoObjRef{object});
+            }
+        }
+        state.pool<EngineType>().release(handle);
+    });
 }
 
 auto widget_definition_of(const RasmRhinoWidgetDefinition& face) -> std::expected<WidgetDefinition, Refusal>;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scripting/scripting.h"
+#include "runtime/runtime.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -143,6 +143,44 @@ typedef enum RasmRhinoSlideSide {
     RasmRhinoSlideSideNegative,
 } RasmRhinoSlideSide;
 
+typedef enum RasmRhinoGripFlags {
+    RasmRhinoGripFlagsObjectSnap = 1 << 0,
+    RasmRhinoGripFlagsObjectSnapCursors = 1 << 1,
+    RasmRhinoGripFlagsOnObjectCursors = 1 << 2,
+} RasmRhinoGripFlags;
+
+typedef enum RasmRhinoDirectionGripFlags {
+    RasmRhinoDirectionGripFlagsOneWay = 1 << 0,
+    RasmRhinoDirectionGripFlagsGripPointVisible = 1 << 1,
+} RasmRhinoDirectionGripFlags;
+
+typedef enum RasmRhinoRotationGripFlags {
+    RasmRhinoRotationGripFlagsGripPointVisible = 1 << 0,
+} RasmRhinoRotationGripFlags;
+
+typedef enum RasmRhinoTextBoxFlags {
+    RasmRhinoTextBoxFlagsReadOnly = 1 << 0,
+} RasmRhinoTextBoxFlags;
+
+typedef enum RasmRhinoUserInterfaceFlags {
+    RasmRhinoUserInterfaceFlagsVisible = 1 << 0,
+} RasmRhinoUserInterfaceFlags;
+
+typedef enum RasmRhinoUserInterfaceStateFlags {
+    RasmRhinoUserInterfaceStateFlagsMouseCapture = 1 << 0,
+    RasmRhinoUserInterfaceStateFlagsKeyboardFocus = 1 << 1,
+    RasmRhinoUserInterfaceStateFlagsMouseWheel = 1 << 2,
+    RasmRhinoUserInterfaceStateFlagsTrackpadScroll = 1 << 3,
+} RasmRhinoUserInterfaceStateFlags;
+
+typedef enum RasmRhinoPickFlags {
+    RasmRhinoPickFlagsSubobjectSelection = 1 << 0,
+    RasmRhinoPickFlagsGroupSelection = 1 << 1,
+    RasmRhinoPickFlagsIgnoreSelectionState = 1 << 2,
+    RasmRhinoPickFlagsIgnoreLocking = 1 << 3,
+    RasmRhinoPickFlagsIgnoreVisibility = 1 << 4,
+} RasmRhinoPickFlags;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct RasmRhinoUserInterfaceObjectHandle {
@@ -174,9 +212,7 @@ typedef struct RasmRhinoGrip {
     float stroke_width;
     float rotation;
     RasmRhinoGripShape shape;
-    uint32_t object_snap;
-    uint32_t object_snap_cursors;
-    uint32_t on_object_cursors;
+    RasmRhinoGripFlags flags;
 } RasmRhinoGrip;
 
 typedef struct RasmRhinoDirectionGrip {
@@ -185,15 +221,14 @@ typedef struct RasmRhinoDirectionGrip {
     float line_length;
     float arrow_radius;
     RasmRhinoGripShape arrow_shape;
-    uint32_t one_way;
-    uint32_t grip_point_visible;
+    RasmRhinoDirectionGripFlags flags;
 } RasmRhinoDirectionGrip;
 
 typedef struct RasmRhinoRotationGrip {
     RasmRhinoGrip grip;
     RasmRhinoPlane plane;
     double radius;
-    uint32_t grip_point_visible;
+    RasmRhinoRotationGripFlags flags;
 } RasmRhinoRotationGrip;
 
 typedef struct RasmRhinoTextDot {
@@ -228,7 +263,7 @@ typedef struct RasmRhinoTextBox {
     RasmRhinoColor border;
     RasmRhinoColor selection;
     int32_t maximum_length;
-    uint32_t read_only;
+    RasmRhinoTextBoxFlags flags;
 } RasmRhinoTextBox;
 
 typedef union RasmRhinoUserInterfaceProperties {
@@ -250,16 +285,13 @@ typedef struct RasmRhinoUserInterfaceDefinition {
     RasmRhinoViewportBinding binding;
     uint32_t events;
     int32_t order;
-    uint32_t visible;
+    RasmRhinoUserInterfaceFlags flags;
 } RasmRhinoUserInterfaceDefinition;
 
 typedef struct RasmRhinoUserInterfaceState {
     RasmRhinoUuid viewport;
     int32_t order;
-    uint32_t mouse_capture;
-    uint32_t keyboard_focus;
-    uint32_t mouse_wheel;
-    uint32_t trackpad_scroll;
+    RasmRhinoUserInterfaceStateFlags flags;
 } RasmRhinoUserInterfaceState;
 
 typedef struct RasmRhinoTextSelection {
@@ -362,11 +394,7 @@ typedef struct RasmRhinoPickFilterEvent {
     uint32_t view;
     RasmRhinoPickStyle style;
     RasmRhinoPickMode mode;
-    uint32_t subobject_selection;
-    uint32_t group_selection;
-    uint32_t ignore_selection_state;
-    uint32_t ignore_locking;
-    uint32_t ignore_visibility;
+    RasmRhinoPickFlags flags;
 } RasmRhinoPickFilterEvent;
 
 typedef struct RasmRhinoPickFilterCallbacks {
@@ -391,74 +419,71 @@ typedef struct RasmRhinoEdgeSliderPick {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_add(RasmRhinoSession* _Nonnull session,
-                                                                                        uint32_t document,
-                                                                                        RasmRhinoUuid group,
-                                                                                        const RasmRhinoUserInterfaceDefinition* _Nonnull definition,
-                                                                                        const double* _Nullable values,
-                                                                                        size_t value_count,
-                                                                                        RasmRhinoUserInterfaceCallbacks callbacks,
-                                                                                        RasmRhinoUserInterfaceObjectHandle* _Nonnull object);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_add(RasmRhinoSession* _Nonnull session,
+                                                                                    uint32_t document,
+                                                                                    RasmRhinoUuid group,
+                                                                                    const RasmRhinoUserInterfaceDefinition* _Nonnull definition,
+                                                                                    const double* _Nullable values,
+                                                                                    size_t value_count,
+                                                                                    RasmRhinoUserInterfaceCallbacks callbacks,
+                                                                                    RasmRhinoUserInterfaceObjectHandle* _Nonnull object);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_define(RasmRhinoSession* _Nonnull session,
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_define(RasmRhinoSession* _Nonnull session,
+                                                                                       RasmRhinoUserInterfaceObjectHandle object,
+                                                                                       const RasmRhinoUserInterfaceDefinition* _Nonnull definition);
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_remove(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object);
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_state_read(RasmRhinoSession* _Nonnull session,
                                                                                            RasmRhinoUserInterfaceObjectHandle object,
-                                                                                           const RasmRhinoUserInterfaceDefinition* _Nonnull definition);
+                                                                                           RasmRhinoUserInterfaceState* _Nonnull state);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_remove(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_state(RasmRhinoSession* _Nonnull session,
-                                                                                          RasmRhinoUserInterfaceObjectHandle object,
-                                                                                          RasmRhinoUserInterfaceState* _Nonnull state);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_animate(
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_animate(
     RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, uint32_t value, double target, double duration, RasmRhinoAnimationStyle style);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_value_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, uint32_t value, double to);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_value_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, uint32_t value, double to);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_focus(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoFocusChange change);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_focus(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoFocusChange change);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_capture_mouse(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_mouse_capture_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_user_interface_object_run_command(RasmRhinoSession* _Nonnull session,
-                                                                                                RasmRhinoUserInterfaceObjectHandle object,
-                                                                                                const void* _Nonnull arguments);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_user_interface_object_command_run(RasmRhinoSession* _Nonnull session,
+                                                                                            RasmRhinoUserInterfaceObjectHandle object,
+                                                                                            const void* _Nonnull arguments);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_text_box_selection(RasmRhinoSession* _Nonnull session,
-                                                                                 RasmRhinoUserInterfaceObjectHandle object,
-                                                                                 RasmRhinoTextSelection* _Nonnull selection,
-                                                                                 void* _Nonnull text);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_text_box_selection_read(RasmRhinoSession* _Nonnull session,
+                                                                                  RasmRhinoUserInterfaceObjectHandle object,
+                                                                                  RasmRhinoTextSelection* _Nonnull selection,
+                                                                                  void* _Nonnull text);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_text_box_select(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoTextSelection selection);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_text_box_selection_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoTextSelection selection);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_text_box_selection_clear(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_text_box_selection_clear(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_text_box_clipboard_edit(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoClipboardEdit edit);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_text_box_clipboard_edit(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoClipboardEdit edit);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_pick_filter_add(RasmRhinoSession* _Nonnull session,
-                                                                              RasmRhinoPickRules rules,
-                                                                              const RasmRhinoPickFilterCallbacks* _Nullable callbacks,
-                                                                              RasmRhinoPickFilterHandle* _Nonnull filter);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_add(RasmRhinoSession* _Nonnull session,
+                                                                          RasmRhinoPickRules rules,
+                                                                          const RasmRhinoPickFilterCallbacks* _Nullable callbacks,
+                                                                          RasmRhinoPickFilterHandle* _Nonnull filter);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_pick_filter_remove(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterHandle filter);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_remove(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterHandle filter);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_edge_slider_add(RasmRhinoSession* _Nonnull session,
-                                                                              const void* _Nonnull geometry,
-                                                                              const int32_t* _Nullable edges,
-                                                                              size_t edge_count,
-                                                                              const int32_t* _Nullable vertices,
-                                                                              size_t vertex_count,
-                                                                              double minimum_edge_length,
-                                                                              RasmRhinoEdgeSliderHandle* _Nonnull slider);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_edge_slider_add(RasmRhinoSession* _Nonnull session,
+                                                                          const void* _Nonnull geometry,
+                                                                          const int32_t* _Nullable edges,
+                                                                          size_t edge_count,
+                                                                          const int32_t* _Nullable vertices,
+                                                                          size_t vertex_count,
+                                                                          double minimum_edge_length,
+                                                                          RasmRhinoEdgeSliderHandle* _Nonnull slider);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_edge_slider_pick(
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_edge_slider_pick(
     RasmRhinoSession* _Nonnull session, RasmRhinoEdgeSliderHandle slider, RasmRhinoPoint point, RasmRhinoSlideDirection direction, RasmRhinoEdgeSliderPick* _Nonnull pick);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_edge_slider_slide(RasmRhinoSession* _Nonnull session,
-                                                                                RasmRhinoEdgeSliderHandle slider,
-                                                                                RasmRhinoEdgeSlide slide,
-                                                                                void* _Nonnull geometry);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_edge_slider_slide(RasmRhinoSession* _Nonnull session, RasmRhinoEdgeSliderHandle slider, RasmRhinoEdgeSlide slide, void* _Nonnull geometry);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_edge_slider_remove(RasmRhinoSession* _Nonnull session, RasmRhinoEdgeSliderHandle slider);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_edge_slider_remove(RasmRhinoSession* _Nonnull session, RasmRhinoEdgeSliderHandle slider);
 
 #ifdef __cplusplus
 }

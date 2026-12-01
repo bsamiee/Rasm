@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scripting/scripting.h"
+#include "runtime/runtime.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -8,7 +8,7 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_render_session_document(RasmRhinoUuid render_session, uint32_t* _Nonnull document);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_render_session_document_read(RasmRhinoUuid render_session, uint32_t* _Nonnull document);
 
 #ifdef __cplusplus
 }

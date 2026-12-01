@@ -9,22 +9,22 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "scripting/documents.hpp"
-#include "scripting/handles.hpp"
-#include "scripting/interop.hpp"
-#include "scripting/session.hpp"
-#include "workspace/state.hpp"
-#include "workspace/workspace.h"
+#include "input/input.h"
+#include "input/state.hpp"
+#include "runtime/handles.hpp"
+#include "runtime/interop.hpp"
+#include "runtime/session.hpp"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-namespace rasm::rhino::workspace {
+namespace rasm::rhino::input {
 
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Base>
 concept UserInterfaceBase = std::derived_from<Base, CRhinoUserInterfaceObject>;
@@ -38,15 +38,7 @@ concept RotationGripBase = GripBase<Base> && std::derived_from<Base, CRhinoRotat
 template <typename Base>
 concept TextBoxBase = UserInterfaceBase<Base> && std::derived_from<Base, CRhinoUserInterfaceTextBox>;
 
-}
-
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-namespace rasm::rhino::workspace {
-
-namespace {
 
 static_assert(std::cmp_equal(std::to_underlying(RasmRhinoMouseButtonNone), std::to_underlying(CRhinoMouseCallback::no_mouse_button))
               && std::cmp_equal(std::to_underlying(RasmRhinoMouseButtonLeft), std::to_underlying(CRhinoMouseCallback::left_mouse_button))
@@ -64,11 +56,7 @@ constexpr std::uint32_t known_events = (1U << (std::to_underlying(RasmRhinoUserI
 
 }
 
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
-
-namespace rasm::rhino::workspace {
 
 using GripConstraint = std::variant<std::monostate, ON_Line, ON_Arc, ON_Circle, std::shared_ptr<const ON_Curve>>;
 
@@ -178,33 +166,9 @@ struct Call {
     RasmRhinoUserInterfaceCallbacks callbacks;
 };
 
-}
-
 // --- [INTEROP] -------------------------------------------------------------------------
 
-namespace rasm::rhino::workspace {
-
 namespace {
-
-// --- [SPANS]
-
-#pragma clang unsafe_buffer_usage begin
-auto values_of(const double* _Nullable values, std::size_t count) noexcept -> std::expected<std::span<const double>, Refusal> {
-    return count != 0 && values == nullptr ? std::unexpected{Refusal::Invalid} : std::expected<std::span<const double>, Refusal>{std::span{values, count}};
-}
-#pragma clang unsafe_buffer_usage end
-
-#pragma clang unsafe_buffer_usage begin
-auto points_of(const RasmRhinoPoint* _Nullable points, std::size_t count) noexcept -> std::expected<std::span<const RasmRhinoPoint>, Refusal> {
-    return count != 0 && points == nullptr ? std::unexpected{Refusal::Invalid} : std::expected<std::span<const RasmRhinoPoint>, Refusal>{std::span{points, count}};
-}
-#pragma clang unsafe_buffer_usage end
-
-#pragma clang unsafe_buffer_usage begin
-auto curves_of(const RasmRhinoUserInterfaceCurve* _Nullable curves, std::size_t count) noexcept -> std::expected<std::span<const RasmRhinoUserInterfaceCurve>, Refusal> {
-    return count != 0 && curves == nullptr ? std::unexpected{Refusal::Invalid} : std::expected<std::span<const RasmRhinoUserInterfaceCurve>, Refusal>{std::span{curves, count}};
-}
-#pragma clang unsafe_buffer_usage end
 
 // --- [ENUMERATIONS]
 
@@ -306,21 +270,11 @@ auto binding_of(RasmRhinoViewportBinding binding, const RasmRhinoUuid& viewport)
 
 // --- [GEOMETRY]
 
-auto valid(std::monostate) noexcept -> bool { return true; }
-
-template <typename Geometry>
-    requires requires(const Geometry& geometry) { geometry.IsValid(); }
-auto valid(const Geometry& geometry) -> bool {
-    return geometry.IsValid();
-}
-
-auto valid(const std::shared_ptr<const ON_Curve>& curve) -> bool { return curve->IsValid(); }
-
 auto grip_constraint_of(const RasmRhinoConstraint& face) -> std::expected<GripConstraint, Refusal> {
     return constraint_of(face).and_then([](Constraint constraint) {
         return std::move(constraint).visit([](auto&& held) -> std::expected<GripConstraint, Refusal> {
             if constexpr (std::constructible_from<GripConstraint, decltype(held)>) {
-                return valid(held) ? std::expected<GripConstraint, Refusal>{GripConstraint{std::forward<decltype(held)>(held)}} : std::unexpected{Refusal::Invalid};
+                return GripConstraint{std::forward<decltype(held)>(held)};
             } else {
                 return std::unexpected{Refusal::Unsupported};
             }
@@ -329,7 +283,7 @@ auto grip_constraint_of(const RasmRhinoConstraint& face) -> std::expected<GripCo
 }
 
 auto snap_points_of(const RasmRhinoGrip& face) -> std::expected<std::vector<ON_3dPoint>, Refusal> {
-    return points_of(face.snap_points, face.snap_point_count).and_then([](std::span<const RasmRhinoPoint> points) {
+    return elements_of(face.snap_points, face.snap_point_count).and_then([](std::span<const RasmRhinoPoint> points) {
         return std::in_range<int>(points.size())
                    ? std::expected<std::vector<ON_3dPoint>, Refusal>{points | std::views::transform([](const RasmRhinoPoint& point) { return std::bit_cast<ON_3dPoint>(point); })
                                                                      | std::ranges::to<std::vector>()}
@@ -346,20 +300,6 @@ auto curve_of(const RasmRhinoUserInterfaceCurve& face, std::size_t value_count) 
                                            });
 }
 
-auto decoded_curves_of(std::span<const RasmRhinoUserInterfaceCurve> faces, std::size_t value_count) -> std::expected<std::vector<Curve>, Refusal> {
-    std::vector<Curve> curves;
-    curves.reserve(faces.size());
-    return std::ranges::fold_left(
-        faces, std::expected<std::vector<Curve>, Refusal>{std::move(curves)}, [value_count](std::expected<std::vector<Curve>, Refusal> decoded, const RasmRhinoUserInterfaceCurve& face) {
-            return std::move(decoded).and_then([value_count, &face](std::vector<Curve> held) {
-                return curve_of(face, value_count).transform([&held](Curve curve) {
-                    held.push_back(std::move(curve));
-                    return std::move(held);
-                });
-            });
-        });
-}
-
 auto depth_of(const ON_Plane& camera, const ON_Curve& curve) -> double {
     double nearest{};
     double farthest{};
@@ -368,9 +308,9 @@ auto depth_of(const ON_Plane& camera, const ON_Curve& curve) -> double {
 
 auto nearer(double left, double right) noexcept -> double { return ON_IsValid(left) && (!ON_IsValid(right) || left <= right) ? left : right; }
 
-auto viewport_id_of(unsigned int serial) -> RasmRhinoUuid {
+auto viewport_id_of(unsigned int serial) -> std::optional<ON_UUID> {
     const CRhinoViewport* const viewport = CRhinoViewport::FromRuntimeSerialNumber(serial);
-    return std::bit_cast<RasmRhinoUuid>(viewport == nullptr ? ON_nil_uuid : viewport->ViewportId());
+    return viewport == nullptr ? std::nullopt : std::optional{viewport->ViewportId()};
 }
 
 // --- [PROPERTIES]
@@ -389,9 +329,9 @@ auto grip_of(const RasmRhinoGrip& face) -> std::expected<GripProperties, Refusal
                     .stroke_width = face.stroke_width,
                     .rotation = face.rotation,
                     .shape = shape,
-                    .object_snap = face.object_snap != 0U,
-                    .object_snap_cursors = face.object_snap_cursors != 0U,
-                    .on_object_cursors = face.on_object_cursors != 0U,
+                    .object_snap = has_flag(face.flags, RasmRhinoGripFlagsObjectSnap),
+                    .object_snap_cursors = has_flag(face.flags, RasmRhinoGripFlagsObjectSnapCursors),
+                    .on_object_cursors = has_flag(face.flags, RasmRhinoGripFlagsOnObjectCursors),
                 };
             });
         });
@@ -407,16 +347,23 @@ auto direction_grip_of(const RasmRhinoDirectionGrip& face) -> std::expected<Dire
                 .line_length = face.line_length,
                 .arrow_radius = face.arrow_radius,
                 .arrow_shape = arrow_shape,
-                .one_way = face.one_way != 0U,
-                .grip_point_visible = face.grip_point_visible != 0U,
+                .one_way = has_flag(face.flags, RasmRhinoDirectionGripFlagsOneWay),
+                .grip_point_visible = has_flag(face.flags, RasmRhinoDirectionGripFlagsGripPointVisible),
             };
         });
     });
 }
 
 auto rotation_grip_of(const RasmRhinoRotationGrip& face) -> std::expected<RotationGripProperties, Refusal> {
-    return grip_of(face.grip).transform([&face](GripProperties grip) {
-        return RotationGripProperties{.grip = std::move(grip), .plane = plane_of(face.plane), .radius = face.radius, .grip_point_visible = face.grip_point_visible != 0U};
+    return grip_of(face.grip).and_then([&face](GripProperties grip) {
+        return plane_of(face.plane).transform([&face, &grip](const ON_Plane& plane) {
+            return RotationGripProperties{
+                .grip = std::move(grip),
+                .plane = plane,
+                .radius = face.radius,
+                .grip_point_visible = has_flag(face.flags, RasmRhinoRotationGripFlagsGripPointVisible),
+            };
+        });
     });
 }
 
@@ -458,7 +405,7 @@ auto text_box_of(const RasmRhinoTextBox& face) -> std::expected<TextBoxPropertie
             .border = color_of(face.border),
             .selection = color_of(face.selection),
             .maximum_length = face.maximum_length,
-            .read_only = face.read_only != 0U,
+            .read_only = has_flag(face.flags, RasmRhinoTextBoxFlagsReadOnly),
         };
     });
 }
@@ -484,8 +431,8 @@ auto properties_of(RasmRhinoUserInterfaceKind kind, const RasmRhinoUserInterface
 
 auto definition_of(const RasmRhinoUserInterfaceDefinition& face, std::size_t value_count) -> std::expected<Definition, Refusal> {
     return (face.events & ~known_events) != 0U ? std::unexpected{Refusal::Invalid} : properties_of(face.kind, face.properties).and_then([&face, value_count](Properties properties) {
-        return curves_of(face.curves, face.curve_count)
-            .and_then([value_count](std::span<const RasmRhinoUserInterfaceCurve> curves) { return decoded_curves_of(curves, value_count); })
+        return elements_of(face.curves, face.curve_count)
+            .and_then([value_count](std::span<const RasmRhinoUserInterfaceCurve> curves) { return decode_each(curves, std::bind_back(curve_of, value_count)); })
             .and_then([&face, &properties](std::vector<Curve> curves) {
                 return binding_of(face.binding, face.viewport).transform([&face, &properties, &curves](Binding binding) {
                     return Definition{
@@ -497,7 +444,7 @@ auto definition_of(const RasmRhinoUserInterfaceDefinition& face, std::size_t val
                         .kind = face.kind,
                         .events = face.events,
                         .order = face.order,
-                        .visible = face.visible != 0U,
+                        .visible = has_flag(face.flags, RasmRhinoUserInterfaceFlagsVisible),
                     };
                 });
             });
@@ -621,11 +568,7 @@ auto mouse_of(const Base& object, const CRhinoMouseEventArgs& mouse) -> RasmRhin
 
 }
 
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
-
-namespace rasm::rhino::workspace {
 
 class UserInterfaceEngine {
 public:
@@ -872,12 +815,12 @@ public:
 
     auto state() const -> RasmRhinoUserInterfaceState override {
         return {
-            .viewport = viewport_id_of(this->IsBoundToViewport()),
+            .viewport = std::bit_cast<RasmRhinoUuid>(viewport_id_of(this->IsBoundToViewport()).value_or(ON_nil_uuid)),
             .order = this->DisplayOrder(),
-            .mouse_capture = this->HasMouseCapture() ? 1U : 0U,
-            .keyboard_focus = this->HasKeyboardFocus() ? 1U : 0U,
-            .mouse_wheel = this->ReceivesMouseWheelEvents() ? 1U : 0U,
-            .trackpad_scroll = this->ReceivesTrackpadScrollEvents() ? 1U : 0U,
+            .flags = static_cast<RasmRhinoUserInterfaceStateFlags>(flag_of(this->HasMouseCapture(), RasmRhinoUserInterfaceStateFlagsMouseCapture)
+                                                                   | flag_of(this->HasKeyboardFocus(), RasmRhinoUserInterfaceStateFlagsKeyboardFocus)
+                                                                   | flag_of(this->ReceivesMouseWheelEvents(), RasmRhinoUserInterfaceStateFlagsMouseWheel)
+                                                                   | flag_of(this->ReceivesTrackpadScrollEvents(), RasmRhinoUserInterfaceStateFlagsTrackpadScroll)),
         };
     }
 
@@ -897,18 +840,13 @@ protected:
         if (!call) {
             return RasmRhinoStatusDeclined;
         }
-        const RasmRhinoUserInterfaceObjectHandle object{.handle = handle_};
-        const RasmRhinoUserInterfaceEvent event{.input = input, .answer = &answer, .object = object, .kind = kind};
-        const RasmRhinoStatus status = call->callbacks.on(call->callbacks.context, &event);
-        return call->state->user_interface_objects.find(object.handle) ? status : RasmRhinoStatusMissing;
+        const RasmRhinoUserInterfaceEvent event{.input = input, .answer = &answer, .object = {.handle = handle_}, .kind = kind};
+        return rhino::ask(call->state->user_interface_objects, handle_, call->callbacks, event);
     }
 
     auto notify(RasmRhinoUserInterfaceEventKind kind, const RasmRhinoUserInterfaceInput& input) -> void override {
         RasmRhinoUserInterfaceAnswer answer{};
-        if (const std::optional<Call> call = call_of(kind)) {
-            const RasmRhinoUserInterfaceEvent event{.input = input, .answer = &answer, .object = {.handle = handle_}, .kind = kind};
-            call->callbacks.on(call->callbacks.context, &event);
-        }
+        std::ignore = ask(kind, input, answer);
     }
 
 private:
@@ -982,11 +920,7 @@ State::~State() {
     }
 }
 
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace rasm::rhino::workspace {
 
 namespace {
 
@@ -1083,86 +1017,76 @@ auto edit_clipboard(CRhinoUserInterfaceTextBox& box, RasmRhinoClipboardEdit edit
 
 }
 
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-RasmRhinoStatus rasm_rhino_workspace_user_interface_object_add(RasmRhinoSession* _Nonnull session,
-                                                               uint32_t document,
-                                                               RasmRhinoUuid group,
-                                                               const RasmRhinoUserInterfaceDefinition* _Nonnull definition,
-                                                               const double* _Nullable values,
-                                                               size_t value_count,
-                                                               RasmRhinoUserInterfaceCallbacks callbacks,
-                                                               RasmRhinoUserInterfaceObjectHandle* _Nonnull object) noexcept {
-    const std::shared_ptr<rasm::rhino::workspace::State>& state = session->workspace;
-    const auto added = rasm::rhino::workspace::values_of(values, value_count)
-                           .and_then([definition, &group, &callbacks](std::span<const double> held) { return rasm::rhino::workspace::addition_of(*definition, held, group, callbacks); })
-                           .and_then([&state, document](rasm::rhino::workspace::Addition addition) { return rasm::rhino::workspace::add_object(state, document, std::move(addition)); });
-    return rasm::rhino::status_of(added, *object);
+extern "C" RasmRhinoStatus rasm_rhino_input_user_interface_object_add(RasmRhinoSession* _Nonnull session,
+                                                                      uint32_t document,
+                                                                      RasmRhinoUuid group,
+                                                                      const RasmRhinoUserInterfaceDefinition* _Nonnull definition,
+                                                                      const double* _Nullable values,
+                                                                      size_t value_count,
+                                                                      RasmRhinoUserInterfaceCallbacks callbacks,
+                                                                      RasmRhinoUserInterfaceObjectHandle* _Nonnull object) noexcept {
+    const std::shared_ptr<State>& state = session->input;
+    const auto added = elements_of(values, value_count)
+                           .and_then([definition, &group, &callbacks](std::span<const double> held) { return addition_of(*definition, held, group, callbacks); })
+                           .and_then([&state, document](Addition addition) { return add_object(state, document, std::move(addition)); });
+    return status_of(added, *object);
 }
 
-RasmRhinoStatus
-rasm_rhino_workspace_user_interface_object_define(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, const RasmRhinoUserInterfaceDefinition* _Nonnull definition) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::workspace::define_object(*session->workspace, object, *definition));
+extern "C" RasmRhinoStatus
+rasm_rhino_input_user_interface_object_define(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, const RasmRhinoUserInterfaceDefinition* _Nonnull definition) noexcept {
+    return status_of(define_object(*session->input, object, *definition));
 }
 
-RasmRhinoStatus rasm_rhino_workspace_user_interface_object_remove(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::workspace::remove_object(*session->workspace, object));
+extern "C" RasmRhinoStatus rasm_rhino_input_user_interface_object_remove(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object) noexcept {
+    return status_of(remove_object(*session->input, object));
 }
 
-RasmRhinoStatus rasm_rhino_workspace_user_interface_object_state(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoUserInterfaceState* _Nonnull state) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::workspace::find_engine(*session->workspace, object).transform([](rasm::rhino::workspace::UserInterfaceEngine& engine) { return engine.state(); }),
-                                  *state);
+extern "C" RasmRhinoStatus
+rasm_rhino_input_user_interface_object_state_read(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoUserInterfaceState* _Nonnull state) noexcept {
+    return status_of(find_engine(*session->input, object).transform([](UserInterfaceEngine& engine) { return engine.state(); }), *state);
 }
 
-RasmRhinoStatus rasm_rhino_workspace_user_interface_object_animate(
+extern "C" RasmRhinoStatus rasm_rhino_input_user_interface_object_animate(
     RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, uint32_t value, double target, double duration, RasmRhinoAnimationStyle style) noexcept {
-    rasm::rhino::workspace::State& state = *session->workspace;
-    return rasm::rhino::status_of(rasm::rhino::workspace::animation_style_of(style).and_then([&state, object, value, target, duration](AnimationStyle decoded) {
-        return rasm::rhino::workspace::find_engine(state, object).and_then([value, target, duration, decoded](rasm::rhino::workspace::UserInterfaceEngine& engine) {
-            return engine.animate(value, target, duration, decoded);
-        });
+    State& state = *session->input;
+    return status_of(animation_style_of(style).and_then([&state, object, value, target, duration](AnimationStyle decoded) {
+        return find_engine(state, object).and_then([value, target, duration, decoded](UserInterfaceEngine& engine) { return engine.animate(value, target, duration, decoded); });
     }));
 }
 
-RasmRhinoStatus rasm_rhino_workspace_user_interface_object_value_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, uint32_t value, double to) noexcept {
-    return rasm::rhino::status_of(
-        rasm::rhino::workspace::find_engine(*session->workspace, object).and_then([value, to](rasm::rhino::workspace::UserInterfaceEngine& engine) { return engine.set_value(value, to); }));
+extern "C" RasmRhinoStatus rasm_rhino_input_user_interface_object_value_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, uint32_t value, double to) noexcept {
+    return status_of(find_engine(*session->input, object).and_then([value, to](UserInterfaceEngine& engine) { return engine.set_value(value, to); }));
 }
 
-RasmRhinoStatus rasm_rhino_workspace_user_interface_object_focus(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoFocusChange change) noexcept {
-    return rasm::rhino::status_of(
-        rasm::rhino::workspace::find_engine(*session->workspace, object).and_then([change](rasm::rhino::workspace::UserInterfaceEngine& engine) { return engine.focus(change); }));
+extern "C" RasmRhinoStatus rasm_rhino_input_user_interface_object_focus(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoFocusChange change) noexcept {
+    return status_of(find_engine(*session->input, object).and_then([change](UserInterfaceEngine& engine) { return engine.focus(change); }));
 }
 
-RasmRhinoStatus rasm_rhino_workspace_user_interface_object_capture_mouse(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object) noexcept {
-    return rasm::rhino::status_of(
-        rasm::rhino::workspace::find_engine(*session->workspace, object).and_then([](rasm::rhino::workspace::UserInterfaceEngine& engine) { return engine.capture_mouse(); }));
+extern "C" RasmRhinoStatus rasm_rhino_input_user_interface_object_mouse_capture_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object) noexcept {
+    return status_of(find_engine(*session->input, object).and_then([](UserInterfaceEngine& engine) { return engine.capture_mouse(); }));
 }
 
-RasmRhinoStatus rasm_rhino_workspace_user_interface_object_run_command(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, const void* _Nonnull arguments) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::workspace::run_command(*session->workspace, object, *static_cast<const CRhinoMouseEventArgs*>(arguments)));
+extern "C" RasmRhinoStatus rasm_rhino_input_user_interface_object_command_run(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, const void* _Nonnull arguments) noexcept {
+    return status_of(run_command(*session->input, object, *static_cast<const CRhinoMouseEventArgs*>(arguments)));
 }
 
-RasmRhinoStatus
-rasm_rhino_workspace_text_box_selection(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoTextSelection* _Nonnull selection, void* _Nonnull text) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::workspace::find_text_box(*session->workspace, object).transform([text](CRhinoUserInterfaceTextBox& box) {
-        return rasm::rhino::workspace::selection_of(box, *static_cast<ON_wString*>(text));
-    }),
-                                  *selection);
+extern "C" RasmRhinoStatus
+rasm_rhino_input_text_box_selection_read(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoTextSelection* _Nonnull selection, void* _Nonnull text) noexcept {
+    return status_of(find_text_box(*session->input, object).transform([text](CRhinoUserInterfaceTextBox& box) { return selection_of(box, *static_cast<ON_wString*>(text)); }), *selection);
 }
 
-RasmRhinoStatus rasm_rhino_workspace_text_box_select(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoTextSelection selection) noexcept {
-    return rasm::rhino::status_of(
-        rasm::rhino::workspace::find_text_box(*session->workspace, object).transform([selection](CRhinoUserInterfaceTextBox& box) { box.SetSelection(selection.start, selection.length); }));
+extern "C" RasmRhinoStatus rasm_rhino_input_text_box_selection_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoTextSelection selection) noexcept {
+    return status_of(find_text_box(*session->input, object).transform([selection](CRhinoUserInterfaceTextBox& box) { box.SetSelection(selection.start, selection.length); }));
 }
 
-RasmRhinoStatus rasm_rhino_workspace_text_box_selection_clear(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::workspace::find_text_box(*session->workspace, object).transform([](CRhinoUserInterfaceTextBox& box) { box.ClearSelection(); }));
+extern "C" RasmRhinoStatus rasm_rhino_input_text_box_selection_clear(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object) noexcept {
+    return status_of(find_text_box(*session->input, object).transform([](CRhinoUserInterfaceTextBox& box) { box.ClearSelection(); }));
 }
 
-RasmRhinoStatus rasm_rhino_workspace_text_box_clipboard_edit(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoClipboardEdit edit) noexcept {
-    return rasm::rhino::status_of(
-        rasm::rhino::workspace::find_text_box(*session->workspace, object).and_then([edit](CRhinoUserInterfaceTextBox& box) { return rasm::rhino::workspace::edit_clipboard(box, edit); }));
+extern "C" RasmRhinoStatus rasm_rhino_input_text_box_clipboard_edit(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoClipboardEdit edit) noexcept {
+    return status_of(find_text_box(*session->input, object).and_then([edit](CRhinoUserInterfaceTextBox& box) { return edit_clipboard(box, edit); }));
+}
+
 }

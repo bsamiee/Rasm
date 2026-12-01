@@ -25,7 +25,7 @@ public static class DisplayModeRules {
     [SupportedOSPlatform("macos27.0")]
     internal static unsafe IO<Option<Guid>> FindDisplayMaterial(RhinoDoc doc, Guid id, Guid viewport) =>
         Sdk.Find<Guid>((id, viewport), (_, material) =>
-            NativeMethods.rasm_rhino_document_display_material(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, viewport, material));
+            NativeMethods.rasm_rhino_document_display_material_read(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, viewport, material));
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<Unit> RemoveDisplayMaterial(RhinoDoc doc, Guid id, Guid viewport) =>

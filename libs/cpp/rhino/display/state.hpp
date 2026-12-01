@@ -1,13 +1,15 @@
 #pragma once
 
-#include "scripting/handles.hpp"
+#include <memory>
+
+#include "runtime/handles.hpp"
 
 namespace rasm::rhino::display {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct State {
-    Pool<CDisplayPipelineAttributes> attributes;
+    Pool<std::unique_ptr<CDisplayPipelineAttributes>> attributes;
     Pool<CRhinoCacheHandle> caches;
 };
 
