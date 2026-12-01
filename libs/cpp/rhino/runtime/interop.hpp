@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -125,6 +126,12 @@ template <typename Flags>
     requires std::is_enum_v<Flags>
 constexpr auto flag_of(bool set, Flags flag) noexcept -> std::underlying_type_t<Flags> {
     return set ? std::to_underlying(flag) : std::underlying_type_t<Flags>{};
+}
+
+// --- [SCALARS]
+
+inline auto positive(double value) noexcept -> std::expected<double, Refusal> {
+    return !std::isfinite(value) ? std::unexpected{Refusal::Invalid} : value <= 0.0 ? std::unexpected{Refusal::Outside} : std::expected<double, Refusal>{value};
 }
 
 // --- [GEOMETRY]
