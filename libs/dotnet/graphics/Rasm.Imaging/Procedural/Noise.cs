@@ -24,7 +24,7 @@ public sealed partial class Octaves {
     public float Lacunarity { get; }
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity) =>
-        validationError = float.IsFinite(detail) && detail <= MostDetail && roughness >= 0f && float.IsFinite(roughness) && lacunarity >= 0f && float.IsFinite(lacunarity)
+        validationError = detail is >= 0f and <= MostDetail && roughness >= 0f && float.IsFinite(roughness) && lacunarity > 0f && float.IsFinite(lacunarity)
             ? null
             : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity));
 }
@@ -90,8 +90,8 @@ public sealed partial class VoronoiNoise {
 
     static partial void ValidateFactoryArguments(
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
-        bool spaced = randomness is not -1f && octaves is not { Lacunarity: 0f, Detail: > 0f, Roughness: > 0f };
-        bool averaged = spaced && octaves.Detail > -1f && exponent > 0f;
+        bool spaced = randomness is not -1f;
+        bool averaged = spaced && exponent > 0f;
         validationError = float.IsFinite(randomness) && smoothness >= 0f && float.IsFinite(smoothness) && !float.IsNaN(exponent) && feature.Map(f1: averaged, f2: averaged, distanceToEdge: spaced, nSphereRadius: true)
                 ? null
                 : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
