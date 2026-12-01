@@ -212,6 +212,6 @@ auto cancel(display::List& list, Held held) -> void;
 
 // --- [ROUTES]
 
-auto drag(const std::shared_ptr<display::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse) -> CRhinoCommand::result;
+auto drag(display::State& state, const std::shared_ptr<display::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse) -> CRhinoCommand::result;
 
 }
