@@ -31,22 +31,23 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 - `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
 - `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
 - Members take `.config/cmake/package.cmake`'s warning set as target options, raised to errors by root `CMAKE_COMPILE_WARNING_AS_ERROR`, so a member's CMake names no warning flag
+- `package.cmake` links each shared member with `-exported_symbol,_rasm_*` on Darwin and a version script exporting `rasm_*` on Linux, so its binary exports the C face alone
 
 ### [01.1]-[TOOLCHAINS]
 
 Toolchain files set standard library, hardening, and sanitizer flags through `CMAKE_<LANG>_*_INIT` variables, which reach every unit, every `try_compile`, and each vcpkg port a family's triplet builds static and release with that toolchain:
 - `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, with `-nostdlib++`
 - `llvm` links `libc++.a` through `-Wl,-load_hidden,` beside `-lc++abi` on macOS, so each binary holds a private standard library
-- `llvm` links `libc++.a` and `libc++abi.a` through LLD, compiler-rt, and libunwind on Linux
-- `xcode` runs `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib`, the copy Rhino and Apple frameworks load, for the host architecture at `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET`, as macOS 27 runs on arm64 alone
+- `llvm` links `libc++.a` and `libc++abi.a` through LLD, compiler-rt, and libunwind on Linux, building position-independent code and exporting neither archive's symbols
+- Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang++` and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS where its family names neither, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
+- `xcode` runs `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib`, the copy Rhino and Apple frameworks load, for the host architecture, as macOS 27 runs on arm64 alone
 - `unreal` runs `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
 - On Linux, `unreal` runs clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`
 - `unreal` compiles `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, as Unreal Build Tool compiles modules
-- `.config/cmake/hardening.cmake` gives `llvm` and `xcode` `-fstack-protector-strong`, `-fstrict-flex-arrays=3`, `-fzero-call-used-regs=used-gpr`, and `-Wl,-dead_strip` on macOS, and fills locals by `-ftrivial-auto-var-init=pattern` under `Debug` and `=zero` elsewhere
+- `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family
 - `-mbranch-protection` stays out, as x86-64 targets refuse it and arm64 processes on macOS run its PAC and BTI instructions as no-ops
-- `_LIBCPP_HARDENING_MODE` takes `_LIBCPP_HARDENING_MODE_DEBUG` under `Debug` and every sanitizer preset, `_LIBCPP_HARDENING_MODE_EXTENSIVE` elsewhere
-- Extensive mode keeps libc++'s bounds, input-range, and null checks and drops its internal and semantic-requirement checks (`__assert`)
-- `_FORTIFY_SOURCE=3` joins extensive mode and routes glibc calls through `__*_chk`, while macOS SDK headers fortify C units alone
+- Extensive libc++ hardening keeps bounds, input-range, and null checks and drops internal and semantic-requirement checks (`__assert`)
+- `_FORTIFY_SOURCE=3` joins Linux builds outside `Debug` alone, routing glibc calls through `__*_chk`, as macOS SDK headers fortify C units alone
 - Members name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
 
 ## [02]-[OBJECTIVE_CPP]
@@ -92,7 +93,8 @@ RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal
 - ARC gives a C++ class holding a `__strong` member non-trivial copy, move, and destruction
 - Such a class is no `std::bit_cast` source, `ON_SimpleArray` element, or face aggregate
 - ARC retains a returned value as its `return` evaluates, before leaving each scope, so a function returns from inside `@autoreleasepool` with its result alive
-- Framework headers the SDK leaves out enter through `#import <Framework/Framework.h>`, and a unit calling a framework class or function links its `macos_sdk::<Framework>` imported target
+- Framework headers the SDK leaves out enter through `#import <Framework/Framework.h>`, and a member calling a framework class or function links it through `$<LINK_LIBRARY:FRAMEWORK,<Framework>>`
+- Protocol types bind no framework symbol, so `rasm-rhino` links no Apple framework and `-fobjc-link-runtime` of `rhino_sdk_cpp::RhCore` supplies the Objective-C runtime
 - `IRhRdkRenderWindow.h` imports `<Metal/Metal.h>` into every Rhino unit through `RhRdkHeaders.h`
 - `.config/cmake/package.cmake` gives each Objective-C++ member unit `-fobjc-arc` with its ARC and selector warnings
 

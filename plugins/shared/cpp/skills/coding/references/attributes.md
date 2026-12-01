@@ -93,7 +93,7 @@ Banned forms take the form beside them, and `custom-attribute-ban` reports each 
 - `gnu::nonnull`: a null argument becomes undefined behavior the optimizer reads, where Clang emits no `nonnull` for a `_Nonnull` pointer
 - `_Null_unspecified` leaves a pointer undecided, `_Nullable_result` serves Swift's importer alone, and `assume_nonnull` makes each unqualified pointer `_Nonnull` silently
 - `enum_extensibility`: Clang treats an enumeration without it as closed, `closed` restating that default
-- `visibility`: the link step's `-exported_symbol,_rasm_*` list states exports
+- `visibility`: the link step's export list (`-exported_symbol,_rasm_*`, an ELF version script) states exports
 - `nothrow` outside a face: `noexcept` states the same exception specification in the language
 - Suppressions: each silences a check over the code it flags, and `unsafe_buffer_usage` on a function silences `-Wunsafe-buffer-usage` inside it
 - `clang::uninitialized`: it reopens reads of indeterminate stack values the `-ftrivial-auto-var-init` of `.config/cmake/hardening.cmake` closes, and neither compiler implements `[[indeterminate]]`

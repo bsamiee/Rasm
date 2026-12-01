@@ -500,7 +500,7 @@ C faces are plain C headers, one per concept beside its units (`<concept>/<conce
 - `bool`, `char`, `long`, and `wchar_t` stay out, as their width, signedness, or C# mapping varies
 - Entries carry `__attribute__((nothrow))` and a nullability qualifier on each pointer level, no other attribute, and return the package status
 - Definitions in `.mm` units state `noexcept`, as `-Wmissing-exception-spec` reports a definition dropping the `nothrow` of its declaration
-- Shared libraries export `_rasm_*` alone through the root tree's `-exported_symbol` link option, so entries keep default visibility
+- Shared libraries export `rasm_*` alone through the link options of `.config/cmake/package.cmake`, so entries keep default visibility
 - Results leave through `_Nonnull` out parameters, and no text crosses, as C# adds the subject
 - Names are `rasm_<package>_<operation>` for entries, `Rasm<Package><Kind>` for types, and `RASM_<PACKAGE>_<NAME>` for macros
 - Enumerators take their enumeration's name as prefix (`RasmRhinoStatusDone`), as C enumerators share one scope
