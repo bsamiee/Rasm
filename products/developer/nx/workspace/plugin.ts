@@ -44,7 +44,7 @@ const Options = Schema.Struct({ remoteCacheTimeout: Schema.optionalKey(Schema.Du
 
 const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
     const scoped = Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : [];
-    const lock = ['mise', ...scoped, 'lock', '--bump'];
+    const lock = ['mise', ...scoped, 'lock'];
     const locking = (...mode: readonly string[]) => [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', ...mode]));
     const { dir } = posix.parse(MISE);
     return [
@@ -109,14 +109,11 @@ const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
                     dependsOn: [{ projects: '*', target: 'upgrade--!(mise)', params: 'forward' }],
                     options: {
                         cwd: '.',
-                        commands: [
-                            { apply: ['mise', 'upgrade'], preview: ['mise', 'upgrade', '--dry-run'] },
-                            { apply: lock, preview: [...lock, '--dry-run'] },
-                        ],
+                        commands: [['mise', 'upgrade'], [...lock, '--bump'], lock].map((apply) => ({ apply, preview: [...apply, '--dry-run'] })),
                     },
                     inputs: [{ externalDependencies: [] }],
                     metadata: {
-                        description: `Moves every tool row of ${MISE} to its newest release with mise upgrade, then moves every row of its lock and of each environment lock beside it with mise lock --bump, rows this host installs none of included, once every other upgrade target ran`,
+                        description: `Moves every tool row of ${MISE} to its newest release with mise upgrade, then moves every row of its lock and of each environment lock beside it with mise lock --bump, rows this host installs none of included, and locks the rows that read a version from a lock that moved with mise lock, once every other upgrade target ran`,
                         help: { command: 'mise upgrade --help', example: { options: { dryRun: true } } },
                     },
                 },
