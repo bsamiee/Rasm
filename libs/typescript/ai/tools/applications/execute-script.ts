@@ -2,22 +2,12 @@ import { Report } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import type { Act } from '@rasm/macos-automation/act';
 import { AutomationClient } from '@rasm/macos-automation/client';
-import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Context, Effect, Formatter, Option, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
-import { Tool } from 'effect/ai';
+import { Context, Effect, Formatter, Option, Predicate, Result, type Schema, Struct, UndefinedOr } from 'effect';
+import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const tool = Tool.make('execute_script', {
-    description: "Runs code in the target and returns the script's value. A dialog, hang, or exit of the target returns the call early, and its outcome follows as a finished notice",
-    parameters: Schema.Struct({ code: Schema.String.annotate({ description: 'Source the script runtime of the target runs' }) }),
-    success: Report.schema,
-    failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
-}).annotate(Tool.OpenWorld, false);
+import type { Tools } from '#/tools';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -40,9 +30,8 @@ const Script = Context.Reference<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ExecuteScript = {
-    tool,
     Script,
-    run: Effect.fnUntraced(function* ({ code }: Tool.Parameters<typeof tool>) {
+    run: Effect.fnUntraced(function* ({ code }: Tool.Parameters<typeof Tools.execute_script>) {
         const aim = yield* Target.current;
         const [script, { returnEarly }] = yield* Effect.all([Script, ToolCall]);
         yield* returnEarly(yield* Target.ends);

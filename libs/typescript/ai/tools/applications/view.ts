@@ -1,74 +1,24 @@
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
-import { type Entry, Installed } from '@rasm/macos-automation/application/installed';
+import type { Entry } from '@rasm/macos-automation/application/installed';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { Capture } from '@rasm/macos-automation/capture';
+import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Count, setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Array, Cause, Context, DateTime, Duration, Effect, Equal, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
-import { McpSchema, Tool } from 'effect/ai';
+import { Array, Cause, Context, DateTime, Duration, Effect, Equal, Match, Option, Predicate, Record, Result, Struct, SubscriptionRef, Tuple } from 'effect';
+import { McpSchema, type Tool } from 'effect/ai';
 import { Flag } from 'effect/cli';
 import { Address } from '#/address';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const LIMIT = 6;
+import { Tools } from '#/tools';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Side = setting('longest-side', Count, Flag.withDefault(1568), 'Longest side in pixels of each image a view returns');
-const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
-const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
-    const objects = shown.literals.includes('object');
-    const named = objects ? ['document', 'object'] : ['document'];
-    return Schema.Struct({
-        of: Schema.optionalKey(
-            Schema.Union([
-                shown,
-                Address.At,
-                Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(([x, y, wide, high]: readonly [number, number, number, number]) => x >= 0 && y >= 0 && wide > 0 && high > 0, { expected: 'a rectangle [x, y, width, height] from 0 with a width and height above 0' })),
-            ]).annotate({
-                description: `front when absent; all for every window, one off screen or covered shown from its backing store; ${Report.format.list(named, 'disjunction')} with id; a reference or path as inspect prints it, a status item shown unpressed and a menu item with an outline of its open menus; or a rectangle [x, y, width, height] in pixels of a window image, shown at screen resolution`,
-            }),
-        ),
-        in: Schema.optionalKey(Address.At.annotate({ description: 'Window whose image the rectangle counts pixels of, named where view returned images of more than one' })),
-        id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'document: document a result names; object: id a script result gives the object' : 'Document a result names' })),
-        marks: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draw the frame and reference of each control on the image' })),
-        seconds: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Seconds to record, key frames returned in place of one image' })),
-        frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Most key frames a recording returns: 1 the last state, 2 the first and last whole, more the states between cropped to their change', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
-        into: Schema.optionalKey(Installed.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'an absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Absolute path the recording is also written to as a movie, .mov or .mp4' }))),
-    }).check(
-        Schema.makeFilter(({ of, id, marks = false, seconds, into }: { readonly of?: unknown; readonly id?: string; readonly marks?: boolean; readonly seconds?: number; readonly into?: URL }) => [
-            ...(seconds !== undefined && (marks || of === 'object') ? [{ path: ['seconds'], issue: `not taken with ${Report.format.list(['marks', ...(objects ? ['of:"object"'] : [])], 'disjunction')}` }] : []),
-            ...(into !== undefined && seconds === undefined ? [{ path: ['into'], issue: 'takes seconds' }] : []),
-            ...(id === undefined && (of === 'document' || of === 'object')
-                ? [
-                      {
-                          path: ['id'],
-                          issue: `required with ${Report.format.list(
-                              named.map((each) => `of:"${each}"`),
-                              'disjunction',
-                          )}`,
-                      },
-                  ]
-                : []),
-        ]),
-    );
-};
-const tool = Tool.make('view', {
-    description:
-        'Shows the target as images: front window, every window, one container or control, a document, or an enlarged pixel rectangle of a window image; with seconds, key frames of a recording, each naming the step or event before it. Image lines name their window and pixel size. Act points count pixels of the last whole window image, and crops, element views, failed views, and cropped key frames keep it in place; marks draws each reference a pointer step takes. Changed rectangles of key frames count pixels of the first key frame, and of shows one at screen resolution',
-    parameters: parameters(Shown.pick(['front', 'all', 'document'])),
-    success: Report.schema,
-    failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
-}).annotate(Tool.Destructive, false);
-const rendering = tool.setParameters(parameters(Shown));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -100,7 +50,7 @@ const point = (viewed: (typeof Viewed)['Service'], { instance, state, window }: 
     const live = bounds(listed);
     const held = listed.flatMap(({ number, onScreen }) => (onScreen && !Option.exists(wanted, (at) => at !== number) ? Array.fromNullishOr(viewed[`${number}`]).filter((image) => image.instance === instance) : []));
     const token = Option.flatMap(window, (node) => node.token);
-    const refresh = (value: string) => new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: [Option.getOrElse(token, () => 'pixels')], value })], next: new Call({ tool: tool.name, given: Record.getSomes({ of: token }) }) })));
+    const refresh = (value: string) => new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: [Option.getOrElse(token, () => 'pixels')], value })], next: Call.of(Tools.view, Option.match(token, { onNone: () => ({}), onSome: (of) => ({ of }) })) })));
     const placed: Result.Result<(typeof Viewed)['Service'][string], Error> = Array.match(held, {
         onEmpty: () => Result.fail(refresh('no image of shown window')),
         onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : Result.fail(new Cause.IllegalArgumentError(Report.text(Report.of({ in: 'required', images: several.map(Struct.get('named')) }))))),
@@ -159,13 +109,13 @@ const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance'
     const read = yield* server.capture({ instance, source, longestSide: Option.some(side), mode: asked });
     const state = Option.match(Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), instance), { onNone: () => snapshot.state, onSome: Struct.get('state') });
     const numbers: readonly number[] = asked._tag === 'still' && source._tag === 'windows' ? source.numbers : [];
-    const [named, reopen] = [captions(state), Target.open(name)];
+    const named = captions(state);
     const [taken, unread] = Array.partition(read, (each, at) => Result.mapError(each, (failure) => ({ failure, number: Option.fromUndefinedOr(numbers[at]) })));
     const subjects = source._tag === 'windows' ? unread.flatMap(({ number }) => Option.toArray(Option.map(number, (held) => (named[`${held}`] ?? [`${held}`]).join(' ')))) : crop;
     const reasons = Array.dedupe(unread.map(({ failure }) => failure.message));
     const lines = [
         ...frames({ instance, state, before: snapshot.state }, source, taken, crop),
-        ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: new Row({ head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: new Call({ tool: reopen.tool, given: { ...reopen.given, activate: true } }) }) }]),
+        ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: new Row({ head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: Target.open(name, { activate: true }) }) }]),
     ];
     const movie = asked._tag === 'recording' ? Array.fromNullishOr(asked.movie).map((url) => ({ line: new Row({ head: ['movie'], value: Format.path(url) }) })) : [];
     return Array.isReadonlyArrayEmpty(taken) ? yield* refuse(lines.map(({ line }) => line)) : [...movie, ...lines];
@@ -181,8 +131,7 @@ const element = Effect.fnUntraced(function* (target: Effect.Success<typeof Targe
         const root = Array.findFirst(windows(target.live.state), (each) => (each.container === held.ref ? Option.some(each.number) : Option.none()));
         const whole = Option.firstSomeOf([root, ...(Option.isNone(part) ? [Option.fromUndefinedOr(within.window), front(target.live.state)] : [])]);
         const source: Option.Option<Capture['source']> = unseen ? Option.none() : Option.firstSomeOf([Option.map(whole, (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), part]);
-        const step = unseen ? { pointer: named, button: 'none' } : { at: named };
-        return Effect.fromOption(source, () => refuse([new Row({ head: [named], value: 'not in view', call: new Call({ tool: 'act', given: { steps: [step] } }) })])).pipe(Effect.flatMap((taken) => capture(target.live, taken, mode, [`crop ${named}`])));
+        return Effect.fromOption(source, () => refuse([new Row({ head: [named], value: 'not in view', call: Call.of(Tools.act, { steps: [unseen ? { pointer: named, button: 'none' } : { at: named }] }) })])).pipe(Effect.flatMap((taken) => capture(target.live, taken, mode, [`crop ${named}`])));
     });
     const openers = shown.filter(({ held, within }) => held._tag === 'control' && held.opens !== undefined && within.kind !== 'statusItem');
     const opened = yield* Effect.forEach(openers, ({ held }) => Address.read(target, { _tag: 'menu', ref: held.ref }));
@@ -205,9 +154,7 @@ const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeo
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const View = {
-    tool,
-    rendering,
-    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, marks = false, seconds, frames: limit, into }: Tool.Parameters<typeof rendering>) {
+    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, marks = false, seconds, frames: limit, into }: Tool.Parameters<typeof Tools.rendering>) {
         const target = yield* Effect.cached(Target.current);
         const read = yield* Effect.cached(Effect.flatMap(target, (aim) => Address.read(aim)));
         const marked = yield* Effect.when(read, Effect.succeed(marks));
@@ -227,7 +174,7 @@ const View = {
                         return yield* capture(live, { _tag: 'windows', numbers }, mode);
                     }
                     const item = Array.findFirst(Address.list(yield* read), ({ element: held, containers, token }) => (held._tag === 'control' && Array.lastNonEmpty(containers).kind === 'statusItem' ? token : Option.none()));
-                    return yield* refuse([new Row({ head: ['windows'], value: 'none shown', call: Option.match(item, { onNone: () => Target.open(row.name), onSome: (at) => new Call({ tool: 'act', given: { steps: [{ at }] } }) }) })]);
+                    return yield* refuse([new Row({ head: ['windows'], value: 'none shown', call: Option.match(item, { onNone: () => Target.open(row.name), onSome: (at) => Call.of(Tools.act, { steps: [{ at }] }) }) })]);
                 }),
             ),
             Match.when('document', () => Effect.flatMap(named, (held) => document(held, mode))),
@@ -259,7 +206,6 @@ const View = {
     Side,
     Viewed,
     Render,
-    limit: LIMIT,
     present,
     front,
     frames,

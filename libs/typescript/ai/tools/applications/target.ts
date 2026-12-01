@@ -6,6 +6,8 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Array, Cause, Context, Data, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Layer, Number, Option, PubSub, Record, Result, Schema, SchemaGetter, Stream, String, Struct, SubscriptionRef } from 'effect';
+import type { Tool } from 'effect/ai';
+import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -195,7 +197,7 @@ const attach =
                         }),
                 ),
         );
-const open = (application: string) => new Call({ tool: 'applications', given: { action: 'open', application } });
+const open = (application: string, given: Omit<Tool.ParametersEncoded<typeof Tools.applications>, 'action' | 'application'> = {}) => Call.of(Tools.applications, { action: 'open', application, ...given });
 const reportStanding = (name: string) => (found: Option.Option<Instance>) => {
     const lines = Option.match(Option.map(found, Struct.get('state')), {
         onNone: () => [new Row({ head: [name, 'not running'] })],

@@ -10,11 +10,12 @@ import type { Source } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Array, ByteSize, Cause, Context, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
-import { Tool } from 'effect/ai';
+import { Array, ByteSize, Cause, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import type { Tool } from 'effect/ai';
 import { Address } from '#/address';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
+import { Tools } from '#/tools';
 import { View } from '#/view';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,66 +39,7 @@ const PROOFS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Position = Schema.Union([Address.At, Wire.Input.fields.pointer]);
-const seconds = (description: string) =>
-    Schema.optionalKey(Schema.Finite.annotate({ description }).pipe(Schema.decodeTo(Wire.Step.cases.hold.fields.hold, SchemaTransformation.transform({ decode: (given: number) => Duration.toMillis(Duration.seconds(given)), encode: (millis: number) => Duration.toSeconds(Duration.millis(millis)) }))));
-const timing = {
-    hold: seconds('Seconds from down to up, a drag or scroll spread across them'),
-    every: seconds('Seconds from one press start to the next'),
-    jitter: seconds('Seconds each press start varies by'),
-    count: Wire.Step.cases.key.fields.count.annotate({ description: 'Presses, 2 a double click' }),
-    edge: Wire.Step.cases.key.fields.edge.annotate({ description: 'The one edge posted, a later step posting the other' }),
-};
-const bodies = {
-    key: Wire.Step.cases.key.mapFields(
-        (fields) => ({
-            ...Struct.omit(fields, ['from']),
-            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            key: fields.key.annotate({ description: 'One character, a key name, or a virtual key code' }),
-            at: Schema.optionalKey(Address.At.annotate({ description: 'Element the key goes to, the key window when absent' })),
-            ...timing,
-        }),
-        { unsafePreserveChecks: true },
-    ),
-    pointer: Wire.Step.cases.pointer.mapFields(
-        (fields) => ({
-            ...Struct.omit(fields, ['from', 'windows']),
-            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            pointer: Position.annotate({ description: 'Element, or [x, y] in pixels of a window image view returned, pen pressure 0 to 1 and tilt x, y -1 to 1 following' }),
-            path: Schema.optionalKey(Schema.Array(Position).annotate({ description: 'Positions moved through after the first: a drag, stroke, or hover path' })),
-            button: fields.button.annotate({ description: 'left when absent, none hovers' }),
-            by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
-            unit: fields.unit.annotate({ description: 'pixel when absent' }),
-            ...timing,
-            in: Schema.optionalKey(Address.At.annotate({ description: 'Window whose image the points count pixels of, where view returned several' })),
-        }),
-        { unsafePreserveChecks: true },
-    ),
-    press: Wire.Step.cases.press.mapFields(
-        (fields) => ({
-            ...Struct.omit(fields, ['from']),
-            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            at: Address.At,
-            action: fields.action.annotate({ description: 'Accessibility action as inspect prints it, default press when absent' }),
-            to: fields.to.annotate({ description: 'Value set: toggle state, number, ISO 8601 date, text, option label, or window frame [[x, y], [width, height]]; text on the clipboard reference copies it' }),
-            range: fields.range.annotate({ description: 'Text selected, [location, length] or the text itself, replaced where to is text' }),
-        }),
-        { unsafePreserveChecks: true },
-    ),
-    hold: Wire.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: fields.modifiers.annotate({ description: 'Modifiers held for hold, no key or pointer' }), hold: timing.hold.schema })),
-};
-const Step = Schema.Union([bodies.key, bodies.pointer, bodies.press, bodies.hold]).pipe(Schema.toTaggedUnion('_tag'));
-const tool = Tool.make('act', {
-    description:
-        'Runs steps on the target in order and stops at the first failure. A step is at (press an element, to sets its value, range selects its text), key, pointer (click, drag, hover, or scroll at an element or at a pixel of a window image view returned), or modifiers with hold. An element is a reference or label path as inspect prints it: pressing its opener first reaches one in a closed container, and one an earlier step opens resolves after the opening step. Results on one handle answer in call order',
-    parameters: Schema.Struct({
-        steps: Schema.Array(Step).check(Schema.isMinLength(1)),
-        record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Record the front window, else what the first step aims at, while the steps run, and return key frames' })),
-    }),
-    success: Report.schema,
-    failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
-}).annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.OpenWorld, false)));
+const Step = Tools.act.parametersSchema.fields.steps.value;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -128,15 +70,12 @@ const aim = Wire.Step.match({
 const locate = ({ element, containers }: Parameters<typeof Address.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const place = (at: number | Sample, windows: readonly number[]) => ({ at, windows });
 const ends = (outcome: Delivered) => Result.isFailure(outcome) || outcome.success.proof === 'exit';
-const remedies = (application: string): Partial<Record.ReadonlyRecord<typeof ApplicationFailure.Reason.Type, Call>> => {
-    const open = Target.open(application);
-    return {
-        ...Struct.Record(['notOpen', 'absent', 'undelivered'], new Call({ tool: 'inspect', given: {} })),
-        ...Struct.Record(['noChangeSeen', 'unansweredMayHaveRun'], new Call({ tool: View.tool.name, given: { of: 'front' } })),
-        ...Struct.Record(['noBackingStore', 'frontElsewhere'], new Call({ tool: open.tool, given: { ...open.given, activate: true } })),
-        alreadyRunning: new Call({ tool: open.tool, given: { ...open.given, new: true } }),
-    };
-};
+const remedies = (application: string): Partial<Record.ReadonlyRecord<typeof ApplicationFailure.Reason.Type, Call>> => ({
+    ...Struct.Record(['notOpen', 'absent', 'undelivered'], Call.of(Tools.inspect, {})),
+    ...Struct.Record(['noChangeSeen', 'unansweredMayHaveRun'], Call.of(Tools.view, { of: 'front' })),
+    ...Struct.Record(['noBackingStore', 'frontElsewhere'], Target.open(application, { activate: true })),
+    alreadyRunning: Target.open(application, { new: true }),
+});
 const unread =
     (subject: string) =>
     ({ message }: Error) =>
@@ -210,7 +149,7 @@ const send = Effect.fnUntraced(function* (target: Current, state: Instance['stat
     const drawn = yield* Effect.transposeOption(Option.map(operation, (payload) => Effect.result(Effect.flatMap(linked(target.row), Option.match({ onNone: () => new Cause.NoSuchElementError(`linked source of ${target.row.name}`), onSome: (from) => from.operate(payload) })))));
     const source = Option.filter(Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(aim(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]), () => record);
     const acted = yield* Effect.when(
-        server.act({ instance: target.live.instance, steps: Array.map(entries, (each) => each.step), ...Option.getOrUndefined(Option.map(source, (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: View.limit } }))) }),
+        server.act({ instance: target.live.instance, steps: Array.map(entries, (each) => each.step), ...Option.getOrUndefined(Option.map(source, (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }))) }),
         Effect.succeed(Option.match(drawn, { onNone: Function.constTrue, onSome: (answer) => Result.isFailure(answer) && step._tag === 'pointer' })),
     );
     const outcomes: readonly Delivered[] = Option.match(acted, {
@@ -321,9 +260,8 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Act = {
-    tool,
     remedies,
-    run: Effect.fnUntraced(function* ({ steps, record = false }: Tool.Parameters<typeof tool>) {
+    run: Effect.fnUntraced(function* ({ steps, record = false }: Tool.Parameters<typeof Tools.act>) {
         const target = yield* Target.current;
         const { row, live } = target;
         const [maps, { awaitRunning }] = yield* Effect.all([InterfaceMap.Store, ToolCall]);

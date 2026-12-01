@@ -37,12 +37,6 @@ const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 const REFERENCE = /^@\p{L}(?<ref>\p{Nd}+)$/u;
 const APPLICATION = Element.Scope.cases.application.make({});
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const At = Schema.NonEmptyString.annotate({
-    description: 'Reference a result printed (@a12), path find prints for a remembered item (File > Export… > Units), or labels from the outer container in joined by > (New Document > Units), matched ignoring case, accents, and punctuation',
-});
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const Last = Context.Reference<Option.Option<Address>>('@rasm/application-tools/address/Last', { defaultValue: Option.none });
@@ -439,7 +433,7 @@ const reach = Effect.fnUntraced(function* (target: Current, at: string) {
     const filled = Option.filter(yield* Handle.use((handle) => handle.get(Last)), () => Option.exists(pages, Array.isReadonlyArrayNonEmpty));
     return yield* Effect.fromResult(Option.match(filled, { onNone: () => tried, onSome: (now) => resolve(now, at) }));
 });
-const Address = { At, Last, Source, lastOf, refer, formatFact, read, reach, fill, get, locate, list, recall, route, resolve, find, open, intern, narrow, close } as const;
+const Address = { Last, Source, lastOf, refer, formatFact, read, reach, fill, get, locate, list, recall, route, resolve, find, open, intern, narrow, close } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

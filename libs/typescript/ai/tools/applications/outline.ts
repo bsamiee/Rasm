@@ -7,8 +7,10 @@ import { Element } from '@rasm/macos-automation/element';
 import { Handle } from '@rasm/mcp/server';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Equal, Function, HashMap, HashSet, Match, Option, Order, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
+import type { Tool } from 'effect/ai';
 import { Address } from '#/address';
 import { Target } from '#/target';
+import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,7 +25,7 @@ interface Marks {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CUTS = ['text', 'options', 'rows', 'containers'] as const;
-const KEPT = { options: 6, rows: 20, words: 6, showing: 8 } as const;
+const KEPT = { options: 6, words: 6, showing: 8 } as const;
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 const NAMING = /[\p{L}\p{N}]/u;
 const TITLE_BAR: ReadonlySet<string> = new Set(['AXCloseButton', 'AXMinimizeButton', 'AXZoomButton', 'AXFullScreenButton']);
@@ -52,7 +54,7 @@ const NOUNS = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inspect = (given: Call['given']) => new Call({ tool: 'inspect', given });
+const inspect = (given: Tool.ParametersEncoded<typeof Tools.inspect>) => (after: Option.Option<string>) => Call.of(Tools.inspect, Option.match(after, { onNone: () => given, onSome: (at) => ({ ...given, after: at }) }));
 const label = (held: Readonly<Record<string, string | number | boolean | undefined>>) =>
     Record.collect(
         Record.filter(held, (value): value is string | number | true => value !== undefined && value !== false && value !== ''),
@@ -114,6 +116,7 @@ const nest = (marks: Marks, within: Option.Option<Container>, children: readonly
 const container = (marks: Marks, held: Container): Row => {
     const { read, gone } = marks;
     const token = Address.refer(held.kind, held.ref);
+    const listing = inspect({ in: token });
     const said = new Set((members(read).get(held.ref) ?? []).flatMap(({ name, value }) => [...Option.toArray(name), ...Option.toArray(value)]));
     const below = nest(marks, Option.some(held), held.children);
     const rows = [
@@ -136,13 +139,13 @@ const container = (marks: Marks, held: Container): Row => {
             }),
             ...below.facts,
             ...Record.collect(
-                Record.filter({ unreadable: new Call({ tool: 'view', given: { of: token } }), truncated: inspect({ in: token }) }, (_, key) => held[key]),
+                Record.filter({ unreadable: Call.of(Tools.view, { of: token }), truncated: listing(Option.none()) }, (_, key) => held[key]),
                 (key, call) => `${key} - ${Call.text(call)}`,
             ),
         ],
         pinned: held.asking || rows.some(({ pinned }) => pinned === true),
         rows,
-        call: inspect({ in: token }),
+        more: listing,
     });
 };
 const control = (marks: Marks, within: Option.Option<Container>, held: typeof Element.cases.control.Type, whole: boolean): Row => {
@@ -173,7 +176,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
     const naming = Option.exists(name, joins) ? ['group'] : Option.toArray(Option.map(name, Format.quoted));
     const fact = Option.filter(Option.fromUndefinedOr(held.value), () => Array.isReadonlyArrayEmpty(inline) && attribute !== 'AXValue' && held.kind !== 'label');
     const role = { default: Option.exists(within, (sat) => sat.default === held.ref), cancel: Option.exists(within, (sat) => sat.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
-    const kept = held.kind === 'multi' ? { cut: CUTS.indexOf('rows'), through: KEPT.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
+    const kept = held.kind === 'multi' ? { cut: CUTS.indexOf('rows'), through: Tools.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
     const rows = [
         ...(held.runs ?? []).map(({ range, text: run, attributes }) => new Row({ head: [], value: print(run), facts: [...label({ range: print({ _tag: 'range', ...range }) }), ...Record.collect(attributes, (key, value) => `${key}: ${print(value)}`)] })),
         ...below.rows.map((each, at) => (at > kept.through ? new Row({ ...each, cut: kept.cut }) : each)),
@@ -231,7 +234,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
             ...below.facts,
         ],
         pinned: Record.some({ ...role, selected: held.selected !== undefined, answer: held.kind === 'action' && Option.exists(within, (sat) => sat.asking), below: rows.some(({ pinned }) => pinned === true) }, (on) => on === true),
-        ...(Array.isReadonlyArrayEmpty(rows) ? {} : { rows, call: inspect({ in: token }) }),
+        ...(Array.isReadonlyArrayEmpty(rows) ? {} : { rows, more: inspect({ in: token }) }),
         ...(held.kind === 'label' ? { cut: CUTS.indexOf('text') } : {}),
     });
 };
@@ -311,7 +314,7 @@ const page = (held: Row, after: Option.Option<Node>): Result.Result<readonly Row
                 Option.match(
                     Array.findFirstIndex(rows, ({ head }) => Option.contains(Array.head(head), token)),
                     {
-                        onNone: () => Result.fail(Unmatched.of({ subject: ['item', ...Array.fromNullishOr(held.call).map((call) => `of ${Call.text(call)}`)].join(' '), query: Option.some(token), candidates: rows.flatMap(({ head }) => Array.take(head, 1)) })),
+                        onNone: () => Result.fail(Unmatched.of({ subject: ['item', ...Array.fromNullishOr(held.more).map((more) => `of ${Call.text(more(Option.none()))}`)].join(' '), query: Option.some(token), candidates: rows.flatMap(({ head }) => Array.take(head, 1)) })),
                         onSome: (found) => Result.succeed(found + 1),
                     },
                 ),
@@ -322,7 +325,7 @@ const page = (held: Row, after: Option.Option<Node>): Result.Result<readonly Row
 const render = (read: Address, { in: within = Option.none(), after = Option.none(), changed = HashSet.empty() }: { readonly in?: Option.Option<Node>; readonly after?: Option.Option<Node>; readonly changed?: HashSet.HashSet<typeof Element.Ref.Type> } = {}) => {
     const marks: Marks = { read, changed, gone: new Map() };
     const held: Result.Result<Row, Unmatched> = Option.match(within, {
-        onNone: () => Result.succeed(new Row({ head: [], rows: survey(marks), call: inspect({}) })),
+        onNone: () => Result.succeed(new Row({ head: [], rows: survey(marks), more: inspect({}) })),
         onSome: (node) =>
             node.live
                 ? Option.match(Address.get(read, node.element.ref), {
@@ -335,7 +338,7 @@ const render = (read: Address, { in: within = Option.none(), after = Option.none
                           ...Option.getOrUndefined(
                               Option.map(
                                   Option.filter(node.token, () => node.element._tag === 'container'),
-                                  (token) => ({ rows: Address.recall(read, node.element.locator).map(mention(read, false)), call: inspect({ in: token }) }),
+                                  (token) => ({ rows: Address.recall(read, node.element.locator).map(mention(read, false)), more: inspect({ in: token }) }),
                               ),
                           ),
                       }),
@@ -343,13 +346,13 @@ const render = (read: Address, { in: within = Option.none(), after = Option.none
     });
     return Result.flatMap(held, (line) => page(line, after));
 };
-const hits = (read: Address, found: readonly Node[], given: Call['given'], after: Option.Option<Node> = Option.none()) => {
+const hits = (read: Address, found: readonly Node[], given: Tool.ParametersEncoded<typeof Tools.inspect>, after: Option.Option<Node> = Option.none()) => {
     const rows = found.map((node) => {
         const line = mention(read)(node);
         const openers = Result.match(Address.open(read, node), { onFailure: Array.empty<string>, onSuccess: (chain) => chain.flatMap(({ token }) => Option.toArray(token)) });
         return new Row({ ...line, facts: [...(line.facts ?? []), ...label({ 'opened by': openers.join(', ') })] });
     });
-    return page(new Row({ head: [], rows, call: inspect(given) }), after);
+    return page(new Row({ head: [], rows, more: inspect(given) }), after);
 };
 const changes = (before: Address, after: Address, touched: ReadonlySet<typeof Element.Ref.Type>): readonly Row[] => {
     const steady = (element: Element): readonly (typeof Element.Ref.Type)[] => element.children.flatMap((child) => (child._tag === 'container' || (child._tag === 'control' && child.kind === 'row') ? [] : [child.ref, ...steady(child)]));
@@ -435,7 +438,7 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
     ];
     return verb !== undefined || Array.isReadonlyArrayNonEmpty(departures) || !target.targets(instance) ? [new Row({ head: [name, ...Array.fromNullishOr(verb)], facts: departures, pinned: true })] : [];
 });
-const Outline = { subject, caption, render, hits, changes, clipboard, scroll, shortcut, nouns: NOUNS, say: SAY, rows: KEPT.rows } as const;
+const Outline = { subject, caption, render, hits, changes, clipboard, scroll, shortcut, nouns: NOUNS, say: SAY } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

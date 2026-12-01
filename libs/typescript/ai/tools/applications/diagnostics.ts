@@ -7,30 +7,18 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { Folders } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
-import { Tool } from 'effect/ai';
+import type { Tool } from 'effect/ai';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
+import type { Tools } from '#/tools';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIMIT = 50;
 const BY_VALUE = Order.mapInput(Order.Number, Number.parseFloat);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const LogRecord = Schema.fromJsonString(Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) }));
-const tool = Tool.make('diagnostics', {
-    description: 'Reads diagnostics newest first: server log lines without application; with one, its crash, hang, and diagnostic reports, samples taken while unresponsive, and its own errors, faults, and lines in the unified log',
-    parameters: Schema.Struct({
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'Application as applications lists it, the server itself when absent' })),
-        since: AutomationClient.Diagnostics.fields.since.annotate({ description: 'Seconds back from now, else since the instance launched' }),
-        limit: AutomationClient.Diagnostics.fields.limit.annotate({ description: 'Most reports, log lines, and unified log events returned', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
-        find: AutomationClient.Diagnostics.fields.find.annotate({ description: 'Text a log line or unified log event holds, ignoring case, searched before the limit applies' }),
-    }),
-    success: Report.schema,
-    failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
-}).annotate(Tool.Readonly, true);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -52,9 +40,8 @@ const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; 
     });
 };
 const Diagnostics = {
-    tool,
     Logs,
-    run: Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<typeof tool>) {
+    run: Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<typeof Tools.diagnostics>) {
         const [server, { logs: logFolder }] = yield* Effect.all([AutomationClient, Folders]);
         const read = yield* UndefinedOr.match(application, {
             onUndefined: () => Effect.succeed({ folders: [{ url: pathToFileURL(logFolder), glob: '*.log' }] }),

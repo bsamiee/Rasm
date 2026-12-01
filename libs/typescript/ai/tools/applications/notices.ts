@@ -9,6 +9,7 @@ import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Reco
 import { Address } from '#/address';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
+import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,8 +83,8 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
         const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(asked.default), cancel: Option.fromUndefinedOr(asked.cancel) }), (role, ref) => [`${ref}`, role] as const));
         const answers = asked.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Format.quoted), Address.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
         const field = Array.fromNullishOr(asked.secure).flatMap(({ ref, label }) => [['secure', Address.refer('text', ref), ...Array.fromNullishOr(label).map(Format.quoted)].join(' '), 'person fills field']);
-        const answer = Option.map(Option.fromUndefinedOr(asked.default), (ref) => new Call({ tool: 'act', given: { steps: [{ at: Address.refer('action', ref) }] } }));
-        const read = new Call({ tool: 'inspect', given: { in: Address.refer(asked.kind, asked.container) } });
+        const answer = Option.map(Option.fromUndefinedOr(asked.default), (ref) => Call.of(Tools.act, { steps: [{ at: Address.refer('action', ref) }] }));
+        const read = Call.of(Tools.inspect, { in: Address.refer(asked.kind, asked.container) });
         return new Row({
             head: head(asked),
             ...Array.match(asked.text, { onEmpty: () => ({}), onNonEmpty: (lines) => ({ value: Format.quoted(lines.join(' ')) }) }),

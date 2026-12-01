@@ -3,54 +3,28 @@ import { Format } from '@rasm/format';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
-import { Handle, Handles } from '@rasm/mcp/server';
-import { Array, Context, Duration, Effect, Fiber, HashSet, Match, Number, Option, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
-import { Tool } from 'effect/ai';
-import { Act } from '#/act';
+import { Handle } from '@rasm/mcp/server';
+import { Array, Duration, Effect, Fiber, HashSet, Match, Number, Option, Record, Result, Stream, Struct, UndefinedOr } from 'effect';
+import type { Tool } from 'effect/ai';
 import { Address } from '#/address';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Clipboard = Schema.Literal('clipboard');
-const tool = Tool.make('inspect', {
-    description: 'Reads the target interface as an outline of containers and controls led by the references act and view take, and searches shown and remembered items of its interface map',
-    parameters: Schema.Struct({
-        in: Schema.optionalKey(
-            Schema.Union([Clipboard, Address.At]).annotate({
-                description: `Container or control read alone, by reference or path: a menu item reads its menu, a multi ${Outline.rows} of its rows, a text control its style runs, any other control its value, range, frame, and actions; clipboard reads the clipboard, and every container reads when absent`,
-            }),
-        ),
-        find: Schema.optionalKey(Schema.String.annotate({ description: 'Text searched in labels, values, and help of everything shown and remembered, or of in alone; each hit prints the reference or path act takes' })),
-        kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Kind of control find keeps, or every control of that kind without find' })),
-        unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'true lists items with a menu, dialog, popover, or options the interface map never saw open' })),
-        after: Schema.optionalKey(Address.At.annotate({ description: 'Reference a more line names, continuing its list' })),
-        wait: Schema.optionalKey(
-            Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({
-                description: 'Most seconds to wait for a target change, with no wait after a change since the last read',
-            }),
-        ),
-    }),
-    success: Report.schema,
-    failure: Schema.ErrorInstance(),
-    dependencies: [Handle],
-}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Handles.Instructions, ['Containers read in an application join its interface map; search the map with inspect find before opening a menu or dialog, and act on a remembered hit by its printed path.'])));
+import { Tools } from '#/tools';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const descend = (read: Address, ref: typeof Element.Ref.Type): ReturnType<typeof Address.list> => Option.toArray(Address.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
 const list = (multi: typeof Element.cases.control.Type) => multi.children.filter(Element.isAnyOf(['control'])).filter((child) => child.kind === 'row');
 const Inspect = {
-    tool,
-    run: Effect.fnUntraced(function* ({ in: within, find: query, kind, after, wait, unopened = false }: Tool.Parameters<typeof tool>) {
+    run: Effect.fnUntraced(function* ({ in: within, after, wait, ...search }: Tool.Parameters<typeof Tools.inspect>) {
         const [server, target, handle] = yield* Effect.all([AutomationClient, Target.current, Handle]);
         const { row, live } = target;
-        if (within === Clipboard.literal) {
+        if (within === Tools.inspect.parametersSchema.fields.in.schema.members[0].literal) {
             const [subject, clipboard] = yield* Effect.all([Outline.subject(row.name, live), Effect.flatMap(server.pasteboard({ content: true }), (pasteboard) => Outline.clipboard(live.instance, pasteboard, true))]);
             return new Report({ rows: [...subject, ...clipboard] });
         }
-        const searched = Option.liftPredicate(Record.getSomes({ find: Option.fromUndefinedOr(query), kind: Option.fromUndefinedOr(kind), unopened: Option.liftPredicate<Schema.Json>(unopened, Boolean) }), (given) => !Record.isEmptyRecord(given));
+        const { find: query, kind, unopened = false } = search;
+        const searched = Option.liftPredicate(search, () => query !== undefined || kind !== undefined || unopened);
         const before = yield* Address.lastOf(live.instance);
         const next = yield* Option.fromUndefinedOr(wait).pipe(
             Option.map((seconds) =>
@@ -94,7 +68,7 @@ const Inspect = {
         const reading = Option.filter(scope, () => Option.isNone(shelved)).pipe(
             Option.flatMap((node): Option.Option<typeof Element.Scope.Type> =>
                 Match.value(node).pipe(
-                    Match.when({ live: true, element: { _tag: 'control', kind: 'multi' } }, ({ element }) => Option.some({ _tag: 'rows' as const, ref: element.ref, from: offset, count: Outline.rows })),
+                    Match.when({ live: true, element: { _tag: 'control', kind: 'multi' } }, ({ element }) => Option.some({ _tag: 'rows' as const, ref: element.ref, from: offset, count: Tools.rows })),
                     Match.when({ live: true, element: { _tag: 'control', kind: 'text' } }, ({ element }) => Option.some({ _tag: 'text' as const, ref: element.ref })),
                     Match.when({ live: true, element: { _tag: 'control', kind: (held: (typeof Element.cases.control.Type)['kind']) => held !== 'choice', opens: Match.number } }, ({ element }) => Option.some({ _tag: 'menu' as const, ref: element.ref })),
                     Match.when({ live: true }, ({ containers }) => Option.some({ _tag: 'container' as const, ref: Array.lastNonEmpty(containers).ref })),
@@ -115,7 +89,7 @@ const Inspect = {
         const unread = Option.getOrElse(pages, () => []).flatMap(({ token, count, read: fetched }) => {
             const left = count - Result.getOrElse(fetched, () => 0);
             const refused = Result.match(fetched, { onSuccess: Array.empty<string>, onFailure: ({ message }) => [message] });
-            return left > 0 ? [new Row({ head: [token], facts: [`${Report.format.count(left, Outline.nouns.row)} unread`, ...refused], call: new Call({ tool: tool.name, given: { in: token } }), pinned: true })] : [];
+            return left > 0 ? [new Row({ head: [token], facts: [`${Report.format.count(left, Outline.nouns.row)} unread`, ...refused], call: Call.of(Tools.inspect, { in: token }), pinned: true })] : [];
         });
         const merged = Option.getOrElse(yield* handle.get(Address.Last), () => read);
         const lines = yield* Effect.fromResult(
@@ -155,14 +129,12 @@ const Inspect = {
             const [rows, token] = [list(multi), Address.refer(multi.kind, multi.ref)];
             const last = yield* Array.last(rows);
             const left = UndefinedOr.map(multi.total, (total) => total - asked.from - rows.length);
-            return yield* Option.liftPredicate(new Row({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: new Call({ tool: tool.name, given: { ...Option.getOrUndefined(searched), in: token, after: Address.refer(last.kind, last.ref) } }), pinned: true }), () =>
+            return yield* Option.liftPredicate(new Row({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: Call.of(Tools.inspect, { ...Option.getOrUndefined(searched), in: token, after: Address.refer(last.kind, last.ref) }), pinned: true }), () =>
                 UndefinedOr.match(left, { onUndefined: () => rows.length >= asked.count, onDefined: (count) => count > 0 }),
             );
         });
         const answer = Array.findFirst(Address.list(shown), ({ element }) => (element._tag === 'container' && element.asking ? Option.some(element) : Option.none())).pipe(
-            Option.flatMap((held) =>
-                Option.map(Option.fromUndefinedOr(held.default ?? held.cancel), (ref) => new Row({ head: [Address.refer(held.kind, held.ref)], facts: Struct.keys(Struct.pick(held, ['asking'])), call: new Call({ tool: Act.tool.name, given: { steps: [{ at: Address.refer('action', ref) }] } }), pinned: true })),
-            ),
+            Option.flatMap((held) => Option.map(Option.fromUndefinedOr(held.default ?? held.cancel), (ref) => new Row({ head: [Address.refer(held.kind, held.ref)], facts: Struct.keys(Struct.pick(held, ['asking'])), call: Call.of(Tools.act, { steps: [{ at: Address.refer('action', ref) }] }), pinned: true }))),
         );
         return new Report({
             rows: [

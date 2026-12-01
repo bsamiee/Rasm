@@ -11,6 +11,7 @@ import { ExecuteScript } from '#/execute-script';
 import { Inspect } from '#/inspect';
 import { Notices } from '#/notices';
 import { Target } from '#/target';
+import { Tools } from '#/tools';
 import { View } from '#/view';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -23,8 +24,8 @@ const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const tools = Toolkit.make(Applications.tool, View.tool, Inspect.tool, Act.tool, ExecuteScript.tool, Diagnostics.tool);
-const rendering = Toolkit.make(Applications.tool, View.rendering, Inspect.tool, Act.tool, ExecuteScript.tool, Diagnostics.tool);
+const tools = Toolkit.make(Tools.applications, Tools.view, Tools.inspect, Tools.act, Tools.execute_script, Tools.diagnostics);
+const rendering = Toolkit.make(Tools.applications, Tools.rendering, Tools.inspect, Tools.act, Tools.execute_script, Tools.diagnostics);
 const handlers = Effect.all({
     applications: bind(Applications.run),
     view: bind(View.run),
@@ -35,8 +36,8 @@ const handlers = Effect.all({
 });
 const ApplicationTools = Object.assign(tools, {
     settings: [View.Side] as const,
-    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof typeof tools.tools, typeof ExecuteScript.tool.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
-        const options = { descriptions: { ...descriptions, execute_script: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Applications.tool.name, View.tool.name, Inspect.tool.name, Act.tool.name] };
+    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof typeof tools.tools, typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
+        const options = { descriptions: { ...descriptions, [Tools.execute_script.name]: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Tools.applications.name, Tools.view.name, Tools.inspect.name, Tools.act.name] };
         return Layer.merge(seams.render === undefined ? Layer.provide(Handles.toolkit(tools, options), tools.toLayer(handlers)) : Layer.provide(Handles.toolkit(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
             Layer.provide(Target.layer),
             Layer.provide(
