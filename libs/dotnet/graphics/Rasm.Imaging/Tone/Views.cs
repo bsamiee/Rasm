@@ -1,5 +1,7 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Pixels;
 using TinyEXR;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -31,6 +33,34 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     public ColorTransform Formed(ColorEncoding source, ColorEncoding target) =>
         ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
+
+    // --- [LEGEND]
+
+    public PixelPass Legend(ColorEncoding working, float low, float high, PixelExtent samples) =>
+        new PixelPass.Point(
+            new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, samples, samples, block => {
+                Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
+                for (int x = 0; x < ramp.Length; x++)
+                    ramp[x] = new Vector4(new Vector3((float)x / (ramp.Length - 1)), 1f);
+            }))),
+            ColorTransform.Of([
+                new ColorTransform.Log(LogCurve.Allocation(float.Log2(Metering.MiddleGray) + low, float.Log2(Metering.MiddleGray) + high, 0f), Inverted: true),
+                Formed(working, Signal.IfNone(working)),
+            ]));
+
+    public static Seq<(Vector4 Color, float Low, float High)> Bands(ReadOnlySpan<Vector4> rendered, float low, float high) {
+        (Seq<(Vector4 Color, float Low, float High)> bands, int start, float step) = ([], 0, (high - low) / (rendered.Length - 1));
+        for (int at = 1; at <= rendered.Length; at++) {
+            if (at < rendered.Length && rendered[at] == rendered[start])
+                continue;
+            if (at - start > 1)
+                bands = bands is [.., var last] && last.Color == rendered[start]
+                    ? bands.Take(bands.Count - 1).Add(last with { High = low + ((at - 1) * step) })
+                    : bands.Add((rendered[start], low + (start * step), low + ((at - 1) * step)));
+            start = at;
+        }
+        return bands;
+    }
 
     // --- [TABLES]
 

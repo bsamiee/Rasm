@@ -34,22 +34,24 @@ internal sealed partial class SavedChannel {
 
     private const ushort IdMask = 0x7FFF;
 
-    public static readonly SavedChannel Distance = new(RenderWindow.StandardChannels.DistanceFromCamera, "Depth", None,
+    public static readonly SavedChannel Distance = new(RenderWindow.StandardChannels.DistanceFromCamera, "Depth", None, associated: false,
         static (_, plane, reader, _) => Seq(
             reader.Naming.Depth(plane), new ExrLayer<PixelPass>("InverseDepth", new PixelPass.Positional(plane, new PositionalOperation.Reciprocal()), ExrChannels.Z)));
-    public static readonly SavedChannel Normals = new(RenderWindow.StandardChannels.NormalXYZ, "Normal", None,
+    public static readonly SavedChannel Normals = new(RenderWindow.StandardChannels.NormalXYZ, "Normal", None, associated: false,
         static (name, plane, reader, camera) => Seq(reader.Naming.Normals(name, plane, camera.Filter(_ => reader.View))));
-    public static readonly SavedChannel Albedo = new(RenderWindow.StandardChannels.AlbedoRGB, "DiffCol", None,
+    public static readonly SavedChannel Albedo = new(RenderWindow.StandardChannels.AlbedoRGB, "DiffCol", None, associated: false,
         static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Rgb)));
     public static readonly SavedChannel MaterialIds = new(RenderWindow.StandardChannels.MaterialIds, "IndexMA",
         Some<Func<RhinoDoc, Seq<IdentitySource>>>(static document => toSeq(document.RenderMaterials).Map(static material => {
             using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
             return new IdentitySource((ushort)(material.RenderHash & IdMask), Conversions.Present(material.Name), Light(simulated.DiffuseColor));
         }).Strict()),
+        associated: false,
         static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.V)));
     public static readonly SavedChannel ObjectIds = new(RenderWindow.StandardChannels.ObjectIds, "IndexOB",
         Some<Func<RhinoDoc, Seq<IdentitySource>>>(static document => toSeq(document.Objects.GetObjectList(ObjectType.AnyObject)).Map(found =>
             new IdentitySource((ushort)(RhinoMath.CRC32(0u, found.Id.ToByteArray()) & IdMask), Conversions.Present(found.Attributes.Name), Light(found.Attributes.DrawColor(document)))).Strict()),
+        associated: false,
         static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.V)));
     public static readonly SavedChannel WireframePoints = Wireframe(RenderWindow.StandardChannels.WireframePointsRGBA);
     public static readonly SavedChannel WireframeIsocurves = Wireframe(RenderWindow.StandardChannels.WireframeIsocurvesRGBA);
@@ -60,11 +62,13 @@ internal sealed partial class SavedChannel {
 
     public Option<Func<RhinoDoc, Seq<IdentitySource>>> Sources { get; }
 
+    private readonly bool associated;
+
     [UseDelegateFromConstructor]
     public partial Seq<ExrLayer<PixelPass>> Layers(string name, PixelPass plane, LayerReader reader, Option<Camera> camera);
 
     private static SavedChannel Wireframe(RenderWindow.StandardChannels channel) =>
-        new(channel, channel.ToString(), None, static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Rgba)));
+        new(channel, channel.ToString(), None, associated: true, static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Rgba)));
 
     private static Vector3 Light(Color color) => RampLight.Lights([new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B)], ChainScene.Working.Gamut)[0].AsVector3();
 
@@ -72,6 +76,7 @@ internal sealed partial class SavedChannel {
 
     public PixelPass Plane(PixelFrame frame) =>
         new PixelPass.Data(new ImageSource.Frame(frame)) switch {
+            var read when associated => new PixelPass.Positional(read, new PositionalOperation.Unpremultiply()),
             var read => toSeq(GuideRole.Items).Find(role => role.Channel == Key).Map(role => role.Measured(read, frame.Size, None)).IfNone(read),
         };
 
@@ -105,13 +110,13 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
         depth.Levels.IsSome
             ? (from bitmap in use(Products.Of(Rendering.GetBitmap))
                from padded in IO.lift(Padded(bitmap.Width, bitmap.Height))
+               from extent in IO.lift(PixelExtent.Validated(Window.Width, Window.Height))
                from read in IO.lift(() => {
-                   using Bitmap pixels = bitmap.Clone(new Rectangle(0, 0, bitmap.Width, bitmap.Height), PixelFormat.Format32bppArgb);
+                   using Bitmap pixels = bitmap.Clone(new Rectangle(Window.X + Frame.Pad.Width, Window.Y + Frame.Pad.Height, Window.Width, Window.Height), PixelFormat.Format32bppArgb);
                    BitmapData data = pixels.LockBits(new(0, 0, pixels.Width, pixels.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                   try { return PixelFrame.From(data.Scan0, data.Stride, default, padded, padded, PixelLayout.Bgra32); } finally { pixels.UnlockBits(data); }
+                   try { return PixelFrame.From(data.Scan0, data.Stride, Window.Location, extent, Frame.Frame, PixelLayout.Bgra32); } finally { pixels.UnlockBits(data); }
                })
-               from placed in IO.lift(Placed(read))
-               select (placed, Option<ColorEncoding>.None)).Bracket()
+               select (read, Option<ColorEncoding>.None)).Bracket()
             : Linear.Map(static frame => (frame, Some(ChainScene.Working)));
 
     public IO<Seq<(SavedChannel Channel, PixelFrame Frame)>> Channels(bool position) =>
@@ -151,8 +156,10 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
 
     // --- [PIXELS]
 
+    private Rectangle Window => Region.Map(region => region.Pixels(Frame.Frame)).IfNone(Frame.DataWindow);
+
     public Fin<PixelFrame> Placed(PixelFrame padded) =>
-        Region.Map(region => region.Pixels(Frame.Frame)).IfNone(Frame.DataWindow) switch {
+        Window switch {
             var window => PixelExtent.Validated(window.Width, window.Height).Map(extent => new PixelFrame(window.Location, extent, Frame.Frame, block =>
                 padded.View.Slice(window.Y + Frame.Pad.Height, window.X + Frame.Pad.Width, extent.Height, extent.Width).Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))),
         };

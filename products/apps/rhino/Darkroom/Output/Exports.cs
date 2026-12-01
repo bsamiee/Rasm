@@ -1,3 +1,5 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Darkroom.Catalog;
 using Darkroom.Chain;
 using Darkroom.Review;
@@ -6,6 +8,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Tone;
 using Rasm.Metal.Encoding;
 using Rasm.Rhino;
 using Rasm.Rhino.Commands;
@@ -80,6 +83,7 @@ internal static class Exports {
         new CommandDefinition<CommandInput.Run>("DarkroomExportLut", new CommandInput.Run(static (doc, _, _) => Exported(doc, Lut))),
         new CommandDefinition<CommandInput.Run>("DarkroomExportStMap", new CommandInput.Run(static (doc, _, _) => Exported(doc, StMap))),
         new CommandDefinition<CommandInput.Run>("DarkroomExportReference", new CommandInput.Run(static (doc, _, _) => Exported(doc, Reference))),
+        new CommandDefinition<CommandInput.Run>("DarkroomFalseColorLegend", new CommandInput.Run(static (doc, _, _) => Legend(doc))),
         new CommandDefinition<CommandInput.Run>("DarkroomOutput", new CommandInput.Run(static (doc, _, _) => Booked(doc))),
     ];
 
@@ -142,6 +146,22 @@ internal static class Exports {
         from frame in PassEncoder.Rendered(pass, extent, DarkroomPlugIn.Reported(None))
         let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, OutputTarget.Default.Codec, Some(ChainScene.Working.Gamut), Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
+
+    // --- [LEGEND]
+
+    private static IO<Unit> Legend(RhinoDoc doc) =>
+        from extent in SaveSource.Extent(doc)
+        from state in ChainState.Read(doc)
+        from integration in DarkroomPlugIn.Integration
+        from formation in IO.lift(state.Values.State(EntryKey.TypeOwner(Kinds.ImageFormation.Id), ImageFormation.Default))
+        let context = ChainScene.Unframed.Context(extent, [], None, integration)
+        let stops = (Low: -16f, High: 8f)
+        from view in IO.lift((formation.View as ToneMapping.AgXFalseColor ?? ToneMapping.AgXFalseColor.Default).Transform(context, formation.Device))
+        from samples in IO.lift(PixelExtent.Validated(4096, 1))
+        from rendered in PassEncoder.Rendered(view.Legend(new ColorEncoding(context.Working, new Transfer.Linear()), stops.Low, stops.High, samples), samples, DarkroomPlugIn.Reported(None))
+        from printed in IO.lift(() => ViewTransform.Bands(MemoryMarshal.Cast<float, Vector4>(rendered.Block), stops.Low, stops.High).Iter(static band =>
+            RhinoApp.WriteLine(LocalText.Of("{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnUiThread()
+        select printed;
 
     // --- [BOOK]
 
