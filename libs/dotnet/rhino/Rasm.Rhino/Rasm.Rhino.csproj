@@ -117,6 +117,7 @@
         <_FaceRemap Include="RasmRhinoSphere" Type="Sphere" />
         <_FaceRemap Include="RasmRhinoCylinder" Type="Cylinder" />
         <_FaceRemap Include="RasmRhinoXform" Type="Transform" />
+        <NxRuntimeInput Include="ClangSharpPInvokeGenerator --version" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">

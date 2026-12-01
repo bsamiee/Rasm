@@ -47,6 +47,7 @@ internal sealed record Node(
     ImmutableArray<string> Implicit,
     ImmutableArray<string> Tags,
     ImmutableArray<string> Environment,
+    ImmutableArray<string> Runtime,
     ImmutableArray<string> External,
     Tracking? Releases);
 
@@ -181,6 +182,7 @@ internal static partial class Workspace {
                 .Filter(input => !Under(input, folder) && !bases.Exists(at => Under(input, at)) && !catalogs.Exists(at => at.Equals(input, StringComparison.OrdinalIgnoreCase)) && probing.FileExists(input))
                 .Map(input => Relative(root, input))
                 .Filter(static relative => !relative.StartsWith("..", StringComparison.Ordinal));
+        ImmutableArray<string> Stated(string type) => [.. instances.Bind(instance => toSeq(instance.GetItems(type))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)];
         Seq<string> locks = instances
             .Map(static instance => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName)))
             .Distinct()
@@ -240,8 +242,9 @@ internal static partial class Workspace {
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
                 [.. toSeq(outer.GetItems("NxImplicitDependency")).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
-                [.. instances.Bind(static instance => toSeq(instance.GetItems("NxTag"))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
-                [.. instances.Bind(static instance => toSeq(instance.GetItems("NxEnvironmentInput"))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
+                Stated("NxTag"),
+                Stated("NxEnvironmentInput"),
+                Stated("NxRuntimeInput"),
                 [.. (from instance in instances from type in Seq("UpToDateCheckInput", "Reference") from item in toSeq(instance.GetItems(type)) select item.GetMetadataValue("HintPath") is { Length: > 0 } hinted ? hinted : item.GetMetadataValue("FullPath"))
                     .Filter(input => !Under(input, root) && !hosted.Exists(at => Under(input, at)) && probing.FileExists(input))
                     .Distinct()
