@@ -141,7 +141,6 @@ internal static class Parameters {
             },
             scope: static (terms, scope) => scope switch { Pixels.Measurement.Scope(var kind) => Scope(terms, kind) },
             clipping: static (terms, clipping) => clipping switch { Pixels.Measurement.Clipping(var levels) => levels switch { (var low, var high) => terms.Scalar(low).Scalar(high) } },
-            range: static (terms, range) => range switch { Pixels.Measurement.Range(var working) => terms.Matrix(working.ToXyz) },
             palette: static (terms, palette) => palette switch { (var size, var region) => terms.Signed(size).Rectangle(region) },
             lighting: static (terms, lighting) => lighting switch { (var working, var analysis, var size) => terms.Matrix(working.ToXyz).Extent(analysis).Signed(size) },
             patches: static (terms, patches) => patches switch { (var placement, var working) => terms.Placement(placement).Matrix(working.ToXyz) },
@@ -152,8 +151,8 @@ internal static class Parameters {
         scope.Switch(terms.Case(scope),
             histogram: static (written, histogram) => histogram switch { (var bins, var top, var working) => written.Signed(bins).Signed(top).Matrix(working.ToXyz) },
             waveform: static (written, waveform) => waveform switch { (var plot, var working) => written.Extent(plot).Matrix(working.ToXyz) },
-            vectorscope: static (written, vectorscope) => vectorscope switch { (var plot, var encoding, var magnification) => written.Extent(plot).Matrix(encoding).Scalar(magnification) },
-            chromaticity: static (written, chromaticity) => chromaticity switch { (var plot, var matrix, var encoding) => written.Extent(plot).Matrix(matrix).Case(encoding).Transferred(encoding) });
+            vectorscope: static (written, vectorscope) => vectorscope switch { (var plot, _, var magnification) => written.Extent(plot).Matrix(vectorscope.ToYpbpr).Scalar(magnification) },
+            chromaticity: static (written, chromaticity) => chromaticity switch { (var plot, (var gamut, var transfer)) => written.Extent(plot).Matrix(gamut.ToXyz).Case(transfer).Transferred(transfer) });
 
     // --- [SORTING]
 

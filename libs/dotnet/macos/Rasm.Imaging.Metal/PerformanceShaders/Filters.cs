@@ -318,7 +318,7 @@ internal static class Filters {
             from stops in target.Scratch
             from slabs in target.Scope.Scratch(lattice.Grid, 2 * slices)
             from cells in target.Scope.Scratch(lattice.Grid)
-            from logged in target.Scope.Dispatch(LuminanceSamples.Logarithms(target.Extent, tone.Working) with { Stored = 1 }, levels, [target.Source])
+            from logged in target.Scope.Dispatch(LuminanceSamples.Of(SampleRegion.Of(target.Extent), tone.Working) with { Logarithmic = 1u, Stored = 1u }, levels, [target.Source])
             from bounded in target.Scope.Execute(new Quantiles(target.Extent, [0f, 1f]), [levels], [range])
             from placed in target.Scope.Dispatch(new ToneStops(SliceSpacing, slices), stops, [target.Source, levels, range])
             from splatted in target.Scope.Execute(lattice, [stops], [slabs, cells])

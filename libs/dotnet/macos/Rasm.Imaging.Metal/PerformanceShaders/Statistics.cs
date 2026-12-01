@@ -26,8 +26,6 @@ internal readonly record struct SampleRegion(int Left, int Top, int Right, int B
 internal readonly record struct LuminanceSamples(Vector4 Weights, SampleRegion Region, float Floor, uint Greatest, uint Logarithmic, uint Stored) {
     internal static LuminanceSamples Of(SampleRegion region, Option<Gamut> working) =>
         new(new Vector4(working.Map(static gamut => gamut.Luminance).IfNone(Vector3.Zero), 0f), region, FrameStatistic.Floor, working.IsNone ? 1u : 0u, Logarithmic: 0u, Stored: 0u);
-
-    internal static LuminanceSamples Logarithms(PixelExtent extent, Gamut working) => Of(SampleRegion.Of(extent), working) with { Logarithmic = 1u };
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -100,7 +98,6 @@ internal static class Statistics {
             metering: static (_, _) => Texel,
             scope: static (extent, scope) => Plot(scope.Kind, extent),
             clipping: static (_, _) => Bounds,
-            range: static (_, _) => Bounds,
             palette: static (_, palette) => Strip(Clusters(palette.Size), 2),
             lighting: static (_, lighting) => Strip(int.Max(Steepest + 1 + LuminanceBand.Ranks.Count, Clusters(lighting.PaletteSize)), 3),
             patches: static (_, patches) => Strip(patches.Placement.Chart.D50.Count, 1),
@@ -129,7 +126,6 @@ internal static class Statistics {
             metering: static (target, metering) => Meter(target, metering.Meter, metering.Working),
             scope: static (target, scope) => Count(target, scope.Kind),
             clipping: Clip,
-            range: static (target, range) => Rank(target, LuminanceSamples.Logarithms(target.Extent, range.Working), [0f, 1f]),
             palette: static (target, palette) =>
                 from sized in IO.lift(Fault.Unless(palette.Size > 0, ImagingReason.Range, palette.Size))
                 from clustered in Cluster(target, SampleRegion.Of(target.Extent, palette.Region), Clusters(palette.Size))
@@ -197,7 +193,7 @@ internal static class Statistics {
             from bounded in IO.lift(Fault.Unless((long)plot.Width * plot.Height < MaximumCells, MetalReason.Oversize, (plot.Width, plot.Height)))
             from cells in target.Scratch
             from placed in target.Scope.Dispatch(Placed(kind, plot), cells, [target.Source])
-            from counted in target.Scope.Execute(new CellCounts(target.Extent, plot, kind is Scope.Histogram or Scope.Waveform ? TracePlane.Items.Count : 1), [cells], [target.Destination])
+            from counted in target.Scope.Execute(new CellCounts(target.Extent, plot, kind.Planes), [cells], [target.Destination])
             select counted).Bracket();
     }
 
@@ -206,7 +202,7 @@ internal static class Statistics {
             histogram: static (terms, histogram) => terms.Vector(histogram.Working.Luminance).Signed(histogram.BinsPerStop).Signed(histogram.TopStop).Called(Calls.Named(histogram)),
             waveform: static (terms, waveform) => terms.Vector(waveform.Working.Luminance).Called(Calls.Named(waveform)),
             vectorscope: static (terms, vectorscope) => terms.Matrix(vectorscope.ToYpbpr).Scalar(vectorscope.Reach).Called(Calls.Named(vectorscope)),
-            chromaticity: static (terms, chromaticity) => terms.Matrix(chromaticity.ToXyz).Flag(true).Transferred(chromaticity.Encoding).Called(Calls.Named(chromaticity, chromaticity.Encoding)));
+            chromaticity: static (terms, chromaticity) => terms.Matrix(chromaticity.Signal.Gamut.ToXyz).Flag(true).Transferred(chromaticity.Signal.Transfer).Called(Calls.Named(chromaticity, chromaticity.Signal.Transfer)));
 
     // --- [CLUSTERS]
 
@@ -295,11 +291,10 @@ internal static class Statistics {
     internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels) =>
         measurement.Switch<ReadOnlyMemory2D<Vector4>, Fin<MeasuredValue>>(texels,
             luminance: static (texels, _) => Counted(texels.Span[0, 0]).Map(MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
-            percentiles: static (texels, _) => Levels(texels),
+            percentiles: static (texels, _) => Counted(texels.Span[0, 0]).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X)),
             metering: static (texels, _) => Counted(texels.Span[0, 0]).Map(MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
-            scope: static (texels, scope) => new MeasuredValue.Counts(Planes(texels, scope.Kind is Scope.Histogram or Scope.Waveform ? TracePlane.Items.Count : 1)),
+            scope: static (texels, scope) => new MeasuredValue.Counts(Planes(texels, scope.Kind.Planes)),
             clipping: static (texels, _) => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
-            range: static (texels, _) => Levels(texels),
             palette: static (texels, _) => Entries(texels, 0) switch {
                 { IsEmpty: true } => Fault.Of(ImagingReason.Empty, texels.Width),
                 var entries => new MeasuredValue.Palette(entries),
@@ -316,18 +311,15 @@ internal static class Statistics {
 
     private static Fin<Vector4> Counted(Vector4 texel) => Fault.Unless(texel.W > 0f, ImagingReason.Empty, texel.W).Map(_ => texel);
 
-    private static Fin<MeasuredValue> Levels(ReadOnlyMemory2D<Vector4> texels) =>
-        Counted(texels.Span[0, 0]).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X));
-
     private static ImmutableArray<int> Channels(Vector4 counts) => [(int)counts.X, (int)counts.Y, (int)counts.Z];
 
-    private static ReadOnlyMemory2D<float> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) {
-        float[] counts = GC.AllocateUninitializedArray<float>(planes * texels.Height * texels.Width);
-        Span2D<float> rows = new(counts, planes * texels.Height, texels.Width);
-        for (int row = 0; row < rows.Height; row++)
-            MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row % texels.Height)).AsSpan2D(texels.Width, 4).GetColumn(row / texels.Height).CopyTo(rows.GetRowSpan(row));
-        return new ReadOnlyMemory2D<float>(counts, planes * texels.Height, texels.Width);
-    }
+    private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) =>
+        toSeq(Range(0, planes)).Map(plane => {
+            Memory2D<float> counts = new(GC.AllocateUninitializedArray<float>(texels.Height * texels.Width), texels.Height, texels.Width);
+            for (int row = 0; row < counts.Height; row++)
+                MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).CopyTo(counts.Span.GetRowSpan(row));
+            return (ReadOnlyMemory2D<float>)counts;
+        }).Strict();
 
     private static Seq<PaletteEntry> Entries(ReadOnlyMemory2D<Vector4> texels, int top) =>
         toSeq(Range(0, texels.Width)).Map(at => new PaletteEntry(texels.Span[top, at].AsVector3(), texels.Span[top + 1, at].AsVector2(), texels.Span[top, at].W)).Filter(static entry => entry.Share > 0f);
