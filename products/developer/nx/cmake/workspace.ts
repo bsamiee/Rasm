@@ -1,8 +1,7 @@
 import { type } from 'node:os';
 import { basename, delimiter, isAbsolute, join, posix, win32 } from 'node:path';
 import process from 'node:process';
-import { hashArray, normalizePath } from '@nx/devkit';
-import { hashFile } from '@nx/devkit/internal';
+import { normalizePath } from '@nx/devkit';
 import { above, below, inside } from '@rasm/nx/inference';
 import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer, Struct } from 'effect';
 
@@ -300,7 +299,6 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                 ...(overlays.get(Option.getOrElse(Option.map(Option.fromNullishOr(variables['VCPKG_MANIFEST_DIR']), locate), () => root)) ?? []).flatMap(Struct.get('folders')),
             ];
             const triplets = Array.getSomes(Array.dedupe([variables['VCPKG_TARGET_TRIPLET'], variables['VCPKG_HOST_TRIPLET']].flatMap(Array.fromNullishOr)).map(findTriplet(searched, matched)));
-            const reads = follow([...Option.toArray(toolchain), ...triplets]);
             const platforms = yield* Effect.mapError(
                 Effect.fromResult(Result.all(Record.map(SYSTEMS, (system) => evaluate(macros(source, system))(Option.getOrElse(conditionOf(configure), Function.constTrue))))),
                 (undecided) => new Cause.UnknownError(undecided, `${presets} conditions configure preset ${configure} on ${undecided}, which this plugin cannot evaluate alike on every machine of a platform`),
@@ -316,8 +314,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                         after: Option.getOrUndefined(Array.findFirst(steps, (each, at) => (each.type === 'test' ? Option.fromUndefinedOr(step(steps.slice(at + 1), 'build')) : Option.none()))),
                         tree,
                         toolchain: Option.getOrUndefined(toolchain),
-                        reads,
-                        identity: hashArray([presets, ...reads.filter(isContained)].flatMap((at) => Array.fromNullishOr(hashFile(join(workspaceRoot, at))))),
+                        reads: follow([...Option.toArray(toolchain), ...triplets]),
                         tidy: Record.collect(
                             Record.filterMap(variables, (stated, variable) => (TIDY.test(variable) && stated !== null && stated !== '' ? Result.succeed(stated) : Result.failVoid)),
                             (variable, launcher) => ({ variable, launcher: macros(WORKING)(launcher) }),

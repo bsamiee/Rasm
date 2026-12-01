@@ -89,7 +89,9 @@ Toolchain files decide the compiler and standard library of a family's members, 
 - `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family
 - Hardening defines a libc++ mode on every host and `_MSVC_STL_HARDENING` on Windows alone, where `llvm` compiles against the MSVC STL
 - Nx hashes into a member the toolchain and triplets of its serving workflows, their includes, and files a triplet lists in `VCPKG_HASH_ADDITIONAL_FILES`
-- Each target passes `cmake` a `CMAKE_SYSTEM_ENVIRONMENT_ID` digesting those files and `CMakePresets.json`, so an edit refreshes the tree, as a cache keeps `_INIT` flags and dropped preset variables
+- Each target command runs under `environment.cmake` of `@rasm/nx-cmake`, with a `CMAKE_SYSTEM_ENVIRONMENT_ID` of those files, `CMakePresets.json`, and each compiler's path and release
+- Changed identities refresh the tree, as its cache keeps `_INIT` flags, dropped preset variables, and the compiler `find_program` found
+- Hand-run `cmake` holds no identity, so it warns that the tree's environment differs and reconfigures the cache as it is, until `--fresh`
 
 ## [04]-[RHINO_SDK]
 

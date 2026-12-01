@@ -70,7 +70,7 @@ describe('link edges', () => {
                 'checks/checks.cpp': 'int main() { return 0; }\n',
             })
             .graph(cmake);
-        const configured = (project: string) => graph.nodes[project]?.data.targets?.['build--cmake']?.options?.commands?.[0]?.command;
+        const configured = (project: string) => `${graph.nodes[project]?.data.targets?.['build--cmake']?.options?.commands?.[0]?.command}`.split(' -- ').at(-1);
 
         expect([graph.dependencies['checks'], configured('checks'), configured('host')]).toStrictEqual([[{ source: 'checks', target: 'host', type: 'static' }], 'cmake --preset portable', 'cmake --preset hosted']);
     });

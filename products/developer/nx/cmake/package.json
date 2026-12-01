@@ -11,7 +11,8 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "compiler.cmake"
+        "compiler.cmake",
+        "environment.cmake"
     ],
     "type": "module",
     "imports": {

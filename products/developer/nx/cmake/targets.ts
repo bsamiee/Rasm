@@ -5,12 +5,12 @@ import { getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
 import { above, type Anchor, EXECUTORS, inside, LISTED, PLATFORM, projected, resolveProviders, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Filter, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
-import { isContained, isRooted, MACRO, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
+import { isContained, isRooted, MACRO, PRESETS, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SHELL = new RegExp(`${MACRO.source}|[\\\\"\`$]`, 'gu');
-const PROBE = fileURLToPath(import.meta.resolve('#/compiler.cmake'));
+const SCRIPTS = { compiler: fileURLToPath(import.meta.resolve('#/compiler.cmake')), environment: fileURLToPath(import.meta.resolve('#/environment.cmake')) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,11 +49,14 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
     const all = posix.join(member.build, 'all');
     const within = from(tree.root);
     const sources = ['default', '^default', ...Option.toArray(Option.map(resolveProviders(anchor, plugin.name), (projects) => ({ input: 'default', projects }))), { externalDependencies: [] }];
-    const runCommands = ({ identity }: Workflow, commands: readonly (readonly string[])[], forwarded?: readonly string[]) => ({
+    const scripts = Record.map(SCRIPTS, (at) => normalizePath(relative(context.workspaceRoot, at)));
+    const runCommands = ({ toolchain, reads: seeds }: Workflow, commands: readonly (readonly string[])[], forwarded?: readonly string[]) => ({
         cwd: tree.root,
-        env: { CMAKE_SYSTEM_ENVIRONMENT_ACTION: 'REFRESH', CMAKE_SYSTEM_ENVIRONMENT_ID: identity },
         parallel: false,
-        commands: commands.map((argv) => ({ command: line(argv), forwardAllArgs: argv === forwarded })),
+        commands: commands.map((argv) => ({
+            command: line(['cmake', ...Array.fromNullishOr(toolchain).map((at) => `-DTOOLCHAIN=${within(at)}`), `-DREADS=${[PRESETS, ...seeds.map(within)].join(';')}`, '-P', within(scripts.environment), '--', ...argv]),
+            forwardAllArgs: argv === forwarded,
+        })),
     });
     const target = (stated: TargetConfiguration): TargetConfiguration => ({ executor: 'nx:run-commands', parallelism: false, inputs: sources, ...stated });
     const plan = (workflow: Workflow, defines: Readonly<Record<string, string>> = {}) => {
@@ -184,7 +187,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                         ]),
                     ),
                     { runtime: 'cmake --version' },
-                    ...Array.dedupe(cached.flatMap(({ toolchain }) => Array.fromNullishOr(toolchain))).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', normalizePath(relative(context.workspaceRoot, PROBE))]) })),
+                    ...Array.dedupe(cached.flatMap(({ toolchain }) => Array.fromNullishOr(toolchain))).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', scripts.compiler]) })),
                     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),
                     PLATFORM,
                 ],
