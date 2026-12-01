@@ -23,7 +23,7 @@ public sealed record Token(StyleRole Role, Channel Channel) {
     public static readonly Token ButtonBorder = new(StyleRole.Button, Channel.Stroke);
     public static readonly Token Field = new(StyleRole.Field, Channel.Fill);
     public static readonly Token FieldText = new(StyleRole.Field, Channel.Text);
-    internal static readonly Token GrayText = new(StyleRole.Window, Channel.Text) { Condition = Styling.Condition.Disabled };
+    internal static readonly Token GrayText = new(StyleRole.Window, Channel.Text) { State = StyleState.Disabled };
 
     internal static readonly HashMap<string, Token> SystemColors = HashMap(
         (nameof(Canvas), Canvas), ("Window", Canvas), (nameof(CanvasText), CanvasText), ("WindowText", CanvasText), (nameof(GrayText), GrayText),
@@ -31,7 +31,7 @@ public sealed record Token(StyleRole Role, Channel Channel) {
         (nameof(Highlight), Highlight), ("SelectedItem", Highlight), (nameof(HighlightText), HighlightText), ("SelectedItemText", HighlightText),
         (nameof(ButtonFace), ButtonFace), (nameof(ButtonText), ButtonText), (nameof(ButtonBorder), ButtonBorder), (nameof(Field), Field), (nameof(FieldText), FieldText));
 
-    public Option<Condition> Condition { get; init; }
+    public Option<StyleState> State { get; init; }
     public Option<Interaction> Interaction { get; init; }
 }
 
@@ -119,29 +119,29 @@ public sealed partial class Theme {
         (Tone.Subtle, Rows(Channel.Fill, [StyleRole.Panel, StyleRole.Toolbar, StyleRole.Header, StyleRole.Gutter, StyleRole.TabList])),
         (Tone.Element, Token.ButtonFace.Cons(Rows(Channel.Fill, [StyleRole.Section, StyleRole.Segment, StyleRole.Group, StyleRole.Keycap, StyleRole.Chip]))
             + Rows(Channel.Fill, [StyleRole.Tab, StyleRole.ListRow, StyleRole.Cell, StyleRole.Lane], interactions: [Interaction.Hover])
-            + Rows(Channel.Fill, [StyleRole.Button], [Condition.Borderless], [Interaction.Hover]) + Rows(Channel.Fill, [StyleRole.Line], [Condition.Selected])),
+            + Rows(Channel.Fill, [StyleRole.Button], [StyleState.Borderless], [Interaction.Hover]) + Rows(Channel.Fill, [StyleRole.Line], [StyleState.Selected])),
         (Tone.Hover, Rows(Channel.Fill, [StyleRole.Chip, StyleRole.Button], interactions: [Interaction.Hover]) + Rows(Channel.Fill, [StyleRole.ListRow], interactions: [Interaction.Pressed])
-            + Rows(Channel.Fill, [StyleRole.Button], [Condition.Borderless], [Interaction.Pressed]) + Rows(Channel.Fill, [StyleRole.Lane], [Condition.Selected])),
+            + Rows(Channel.Fill, [StyleRole.Button], [StyleState.Borderless], [Interaction.Pressed]) + Rows(Channel.Fill, [StyleRole.Lane], [StyleState.Selected])),
         (Tone.Active, Rows(Channel.Fill, [StyleRole.Track]) + Rows(Channel.Stroke, [StyleRole.GridFine]) + Rows(Channel.Fill, [StyleRole.Button], interactions: [Interaction.Pressed])),
-        (Tone.Chosen, Rows(Channel.Fill, [StyleRole.Tab, StyleRole.Button], [Condition.Selected])),
+        (Tone.Chosen, Rows(Channel.Fill, [StyleRole.Tab, StyleRole.Button], [StyleState.Selected])),
         (Tone.Separator, Token.ButtonBorder.Cons(Rows(Channel.Stroke, [StyleRole.Group, StyleRole.Card, StyleRole.Field, StyleRole.Grid, StyleRole.Panel, StyleRole.Toolbar])) + Rows(Channel.Fill, [StyleRole.Divider])),
         (Tone.Border, Rows(Channel.Fill, [StyleRole.Switch, StyleRole.Scrollbar]) + Rows(Channel.Stroke, [StyleRole.Toggle, StyleRole.Track])),
         (Tone.Secondary, Rows(Channel.Text, [StyleRole.Gutter, StyleRole.Tab]) + Rows(Channel.Fill, [StyleRole.Scrollbar], interactions: [Interaction.Hover])),
-        (Tone.Text, [Token.CanvasText, Token.FieldText, Token.ButtonText, Token.HighlightText, .. Rows(Channel.Text, [StyleRole.Panel]), .. Rows(Channel.Text, [StyleRole.Tab], [Condition.Selected])]),
-        (Tone.Solid, Token.AccentColor.Cons(Rows(Channel.Fill, [StyleRole.Indicator]) + Rows(Channel.Stroke, [StyleRole.FocusRing]) + Rows(Channel.Fill, [StyleRole.Button], [Condition.Default])
-            + Rows(Channel.Fill, [StyleRole.Toggle, StyleRole.Switch], [Condition.Selected]) + Rows(Channel.Fill, [StyleRole.Toggle], [Condition.Mixed]))),
-        (Tone.SolidHover, Rows(Channel.Fill, [StyleRole.Button], [Condition.Default], [Interaction.Hover, Interaction.Pressed]) + Rows(Channel.Fill, [StyleRole.Accent], interactions: [Interaction.Hover])),
-        (Tone.Tint, Token.Highlight.Cons(Rows(Channel.Fill, [StyleRole.Chip, StyleRole.ListRow, StyleRole.Cell], [Condition.Selected])) + Rows(Channel.Fill, [StyleRole.ListRow], [Condition.Selected], [Interaction.Hover])),
-        (Tone.OnSolid, Token.AccentColorText.Cons(Rows(Channel.Text, [StyleRole.Button], [Condition.Default]) + Rows(Channel.Text, [StyleRole.Toggle], [Condition.Selected, Condition.Mixed]))),
-        (Tone.Clear, Rows(Channel.Fill, [StyleRole.Tab, StyleRole.ListRow, StyleRole.Cell, StyleRole.Lane, StyleRole.Line]) + Rows(Channel.Fill, [StyleRole.Button], [Condition.Borderless])),
+        (Tone.Text, [Token.CanvasText, Token.FieldText, Token.ButtonText, Token.HighlightText, .. Rows(Channel.Text, [StyleRole.Panel]), .. Rows(Channel.Text, [StyleRole.Tab], [StyleState.Selected])]),
+        (Tone.Solid, Token.AccentColor.Cons(Rows(Channel.Fill, [StyleRole.Indicator]) + Rows(Channel.Stroke, [StyleRole.FocusRing]) + Rows(Channel.Fill, [StyleRole.Button], [StyleState.Default])
+            + Rows(Channel.Fill, [StyleRole.Toggle, StyleRole.Switch], [StyleState.Selected]) + Rows(Channel.Fill, [StyleRole.Toggle], [StyleState.Mixed]))),
+        (Tone.SolidHover, Rows(Channel.Fill, [StyleRole.Button], [StyleState.Default], [Interaction.Hover, Interaction.Pressed]) + Rows(Channel.Fill, [StyleRole.Accent], interactions: [Interaction.Hover])),
+        (Tone.Tint, Token.Highlight.Cons(Rows(Channel.Fill, [StyleRole.Chip, StyleRole.ListRow, StyleRole.Cell], [StyleState.Selected])) + Rows(Channel.Fill, [StyleRole.ListRow], [StyleState.Selected], [Interaction.Hover])),
+        (Tone.OnSolid, Token.AccentColorText.Cons(Rows(Channel.Text, [StyleRole.Button], [StyleState.Default]) + Rows(Channel.Text, [StyleRole.Toggle], [StyleState.Selected, StyleState.Mixed]))),
+        (Tone.Clear, Rows(Channel.Fill, [StyleRole.Tab, StyleRole.ListRow, StyleRole.Cell, StyleRole.Lane, StyleRole.Line]) + Rows(Channel.Fill, [StyleRole.Button], [StyleState.Borderless])),
         (Tone.Muted, [Token.GrayText]),
-        (Tone.Success, Rows(Channel.Text, [StyleRole.Window], [Condition.Success])),
-        (Tone.Warning, Rows(Channel.Text, [StyleRole.Window], [Condition.Warning])),
-        (Tone.Faulted, Rows(Channel.Text, [StyleRole.Window], [Condition.Faulted])))
+        (Tone.Success, Rows(Channel.Text, [StyleRole.Window], [StyleState.Success])),
+        (Tone.Warning, Rows(Channel.Text, [StyleRole.Window], [StyleState.Warning])),
+        (Tone.Faulted, Rows(Channel.Text, [StyleRole.Window], [StyleState.Faulted])))
         .SelectMany(static row => row.Tokens, static (row, token) => (token, row.Tone)));
 
     public HashMap<Token, SKColorF> Chrome { get; }
-    internal HashSet<Condition> Conditions { get; }
+    internal HashSet<StyleState> States { get; }
     public Seeds Seeds { get; }
     public TextFace Face { get; }
     public float FontSize { get; }
@@ -155,15 +155,15 @@ public sealed partial class Theme {
 
     private float Typed => float.Max(1f, FontSize / 13f);
 
-    public static Fin<Theme> Validated(Seeds seeds, TextFace face, float fontSize, HashMap<Token, SKColorF> stated = default, HashSet<Condition> conditions = default, Option<Configuration> configuration = default) =>
+    public static Fin<Theme> Validated(Seeds seeds, TextFace face, float fontSize, HashMap<Token, SKColorF> stated = default, HashSet<StyleState> states = default, Option<Configuration> configuration = default) =>
         (Fault.Unless(face.Family.IsSome, UIReason.Missing, face.Family),
          Fault.Unless(float.IsFinite(fontSize) && fontSize > 0f && float.IsFinite(seeds.Control) && seeds.Control > 0f && seeds.Corner.ForAll(static corner => float.IsFinite(corner) && corner >= 0f),
              UIReason.Range, (fontSize, seeds.Control, seeds.Corner)))
             .Apply((_, _) => Stated(seeds, stated) switch {
                 var held => configuration.IfNone(Configuration.Default) switch {
                     var gamut => new Theme(
-                        Derived(held, conditions.Contains(Condition.IncreaseContrast), gamut).Union(stated, Merge: static (_, _, over) => over),
-                        held.Dark ? conditions.TryAdd(Condition.Dark) : conditions.Remove(Condition.Dark),
+                        Derived(held, states.Contains(StyleState.IncreaseContrast), gamut).Union(stated, Merge: static (_, _, over) => over),
+                        held.Dark ? states.TryAdd(StyleState.Dark) : states.Remove(StyleState.Dark),
                         held, face, fontSize, gamut),
                 },
             }).As();
@@ -182,11 +182,11 @@ public sealed partial class Theme {
         return Painted.Map(tone => ramp[tone]);
     }
 
-    private static Seq<Token> Rows(Channel channel, Seq<StyleRole> roles, Seq<Option<Condition>> conditions = default, Seq<Option<Interaction>> interactions = default) =>
+    private static Seq<Token> Rows(Channel channel, Seq<StyleRole> roles, Seq<Option<StyleState>> states = default, Seq<Option<Interaction>> interactions = default) =>
         toSeq(from role in roles
-              from condition in conditions.DefaultIfEmpty()
+              from state in states.DefaultIfEmpty()
               from interaction in interactions.DefaultIfEmpty()
-              select new Token(role, channel) { Condition = condition, Interaction = interaction });
+              select new Token(role, channel) { State = state, Interaction = interaction });
 
     // --- [DISABLED]
 
@@ -226,10 +226,10 @@ public sealed partial class Theme {
         .Map(color => Faded(color, value.Alpha));
 
     private Option<SKColorF> RoleColor(ColorValue.Current current, RoleStyle style, Option<Interaction> interaction) =>
-        current.Condition.Match(
-                Some: static condition => Seq(Some(condition)),
-                None: () => toSeq(Condition.Items).Rev().Filter(style.Shown.Contains).Map(static condition => Some(condition)) + Seq(Option<Condition>.None))
-            .Choose(condition => Chrome.Find(new Token(style.Role, current.Channel) { Condition = condition, Interaction = interaction })).Head;
+        current.State.Match(
+                Some: static state => Seq(Some(state)),
+                None: () => toSeq(StyleState.Items).Rev().Filter(style.Shown.Contains).Map(static state => Some(state)) + Seq(Option<StyleState>.None))
+            .Choose(state => Chrome.Find(new Token(style.Role, current.Channel) { State = state, Interaction = interaction })).Head;
 
     private static SKColorF Faded(SKColorF color, Fraction alpha) => color.WithAlpha(color.Alpha * (float)alpha);
 
@@ -254,11 +254,11 @@ public sealed partial class Theme {
 
     private Option<SKColorF> SeriesColor(DataSeries series, RoleStyle style) =>
         series.Color.Bind(color => Color(color, style)) || series.Value.Match(
-            Some: value => double.IsFinite(value) ? style.Look.Scale.Bind(scale => scale.Valued(value)).Bind(color => Color(color, style)) || Ordinal(series, style) : None,
+            Some: value => double.IsFinite(value) ? style.Cascaded.Scale.Bind(scale => scale.Valued(value)).Bind(color => Color(color, style)) || Ordinal(series, style) : None,
             None: () => Ordinal(series, style));
 
     private Option<SKColorF> Ordinal(DataSeries series, RoleStyle style) =>
-        style.Look.Palette.Filter(static palette => !palette.IsEmpty).Bind(palette => Color(palette[(int)(series.Ordinal % (uint)palette.Count)], style))
+        style.Cascaded.Palette.Filter(static palette => !palette.IsEmpty).Bind(palette => Color(palette[(int)(series.Ordinal % (uint)palette.Count)], style))
         || Some(Gamuted((Categorical[(int)(series.Ordinal % (uint)Categorical.Count)], Configuration)));
 
     // --- [LEGIBILITY]
@@ -268,10 +268,10 @@ public sealed partial class Theme {
     private static readonly Func<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF> Lifted =
         memo<(SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut), SKColorF>(Lift);
 
-    internal double Floor(bool text) => (text ? Tone.Text : Tone.Border).Floor(Conditions.Contains(Condition.IncreaseContrast));
+    internal double Floor(bool text) => (text ? Tone.Text : Tone.Border).Floor(States.Contains(StyleState.IncreaseContrast));
 
     internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, bool text) =>
-        style.Conditions.Contains(Condition.Disabled) ? color : Lifted((color, under, Floor(text), Configuration));
+        style.States.Contains(StyleState.Disabled) ? color : Lifted((color, under, Floor(text), Configuration));
 
     private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held) {
         if (held.Color.Contrast(held.Ground) >= held.Ratio) return held.Color;
@@ -288,24 +288,24 @@ public sealed partial class Theme {
 }
 
 public sealed record Scheme {
-    public static readonly Scheme Glass = new() { Conditions = [Condition.Glass] };
+    public static readonly Scheme Glass = new() { States = [StyleState.Glass] };
     public static readonly Scheme Neutral =
         new Seeds(new Unicolour("#EBEBEB"), new Unicolour("#282828"), Css.RoyalBlue) { Control = 20f, Corner = 4f } switch {
             var light => new Scheme {
                 Light = light,
                 Dark = light with { Background = new Unicolour("#2D2D2D"), Foreground = Css.Gainsboro },
                 Face = new TextFace { Weight = SKFontStyleWeight.Light },
-                Conditions = [Condition.Neutral],
+                States = [StyleState.Neutral],
             },
         };
 
     public Option<Seeds> Light { get; init; }
     public Option<Seeds> Dark { get; init; }
     public TextFace Face { get; init; } = TextFace.Empty;
-    public HashSet<Condition> Conditions { get; init; }
+    public HashSet<StyleState> States { get; init; }
 
     public Fin<Theme> Over(Theme host) =>
-        (host.Conditions.Contains(Condition.Dark) ? Dark : Light).Match(Some: static seeds => (seeds, HashMap<Token, SKColorF>()), None: () => (host.Seeds, host.Chrome)) switch {
-            var (seeds, stated) => Theme.Validated(seeds, host.Face.Combine(Face), host.FontSize, stated, host.Conditions.Union(Conditions), host.Configuration),
+        (host.States.Contains(StyleState.Dark) ? Dark : Light).Match(Some: static seeds => (seeds, HashMap<Token, SKColorF>()), None: () => (host.Seeds, host.Chrome)) switch {
+            var (seeds, stated) => Theme.Validated(seeds, host.Face.Combine(Face), host.FontSize, stated, host.States.Union(States), host.Configuration),
         };
 }

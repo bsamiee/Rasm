@@ -143,7 +143,7 @@ internal static class Painter {
             }
             : None;
         if (alpha < 1f || filter.IsSome)
-            canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Opacity(alpha, filter), Flags = pass.Cache.Layer(style.Look.Blend.IsSome) });
+            canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = pass.Cache.Opacity(alpha, filter), Flags = pass.Cache.Layer(style.Cascaded.Blend.IsSome) });
         if (layout.View.Link.Case is Uri link) {
             using SKData annotated = canvas.DrawUrlAnnotation(local, link.AbsoluteUri);
         }
@@ -313,7 +313,7 @@ internal static class Painter {
                 pass.Cache.Valued.GetOrAdd((layout, source, target, sampling), () => Marks.Valued(layout, scale, source, target, sampling, alphaOnly)).Iter(paint => canvas.DrawRect(target, paint));
             else
                 canvas.DrawImage(source, target, sampling, (alphaOnly ? context.Lead(layout) : None) switch {
-                    var color => pass.Cache.Images.GetOrAdd((layout, color, alphaOnly), () => new SKPaint { IsAntialias = true, Blender = layout.Style.Look.Blend.ValueUnsafe(), ColorF = color.IfNone(SKColors.Black) }),
+                    var color => pass.Cache.Images.GetOrAdd((layout, color, alphaOnly), () => new SKPaint { IsAntialias = true, Blender = layout.Style.Cascaded.Blend.ValueUnsafe(), ColorF = color.IfNone(SKColors.Black) }),
                 });
         });
     }

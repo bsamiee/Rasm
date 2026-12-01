@@ -167,33 +167,33 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
             edit => levels.Edited(edit.Map(shown => shown ? levels.Shown.TryAdd(group.Key) : levels.Shown.Remove(group.Key)).As())) {
             Kind = ToggleKind.Button,
             Content = [
-                new View.Box { Role = StyleRole.Status, Conditions = Signal(group.Key) },
+                new View.Box { Role = StyleRole.Status, States = Signal(group.Key) },
                 new View.Text([levels.Named(group.Key)]),
                 new View.Text([group.Count().ToString(culture)]) { Role = StyleRole.Caption },
             ],
         }.Drawn);
 
     private View.Flex Line(TEntry entry, int count, Search query, CultureInfo culture) {
-        HashSet<Condition> signal = Signal(Level(entry));
+        HashSet<StyleState> signal = Signal(Level(entry));
         return new View.Flex(PhysicalAxis.Horizontal,
             Stamp.Map(pattern => (View)new View.Text([Stamped(pattern, entry, culture)]) { Role = StyleRole.Code }).ToSeq()
-            + Seq<View>(new View.Box { Role = StyleRole.Status, Conditions = signal, Opacity = signal.IsEmpty ? Fraction.MinValue : Fraction.MaxValue })
+            + Seq<View>(new View.Box { Role = StyleRole.Status, States = signal, Opacity = signal.IsEmpty ? Fraction.MinValue : Fraction.MaxValue })
             + Source(entry).Map(source => (View)new View.Text(query.Marked(source, culture)) { Role = StyleRole.Caption, MaxLines = 1 }).ToSeq()
             + Seq<View>(new View.Text(query.Marked(Message(entry), culture)) { MaxLines = Wrap ? None : Some(1), Width = Sizing.Grow.Unit })
             + Fields(entry).ToSeq().Map(static field => (View)new View.Flex(PhysicalAxis.Horizontal, [new View.Text([field.Key]) { Role = StyleRole.Caption }, new View.Text([field.Value]) { Role = StyleRole.Code }]) { Role = StyleRole.Chip })
             + (count > 1 ? Seq<View>(new View.Text([count.ToString(culture)]) { Role = StyleRole.Badge }) : [])) {
             Role = StyleRole.ListRow,
             Width = Sizing.Grow.Unit,
-            Conditions = signal,
+            States = signal,
         };
     }
 
     private string Stamped(LocalTimePattern pattern, TEntry entry, CultureInfo culture) => pattern.WithCulture(culture).Format(Time(entry).InZone(Zone).TimeOfDay);
 
-    private static HashSet<Condition> Signal(EventLevel level) =>
+    private static HashSet<StyleState> Signal(EventLevel level) =>
         level switch {
-            EventLevel.Critical or EventLevel.Error => [Condition.Faulted],
-            EventLevel.Warning => [Condition.Warning],
+            EventLevel.Critical or EventLevel.Error => [StyleState.Faulted],
+            EventLevel.Warning => [StyleState.Warning],
             _ => [],
         };
 }

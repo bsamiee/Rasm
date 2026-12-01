@@ -67,12 +67,12 @@ internal static partial class Layouts {
     internal static Option<LayoutNode> Held(LayoutPass pass, Seq<LayoutNode> earlier, Seq<Key> path) => pass.Prior.Find(path) | earlier.Find(member => member.Path == path);
 
     private static LayoutNode Created(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior) {
-        Cascade pushed = node.Sheet.Looks.IsEmpty ? cascade : cascade with { Sheet = cascade.Sheet.Combine(node.Sheet) };
-        RoleStyle style = (node.Role | (node.Conditions.IsEmpty ? None : Some(cascade.Enclosing.Role)))
-            .Map(role => pushed.Resolve(role, node.Role.IsNone || node.Painting.Inherits ? node.Conditions.Union(cascade.Enclosing.Conditions) : node.Conditions))
+        Cascade pushed = node.Sheet.Styles.IsEmpty ? cascade : cascade with { Sheet = cascade.Sheet.Combine(node.Sheet) };
+        RoleStyle style = (node.Role | (node.States.IsEmpty ? None : Some(cascade.Enclosing.Role)))
+            .Map(role => pushed.Resolve(role, node.Role.IsNone || node.Painting.Inherits ? node.States.Union(cascade.Enclosing.States) : node.States))
             .IfNone(cascade.Enclosing);
         Cascade inner = pushed with {
-            Sheet = node.Role.IsSome && !style.Look.Within.IsEmpty ? pushed.Sheet.Combine(new StyleSheet(style.Look.Within)) : pushed.Sheet,
+            Sheet = node.Role.IsSome && !style.Cascaded.Within.IsEmpty ? pushed.Sheet.Combine(new StyleSheet(style.Cascaded.Within)) : pushed.Sheet,
             Enclosing = style,
             Background = node.Role.IsSome && node.Painting.AcceptsBackground
                 ? style.Solid.Bind(value => cascade.Theme.Color(value, style)).Map(color => color.ToUnicolour().Blend(cascade.Background.ToUnicolour(), BlendMode.Normal).ToSKColorF()).IfNone(cascade.Background)
@@ -338,7 +338,7 @@ internal static partial class Layouts {
     internal static LayoutNode WithCorners(LayoutNode layout, Option<(Corners Corners, SKRect Frame)> background) {
         Corners corners = layout.View.Role.IsNone ? Corners.Square
             : layout.Style.Shape is Shape.Capsule ? Corners.Round(float.Min(layout.Frame.Width, layout.Frame.Height) / 2f)
-            : background.Filter(_ => !layout.Style.Look.Metrics.ContainsKey(Metric.Radius)).Map(outer => outer.Corners.Within(outer.Frame, layout.Frame))
+            : background.Filter(_ => !layout.Style.Cascaded.Metrics.ContainsKey(Metric.Radius)).Map(outer => outer.Corners.Within(outer.Frame, layout.Frame))
                 .IfNone(() => Corners.Round(layout.Style.Metrics[Metric.Radius])).Fitted(layout.Frame.Size);
         Option<(Corners Corners, SKRect Frame)> inner = (layout.HasBackground ? Some<(Corners Corners, SKRect Frame)>((corners, layout.Frame)) : background)
             .Map(held => (held.Corners, Frame: SKRect.Create(held.Frame.Location - layout.Frame.Location, held.Frame.Size)));

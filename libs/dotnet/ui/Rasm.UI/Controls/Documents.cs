@@ -19,7 +19,7 @@ namespace Rasm.UI.Controls;
 public sealed record Decoration(int Line) {
     public Option<System.Range> Range { get; init; }
     public Option<StyleRole> Role { get; init; }
-    public HashSet<Condition> Conditions { get; init; }
+    public HashSet<StyleState> States { get; init; }
     public Option<StyleRole> Glyph { get; init; }
     public Option<string> Help { get; init; }
 }
@@ -79,7 +79,7 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
         Seq<View> gutter = (Numbered ? Seq(Number(line.Map(static at => at + 1), Lines.Count, culture)) : [])
             + (glyphs
                 ? Seq(here.Find(static mark => mark.Glyph.IsSome).Match(
-                    Some: static mark => (View)new View.Box { Role = mark.Glyph, Conditions = mark.Conditions },
+                    Some: static mark => (View)new View.Box { Role = mark.Glyph, States = mark.States },
                     None: static () => new View.Box { Role = StyleRole.Status, Opacity = Fraction.MinValue }))
                 : [])
             + Folding.Map(folding => Disclosure.Chevron(
@@ -88,7 +88,7 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
         return new View.Flex(PhysicalAxis.Horizontal, [
             new View.Flex(PhysicalAxis.Horizontal, gutter) {
                 Role = StyleRole.Gutter,
-                Conditions = current ? [Condition.Selected] : [],
+                States = current ? [StyleState.Selected] : [],
                 Height = Sizing.Grow.Unit,
                 Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal),
             },
@@ -96,7 +96,7 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
         ]) {
             Role = StyleRole.Line,
             Width = Sizing.Grow.Unit,
-            Conditions = toHashSet(here.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.Conditions))),
+            States = toHashSet(here.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States))),
             Accessible = new Accessible { Help = helps.IsEmpty ? None : Some(string.Join('\n', helps)) },
         };
     }
@@ -111,7 +111,7 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
             overlaid.Filter(mark => mark.Start <= held.Second && mark.End >= held.Second + held.First.Text.Length).Map(static mark => mark.Mark) switch {
                 var over => held.First with {
                     Role = over.Choose(static mark => mark.Role).Last | held.First.Role,
-                    Conditions = over.Fold(held.First.Conditions, static (conditions, mark) => conditions.Union(mark.Conditions)),
+                    States = over.Fold(held.First.States, static (states, mark) => states.Union(mark.States)),
                 },
             });
     }
@@ -129,16 +129,16 @@ public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(Sy
         Seq<(Option<int> Left, Option<int> Right)> rows = walked.Rows + Paired(walked.Original..originals, walked.Modified..modifieds);
         Option<Seq<Key>> linked = Some(Seq(Key));
         return new View.Flex(PhysicalAxis.Horizontal, [
-            Changed(Original, static hunk => hunk.Original, Condition.Faulted).Drawn(culture, rows.Map(static row => row.Left), linked),
+            Changed(Original, static hunk => hunk.Original, StyleState.Faulted).Drawn(culture, rows.Map(static row => row.Left), linked),
             View.Divider(PhysicalAxis.Horizontal),
-            Changed(Modified, static hunk => hunk.Modified, Condition.Success).Drawn(culture, rows.Map(static row => row.Right), linked),
+            Changed(Modified, static hunk => hunk.Modified, StyleState.Success).Drawn(culture, rows.Map(static row => row.Right), linked),
         ]) {
             Key = Key,
         }.Grown;
     }
 
-    private CodeView Changed(CodeView side, Func<(System.Range Original, System.Range Modified), System.Range> lines, Condition change) =>
-        side with { Decorations = side.Decorations + Hunks.Bind(hunk => CodeView.Spanned(CodeView.Clamped(lines(hunk), side.Lines.Count))).Map(line => new Decoration(line) { Conditions = [change] }) };
+    private CodeView Changed(CodeView side, Func<(System.Range Original, System.Range Modified), System.Range> lines, StyleState change) =>
+        side with { Decorations = side.Decorations + Hunks.Bind(hunk => CodeView.Spanned(CodeView.Clamped(lines(hunk), side.Lines.Count))).Map(line => new Decoration(line) { States = [change] }) };
 }
 
 public sealed record Document(string Text) {

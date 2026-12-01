@@ -32,7 +32,7 @@ public abstract record Field {
 
     internal virtual Option<IO<Unit>> Reset => None;
 
-    private protected static View Mixed { get; } = new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Checkmark, Conditions = [Condition.Mixed] }]) { Role = StyleRole.Field, Width = Sizing.Grow.Unit, Conditions = [Condition.Mixed] };
+    private protected static View Mixed { get; } = new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Checkmark, States = [StyleState.Mixed] }]) { Role = StyleRole.Field, Width = Sizing.Grow.Unit, States = [StyleState.Mixed] };
 
     // --- [DRAWING]
 
@@ -71,9 +71,9 @@ public abstract record Field {
         private protected virtual View Shown(T value, CultureInfo culture) =>
             Spoken(value, culture).Match(
                 Some: static text => new View.Text([text]) { Role = StyleRole.Field, MaxLines = 1, Width = Sizing.Grow.Unit },
-                None: () => Editor(culture).Conditioned(Condition.Disabled));
+                None: () => Editor(culture).WithState(StyleState.Disabled));
 
-        private protected View Marked(View node) => Edit.Marked(Rest, Value) switch { var marks => node with { Conditions = node.Conditions.Union(Value.IsNone ? marks.TryAdd(Condition.Mixed) : marks) } };
+        private protected View Marked(View node) => Edit.Marked(Rest, Value) switch { var marks => node with { States = node.States.Union(Value.IsNone ? marks.TryAdd(StyleState.Mixed) : marks) } };
 
         private protected View Faced(Func<T, View> face) => Value.Match(Some: value => Marked(face(value)), None: () => Marked(Mixed));
     }
@@ -270,7 +270,7 @@ public sealed record Inspector(Seq<Field> Fields) {
             .Map(static row => row.Item).Filter(field => Pinned.Contains(field.Key));
         View body = new View.Flex(PhysicalAxis.Vertical,
             (pinned.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Vertical, [
-                new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Pin, Conditions = [Condition.Selected] }]) { Role = StyleRole.Header, Width = Sizing.Grow.Unit },
+                new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Pin, States = [StyleState.Selected] }]) { Role = StyleRole.Header, Width = Sizing.Grow.Unit },
                 Grid(pinned, query, culture),
             ]) { Width = Sizing.Grow.Unit }))
             + Seq<View>(Grid(kept, query, culture) with { Key = Unpinned })) {
@@ -303,7 +303,7 @@ public sealed record Inspector(Seq<Field> Fields) {
                         }),
                 },
             })
-        .Map(cell => field.Enabled ? cell : cell.Conditioned(Condition.Disabled));
+        .Map(cell => field.Enabled ? cell : cell.WithState(StyleState.Disabled));
 
     private View Grouped(Field.Group group, Search query, CultureInfo culture) =>
         new Disclosure(
@@ -322,7 +322,7 @@ public sealed record Inspector(Seq<Field> Fields) {
         (field.Overridden ? Seq<View>(new View.Box { Role = StyleRole.Indicator }) : [])
         + field.Reset.Map(static reset => new Part.Press(_ => reset).Drawn(new View.Box { Role = StyleRole.Revert })).ToSeq()
         + Pinning.Map(pinning => new Part.Press(_ => pinning(Edit.Of(EditPhase.Commit, Pinned.SymmetricExcept([field.Key])))).Drawn(
-            new View.Box { Role = StyleRole.Pin, Conditions = Pinned.Contains(field.Key) ? [Condition.Selected] : [] })).ToSeq();
+            new View.Box { Role = StyleRole.Pin, States = Pinned.Contains(field.Key) ? [StyleState.Selected] : [] })).ToSeq();
 
     // --- [QUERIES]
 

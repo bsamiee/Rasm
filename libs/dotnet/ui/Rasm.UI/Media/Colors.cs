@@ -20,7 +20,7 @@ public abstract partial record ColorValue {
     public sealed record Host(Token Token) : ColorValue;
 
     public sealed record Current(Channel Channel) : ColorValue {
-        public Option<Condition> Condition { get; init; }
+        public Option<StyleState> State { get; init; }
         public Option<Interaction> Interaction { get; init; }
     }
 

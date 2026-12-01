@@ -30,7 +30,7 @@ public sealed record Gauge(float Value, Axis Axis) {
                 placed(Placed(thresholds.Axis.Value((float)band.First.At)), Placed(thresholds.Axis.Value((float)band.Second)), Band with {
                     Role = StyleRole.Series,
                     Series = new DataSeries(0) { Color = band.First.Color },
-                    Conditions = [Condition.Disabled],
+                    States = [StyleState.Disabled],
                 }))).IfNone([])
             + placed(0f, Placed(Value), swept).ToSeq();
         return Along.Match(
@@ -68,7 +68,7 @@ public sealed partial class Progress {
 
     public static View Meter(Option<Progress> work) =>
         Gauge.Bar(PhysicalAxis.Horizontal, work.Bind(static progress => Gauge.Span(PhysicalAxis.Horizontal, 0f, (float)progress.Fraction, Gauge.Band with { Role = StyleRole.Span })).ToSeq()) with {
-            Conditions = [Condition.Busy],
+            States = [StyleState.Busy],
             Accessible = Announced(work),
         };
 
@@ -80,7 +80,7 @@ public sealed partial class Progress {
                 Role = StyleRole.Spinner,
                 Accessible = Announced(Some(progress)),
             },
-            None: static () => new View.Box { Role = StyleRole.Spinner, Conditions = [Condition.Busy], Accessible = Announced(None) });
+            None: static () => new View.Box { Role = StyleRole.Spinner, States = [StyleState.Busy], Accessible = Announced(None) });
 
     private static Accessible Announced(Option<Progress> work) =>
         new() { Role = AccessRole.ProgressBar, Value = work.Map(static progress => (AccessValue)new AccessValue.Ranged(progress.Done, 0d, progress.Total)) };
@@ -90,7 +90,7 @@ public sealed partial class Progress {
 public abstract partial record Content<T> where T : notnull {
     public Option<T> Current => Switch(pending: static pending => pending.Prior, ready: static ready => Some(ready.Value), empty: static _ => Option<T>.None, failed: static _ => Option<T>.None);
 
-    public HashSet<Condition> Conditions => Map<HashSet<Condition>>(pending: [Condition.Busy], ready: [], empty: [], failed: [Condition.Faulted]);
+    public HashSet<StyleState> States => Map<HashSet<StyleState>>(pending: [StyleState.Busy], ready: [], empty: [], failed: [StyleState.Faulted]);
 
     public Option<string> Message =>
         Switch(
@@ -106,7 +106,7 @@ public abstract partial record Content<T> where T : notnull {
     public View Drawn(Func<T, View> ready) =>
         Switch(
             ready,
-            pending: static (held, pending) => pending.Prior.Map(value => held(value).Conditioned(Condition.Busy)).IfNone(() => Progress.Meter(pending.Work)),
+            pending: static (held, pending) => pending.Prior.Map(value => held(value).WithState(StyleState.Busy)).IfNone(() => Progress.Meter(pending.Work)),
             ready: static (held, ready) => held(ready.Value),
             empty: static (_, _) => new View.Box(),
             failed: static (_, _) => new View.Box());
@@ -133,8 +133,8 @@ public sealed partial class Polarity {
 
 [SmartEnum]
 public sealed partial class ColorMode {
-    public static readonly ColorMode Value = new(static color => new StyleSheet(HashMap((StyleRole.Stat, new Look { Text = color }))));
-    public static readonly ColorMode Background = new(static color => new StyleSheet(HashMap((StyleRole.Card, new Look {
+    public static readonly ColorMode Value = new(static color => new StyleSheet(HashMap((StyleRole.Stat, new ViewStyle { Text = color }))));
+    public static readonly ColorMode Background = new(static color => new StyleSheet(HashMap((StyleRole.Card, new ViewStyle {
         Fills = Seq<Material>(new Material.Solid(color)),
         Text = new ColorValue.Contrasting(color, [new ColorValue.Host(Token.CanvasText), new ColorValue.Host(Token.Canvas)]),
     }))));
@@ -183,9 +183,9 @@ public sealed record Stat(string Label, float Value, Axis Axis) {
         string shown = prior is 0f ? Axis.Formatted(change, culture) : (change / MathF.Abs(prior)).ToString("P", culture);
         return new View.Text([change > 0f ? culture.NumberFormat.PositiveSign + shown : shown]) {
             Role = StyleRole.Label,
-            Conditions = Polarity.Map(polarity => MathF.Sign(change) * polarity.Sign).IfNone(0) switch {
-                > 0 => [Condition.Success],
-                < 0 => [Condition.Faulted],
+            States = Polarity.Map(polarity => MathF.Sign(change) * polarity.Sign).IfNone(0) switch {
+                > 0 => [StyleState.Success],
+                < 0 => [StyleState.Faulted],
                 _ => [],
             },
         };

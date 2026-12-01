@@ -3,30 +3,30 @@ namespace Rasm.UI.Styling;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum]
-public sealed partial class Condition {
-    public static readonly Condition Compact = new(inherited: true);
-    public static readonly Condition Glass = new(inherited: true);
-    public static readonly Condition Neutral = new(inherited: true);
-    public static readonly Condition Drawn = new(inherited: true);
-    public static readonly Condition Borderless = new(inherited: true);
-    public static readonly Condition IncreaseContrast = new(inherited: false);
-    public static readonly Condition DifferentiateWithoutColor = new(inherited: false);
-    public static readonly Condition ReduceTransparency = new(inherited: false);
-    public static readonly Condition ReduceMotion = new(inherited: false);
-    public static readonly Condition Dark = new(inherited: false);
-    public static readonly Condition Default = new(inherited: false);
-    public static readonly Condition Destructive = new(inherited: false);
-    public static readonly Condition Selected = new(inherited: false);
-    public static readonly Condition Highlighted = new(inherited: false);
-    public static readonly Condition Descending = new(inherited: false);
-    public static readonly Condition Modified = new(inherited: false);
-    public static readonly Condition Pending = new(inherited: false);
-    public static readonly Condition Mixed = new(inherited: false);
-    public static readonly Condition Busy = new(inherited: false);
-    public static readonly Condition Success = new(inherited: false);
-    public static readonly Condition Warning = new(inherited: false);
-    public static readonly Condition Faulted = new(inherited: false);
-    public static readonly Condition Disabled = new(inherited: true);
+public sealed partial class StyleState {
+    public static readonly StyleState Compact = new(inherited: true);
+    public static readonly StyleState Glass = new(inherited: true);
+    public static readonly StyleState Neutral = new(inherited: true);
+    public static readonly StyleState Drawn = new(inherited: true);
+    public static readonly StyleState Borderless = new(inherited: true);
+    public static readonly StyleState IncreaseContrast = new(inherited: false);
+    public static readonly StyleState DifferentiateWithoutColor = new(inherited: false);
+    public static readonly StyleState ReduceTransparency = new(inherited: false);
+    public static readonly StyleState ReduceMotion = new(inherited: false);
+    public static readonly StyleState Dark = new(inherited: false);
+    public static readonly StyleState Default = new(inherited: false);
+    public static readonly StyleState Destructive = new(inherited: false);
+    public static readonly StyleState Selected = new(inherited: false);
+    public static readonly StyleState Highlighted = new(inherited: false);
+    public static readonly StyleState Descending = new(inherited: false);
+    public static readonly StyleState Modified = new(inherited: false);
+    public static readonly StyleState Pending = new(inherited: false);
+    public static readonly StyleState Mixed = new(inherited: false);
+    public static readonly StyleState Busy = new(inherited: false);
+    public static readonly StyleState Success = new(inherited: false);
+    public static readonly StyleState Warning = new(inherited: false);
+    public static readonly StyleState Faulted = new(inherited: false);
+    public static readonly StyleState Disabled = new(inherited: true);
 
     internal bool Inherited { get; }
 }

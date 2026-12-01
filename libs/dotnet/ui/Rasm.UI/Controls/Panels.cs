@@ -13,7 +13,7 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Panel(string Title, Seq<View> Body) {
-    private static readonly Seq<Condition> Signals = [Condition.Faulted, Condition.Warning, Condition.Success];
+    private static readonly Seq<StyleState> Signals = [StyleState.Faulted, StyleState.Warning, StyleState.Success];
 
     public Option<string> Subtitle { get; init; }
     public Option<GlyphSource> Glyph { get; init; }
@@ -50,10 +50,10 @@ public sealed record Panel(string Title, Seq<View> Body) {
 
     internal static Seq<View> Icon(Option<GlyphSource> glyph) => glyph.Map(static art => (View)new View.Glyph(art) { Align = UnitPoint.Center }).ToSeq();
 
-    internal static Option<View> StatusGlyph(HashSet<Condition> conditions) =>
-        conditions.Contains(Condition.Busy)
+    internal static Option<View> StatusGlyph(HashSet<StyleState> states) =>
+        states.Contains(StyleState.Busy)
             ? Some(Progress.Ring(None) with { Align = UnitPoint.Center })
-            : Signals.Find(conditions.Contains).Map(static signal => (View)new View.Box { Role = StyleRole.Status, Conditions = [signal], Align = UnitPoint.Center });
+            : Signals.Find(states.Contains).Map(static signal => (View)new View.Box { Role = StyleRole.Status, States = [signal], Align = UnitPoint.Center });
 
     internal static View Scrolled(Seq<View> content) =>
         content switch {
@@ -87,17 +87,17 @@ public sealed record Card(string Title) {
     public Option<View> Media { get; init; }
     public Seq<View> Content { get; init; }
     public Seq<DialogAction> Actions { get; init; }
-    public HashSet<Condition> Conditions { get; init; }
+    public HashSet<StyleState> States { get; init; }
 
     public View Drawn =>
         new View.Flex(PhysicalAxis.Vertical,
             Media.ToSeq()
-            + Seq<View>(Panel.Header(Panel.Icon(Glyph), Title, Subtitle, Panel.StatusGlyph(Conditions).ToSeq()) with { Role = None })
+            + Seq<View>(Panel.Header(Panel.Icon(Glyph), Title, Subtitle, Panel.StatusGlyph(States).ToSeq()) with { Role = None })
             + Content
             + DialogAction.Footer(Actions, unit)) {
             Role = StyleRole.Card,
             Width = Sizing.Grow.Unit,
-            Conditions = Conditions,
+            States = States,
             Accessible = new Accessible { Role = AccessRole.Group, Label = Title },
         };
 }
@@ -128,7 +128,7 @@ public sealed record Disclosure(View Header, View Content, bool Expanded) {
             },
             None: static () => Face(open: false) with { Opacity = Fraction.MinValue });
 
-    private static View.Box Face(bool open) => new() { Role = StyleRole.Chevron, Conditions = open ? [Condition.Selected] : [], Align = UnitPoint.Center };
+    private static View.Box Face(bool open) => new() { Role = StyleRole.Chevron, States = open ? [StyleState.Selected] : [], Align = UnitPoint.Center };
 }
 
 public sealed record Split(PhysicalAxis Along, Seq<(View Content, Factor Weight)> Panes, Func<Edit<Seq<Factor>>, IO<Unit>> Edited) {

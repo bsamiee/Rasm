@@ -22,24 +22,24 @@ public sealed record CommandPresentation(Key Key, string Caption) {
 
     // --- [CONTENT]
 
-    public static Seq<View> IconOnly(CommandPresentation presentation, HashSet<Condition> state) =>
+    public static Seq<View> IconOnly(CommandPresentation presentation, HashSet<StyleState> state) =>
         presentation.Glyph.Match(Some: art => Seq(Icon(art, state)), None: () => LabelOnly(presentation, state));
 
-    public static Seq<View> LabelOnly(CommandPresentation presentation, HashSet<Condition> _) => Seq<View>(new View.Text([presentation.Caption]) { Align = UnitPoint.Center });
+    public static Seq<View> LabelOnly(CommandPresentation presentation, HashSet<StyleState> _) => Seq<View>(new View.Text([presentation.Caption]) { Align = UnitPoint.Center });
 
-    public static Seq<View> IconAndLabel(CommandPresentation presentation, HashSet<Condition> state) => presentation.Labeled(state, [presentation.Caption]);
+    public static Seq<View> IconAndLabel(CommandPresentation presentation, HashSet<StyleState> state) => presentation.Labeled(state, [presentation.Caption]);
 
-    public static Func<CommandPresentation, HashSet<Condition>, Seq<View>> Fitting(params Seq<Func<CommandPresentation, HashSet<Condition>, Seq<View>>> preferred) =>
+    public static Func<CommandPresentation, HashSet<StyleState>, Seq<View>> Fitting(params Seq<Func<CommandPresentation, HashSet<StyleState>, Seq<View>>> preferred) =>
         (presentation, state) => Seq<View>(new View.Choice(PhysicalAxis.Horizontal, preferred.Map(faced => (View)new View.Flex(PhysicalAxis.Horizontal, faced(presentation, state)))));
 
     // --- [FACES]
 
-    internal View Button(HashSet<Condition> state, AccessRole access, StyleRole look, Option<Part.Press> press, Seq<View> content, Seq<View> above = default) {
+    internal View Button(HashSet<StyleState> state, AccessRole access, StyleRole role, Option<Part.Press> press, Seq<View> content, Seq<View> above = default) {
         Seq<View> pinned = Badge.Map(static badge => (View)new View.Pin(new Vector2(1f, 0f), new View.Text([badge]) { Role = StyleRole.Badge, Align = UnitPoint.Center }) { Align = UnitPoint.Center }).ToSeq() + above;
         View framed = (pinned.IsEmpty ? new View.Flex(PhysicalAxis.Horizontal, content) : (View)new View.Overlay(new View.Flex(PhysicalAxis.Horizontal, content), pinned)) with {
             Key = Key,
-            Role = look,
-            Conditions = state,
+            Role = role,
+            States = state,
             Accessible = new Accessible {
                 Role = access,
                 Label = Badge.Filter(static badge => badge.Length > 0).Map(badge => $"{Caption} {badge}").IfNone(Caption),
@@ -50,17 +50,17 @@ public sealed record CommandPresentation(Key Key, string Caption) {
         return press.Match(Some: part => part.Drawn(framed), None: () => framed);
     }
 
-    internal View Item(HashSet<Condition> state, Option<Part.Press> press, Seq<Span> caption, Seq<View> above = default) =>
+    internal View Item(HashSet<StyleState> state, Option<Part.Press> press, Seq<Span> caption, Seq<View> above = default) =>
         Button(state, AccessRole.MenuItem, StyleRole.ListRow, press,
             Labeled(state, caption) + Shortcut.ToSeq().Bind(static shortcut => Seq<View>(new View.Box { Width = Sizing.Grow.Unit }, new View.Text([shortcut]) { Role = StyleRole.Keycap, Align = UnitPoint.Center })),
             above) with {
             Width = Sizing.Grow.Unit,
         };
 
-    private Seq<View> Labeled(HashSet<Condition> state, Seq<Span> caption) => Glyph.Map(art => Icon(art, state)).ToSeq().Add(new View.Text(caption) { Align = UnitPoint.Center });
+    private Seq<View> Labeled(HashSet<StyleState> state, Seq<Span> caption) => Glyph.Map(art => Icon(art, state)).ToSeq().Add(new View.Text(caption) { Align = UnitPoint.Center });
 
-    private static View Icon(GlyphSource art, HashSet<Condition> state) =>
-        state.Contains(Condition.Busy) ? new View.Box { Role = StyleRole.Spinner, Align = UnitPoint.Center } : new View.Glyph(art) { Align = UnitPoint.Center };
+    private static View Icon(GlyphSource art, HashSet<StyleState> state) =>
+        state.Contains(StyleState.Busy) ? new View.Box { Role = StyleRole.Spinner, Align = UnitPoint.Center } : new View.Glyph(art) { Align = UnitPoint.Center };
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -112,7 +112,7 @@ public sealed record CommandHost<TGate, TInvoke>(
 
     // --- [BAR]
 
-    internal IO<View> Drawn(Command<TGate, TInvoke> command, Func<CommandPresentation, HashSet<Condition>, Seq<View>> content, PhysicalAxis axis, Option<AccessRole> within) =>
+    internal IO<View> Drawn(Command<TGate, TInvoke> command, Func<CommandPresentation, HashSet<StyleState>, Seq<View>> content, PhysicalAxis axis, Option<AccessRole> within) =>
         command.Switch(
             (Host: this, Content: content, Axis: axis, Within: within),
             run: static (held, run) => held.Host.State(run.Enabled, run.Busy, run.Checked)
@@ -122,7 +122,7 @@ public sealed record CommandHost<TGate, TInvoke>(
                 from members in choice.Members.TraverseM(member => held.Host.Drawn(member, held.Content, held.Axis, AccessRole.RadioGroup.Owns)).As()
                 select (View)new View.Flex(held.Axis, members) {
                     Key = choice.Presentation.Key,
-                    Conditions = state,
+                    States = state,
                     Accessible = new Accessible { Role = AccessRole.RadioGroup, Label = choice.Presentation.Caption, Help = choice.Presentation.Help, Shortcut = choice.Presentation.Shortcut },
                 },
             menu: static (held, menu) =>
@@ -157,7 +157,7 @@ public sealed record CommandHost<TGate, TInvoke>(
             choice: static (held, choice) =>
                 from state in held.State(choice.Enabled, None, None)
                 from rows in choice.Members.TraverseM(member => held.Rows(member)).As()
-                select rows.Flatten().Map(row => row with { Conditions = row.Conditions + state }),
+                select rows.Flatten().Map(row => row with { States = row.States + state }),
             menu: static (held, menu) =>
                 from state in held.State(menu.Enabled, None, None)
                 from split in held.Split(menu, state)
@@ -172,17 +172,17 @@ public sealed record CommandHost<TGate, TInvoke>(
 
     // --- [STATE]
 
-    private IO<HashSet<Condition>> State(Option<TGate> enabled, Option<TGate> busy, Option<TGate> check) =>
+    private IO<HashSet<StyleState>> State(Option<TGate> enabled, Option<TGate> busy, Option<TGate> check) =>
         from open in enabled.Traverse(Holds).As()
         from working in busy.Traverse(Holds).As()
         from mark in check.Traverse(Checked).As()
-        select toHashSet(Seq(open.Filter(static holds => !holds).Map(static _ => Condition.Disabled), working.Filter(static holds => holds).Map(static _ => Condition.Busy), mark.Bind(static held => held.Conditioned)).Somes());
+        select toHashSet(Seq(open.Filter(static holds => !holds).Map(static _ => StyleState.Disabled), working.Filter(static holds => holds).Map(static _ => StyleState.Busy), mark.Bind(static held => held.State)).Somes());
 
-    private IO<Option<HashSet<Condition>>> Split(Command<TGate, TInvoke>.Menu menu, HashSet<Condition> state) =>
+    private IO<Option<HashSet<StyleState>>> Split(Command<TGate, TInvoke>.Menu menu, HashSet<StyleState> state) =>
         menu.Primary.Traverse(primary => State(primary.Enabled, primary.Busy, primary.Checked)).As()
-            .Map(primary => primary.Filter(static shown => !shown.Contains(Condition.Disabled)).Map(shown => state + shown));
+            .Map(primary => primary.Filter(static shown => !shown.Contains(StyleState.Disabled)).Map(shown => state + shown));
 
-    private View MenuButton(CommandPresentation shown, HashSet<Condition> state, Seq<Seq<Command<TGate, TInvoke>>> groups, Func<CommandPresentation, HashSet<Condition>, Seq<View>> content) =>
+    private View MenuButton(CommandPresentation shown, HashSet<StyleState> state, Seq<Seq<Command<TGate, TInvoke>>> groups, Func<CommandPresentation, HashSet<StyleState>, Seq<View>> content) =>
         shown.Button(state, AccessRole.MenuButton, StyleRole.Button, Some(new Part.Press(bounds => Menu(groups, bounds))), content(shown, state));
 
     private Part.Press Pressing(Command<TGate, TInvoke>.Run run) => new(bounds => Run(run.Invoke, bounds)) { Secondary = bounds => run.Alternate.Map(alternate => Run(alternate, bounds)) };
@@ -193,7 +193,7 @@ public sealed record Toolbar<TGate, TInvoke>(Seq<Seq<Command<TGate, TInvoke>>> G
     // --- [STATE]
 
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
-    public Func<CommandPresentation, HashSet<Condition>, Seq<View>> Content { get; init; } = CommandPresentation.Fitting(CommandPresentation.IconAndLabel, CommandPresentation.IconOnly);
+    public Func<CommandPresentation, HashSet<StyleState>, Seq<View>> Content { get; init; } = CommandPresentation.Fitting(CommandPresentation.IconAndLabel, CommandPresentation.IconOnly);
 
     // --- [DRAWING]
 

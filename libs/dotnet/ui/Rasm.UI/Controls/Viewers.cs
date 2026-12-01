@@ -65,7 +65,7 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
         Seq<(Series<TEntity> Series, uint Ordinal)> shown = Ordered.Filter(static held => held.Series.Visible).Strict();
         Seq<(Series<TEntity> Series, Seq<(Key Key, View View)> Members)> layers = shown.Rev().Map(held => (held.Series, Members(held.Series, held.Ordinal))).Strict();
         Part.Choice chosen = Choice(layers.Bind(static layer => layer.Members).Map(static member => member.Key));
-        Func<View, Key, View> highlighted = (face, key) => chosen.Highlighted.Contains(key) ? face.Conditioned(Condition.Highlighted) : face;
+        Func<View, Key, View> highlighted = (face, key) => chosen.Highlighted.Contains(key) ? face.WithState(StyleState.Highlighted) : face;
         View entities = Tool is Tool.Select ? chosen.Drawn(member => Entities(View, layers, member)) : Entities(View, layers, highlighted);
         Option<Axis> ruled = Ruled;
         View plot = new View.Plot(View, Seq(entities) + Tooled(ruled, culture).ToSeq()) {
@@ -90,7 +90,7 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
     private static View Entities(PlotPlane plane, Seq<(Series<TEntity> Series, Seq<(Key Key, View View)> Members)> layers, Func<View, Key, View> drawn) =>
         new View.Plot(plane, layers.Map(layer => new View.Plot(plane, layer.Members.Map(member => drawn(member.View, member.Key))) {
             Opacity = layer.Series.Opacity,
-            Conditions = layer.Series.Entities.Conditions,
+            States = layer.Series.Entities.States,
             Accessible = new Accessible { Role = AccessRole.Group, Label = layer.Series.Label },
         }.Grown)).Grown;
 
@@ -105,7 +105,7 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             mark: static (data, mark) => mark with { Series = data });
         View member = face with { Key = key, Role = face.Role | Some(StyleRole.Series) };
         bool present = !Hidden.Contains(key) && (Isolated.IsEmpty || Isolated.Contains(key)) && ColorAxis.Shows(Color, value);
-        return present ? Some((key, member)) : Ghosted && !Hidden.Contains(key) ? Some((key, member.Conditioned(Condition.Disabled))) : None;
+        return present ? Some((key, member)) : Ghosted && !Hidden.Contains(key) ? Some((key, member.WithState(StyleState.Disabled))) : None;
     }
 
     private Func<Nearest, View> Tipped(Func<TEntity, View> tip, Seq<(Series<TEntity> Series, uint Ordinal)> shown, HashSet<Key> highlighted) {

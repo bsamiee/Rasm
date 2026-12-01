@@ -95,7 +95,7 @@ public abstract record Part {
         public View Drawn(Seq<Key> shown, Func<Key, View> item, Func<Seq<View>, View> container) {
             HashSet<Key> enabled = toHashSet(Items);
             return Drawn(member => container(shown.Map(key => member(item(key), key) switch {
-                var node => enabled.Contains(key) ? node : node.Conditioned(Condition.Disabled),
+                var node => enabled.Contains(key) ? node : node.WithState(StyleState.Disabled),
             })));
         }
 
@@ -110,7 +110,7 @@ public abstract record Part {
             node with {
                 Key = key,
                 Role = node.Role | row,
-                Conditions = node.Conditions.Union((Value.Holds(key) ? Seq(Condition.Selected) : []) + (Highlighted.Contains(key) ? Seq(Condition.Highlighted) : [])),
+                States = node.States.Union((Value.Holds(key) ? Seq(StyleState.Selected) : []) + (Highlighted.Contains(key) ? Seq(StyleState.Highlighted) : [])),
                 Accessible = node.Accessible.Combine(new Accessible { Role = Composite.Owns.IfNone(AccessRole.Radio) }),
             };
 
@@ -397,7 +397,7 @@ public abstract record Part {
         private static View.Flex Zoom(StyleRole glyph, Option<Part> part) =>
             new(PhysicalAxis.Horizontal, [new View.Box { Role = glyph }]) {
                 Role = StyleRole.Button,
-                Conditions = part.IsSome ? [Condition.Borderless] : [Condition.Borderless, Condition.Disabled],
+                States = part.IsSome ? [StyleState.Borderless] : [StyleState.Borderless, StyleState.Disabled],
                 Part = part,
                 Accessible = new Accessible { Role = AccessRole.Button },
             };

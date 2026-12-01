@@ -10,7 +10,7 @@ namespace Rasm.UI.Automation;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible Accessible, Seq<Act> Actions, HashSet<Condition> Conditions, SKRect Frame, Seq<AutomationElement> Children) {
+public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible Accessible, Seq<Act> Actions, HashSet<StyleState> States, SKRect Frame, Seq<AutomationElement> Children) {
 
     // --- [PROJECTION]
 
@@ -35,7 +35,7 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
                              from frame in scene.Frame(layout.Path)
                              select new AutomationElement(layout.Path, role, accessible.Combine(new Accessible { Label = role.NamedByContents ? Joined(Texts(layout)) : None }).Combine(inherited),
                                  toSeq((owning.Filter(held => held.Part.Offers(held.Layout, layout.Path)).Map(held => Offered(scene, held, layout.Path)).IfNone([]) + anchoring.Bind(static held => held.Acts)).Distinct()),
-                                 layout.Style.Conditions, frame, children))
+                                 layout.Style.States, frame, children))
                 .Match(Some: static element => [element], None: () => children),
         })));
     }
@@ -46,7 +46,7 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
             let span = text.Typeset.Text.Spans[laid.Key]
             let role = span.Role.Exists(static held => held == StyleRole.Link) ? AccessRole.Link : AccessRole.Button
             select new AutomationElement(owner.Path, role, new Accessible { Role = role, Label = string.Concat(laid.Value.Map(static run => Utf32Utils.FromUtf32(run.Text))).Trim() },
-                Offered(scene, owner, owner.Path), layout.Style.Conditions.Union(span.Conditions), owner.Bounds, []))).IfNone([]);
+                Offered(scene, owner, owner.Path), layout.Style.States.Union(span.States), owner.Bounds, []))).IfNone([]);
 
     private static Accessible Implied(Scene scene, LayoutNode layout) =>
         layout.View.Link.IsSome ? new Accessible { Role = AccessRole.Link } : layout.View.SwitchPartially(
@@ -91,14 +91,14 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
 [SmartEnum]
 public sealed partial class ElementChange {
     public static readonly ElementChange Value = new(static (prior, next) =>
-        prior.Accessible.Value != next.Accessible.Value || prior.Accessible.Expanded != next.Accessible.Expanded || prior.Conditions != next.Conditions);
+        prior.Accessible.Value != next.Accessible.Value || prior.Accessible.Expanded != next.Accessible.Expanded || prior.States != next.States);
     public static readonly ElementChange Selection = new(static (prior, next) => Selected(prior) != Selected(next));
 
     [UseDelegateFromConstructor]
     internal partial bool Differs(AutomationElement prior, AutomationElement next);
 
     private static HashSet<Seq<Key>> Selected(AutomationElement element) =>
-        toHashSet(element.Children.Filter(static child => child.Conditions.Contains(Condition.Selected)).Map(static child => child.Id));
+        toHashSet(element.Children.Filter(static child => child.States.Contains(StyleState.Selected)).Map(static child => child.Id));
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]

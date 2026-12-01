@@ -25,7 +25,7 @@ public sealed record GradientEditor(ColorRamp Value, Func<Edit<ColorRamp>, IO<Un
         new Handles<ColorRamp>(Value, Stops, Edited) {
             Selection = Selection,
             Selected = Selected,
-            Handle = (key, at) => new View.Pin(at, new View.Box { Role = StyleRole.Stop, Conditions = Selection.Holds(key) ? [Condition.Selected] : [] }) { Align = UnitPoint.Center },
+            Handle = (key, at) => new View.Pin(at, new View.Box { Role = StyleRole.Stop, States = Selection.Holds(key) ? [StyleState.Selected] : [] }) { Align = UnitPoint.Center },
         }.Drawn(Track, [Legend.Strip]) with {
             Sheet = Legend.Scaled(Value),
         };
@@ -85,7 +85,7 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
     public View Drawn(CultureInfo culture) =>
         Placed.Match(
             Succ: axis => Shown(axis, culture),
-            Fail: error => Shown(Laid(SoftRange.IfNone(Domain)), culture).Conditioned(Condition.Faulted) switch {
+            Fail: error => Shown(Laid(SoftRange.IfNone(Domain)), culture).WithState(StyleState.Faulted) switch {
                 var faulted => faulted with { Accessible = faulted.Accessible.Combine(new Accessible { Help = error.Message }) },
             });
 
@@ -105,11 +105,11 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
         PlotPlane.Track plane = new(Along, axis);
         bool filled = Role != StyleRole.Track;
         Seq<float> ends = Value is [var only] ? Seq(Origin.IfNone(axis.Domain.From), only) : Value;
-        HashSet<Condition> marks = Edit.Marked(Rest, Some(Value));
+        HashSet<StyleState> marks = Edit.Marked(Rest, Some(Value));
         View slid = new Handles<Seq<float>>(Value, Thumbs(plane), Edited) { Rest = Rest }.Drawn(plane,
             (filled ? [] : Seq(new View.Box { Role = Role }.Stretched(Along))) + Background
             + (from first in ends.Head from last in ends.Last from span in Gauge.Span(Along, first, last, Gauge.Band with { Role = StyleRole.Span }) select span).ToSeq());
-        return (filled ? new View.Overlay(slid, Seq(Readout(axis, culture, marks)) + Entry(axis, culture).ToSeq()) { Role = Role, Conditions = marks } : slid).Stretched(Along);
+        return (filled ? new View.Overlay(slid, Seq(Readout(axis, culture, marks)) + Entry(axis, culture).ToSeq()) { Role = Role, States = marks } : slid).Stretched(Along);
     }
 
     private Option<View> Entry(Axis axis, CultureInfo culture) =>
@@ -122,13 +122,13 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
             })
             : None;
 
-    private View Readout(Axis axis, CultureInfo culture, HashSet<Condition> marks) =>
+    private View Readout(Axis axis, CultureInfo culture, HashSet<StyleState> marks) =>
         Value.Last.Map(last => (View)new View.Text([culture.TextInfo.Listed(Value.Init.Map(value => axis.Formatted(value, culture)).Add(axis.Spoken(last, culture)))]) {
             Role = StyleRole.Label,
             MaxLines = 1,
             Align = UnitPoint.Center,
-            Conditions = marks,
-        }).IfNone(() => new View.Box { Role = StyleRole.Checkmark, Conditions = marks.TryAdd(Condition.Mixed), Align = UnitPoint.Center });
+            States = marks,
+        }).IfNone(() => new View.Box { Role = StyleRole.Checkmark, States = marks.TryAdd(StyleState.Mixed), Align = UnitPoint.Center });
 
     private Points<Seq<float>> Thumbs(PlotPlane.Track plane) =>
         new(values => values.Map((value, index) => new HandlePoint(new Key.Ordinal((uint)index), plane.Along.With(new Vector2(0.5f), value))),
@@ -164,7 +164,7 @@ public sealed record Swatch(Unicolour Color, Func<SKRect, IO<Unit>> Pressed) {
     public static View.Box Patch(Unicolour colour) => Patch([new Material.Solid(new ColorValue.Fixed(colour))]) with { Accessible = new Accessible { Value = new AccessValue.Text(Hex(colour)) } };
 
     internal static View.Box Patch(Seq<Material> fills) =>
-        new() { Role = StyleRole.Field, Width = Sizing.Grow.Unit, Height = Sizing.Grow.Unit, Sheet = new StyleSheet(HashMap((StyleRole.Field, new Look { Fills = fills }))) };
+        new() { Role = StyleRole.Field, Width = Sizing.Grow.Unit, Height = Sizing.Grow.Unit, Sheet = new StyleSheet(HashMap((StyleRole.Field, new ViewStyle { Fills = fills }))) };
 
     internal static string Hex(Unicolour colour) => colour.MapToRgbGamut(GamutMap.OklchChromaReduction) switch { var shown => shown.Alpha.A < 1d ? shown.Hex + shown.Alpha.Hex : shown.Hex };
 }
@@ -195,7 +195,7 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
     private static readonly ColorRamp Hues = new ColorRamp.Smooth(Fraction.Partition(4).Map(static at =>
         new Stop(new ColorValue.Fixed(Colored(Turn.Span * (float)at, 1d, 1d, 1d)), at))) { Space = ColourSpace.Hsb };
     private static readonly Material Shade = Spread(new ColorValue.Fixed(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d)), new ColorValue.Fixed(Css.Black), PhysicalAxis.Vertical);
-    private static readonly StyleSheet Unspanned = new(HashMap((StyleRole.Span, Look.Unpainted)));
+    private static readonly StyleSheet Unspanned = new(HashMap((StyleRole.Span, ViewStyle.Unpainted)));
 
     public bool Alpha { get; init; } = true;
     public Option<Unicolour> Rest { get; init; }

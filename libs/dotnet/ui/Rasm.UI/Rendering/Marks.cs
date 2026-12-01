@@ -66,7 +66,7 @@ internal static class Marks {
         (RoleStyle style, PaintCache cache, Figure figure, PlotFrame frame, Pen pen) = (layout.Style, pass.Cache, key.Figure, key.Frame, key.Pen);
         if (!style.Fills.IsEmpty) {
             Outline.Traced interior = cache.Interiors.GetOrAdd(key, () => Outline.Of(path => figure.Interior(path, frame, pen)));
-            Seq<Action<SKCanvas>> fills = style.Fills.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, interior.Path.Bounds, index) { Blend = style.Look.Blend }, fill, interior)).Somes().Strict();
+            Seq<Action<SKCanvas>> fills = style.Fills.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, interior.Path.Bounds, index) { Blend = style.Cascaded.Blend }, fill, interior)).Somes().Strict();
             using SKAutoCanvasRestore covered = new(canvas);
             fills.Iter(fill => fill(canvas));
         }
@@ -81,7 +81,7 @@ internal static class Marks {
         float weight = figure.Weight(frame, pen);
         uint ordinal = layout.View.Series.Map(static held => held.Ordinal).IfNone(0u);
         return layout.Style.Strokes.Choose(stroke => context.Color(stroke.Color, layout)
-            .Map(color => pass.Cache.Stroke(stroke, color.WithAlpha(color.Alpha * weight), pen.Stroke, ordinal, pass.Clock, layout.Style.Look.Blend))).Strict();
+            .Map(color => pass.Cache.Stroke(stroke, color.WithAlpha(color.Alpha * weight), pen.Stroke, ordinal, pass.Clock, layout.Style.Cascaded.Blend))).Strict();
     }
 
     // --- [SPRITES]
@@ -120,7 +120,7 @@ internal static class Marks {
     private static SKColorF Colored(LayoutNode layout, SKColorF color, Option<float> value) =>
         (from at in value
          from fraction in Fraction.Validated(at).ToOption()
-         from ramp in layout.Style.Look.Scale
+         from ramp in layout.Style.Cascaded.Scale
          from mapped in Resolved(layout, ramp)(fraction)
          select mapped).IfNone(color);
 
@@ -136,7 +136,7 @@ internal static class Marks {
     // --- [FIELDS]
 
     private static void Field(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, MarkKey key, Figure.Field field, Option<SKColorF> lead) =>
-        pass.Cache.Fields.GetOrAdd((key, lead), () => Ramp(layout.Style.Look.Scale.Match(
+        pass.Cache.Fields.GetOrAdd((key, lead), () => Ramp(layout.Style.Cascaded.Scale.Match(
                 Some: scale => Resolved(layout, scale),
                 None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))))
             .Map(ramp => FieldPaint(ramp, field, key.Frame))).Iter(paint => {
@@ -163,7 +163,7 @@ internal static class Marks {
             using SKShader colors = owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
             using SKShader raw = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, ImageFit.Mapping(SKRect.Create(source.Width, source.Height), target));
             using SKShader shader = Looked(raw, colors, alphaOnly ? Coverage : Luma);
-            return new SKPaint { IsAntialias = true, Shader = shader, Blender = layout.Style.Look.Blend.ValueUnsafe() };
+            return new SKPaint { IsAntialias = true, Shader = shader, Blender = layout.Style.Cascaded.Blend.ValueUnsafe() };
         });
 
     private static SKShader Looked(SKShader values, SKShader colors, float[] weights) {

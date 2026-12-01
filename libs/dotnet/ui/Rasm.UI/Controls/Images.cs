@@ -96,12 +96,12 @@ public sealed record ImagePlot(Content<ImageSource> Image, Func<Edit<PlotPlane>,
                     Part = Fit.Map(rest => (Part)new Part.Viewport(rest, Navigated) { Natural = Some(Vector2.One) }),
                     Width = Sizing.Grow.Unit,
                     Aspect = Image.Current.Bind(static source => Factor.Validated((float)source.Info.Width / source.Info.Height).ToOption()),
-                    Conditions = Image.Conditions,
+                    States = Image.States,
                     Hovered = Hovered,
                     Accessible = Described,
                 },
                 Caption.Map(static caption => (View)new View.Text([caption]) { Role = StyleRole.OverlayCaption }).ToSeq()),
-            None: () => new View.Box { Width = Sizing.Grow.Unit, Conditions = Image.Conditions, Accessible = Described });
+            None: () => new View.Box { Width = Sizing.Grow.Unit, States = Image.States, Accessible = Described });
 
     public Option<float> Zoom(float across) => Shown.Bind(static view => view.Dimension(PhysicalAxis.Horizontal)).Map(axis => across / MathF.Abs(axis.Domain.Span));
 
@@ -126,7 +126,7 @@ public sealed record ImagePlot(Content<ImageSource> Image, Func<Edit<PlotPlane>,
             + Tool.Map(tool => tool.Drawn(view, extent)).ToSeq()
             + (from loupe in Loupe
                from lens in Clipped(loupe.Lens, extent, image)
-               select lens with { Role = StyleRole.Ring, Sheet = new StyleSheet(HashMap((StyleRole.Ring, new Look { Filters = Seq<Filter>(loupe.Magnify) }))) }).ToSeq();
+               select lens with { Role = StyleRole.Ring, Sheet = new StyleSheet(HashMap((StyleRole.Ring, new ViewStyle { Filters = Seq<Filter>(loupe.Magnify) }))) }).ToSeq();
     }
 }
 
@@ -136,7 +136,7 @@ public sealed record ImageTile(Content<SKImage> Image) {
 
     public View Drawn =>
         Image.Current.Map(static image => (View)new View.Image(new ImageSource.Still(image)) { Fit = ImageFit.Contain }).IfNone(static () => new View.Box()).Grown with {
-            Conditions = Image.Conditions,
+            States = Image.States,
             Lift = Files.Map(static files => new Lift(_ => files.Map(static paths => (Transfer)new Transfer.Files(paths)))),
             Drop = Dropped.Map(static dropped => Drop.Of<Transfer.Files>((files, _, _) => dropped(files.Paths))),
             Accessible = new Accessible { Role = AccessRole.Image, Help = Image.Message },

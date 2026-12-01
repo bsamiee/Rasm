@@ -20,21 +20,21 @@ internal sealed record RoleStyle {
 
     // --- [CONSTRUCTION]
 
-    internal RoleStyle(Theme theme, StyleSheet sheet, StyleRole role, HashSet<Condition> stated, Option<RoleStyle> enclosing) {
-        HashSet<Condition> conditions = stated.Union(enclosing.Map(static held => held.Conditions.Filter(static condition => condition.Inherited)).IfNone([])).Union(theme.Conditions);
-        Look row = sheet.Looks.Find(role).IfNone(Look.Empty);
-        bool dimmed = enclosing.Exists(static held => held.Dimmed) || (conditions.Contains(Condition.Disabled)
-            && !row.When.ContainsKey(Condition.Disabled) && !toSeq(Channel.Items).Exists(channel => theme.Chrome.ContainsKey(new Token(role, channel) { Condition = Condition.Disabled })));
-        HashSet<Condition> shown = dimmed ? conditions.Remove(Condition.Disabled) : conditions;
-        Look combined = toSeq(Condition.Items).Filter(shown.Contains).Choose(row.When.Find).Fold(row, static (held, over) => held.Combine(over));
-        Look look = conditions.Contains(Condition.ReduceTransparency) ? combined with { Fills = combined.Fills.Map(static fills => fills.Map(static fill => fill.Opaque)) } : combined;
-        (Role, Enclosing, Conditions, Shown, Look) = (role, enclosing, conditions, shown, look);
-        float compact = conditions.Contains(Condition.Compact) ? 0.8f : 1f;
-        HashMap<Metric, float> scaled = Defaulted.Union(look.Metrics, Merge: static (_, _, over) => over).Map((metric, value) =>
-            metric.Inherited && !look.Metrics.ContainsKey(metric) ? enclosing.Map(held => held.Metrics[metric]).IfNone(value * metric.Scale(theme, compact)) : value * metric.Scale(theme, compact));
-        Metrics = look.Shape.Exists(static shape => shape is Shape.Icon) && !look.Metrics.ContainsKey(Metric.Extent) ? scaled.SetItem(Metric.Extent, scaled[Metric.Icon]) : scaled;
-        Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(look.Face);
-        Motion = look.Motion.IfNone(Instant);
+    internal RoleStyle(Theme theme, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing) {
+        HashSet<StyleState> states = stated.Union(enclosing.Map(static held => held.States.Filter(static state => state.Inherited)).IfNone([])).Union(theme.States);
+        ViewStyle row = sheet.Styles.Find(role).IfNone(ViewStyle.Empty);
+        bool dimmed = enclosing.Exists(static held => held.Dimmed) || (states.Contains(StyleState.Disabled)
+            && !row.States.ContainsKey(StyleState.Disabled) && !toSeq(Channel.Items).Exists(channel => theme.Chrome.ContainsKey(new Token(role, channel) { State = StyleState.Disabled })));
+        HashSet<StyleState> shown = dimmed ? states.Remove(StyleState.Disabled) : states;
+        ViewStyle combined = toSeq(StyleState.Items).Filter(shown.Contains).Choose(row.States.Find).Fold(row, static (held, over) => held.Combine(over));
+        ViewStyle cascaded = states.Contains(StyleState.ReduceTransparency) ? combined with { Fills = combined.Fills.Map(static fills => fills.Map(static fill => fill.Opaque)) } : combined;
+        (Role, Enclosing, States, Shown, Cascaded) = (role, enclosing, states, shown, cascaded);
+        float compact = states.Contains(StyleState.Compact) ? 0.8f : 1f;
+        HashMap<Metric, float> scaled = Defaulted.Union(cascaded.Metrics, Merge: static (_, _, over) => over).Map((metric, value) =>
+            metric.Inherited && !cascaded.Metrics.ContainsKey(metric) ? enclosing.Map(held => held.Metrics[metric]).IfNone(value * metric.Scale(theme, compact)) : value * metric.Scale(theme, compact));
+        Metrics = cascaded.Shape.Exists(static shape => shape is Shape.Icon) && !cascaded.Metrics.ContainsKey(Metric.Extent) ? scaled.SetItem(Metric.Extent, scaled[Metric.Icon]) : scaled;
+        Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(cascaded.Face);
+        Transition = cascaded.Transition.IfNone(Instant);
         Dimmed = dimmed;
         UnderGlass = enclosing.Exists(static held => held.UnderGlass || held.Glass.IsSome);
         Overhang = float.Max(float.Max(HalfStroke, Glass.Map(static _ => Material.Glass.Band(1f)).IfNone(0f)), Shadow.Outset(Shadows)) + Filter.Outset(Filters);
@@ -44,12 +44,12 @@ internal sealed record RoleStyle {
 
     internal StyleRole Role { get; }
     internal Option<RoleStyle> Enclosing { get; }
-    internal HashSet<Condition> Conditions { get; }
-    internal HashSet<Condition> Shown { get; }
-    internal Look Look { get; }
+    internal HashSet<StyleState> States { get; }
+    internal HashSet<StyleState> Shown { get; }
+    internal ViewStyle Cascaded { get; }
     internal HashMap<Metric, float> Metrics { get; }
     internal TextFace Face { get; }
-    internal TimingCurve Motion { get; }
+    internal TimingCurve Transition { get; }
     internal bool Dimmed { get; }
     internal bool UnderGlass { get; }
     internal float Overhang { get; }
@@ -57,11 +57,11 @@ internal sealed record RoleStyle {
     // --- [CHANNELS]
 
     internal Seq<Material> Fills => UnderGlass ? Painted.Filter(static fill => fill is not Material.Glass) : Painted;
-    internal Seq<Stroke> Strokes => Look.Strokes.IfNone(NativeStrokes);
-    internal ColorValue Text => Look.Text.IfNone(NativeText);
-    internal Seq<Shadow> Shadows => Look.Shadows.IfNone([]);
-    internal Seq<Filter> Filters => Look.Filters.IfNone([]);
-    internal Shape Shape => Look.Shape.IfNone(RoundedShape);
+    internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone(NativeStrokes);
+    internal ColorValue Text => Cascaded.Text.IfNone(NativeText);
+    internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
+    internal Seq<Filter> Filters => Cascaded.Filters.IfNone([]);
+    internal Shape Shape => Cascaded.Shape.IfNone(RoundedShape);
     internal Option<ColorValue> Solid => Fills.Choose(static fill => fill.BaseColor).Head;
 
     internal Option<Material.Glass> Glass => Fills.Choose(static fill => fill is Material.Glass glass ? Some(glass) : None).Head;
@@ -72,11 +72,11 @@ internal sealed record RoleStyle {
 
     internal float HalfStroke => Strokes.IsEmpty ? 0f : Metrics[Metric.Stroke] / 2f;
 
-    private Seq<Material> Painted => Look.Fills.IfNone(NativeFills);
+    private Seq<Material> Painted => Cascaded.Fills.IfNone(NativeFills);
 }
 
 internal sealed record Cascade(Theme Theme, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {
     internal static Cascade Root(Theme theme, StyleSheet sheet, StyleRole root) => new(theme, sheet, new RoleStyle(theme, sheet, root, [], None), theme.Background);
 
-    internal RoleStyle Resolve(StyleRole role, HashSet<Condition> conditions) => new(Theme, Sheet, role, conditions, Enclosing);
+    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states) => new(Theme, Sheet, role, states, Enclosing);
 }

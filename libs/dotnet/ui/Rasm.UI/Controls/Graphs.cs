@@ -58,7 +58,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     public Func<TNode, Seq<Port>> Outputs { get; init; } = static _ => [];
     public Option<Func<TNode, View>> Face { get; init; }
     public Option<Func<TNode, GlyphSource>> Glyph { get; init; }
-    public Func<TNode, HashSet<Condition>> Conditions { get; init; } = static _ => [];
+    public Func<TNode, HashSet<StyleState>> States { get; init; } = static _ => [];
     public Seq<Wire> Wires { get; init; }
     public Seq<Group> Groups { get; init; }
     public PhysicalAxis Flow { get; init; } = PhysicalAxis.Horizontal;
@@ -110,7 +110,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     private View.Flex Mapped(Part.Viewport navigation, HashMap<Key, SKRect> boxes, Seq<Key> keys) =>
         new(PhysicalAxis.Horizontal, [
             navigation.Overview(View, keys.Choose(key => boxes.Find(key).Bind(static box => Figure.Region.Spanning(box.Left, box.Right, box.Top, box.Bottom))
-                .Map(region => (View)new View.Mark(region) { Role = StyleRole.Card, Conditions = Selection.Holds(key) ? [Condition.Selected] : [] }))),
+                .Map(region => (View)new View.Mark(region) { Role = StyleRole.Card, States = Selection.Holds(key) ? [StyleState.Selected] : [] }))),
         ]) {
             Role = StyleRole.Hud,
             Accessible = new Accessible { Role = AccessRole.Group },
@@ -130,7 +130,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     // --- [FACES]
 
     private View.Pin Faced(Node node, SKRect box, Seq<Slot> members, HashMap<Socket, Slot> slots, Seq<Key> keys) {
-        HashSet<Condition> marks = Conditions(node.Item);
+        HashSet<StyleState> marks = States(node.Item);
         Seq<View> ports = members.Map(slot => (View)Ported(slot, slots, keys));
         return new View.Pin(box.Location, new View.Choice(PhysicalAxis.Vertical, [
             new View.Overlay(Face.Map(face => face(node.Item)).IfNone(() => Labeled(node, marks, new Sizing.Percent(new Fraction(1f / Rows(node))))), ports),
@@ -138,12 +138,12 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             new View.Box()])) {
             Span = Size(node),
             Role = StyleRole.Card,
-            Conditions = Selection.Holds(node.Key) ? marks.TryAdd(Condition.Selected) : marks,
+            States = Selection.Holds(node.Key) ? marks.TryAdd(StyleState.Selected) : marks,
             Accessible = new Accessible { Label = node.Title },
         };
     }
 
-    private View.Flex Labeled(Node node, HashSet<Condition> marks, Sizing share) =>
+    private View.Flex Labeled(Node node, HashSet<StyleState> marks, Sizing share) =>
         new(PhysicalAxis.Vertical, Seq<View>(Header(node, marks) with { Height = share }) + toSeq(Range(0, Rows(node) - 1)).Map(index => (View)new View.Flex(PhysicalAxis.Horizontal, [
                 PortLabel(node.Inputs.At(index), TextAlignment.Left),
                 PortLabel(node.Outputs.At(index), TextAlignment.Right),
@@ -152,7 +152,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             Height = share,
         }));
 
-    private View.Flex Header(Node node, HashSet<Condition> marks) =>
+    private View.Flex Header(Node node, HashSet<StyleState> marks) =>
         Panel.Header(Panel.Icon(Glyph.Map(glyph => glyph(node.Item))), node.Title, None, Panel.StatusGlyph(marks).ToSeq());
 
     private static View PortLabel(Option<Port> port, TextAlignment alignment) =>
@@ -167,7 +167,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             _ => new View.Box {
                 Role = StyleRole.Port,
                 Series = slot.Port.Type,
-                Conditions = Hovered == Some(slot.Socket) ? [Condition.Highlighted] : [],
+                States = Hovered == Some(slot.Socket) ? [StyleState.Highlighted] : [],
                 Accessible = new Accessible { Label = slot.Port.Label },
             },
             members => new View.Flex(PhysicalAxis.Horizontal, members) {
@@ -189,13 +189,13 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     private Option<View> Connection(Wire wire, HashMap<Socket, Slot> slots) =>
         from start in slots.Find(wire.From).Filter(static slot => slot.Output)
         from end in slots.Find(wire.To)
-        select (View)Line(start.Anchor, end.Anchor, start.Port.Type, Seq(wire.From, wire.To).Exists(socket => Selection.Holds(socket.Node) || Hovered == Some(socket)) ? [Condition.Highlighted] : []);
+        select (View)Line(start.Anchor, end.Anchor, start.Port.Type, Seq(wire.From, wire.To).Exists(socket => Selection.Holds(socket.Node) || Hovered == Some(socket)) ? [StyleState.Highlighted] : []);
 
-    private View.Mark Line(Vector2 start, Vector2 end, DataSeries type, HashSet<Condition> marks) =>
+    private View.Mark Line(Vector2 start, Vector2 end, DataSeries type, HashSet<StyleState> marks) =>
         new(new Figure.Path([start, end]) { Interpolation = Curve.IfNone(() => Flow.Map(horizontal: Interpolation.BumpX, vertical: Interpolation.BumpY)) }) {
             Role = StyleRole.Wire,
             Series = type,
-            Conditions = marks,
+            States = marks,
         };
 
     private Lift Lifted(Slot slot, HashMap<Socket, Slot> slots) =>

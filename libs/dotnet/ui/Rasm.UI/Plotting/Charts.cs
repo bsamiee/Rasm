@@ -115,7 +115,7 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
     internal static bool Shows(Option<ColorAxis> color, Option<double> value) =>
         color.ForAll(axis => value.ForAll(held => axis.Shown.ForAll(range => axis.Axis.Contains(range, (float)held))));
 
-    internal static StyleSheet Sheet(Option<ColorAxis> color) => color.Map(static axis => new StyleSheet(HashMap((StyleRole.Series, new Look { Scale = axis.Ramp })))).IfNone(StyleSheet.Empty);
+    internal static StyleSheet Sheet(Option<ColorAxis> color) => color.Map(static axis => new StyleSheet(HashMap((StyleRole.Series, new ViewStyle { Scale = axis.Ramp })))).IfNone(StyleSheet.Empty);
 }
 
 public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edited) {
@@ -165,7 +165,7 @@ public abstract partial record Legend {
     internal static Option<Legend> Of(Option<ColorAxis> color, Option<Swatches> swatches) => color.Map(static axis => (Legend)new Ramp(axis)) | swatches.Map(static held => (Legend)held);
 
     internal static StyleSheet Scaled(ColorRamp ramp) =>
-        new(HashMap((StyleRole.Well, Look.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Data())), Scale = ramp })));
+        new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Data())), Scale = ramp })));
 
     public sealed record Swatches(Seq<Plotted> Series) : Legend {
         public Option<Selection> Shown { get; init; }
@@ -187,7 +187,7 @@ public abstract partial record Legend {
 
         private static View.Flex Row(Plotted plotted, int ordinal, bool shown) {
             View key = new View.Plot(PlotPlane.Cartesian.Unit, [new View.Mark(Keyed(plotted.Figure)) { Role = plotted.Role | Some(StyleRole.Series), Series = ColorAxis.Series(None, (uint)ordinal, plotted.Color, plotted.Value) }]) { Role = StyleRole.Legend };
-            return new View.Flex(PhysicalAxis.Horizontal, [shown ? key : key.Conditioned(Condition.Disabled), new View.Text([plotted.Label]) { Role = StyleRole.Label }]) {
+            return new View.Flex(PhysicalAxis.Horizontal, [shown ? key : key.WithState(StyleState.Disabled), new View.Text([plotted.Label]) { Role = StyleRole.Label }]) {
                 Baseline = Baseline.Cap,
                 Accessible = new Accessible { Label = plotted.Label },
             };
@@ -259,7 +259,7 @@ public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
 
     private View Marked(Plotted plotted, int ordinal, bool shown) {
         View mark = new View.Mark(plotted.Figure) { Key = plotted.Key, Role = plotted.Role | Some(StyleRole.Series), Series = ColorAxis.Series(Color, (uint)ordinal, plotted.Color, plotted.Value) };
-        return shown && ColorAxis.Shows(Color, plotted.Value) ? mark : mark.Conditioned(Condition.Disabled);
+        return shown && ColorAxis.Shows(Color, plotted.Value) ? mark : mark.WithState(StyleState.Disabled);
     }
 
     private Seq<View> Layered(Seq<Key> keys, Seq<View> marks) =>

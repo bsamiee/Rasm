@@ -7,10 +7,10 @@ namespace Rasm.UI.Styling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Look : Monoid<Look> {
-    public static Look Empty { get; } = new();
+public sealed record ViewStyle : Monoid<ViewStyle> {
+    public static ViewStyle Empty { get; } = new();
 
-    public static Look Unpainted { get; } = new() { Fills = Seq<Material>(), Strokes = Seq<Stroke>() };
+    public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Material>(), Strokes = Seq<Stroke>() };
 
     public Option<Seq<Material>> Fills { get; init; }
     public Option<Seq<Stroke>> Strokes { get; init; }
@@ -23,12 +23,12 @@ public sealed record Look : Monoid<Look> {
     public Option<Shape> Shape { get; init; }
     public HashMap<Interaction, ColorValue> StateLayers { get; init; }
     public Option<SKBlender> Blend { get; init; }
-    public Option<TimingCurve> Motion { get; init; }
-    public HashMap<Condition, Look> When { get; init; }
-    public HashMap<StyleRole, Look> Within { get; init; }
+    public Option<TimingCurve> Transition { get; init; }
+    public HashMap<StyleState, ViewStyle> States { get; init; }
+    public HashMap<StyleRole, ViewStyle> Within { get; init; }
     public HashMap<Metric, float> Metrics { get; init; }
 
-    public Look Combine(Look rhs) =>
+    public ViewStyle Combine(ViewStyle rhs) =>
         new() {
             Fills = rhs.Fills | Fills,
             Strokes = rhs.Strokes | Strokes,
@@ -41,8 +41,8 @@ public sealed record Look : Monoid<Look> {
             Shape = rhs.Shape | Shape,
             StateLayers = StateLayers.Union(rhs.StateLayers, Merge: static (_, _, over) => over),
             Blend = rhs.Blend | Blend,
-            Motion = rhs.Motion | Motion,
-            When = When.Union(rhs.When, Merge: static (_, under, over) => under.Combine(over)),
+            Transition = rhs.Transition | Transition,
+            States = States.Union(rhs.States, Merge: static (_, under, over) => under.Combine(over)),
             Within = Within.Union(rhs.Within, Merge: static (_, under, over) => under.Combine(over)),
             Metrics = Metrics.Union(rhs.Metrics, Merge: static (_, _, over) => over),
         };

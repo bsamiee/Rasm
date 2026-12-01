@@ -20,7 +20,7 @@ namespace Rasm.UI.Rendering;
 internal sealed record SceneChange(Scene Scene, Seq<SKRect> Damage);
 
 internal sealed record PartOwner(Seq<Key> Path, LayoutNode Layout, Part Part, SKRect Bounds) {
-    internal bool Enabled => !Layout.Style.Conditions.Contains(Condition.Disabled);
+    internal bool Enabled => !Layout.Style.States.Contains(StyleState.Disabled);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -43,7 +43,7 @@ internal sealed record Scene {
             layout.View is View.Scroll scroll ? held.AddOrUpdate(Layouts.Stored(layout, scroll), Some: paths => paths.Add(layout.Path), None: () => [layout.Path]) : held);
         Offsets = toHashMap(toSeq(pass.Offsets.AsIterable()).Choose(entry => readers.Find(entry.Key).IfNone([]).Choose(index.Find).Choose(layout => Layouts.Scroller(layout, None, pass.Offsets)).Head.Map(scroller => (entry.Key, scroller.Held(scroller.Value)))));
         Timed = Order.Filter(static layout => layout.Timed);
-        Highlighted = Order.Filter(static layout => layout.View.Conditions.Contains(Condition.Highlighted)).Map(static layout => layout.Path);
+        Highlighted = Order.Filter(static layout => layout.View.States.Contains(StyleState.Highlighted)).Map(static layout => layout.Path);
         Triggered = toSeq(index.Values).Choose(PlacedLayer.Of).Filter(static held => held.Layer.Trigger.IsSome);
         anchors = Triggered.Fold(HashMap<Seq<Key>, Seq<PlacedLayer>>(), static (held, layer) => layer.Anchor.Map(anchor => held.AddOrUpdate(anchor, Some: layers => layers.Add(layer), None: () => [layer])).IfNone(held));
         Inert = toSeq(layers.Rev().SkipWhile(static layer => layer.View is not View.Layer { Modal: true })) switch {

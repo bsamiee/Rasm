@@ -13,7 +13,7 @@ namespace Rasm.UI.Typography;
 
 public sealed record Span(string Text) {
     public Option<StyleRole> Role { get; init; }
-    public HashSet<Condition> Conditions { get; init; }
+    public HashSet<StyleState> States { get; init; }
     public Option<CultureInfo> Language { get; init; }
     public Option<Part> Part { get; init; }
 

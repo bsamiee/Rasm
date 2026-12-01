@@ -126,7 +126,7 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
         Lane<TItem> lane = row.Item;
         return new View.Flex(PhysicalAxis.Horizontal,
             row.Lead(Some(Edited(Edit.Of(EditPhase.Commit, lane with { Collapsed = !lane.Collapsed }))))
-            + Seq<View>(new View.Text([lane.Label]) { Role = StyleRole.Label, MaxLines = 1, Width = Sizing.Grow.Unit, Conditions = lane.Muted ? [Condition.Disabled] : [] })
+            + Seq<View>(new View.Text([lane.Label]) { Role = StyleRole.Label, MaxLines = 1, Width = Sizing.Grow.Unit, States = lane.Muted ? [StyleState.Disabled] : [] })
             + Toggles(lane)
             + Seq(Flag(StyleRole.Lock, lane.Locked, locked => lane with { Locked = locked }), Flag(StyleRole.Visibility, !lane.Muted, audible => lane with { Muted = !audible }))) {
             Role = StyleRole.Lane,
@@ -147,7 +147,7 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
                     Role = timing.Role,
                     Span = timing.Switch(clip: static clip => Some(new Vector2(clip.Span.Span, (float)Fraction.MaxValue)), point: static _ => None),
                     Align = UnitPoint.Center,
-                    Conditions = toHashSet(Seq(Some(Condition.Selected).Filter(_ => Selection.Holds(Keyed(item))), Some(Condition.Disabled).Filter(_ => lane.Muted)).Somes()),
+                    States = toHashSet(Seq(Some(StyleState.Selected).Filter(_ => Selection.Holds(Keyed(item))), Some(StyleState.Disabled).Filter(_ => lane.Muted)).Somes()),
                 },
             }
             : new View.Pin(point.At, new View.Box()) { Role = StyleRole.Grip, Align = UnitPoint.Center };

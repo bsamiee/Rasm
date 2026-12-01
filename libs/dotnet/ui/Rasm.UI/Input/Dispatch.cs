@@ -265,7 +265,7 @@ internal static class Dispatch {
                 mount,
                 @default: static (held, act) => act.Toward.Map(toward => held.Focused.Bind(focus => held.Offset(focus, scroller => scroller.Navigated(toward))).IfNone(() => held.NavigatedSpatially(toward))).IfNone(held.Unhandled),
                 confirm: static held => (held.Layers.Rev().Find(layer => held.Focused.Exists(layer.Holds)) | held.Layers.Last).Map(static layer => layer.Layout).IfNone(held.Scene.Layout).Preorder
-                    .Find(layout => layout.Style.Conditions.Contains(Condition.Default) && held.Scene.EnabledPartAt(layout.Path).IsSome)
+                    .Find(layout => layout.Style.States.Contains(StyleState.Default) && held.Scene.EnabledPartAt(layout.Path).IsSome)
                     .Match(Some: target => held.Addressed(new Gesture.Perform(Act.Press), target.Path), None: () => held.Unhandled),
                 cancel: static held => held.Dismissible.Last.Match(Some: layer => held.Closed([layer]).Handled, None: () => held.Unhandled),
                 next: static held => held.Traversing(held.Focused, 1, held.Host.Cycles),
@@ -297,7 +297,7 @@ internal static class Dispatch {
 
         private Option<(PlacedLayer Layer, int Depth)> Anchored(Seq<Key> over, Act act) =>
             (from prefix in over.Inits.Rev()
-             where mount.Scene.Index.Find(prefix).Exists(static layout => !layout.Style.Conditions.Contains(Condition.Disabled))
+             where mount.Scene.Index.Find(prefix).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))
              from held in mount.Scene.Anchoring(prefix)
              where held.Acts.Exists(opens => opens == act)
              select (Layer: held, Depth: prefix.Count)).Head;

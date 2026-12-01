@@ -173,7 +173,7 @@ internal static class Typesetting {
             Variant = face.Variant.Filter(Variants.ContainsKey),
             Variations = face.Variations,
             Palette = toSeq(face.Palette.AsIterable()).Choose(entry => cascade.Theme.Color(entry.Value, style).Map(color => new SKFontPaletteOverride { Index = entry.Key, Color = (uint)(SKColor)color })),
-            Dark = cascade.Theme.Conditions.Contains(Condition.Dark),
+            Dark = cascade.Theme.States.Contains(StyleState.Dark),
             Stroked = face.Stroked,
         };
         return resolved with { Cell = Cell(shaping, resolved) };
@@ -188,9 +188,9 @@ internal static class Typesetting {
         });
 
     private static TextStyle SpanStyle(Shaping shaping, Cascade cascade, TextStyle face, Span span, int head) =>
-        (span.Role.IsNone && span.Conditions.IsEmpty
+        (span.Role.IsNone && span.States.IsEmpty
             ? face
-            : Resolve(shaping, cascade, cascade.Resolve(span.Role.IfNone(cascade.Enclosing.Role), span.Conditions.Union(cascade.Enclosing.Conditions)))) with { Language = span.Language, Span = span.Part.Map(_ => head) };
+            : Resolve(shaping, cascade, cascade.Resolve(span.Role.IfNone(cascade.Enclosing.Role), span.States.Union(cascade.Enclosing.States)))) with { Language = span.Language, Span = span.Part.Map(_ => head) };
 
     private static Option<(TextRange Range, SKColorF Color)> Selected(View.Text text, Cascade cascade) =>
         from range in text.Selected
@@ -235,7 +235,7 @@ internal static class Typesetting {
     internal static Typeset Set(Shaping shaping, View.Text text, Cascade cascade, TextStyle style, float width, CultureInfo culture) {
         TextBlock source = new() { FontMapper = shaping.Mapper, BaseDirection = culture.TextInfo.IsRightToLeft ? TextDirection.RTL : TextDirection.LTR };
         text.Placeholder.Filter(_ => text.Edited.IsNone && text.Content.Length is 0).Match(
-                Some: placeholder => FaceRuns(shaping, placeholder, style with { TextColor = Colored(cascade, cascade.Resolve(StyleRole.Placeholder, cascade.Enclosing.Conditions)) }, culture),
+                Some: placeholder => FaceRuns(shaping, placeholder, style with { TextColor = Colored(cascade, cascade.Resolve(StyleRole.Placeholder, cascade.Enclosing.States)) }, culture),
                 None: () => text.Spans.Fold(Seq<(Span Span, int Head)>(), static (held, span) => held.Add((span, held.Last.Filter(prior => span.Part.IsSome && prior.Span.Part == span.Part).Map(static prior => prior.Head).IfNone(held.Count))))
                     .Bind(Seq<(string Text, TextStyle Style)> (held) => FaceRuns(shaping, held.Span.Text, SpanStyle(shaping, cascade, style, held.Span, held.Head), culture)))
             .Iter(run => source.AddText(run.Text, run.Style));

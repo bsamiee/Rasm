@@ -11,7 +11,7 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DialogAction(CommandPresentation Presentation, IO<Unit> Run) {
-    public HashSet<Condition> Conditions { get; init; }
+    public HashSet<StyleState> States { get; init; }
 
     internal static Seq<View> Footer(Seq<DialogAction> actions, Fin<Unit> valid) =>
         actions.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Box { Width = Sizing.Grow.Unit }) + actions.Map(action => action.Drawn(valid.IsFail))) {
@@ -19,7 +19,7 @@ public sealed record DialogAction(CommandPresentation Presentation, IO<Unit> Run
         });
 
     private View Drawn(bool gated) =>
-        (gated && Conditions.Contains(Condition.Default) ? Conditions.TryAdd(Condition.Disabled) : Conditions) switch {
+        (gated && States.Contains(StyleState.Default) ? States.TryAdd(StyleState.Disabled) : States) switch {
             var state => Presentation.Button(state, AccessRole.Button, StyleRole.Button, Some(new Part.Press(_ => Run)), CommandPresentation.IconAndLabel(Presentation, state)),
         };
 }
@@ -32,7 +32,7 @@ public sealed record Dialog(string Title, Seq<View> Content) {
     public Seq<DialogAction> Actions { get; init; }
     public Fin<Unit> Valid { get; init; } = unit;
     public Option<IO<Unit>> Dismissed { get; init; }
-    public HashSet<Condition> Conditions { get; init; }
+    public HashSet<StyleState> States { get; init; }
 
     public View.Layer Drawn {
         get {
@@ -40,11 +40,11 @@ public sealed record Dialog(string Title, Seq<View> Content) {
             bool upright = Edge.X == Fraction.MinValue || Edge.X == Fraction.MaxValue;
             bool level = !upright && (Edge.Y == Fraction.MinValue || Edge.Y == Fraction.MaxValue);
             return new(new View.Flex(PhysicalAxis.Vertical,
-                Seq<View>(Panel.Header(Panel.StatusGlyph(Conditions).ToSeq(), Title, None, Tools + Dismissed.Filter(_ => Actions.IsEmpty).Map(Part.Press.Dismiss).ToSeq()))
+                Seq<View>(Panel.Header(Panel.StatusGlyph(States).ToSeq(), Title, None, Tools + Dismissed.Filter(_ => Actions.IsEmpty).Map(Part.Press.Dismiss).ToSeq()))
                 + Panel.Scrolled(Message.Map(static text => (View)new View.Text([text]) { Width = Sizing.Grow.Unit }).ToSeq() + Content)
                 + DialogAction.Footer(Actions, Valid)) {
                 Role = upright || level ? StyleRole.Sheet : StyleRole.Dialog,
-                Conditions = Conditions,
+                States = States,
             }) {
                 Anchor = None,
                 Modal = Modal,

@@ -109,7 +109,7 @@ internal sealed record Animations {
             from layout in scene.Index.Find(above)
             select transition.At(now).Shift(layout)).Fold(SKPoint.Empty, static (sum, shift) => sum + shift);
 
-    private static bool Reduced(Scene scene) => scene.Layout.Cascade.Theme.Conditions.Contains(Condition.ReduceMotion);
+    private static bool Reduced(Scene scene) => scene.Layout.Cascade.Theme.States.Contains(StyleState.ReduceMotion);
 
     // --- [TRANSITIONS]
 
@@ -120,9 +120,9 @@ internal sealed record Animations {
             Planes = Morphs(prior, next, Planes, now, Plotted),
             Figures = Morphs(prior, next, Figures, now, Traced),
             Exiting = Exiting.Filter((path, _) => !next.Index.ContainsKey(path)).AddOrUpdateRange(prior.Order
-                .Filter(layout => layout.View.Key.IsSome && layout.Style.Motion.Animates && !next.Index.ContainsKey(layout.Path) && next.Index.ContainsKey(layout.Path.Init))
+                .Filter(layout => layout.View.Key.IsSome && layout.Style.Transition.Animates && !next.Index.ContainsKey(layout.Path) && next.Index.ContainsKey(layout.Path.Init))
                 .Choose(layout => prior.Places.Find(layout.Path).Map(place => (layout.Path, new ExitTransition(layout, place,
-                    new Morph<Fraction>(Transitions.Find(layout.Path).Map(transition => transition.At(now).Alpha).IfNone(layout.View.Opacity), Fraction.MinValue, now, layout.Style.Motion)))))),
+                    new Morph<Fraction>(Transitions.Find(layout.Path).Map(transition => transition.At(now).Alpha).IfNone(layout.View.Opacity), Fraction.MinValue, now, layout.Style.Transition)))))),
             Departing = Departed(prior, next, now),
         };
 
@@ -152,7 +152,7 @@ internal sealed record Animations {
         Option<Morph<Tween>> Moved(Morph<Tween> open, TimingCurve curve) =>
             Some((open with { From = Aligned(open.From), To = Aligned(open.To) }).Retargeted(target, now, curve, Tween.Distance)).Filter(static moved => moved.From != moved.To);
         Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
-        return from curve in Some(layout.Style.Motion).Filter(static motion => motion.Animates)
+        return from curve in Some(layout.Style.Transition).Filter(static transition => transition.Animates)
                from transition in Transitions.Find(layout.Path).Match(
                    Some: open => Moved(open, curve),
                    None: () => prior.Index.Find(layout.Path).Match(
@@ -165,22 +165,22 @@ internal sealed record Animations {
 
     private HashMap<Seq<Key>, ExitTransition> Departed(Scene prior, Scene next, Duration now) {
         bool Restyled(Seq<Key> path) =>
-            prior.Index.Find(path).Exists(was => next.Index.Find(path).Exists(kept => kept.View.Key.IsSome && kept.Style.Motion.Animates && was.Style.Conditions != kept.Style.Conditions));
+            prior.Index.Find(path).Exists(was => next.Index.Find(path).Exists(kept => kept.View.Key.IsSome && kept.Style.Transition.Animates && was.Style.States != kept.Style.States));
         return Departing.Filter((path, _) => next.Index.ContainsKey(path)).AddOrUpdateRange(next.Order
             .Filter(layout => Restyled(layout.Path) && !layout.Path.Inits.Init.Exists(Restyled))
             .Choose(layout =>
                 from was in prior.Index.Find(layout.Path)
                 from place in prior.Places.Find(layout.Path)
-                select (layout.Path, new ExitTransition(was, place, new Morph<Fraction>(Departing.Find(layout.Path).Map(held => held.Opacity.At(now)).IfNone(Fraction.MaxValue), Fraction.MinValue, now, layout.Style.Motion)))));
+                select (layout.Path, new ExitTransition(was, place, new Morph<Fraction>(Departing.Find(layout.Path).Map(held => held.Opacity.At(now)).IfNone(Fraction.MaxValue), Fraction.MinValue, now, layout.Style.Transition)))));
     }
 
     private static HashMap<Seq<Key>, Morph<T>> Morphs<T>(Scene prior, Scene next, HashMap<Seq<Key>, Morph<T>> open, Duration now, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T> =>
-        Reduced(next) ? [] : toHashMap(next.Order.Filter(static layout => layout.Style.Motion.Animates).Choose(layout =>
+        Reduced(next) ? [] : toHashMap(next.Order.Filter(static layout => layout.Style.Transition.Animates).Choose(layout =>
             from to in value(layout)
             from was in prior.Index.Find(layout.Path).Bind(value)
             let held = open.Find(layout.Path)
             from morph in held.Filter(running => running.To.Equals(to))
-                | Some(held.Map(running => running.At(now)).IfNone(was)).Filter(start => !start.Equals(to) && start.Toward(to, 0f).IsSome).Map(start => new Morph<T>(start, to, now, layout.Style.Motion))
+                | Some(held.Map(running => running.At(now)).IfNone(was)).Filter(start => !start.Equals(to) && start.Toward(to, 0f).IsSome).Map(start => new Morph<T>(start, to, now, layout.Style.Transition))
             select (layout.Path, morph)));
 
     private static HashMap<Seq<Key>, Morph<T>> Kept<T>(HashMap<Seq<Key>, Morph<T>> open, Scene scene, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T> =>
@@ -203,20 +203,20 @@ internal sealed record Animations {
         select damage;
 
     private static HashMap<InteractionState, Morph<Fraction>> Faded(Scene scene, HashMap<InteractionState, Morph<Fraction>> fades, InteractionState key, HashSet<InteractionState> active, Duration now) {
-        TimingCurve curve = Bounds(scene, key).Map(static held => held.Motion).IfNone(new TimingCurve.Instant());
+        TimingCurve curve = Bounds(scene, key).Map(static held => held.Transition).IfNone(new TimingCurve.Instant());
         Fraction target = active.Contains(key) ? Fraction.MaxValue : Fraction.MinValue;
         Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve, Signed)).IfNone(new Morph<Fraction>(target.Complement, target, now, curve));
         return fade.Settled(now) ? fades.Remove(key) : fades.AddOrUpdate(key, fade);
     }
 
-    private static Option<(SKRect Damage, Option<SKRect> Beyond, TimingCurve Motion)> Bounds(Scene scene, InteractionState key) =>
+    private static Option<(SKRect Damage, Option<SKRect> Beyond, TimingCurve Transition)> Bounds(Scene scene, InteractionState key) =>
         key.Interaction == Interaction.Focused
             ? scene.FocusRing(key.Path).Map(static ring => SKRect.Intersect(SKRect.Inflate(ring.Frame, ring.Style.Overhang, ring.Style.Overhang), ring.Place.Clip) switch {
-                var reach => (reach, Some(reach), ring.Style.Motion),
+                var reach => (reach, Some(reach), ring.Style.Transition),
             })
             : from layout in scene.Index.Find(key.Path)
               from bounds in scene.Bounds(key.Path)
-              select (bounds, Option<SKRect>.None, layout.Style.Motion);
+              select (bounds, Option<SKRect>.None, layout.Style.Transition);
 
     // --- [TICK]
 

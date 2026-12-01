@@ -38,7 +38,7 @@ public abstract partial record View {
 
     public Option<Key> Key { get; init; }
     public Option<StyleRole> Role { get; init; }
-    public HashSet<Condition> Conditions { get; init; }
+    public HashSet<StyleState> States { get; init; }
     public StyleSheet Sheet { get; init; } = StyleSheet.Empty;
     public Fraction Opacity { get; init; } = Fraction.MaxValue;
     public Option<DataSeries> Series { get; init; }
@@ -56,7 +56,7 @@ public abstract partial record View {
     public Option<Expiry> Expires { get; init; }
     public Accessible Accessible { get; init; } = Accessible.Empty;
 
-    public View Conditioned(Condition condition) => this with { Conditions = Conditions.TryAdd(condition) };
+    public View WithState(StyleState state) => this with { States = States.TryAdd(state) };
 
     public View Grown => this with { Width = Sizing.Grow.Unit, Height = Sizing.Grow.Unit };
 

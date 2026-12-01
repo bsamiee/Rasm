@@ -87,13 +87,13 @@ public sealed record Breadcrumb(Seq<Key> Path, Func<Key, View> Face, Func<Key, I
                 : toSeq(Enumerable.Take(Path.Skip(1), hidden)) switch {
                     var folded => Path.Head.ToSeq().Map(Segment) + Seq(Tabs.Overflow(folded, new Part.Choice(folded, None, edit => edit.Value.Filter(_ => edit.Phase == EditPhase.Commit).Map(Pressed).IfNone(unitIO)), Face), Separator) + Path.Skip(1 + hidden).Map(Segment),
                 }))) {
-            Conditions = [Condition.Borderless],
+            States = [StyleState.Borderless],
         };
 
     private View Segment(Key key) =>
         Face(key) switch {
             var face => new View.Flex(PhysicalAxis.Horizontal,
-                Seq(new Part.Press(_ => Pressed(key)).Drawn(face with { Role = face.Role | Some(StyleRole.Button), Conditions = Path.Last == Some(key) ? face.Conditions.TryAdd(Condition.Selected) : face.Conditions }))
+                Seq(new Part.Press(_ => Pressed(key)).Drawn(face with { Role = face.Role | Some(StyleRole.Button), States = Path.Last == Some(key) ? face.States.TryAdd(StyleState.Selected) : face.States }))
                 + (Path.Last == Some(key) ? [] : Seq(Separator))) {
                 Key = key,
             },
@@ -124,8 +124,8 @@ public sealed record Steps(Seq<Step> Pages, Key Current, Func<Edit<Key>, IO<Unit
                     Cancel.ToSeq()
                     + Pages.At(at - 1).Map(prior => new DialogAction(Back, Edited(Edit.Of(EditPhase.Commit, prior.Key)))).ToSeq()
                     + Seq(next.Match(
-                        Some: following => new DialogAction(Next, Edited(Edit.Of(EditPhase.Commit, following.Key))) { Conditions = [Condition.Default] },
-                        None: () => Finish with { Conditions = Finish.Conditions.TryAdd(Condition.Default) })),
+                        Some: following => new DialogAction(Next, Edited(Edit.Of(EditPhase.Commit, following.Key))) { States = [StyleState.Default] },
+                        None: () => Finish with { States = Finish.States.TryAdd(StyleState.Default) })),
                     next.IsSome ? Pages.Skip(at).Head.Map(static page => page.Valid).IfNone(unit) : Pages.Traverse(static page => page.Valid).As().Map(static _ => unit))) {
                 Width = Sizing.Grow.Unit,
             };
@@ -133,7 +133,7 @@ public sealed record Steps(Seq<Step> Pages, Key Current, Func<Edit<Key>, IO<Unit
 
     private static View.Flex Marker(Step page, int index, bool done, CultureInfo culture) =>
         new(PhysicalAxis.Horizontal, [
-            Panel.StatusGlyph(done ? [Condition.Success] : []).IfNone(() => new View.Text([(index + 1).ToString(culture)]) { Role = StyleRole.Caption, Align = UnitPoint.Center }),
+            Panel.StatusGlyph(done ? [StyleState.Success] : []).IfNone(() => new View.Text([(index + 1).ToString(culture)]) { Role = StyleRole.Caption, Align = UnitPoint.Center }),
             new View.Flex(PhysicalAxis.Vertical,
                 Seq<View>(new View.Text([page.Title]) { MaxLines = 1 })
                 + page.Summary.Filter(_ => done).Map(static summary => (View)new View.Text([summary]) { Role = StyleRole.Caption, MaxLines = 1 }).ToSeq()) {

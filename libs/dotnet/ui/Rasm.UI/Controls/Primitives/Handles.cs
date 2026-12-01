@@ -139,7 +139,7 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
             }),
         };
 
-    private static View Modified(View node, bool modified) => modified ? node.Conditioned(Condition.Modified) : node;
+    private static View Modified(View node, bool modified) => modified ? node.WithState(StyleState.Modified) : node;
 
     // --- [GESTURES]
 

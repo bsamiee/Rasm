@@ -28,7 +28,7 @@ public sealed record Column<TRow>(Key Key, View Header) where TRow : notnull {
         new(key, new View.Flex(PhysicalAxis.Horizontal, [Toggle.Glyphed(glyph, Check.On) with { Accessible = new Accessible { Role = AccessRole.Image, Label = label } }]) { Role = StyleRole.Button }) {
             Cell = Some<Func<TRow, View>>(row => value(row) switch {
                 var check => new Toggle(check, edit => edited(row, edit)) { Kind = ToggleKind.Button, Content = [Toggle.Glyphed(glyph, check)] }.Drawn switch {
-                    var drawn => drawn with { Conditions = drawn.Conditions.TryAdd(Condition.Borderless), Accessible = drawn.Accessible.Combine(new Accessible { Label = label }) },
+                    var drawn => drawn with { States = drawn.States.TryAdd(StyleState.Borderless), Accessible = drawn.Accessible.Combine(new Accessible { Label = label }) },
                 },
             }),
             Order = Some<Comparison<TRow>>((left, right) => Rank(value(left)).CompareTo(Rank(value(right)))),
@@ -74,7 +74,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             : [];
         return new View.Scroll(PhysicalAxis.Horizontal, new View.Flex(PhysicalAxis.Vertical,
             Seq(Header(shown, count, culture), View.Divider(PhysicalAxis.Vertical), Rows.Drawn(_ => Body(rows, shown, count, culture))) + footer).Grown) {
-            Conditions = [Condition.Borderless],
+            States = [StyleState.Borderless],
         }.Grown;
     }
 
@@ -180,7 +180,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         Seq<View> marks = column.Width is Sizing.Fit
             ? []
             : Sort.Map(static (entry, rank) => (Entry: entry, Rank: rank)).Find(held => held.Entry.Column == column.Key).Map(held =>
-                Seq<View>(new View.Box { Role = StyleRole.Sorter, Conditions = Direction(column.Key) })
+                Seq<View>(new View.Box { Role = StyleRole.Sorter, States = Direction(column.Key) })
                 + (Sort.Count > 1 ? Seq<View>(new View.Text([(held.Rank + 1).ToString(culture)]) { Role = StyleRole.Badge }) : [])).IfNone([]);
         View cell = Framed(column, marks.IsEmpty ? column.Header : new View.Flex(PhysicalAxis.Horizontal, column.Header.Cons(marks)), Arranged.Bind(arranged => Grip(column, arranged)).ToSeq(), None);
         return new View.Flex(PhysicalAxis.Horizontal, [cell with { Key = None, Width = Sizing.Grow.Unit, Sticks = None }]) {
@@ -213,7 +213,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
                 Width = Sizing.Grow.Unit,
             })
             + Sorted.Filter(_ => column.Order.IsSome || column.Text.IsSome).Map(sorted =>
-                new Part.Press(_ => sorted(Edit.Of(EditPhase.Commit, Cycled(column.Key)))).Drawn(new View.Box { Role = StyleRole.Sorter, Conditions = Direction(column.Key) })).ToSeq()
+                new Part.Press(_ => sorted(Edit.Of(EditPhase.Commit, Cycled(column.Key)))).Drawn(new View.Box { Role = StyleRole.Sorter, States = Direction(column.Key) })).ToSeq()
             + Arranged.Map(arranged => new Toggle(column.Pinned, Arranging<bool>(arranged, pinned => Changed(column.Key, held => held with { Pinned = pinned }))) {
                 Kind = ToggleKind.Button,
                 Content = [new View.Box { Role = StyleRole.Pin }],
@@ -227,7 +227,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
 
     // --- [ARRANGEMENT]
 
-    private HashSet<Condition> Direction(Key key) => toHashSet(Sort.Find(entry => entry.Column == key).Map(static entry => entry.Descending ? Condition.Descending : Condition.Selected).ToSeq());
+    private HashSet<StyleState> Direction(Key key) => toHashSet(Sort.Find(entry => entry.Column == key).Map(static entry => entry.Descending ? StyleState.Descending : StyleState.Selected).ToSeq());
 
     private Seq<ColumnSort> Resorted(Selection next, Seq<Key> keys) =>
         keys.Filter(next.Holds) switch {

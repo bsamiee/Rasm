@@ -10,10 +10,10 @@ namespace Rasm.UI.Automation;
 [SmartEnum]
 public sealed partial class Check {
     public static readonly Check Off = new(None);
-    public static readonly Check On = new(Some(Condition.Selected));
-    public static readonly Check Mixed = new(Some(Condition.Mixed));
+    public static readonly Check On = new(Some(StyleState.Selected));
+    public static readonly Check Mixed = new(Some(StyleState.Mixed));
 
-    internal Option<Condition> Conditioned { get; }
+    internal Option<StyleState> State { get; }
 
     internal static Check Of(Option<bool> value) => value.Match(Some: static on => on ? On : Off, None: static () => Mixed);
 }

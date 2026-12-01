@@ -14,7 +14,7 @@ namespace Rasm.UI.Controls;
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class ToggleKind {
     public static readonly ToggleKind CheckBox = new(StyleRole.Label, AccessRole.CheckBox,
-        static (toggle, state) => Seq<View>(new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Checkmark, Conditions = state }]) { Role = StyleRole.Toggle, Conditions = state, Align = UnitPoint.Center }) + toggle.Content);
+        static (toggle, state) => Seq<View>(new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Checkmark, States = state }]) { Role = StyleRole.Toggle, States = state, Align = UnitPoint.Center }) + toggle.Content);
 
     public static readonly ToggleKind Switch = new(StyleRole.Label, AccessRole.Switch, static (toggle, state) => toggle.Content.Add(toggle.Thumbed(state)));
 
@@ -24,7 +24,7 @@ public sealed partial class ToggleKind {
     internal AccessRole Access { get; }
 
     [UseDelegateFromConstructor]
-    internal partial Seq<View> Faced(Toggle toggle, HashSet<Condition> state);
+    internal partial Seq<View> Faced(Toggle toggle, HashSet<StyleState> state);
 }
 
 public sealed record Toggle(Check Value, Func<Edit<Check>, IO<Unit>> Edited) {
@@ -38,25 +38,25 @@ public sealed record Toggle(Check Value, Func<Edit<Check>, IO<Unit>> Edited) {
 
     public View Drawn {
         get {
-            HashSet<Condition> state = toHashSet(Value.Conditioned.ToSeq());
+            HashSet<StyleState> state = toHashSet(Value.State.ToSeq());
             return new Part.Press(_ => Edited(Edit.Of(EditPhase.Commit, Value.Map(off: Check.On, on: Check.Off, mixed: Check.On)))) {
                 Reset = Edit.Restoring(Rest, Some(Value)).Map(rest => Edited(Edit.Of(EditPhase.Commit, rest))),
             }.Drawn(new View.Flex(PhysicalAxis.Horizontal, Kind.Faced(this, state)) {
                 Role = Kind.Row,
-                Conditions = state.Union(Edit.Marked(Rest, Some(Value))),
+                States = state.Union(Edit.Marked(Rest, Some(Value))),
                 Accessible = new Accessible { Role = Kind.Access },
             });
         }
     }
 
-    internal static View.Box Glyphed(StyleRole glyph, Check check) => new() { Role = glyph, Conditions = check == Check.Off ? [Condition.Disabled] : [] };
+    internal static View.Box Glyphed(StyleRole glyph, Check check) => new() { Role = glyph, States = check == Check.Off ? [StyleState.Disabled] : [] };
 
-    internal View.Overlay Thumbed(HashSet<Condition> state) =>
+    internal View.Overlay Thumbed(HashSet<StyleState> state) =>
         new(new View.Flex(PhysicalAxis.Horizontal, Seq(Spacer, Spacer)), [
-            new View.Box { Role = StyleRole.Handle, Conditions = state, Align = new UnitPoint(Value.Map(off: Fraction.MinValue, on: Fraction.MaxValue, mixed: Fraction.Half), Fraction.Half) },
+            new View.Box { Role = StyleRole.Handle, States = state, Align = new UnitPoint(Value.Map(off: Fraction.MinValue, on: Fraction.MaxValue, mixed: Fraction.Half), Fraction.Half) },
         ]) {
             Role = StyleRole.Switch,
-            Conditions = state,
+            States = state,
             Align = UnitPoint.Center,
         };
 }
@@ -67,7 +67,7 @@ public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string>
     public Option<Key> Rest { get; init; }
 
     public View Drawn(CultureInfo culture) {
-        HashSet<Condition> marks = Edit.Marked(Rest, Value);
+        HashSet<StyleState> marks = Edit.Marked(Rest, Value);
         Search query = Search.Of(Filter);
         Option<Sizing> share = Items.IsEmpty ? None : Some<Sizing>(new Sizing.Percent(new Fraction(1f / Items.Count)));
         View listed = new View.Flex(PhysicalAxis.Vertical, Filter.Map(static field => field.Drawn).ToSeq().Add(new View.Scroll(PhysicalAxis.Vertical,
@@ -75,10 +75,10 @@ public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string>
                 key => Faced(key, query, TextAlignment.Auto, culture) with { Width = Sizing.Grow.Unit },
                 static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Width = Sizing.Grow.Unit })))) { Role = StyleRole.Menu };
         View face = new View.Flex(PhysicalAxis.Horizontal, [
-            Value.Map(key => Faced(key, Search.Everything, TextAlignment.Auto, culture)).IfNone(static () => new View.Box { Role = StyleRole.Checkmark, Conditions = [Condition.Mixed], Align = UnitPoint.Center }),
+            Value.Map(key => Faced(key, Search.Everything, TextAlignment.Auto, culture)).IfNone(static () => new View.Box { Role = StyleRole.Checkmark, States = [StyleState.Mixed], Align = UnitPoint.Center }),
             new View.Box { Width = Sizing.Grow.Unit },
-            new View.Box { Role = StyleRole.Chevron, Conditions = [Condition.Selected], Align = UnitPoint.Center },
-        ]) { Role = StyleRole.Button, Width = Sizing.Grow.Unit, Conditions = marks };
+            new View.Box { Role = StyleRole.Chevron, States = [StyleState.Selected], Align = UnitPoint.Center },
+        ]) { Role = StyleRole.Button, Width = Sizing.Grow.Unit, States = marks };
         View dropdown = Dropdown(face, listed) with {
             Width = Sizing.Grow.Unit,
             Part = Some<Part>(Choosing(Items)),
@@ -90,7 +90,7 @@ public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string>
                 Choosing(Items).Drawn(
                     key => new View.Flex(PhysicalAxis.Horizontal, [Faced(key, Search.Everything, TextAlignment.Center, culture) with { Width = Sizing.Grow.Unit }]) { Role = StyleRole.Button, Width = share },
                     static segments => new View.Flex(PhysicalAxis.Horizontal, segments) { Role = StyleRole.Segment }) with {
-                    Conditions = marks,
+                    States = marks,
                 },
                 dropdown,
             ]) { Width = Sizing.Grow.Unit };
@@ -113,7 +113,7 @@ public sealed record Tokens(Seq<Key> Items, Func<Key, View> Face, Selection Sele
             Seq(new Part.Choice(Items, Selection, Selected) { Reorder = Edited, Removed = Edited.Map(edited => Part.Choice.Without(Items, edited)) } switch {
                 var choice => choice.Drawn(key => Chip(choice, key), static chips => new View.Flex(PhysicalAxis.Horizontal, chips) { Wraps = true }),
             })
-            + Entry.Map(static entry => entry.Drawn.Conditioned(Condition.Borderless)).ToSeq()) {
+            + Entry.Map(static entry => entry.Drawn.WithState(StyleState.Borderless)).ToSeq()) {
             Role = StyleRole.Field,
             Width = Sizing.Grow.Unit,
             Wraps = true,
@@ -132,7 +132,7 @@ public sealed record RangePicker(Axis Axis, Seq<Preset<AxisRange>> Presets, Func
             chosen.Match(
                 Some: static preset => Seq<View>(new View.Text([preset.Label]) { MaxLines = 1 }),
                 None: () => Seq<View>(Bound(range.From, culture), new View.Box { Role = StyleRole.Chevron }, Bound(range.To, culture)))
-            + (Presets.IsEmpty ? [] : Seq<View>(new View.Box { Width = Sizing.Grow.Unit }, new View.Box { Role = StyleRole.Chevron, Conditions = [Condition.Selected] }))) {
+            + (Presets.IsEmpty ? [] : Seq<View>(new View.Box { Width = Sizing.Grow.Unit }, new View.Box { Role = StyleRole.Chevron, States = [StyleState.Selected] }))) {
             Role = StyleRole.Button,
             Width = Sizing.Grow.Unit,
         };
@@ -152,7 +152,7 @@ public sealed record RangePicker(Axis Axis, Seq<Preset<AxisRange>> Presets, Func
         };
         return Axis.Domain.Shifted(sign * Axis.Domain.Span).Match(
             Some: target => new Part.Press(_ => Edited(Edit.Of(EditPhase.Commit, target))).Drawn(face with { Accessible = new Accessible { Label = Spoken(target, culture) } }),
-            None: () => face.Conditioned(Condition.Disabled));
+            None: () => face.WithState(StyleState.Disabled));
     }
 
     private View.Text Bound(float value, CultureInfo culture) => new([Axis.Spoken(value, culture)]) { MaxLines = 1 };

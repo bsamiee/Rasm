@@ -12,7 +12,7 @@ internal sealed record FillKey(LayoutNode Layout, int Index, HashMap<Interaction
 internal sealed record FillContext(Painter.Pass Pass, LayoutNode Layout, Context Context, SKRect Frame, int Index) {
     internal Option<SKBlender> Blend { get; init; }
 
-    internal Option<SKColorF> Color(ColorValue value) => Context.Color(value, Layout, Layout.Style.Look.StateLayers);
+    internal Option<SKColorF> Color(ColorValue value) => Context.Color(value, Layout, Layout.Style.Cascaded.StateLayers);
 
     internal FillKey Key(float scale, bool timed, bool pointing) => new(Layout, Index, Context.StateLayers, Frame, scale, timed ? Pass.Clock : 0f, pointing ? Pass.PointerAt(Layout) : None);
 
@@ -130,7 +130,7 @@ internal static class Fills {
     }
 
     private static SKPaint Rimmed(FillContext held, Material.Glass glass) {
-        (SKPoint side, SKPoint end) = (glass.Clear, held.Layout.Style.Conditions.Contains(Condition.Dark)) switch {
+        (SKPoint side, SKPoint end) = (glass.Clear, held.Layout.Style.States.Contains(StyleState.Dark)) switch {
             (false, false) => (new SKPoint(0.8266f, 1.2402f), new SKPoint(0.8822f, 1.1543f)),
             (false, true) => (new SKPoint(0.3867f, 0.4890f), new SKPoint(0.5761f, 0.7615f)),
             (true, false) => (new SKPoint(0.7731f, 1.3750f), new SKPoint(1f, 1f)),

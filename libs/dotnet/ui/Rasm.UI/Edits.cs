@@ -39,7 +39,7 @@ public sealed class Edit : Traversable<Edit> {
 
     internal static Option<T> Restoring<T>(Option<T> rest, Option<T> value) => rest.Filter(held => Some(held) != value);
 
-    internal static HashSet<Condition> Marked<T>(Option<T> rest, Option<T> value) => Restoring(rest, value).IsSome ? [Condition.Modified] : [];
+    internal static HashSet<StyleState> Marked<T>(Option<T> rest, Option<T> value) => Restoring(rest, value).IsSome ? [StyleState.Modified] : [];
 
     internal static IO<Unit> Typed<T>(Edit<string> edit, Func<string, Fin<T>> parsed, Func<Edit<T>, IO<Unit>> edited) =>
         Traverse(parsed, edit).As().Match(Succ: typed => edited(typed.As()), Fail: error => when(edit.Phase == EditPhase.Commit, IO.fail<Unit>(error)).As());

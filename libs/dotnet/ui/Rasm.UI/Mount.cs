@@ -305,7 +305,7 @@ public sealed record Mount {
 
     private Seq<Seq<Key>> Clocks(Seq<Seq<Key>> animated) =>
         Scene.Timed.Map(static layout => layout.Path).Concat(in animated).Filter(path =>
-            !Host.Theme.Conditions.Contains(Condition.ReduceMotion) || path.Inits.Exists(above => Scene.Index.Find(above).Exists(static layout => layout.Style.Conditions.Contains(Condition.Busy))));
+            !Host.Theme.States.Contains(StyleState.ReduceMotion) || path.Inits.Exists(above => Scene.Index.Find(above).Exists(static layout => layout.Style.States.Contains(StyleState.Busy))));
 
     private HashMap<Seq<Key>, View> Overlays =>
         toHashMap((from near in Nearest
@@ -342,7 +342,7 @@ public sealed record Mount {
             .Head.IfNone(CursorShape.Default);
 
     private HashSet<InteractionState> Active() =>
-        toHashSet((Hover.Head.Filter(path => Scene.Index.Find(path).Exists(static layout => !layout.Style.Conditions.Contains(Condition.Disabled))).ToSeq() + Scene.Highlighted).Map(static path => new InteractionState(path, Interaction.Hover))
+        toHashSet((Hover.Head.Filter(path => Scene.Index.Find(path).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))).ToSeq() + Scene.Highlighted).Map(static path => new InteractionState(path, Interaction.Hover))
             .Concat(Routing.Pressed.Map(static path => new InteractionState(path, Interaction.Pressed)).ToSeq())
             .Concat(Routing.Focus.Filter(focus => Host.Visibility.HasKeyFocus && focus.Traversed).Map(static focus => new InteractionState(focus.Element, Interaction.Focused)).ToSeq()));
 }
