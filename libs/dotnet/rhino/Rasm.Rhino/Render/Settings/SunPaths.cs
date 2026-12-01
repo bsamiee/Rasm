@@ -2,7 +2,10 @@ namespace Rasm.Rhino.Render.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record SunCoverage(Seq<Point3d> Vertices, Seq<MeshFace> Faces) {
+public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<Point3d> Vertices, Seq<MeshFace> Faces) {
+
+    // --- [COVERAGE]
+
     public Mesh ToMesh() {
         Mesh mesh = new();
         mesh.Vertices.AddVertices(Vertices);
@@ -10,9 +13,6 @@ public sealed record SunCoverage(Seq<Point3d> Vertices, Seq<MeshFace> Faces) {
         mesh.Normals.ComputeNormals();
         return mesh;
     }
-}
-
-public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, SunCoverage Coverage) {
 
     // --- [PATHS]
 
@@ -20,7 +20,7 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, SunCo
         from valid in IO.lift(() => Fault.Unless(dome.IsValid, RhinoReason.Invalid, dome))
         let days = toSeq(new DateInterval(new LocalDate(year, 1, 1), new LocalDate(year, 12, 31)))
         let hours = toSeq(Range(0, NodaConstants.HoursPerDay)).Map(static hour => LocalTime.Midnight.PlusHours(hour))
-        from grid in site.Observed(sun => days.Traverse(date => hours.Traverse(hour => SunSite.Universal(date.At(hour).WithOffset((Offset)site.Standard).ToInstant()).Map(utc => {
+        from grid in site.Observed(sun => days.Traverse(date => hours.Traverse(hour => SunSite.Universal(date.At(hour).WithOffset(site.Standard).ToInstant()).Map(utc => {
             sun.SetDateTime(utc, DateTimeKind.Utc);
             return -sun.Vector;
         })).As()).As())
@@ -28,10 +28,12 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, SunCo
         let axis = Polar(site)
         let noon = hours.Count / 2
         let declinations = days.Map((_, row) => (Row: row, Declination: Vector3d.Multiply(sky[(row * hours.Count) + noon], axis)))
+        let covered = Covered(Band(sky, hours.Count, declinations.MaxBy(static day => day.Declination).Row, declinations.MinBy(static day => day.Declination).Row), dome)
         select new SunPaths(
             toMap(hours.Map((hour, column) => (hour, Arcs(toSeq(Range(0, days.Count)).Map(row => sky[(row * hours.Count) + column]))
                 .Map(arc => arc.Map(point => Projected(dome, point)))))),
-            Covered(Band(sky, hours.Count, declinations.MaxBy(static day => day.Declination).Row, declinations.MinBy(static day => day.Declination).Row), dome));
+            covered.Vertices,
+            covered.Faces);
 
     // --- [SKY]
 
@@ -77,10 +79,10 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, SunCo
                     .Map(span => Horizon(sky[span.Low], sky[span.High]))).Somes())
             : Seq<Vector3d>();
 
-    private static SunCoverage Covered(Seq<Seq<Vector3d>> polygons, Sphere dome) =>
+    private static (Seq<Point3d> Vertices, Seq<MeshFace> Faces) Covered(Seq<Seq<Vector3d>> polygons, Sphere dome) =>
         polygons.Bind(static polygon => polygon).Distinct() switch {
             var points => toHashMap(points.Map(static (point, index) => (point, index))) switch {
-                var indices => new SunCoverage(
+                var indices => (
                     points.Map(point => Projected(dome, point)),
                     polygons.Map(polygon => polygon.Map(point => indices[point])).Map(static at => new MeshFace(at[0], at[1], at[2], at[^1]))),
             },

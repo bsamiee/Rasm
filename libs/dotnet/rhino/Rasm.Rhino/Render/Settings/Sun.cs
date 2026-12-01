@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Rhino.Document;
 using Rhino.DocObjects;
@@ -11,49 +10,42 @@ namespace Rasm.Rhino.Render.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<Offset>(SkipFactoryMethods = true)]
-public sealed partial class StandardOffset : IMinMaxValue<StandardOffset> {
-    public static StandardOffset MinValue { get; } = new(Offset.FromHours(-12));
-
-    public static StandardOffset MaxValue { get; } = new(Offset.FromHours(13));
-
-    public double Hours => _value.Seconds / (double)NodaConstants.SecondsPerHour;
-
-    public static Fin<StandardOffset> Validated(Offset value) =>
-        Fault.Unless(value >= MinValue._value && value <= MaxValue._value, RhinoReason.Outside, value).Map(_ => new StandardOffset(value));
-}
-
-[ValueObject<Duration>(SkipFactoryMethods = true)]
-public sealed partial class DaylightSaving : IMinMaxValue<DaylightSaving> {
-    public static DaylightSaving MinValue { get; } = new(Duration.Zero);
-
-    public static DaylightSaving MaxValue { get; } = new(Duration.FromMinutes(120));
-
-    public int Minutes => (int)_value.TotalMinutes;
-
-    public static Fin<DaylightSaving> Validated(Duration value) =>
-        Fault.Unless(value >= MinValue._value && value <= MaxValue._value, RhinoReason.Outside, value).Map(_ => new DaylightSaving(value));
-}
-
-public sealed record SunSite(GeoCoordinate Place, Angle North, StandardOffset Standard, Option<DaylightSaving> Saving) {
+public sealed record SunSite {
 
     // --- [SITES]
 
-    public Offset Wall => (Offset)Standard + Offset.FromSeconds(Minutes * NodaConstants.SecondsPerMinute);
+    private static readonly Offset MinStandard = Offset.FromHours(-12);
+    private static readonly Offset MaxStandard = Offset.FromHours(13);
+    private static readonly Duration MaxSaving = Duration.FromMinutes(120);
+
+    private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<Duration> saving) => (Place, North, Standard, Saving) = (place, north, standard, saving);
+
+    public GeoCoordinate Place { get; }
+    public Angle North { get; }
+    public Offset Standard { get; }
+    public Option<Duration> Saving { get; }
+
+    public Offset Wall => Standard + Offset.FromSeconds(Minutes * NodaConstants.SecondsPerMinute);
+
+    private double Hours => Standard.Seconds / (double)NodaConstants.SecondsPerHour;
+
+    private int Minutes => Saving.Map(static saving => (int)saving.TotalMinutes).IfNone(0);
+
+    public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<Duration> saving) =>
+        Clock(standard, saving).Map(clock => new SunSite(place, north, clock.Standard, clock.Saving));
 
     public static Fin<SunSite> Read(Sun sun) =>
         (GeoCoordinate.From(sun.Latitude, sun.Longitude),
-         StandardOffset.Validated(Offset.FromSeconds((int)Math.Round(sun.TimeZone * NodaConstants.SecondsPerHour, MidpointRounding.ToEven))),
-         Conversions.Present(sun.DaylightSavingOn, sun.DaylightSavingMinutes).Traverse(static minutes => DaylightSaving.Validated(Duration.FromMinutes(minutes))).As())
-            .Apply((place, standard, saving) => new SunSite(place, Angle.FromDegrees(Quantities.Exact(sun.North)), standard, saving))
+         Clock(
+             Offset.FromSeconds((int)Math.Round(sun.TimeZone * NodaConstants.SecondsPerHour, MidpointRounding.ToEven)),
+             Conversions.Present(sun.DaylightSavingOn, Duration.FromMinutes(sun.DaylightSavingMinutes))))
+            .Apply((place, clock) => new SunSite(place, Angle.FromDegrees(Quantities.Exact(sun.North)), clock.Standard, clock.Saving))
             .As();
 
     public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment) =>
         moment.GetZoneInterval() switch {
-            var interval => (StandardOffset.Validated(interval.StandardOffset),
-                             Some(interval.Savings).Filter(static offset => offset > Offset.Zero).Traverse(static offset => DaylightSaving.Validated(Duration.FromSeconds(offset.Seconds))).As())
-                .Apply((standard, saving) => new SunSite(place, north, standard, saving))
-                .As(),
+            var interval => Validated(place, north, interval.StandardOffset,
+                Conversions.Present(interval.Savings > Offset.Zero, Duration.FromSeconds(interval.Savings.Seconds))),
         };
 
     public static IO<SunSite> Here(Angle north, LocalDateTime moment) =>
@@ -62,6 +54,12 @@ public sealed record SunSite(GeoCoordinate Place, Angle North, StandardOffset St
         from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
         select site;
 
+    private static Fin<(Offset Standard, Option<Duration> Saving)> Clock(Offset standard, Option<Duration> saving) =>
+        (Fault.Unless(standard >= MinStandard && standard <= MaxStandard, RhinoReason.Outside, standard),
+         Fault.Unless(saving.ForAll(static held => held >= Duration.Zero && held <= MaxSaving), RhinoReason.Outside, saving))
+            .Apply((_, _) => (Standard: standard, Saving: saving))
+            .As();
+
     // --- [DOCUMENTS]
 
     public static LocalDateTime Moment(Sun sun) => LocalDateTime.FromDateTime(sun.GetDateTime(DateTimeKind.Local)).With(TimeAdjusters.TruncateToSecond);
@@ -69,8 +67,8 @@ public sealed record SunSite(GeoCoordinate Place, Angle North, StandardOffset St
     public IO<Unit> Write(Sun sun) =>
         IO.lift(() => {
             (sun.Latitude, sun.Longitude, sun.North) = (Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), North.Degrees.ToDouble());
-            (sun.TimeZone, sun.DaylightSavingOn) = (Standard.Hours, Saving.IsSome);
-            Saving.Iter(saving => sun.DaylightSavingMinutes = saving.Minutes);
+            (sun.TimeZone, sun.DaylightSavingOn) = (Hours, Saving.IsSome);
+            Saving.Iter(_ => sun.DaylightSavingMinutes = Minutes);
         });
 
     public IO<Unit> SetDateTime(Sun sun, LocalDateTime local) =>
@@ -88,7 +86,7 @@ public sealed record SunSite(GeoCoordinate Place, Angle North, StandardOffset St
             sun.SetDateTime(utc, DateTimeKind.Utc);
             return new SunSample(
                             sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(sun.Altitude)), Sun.ColorFromAltitude(sun.Altitude),
-                            Sun.JulianDay(Standard.Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour));
+                            Sun.JulianDay(Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour));
         }));
 
     internal IO<T> Observed<T>(Func<Sun, Fin<T>> read) =>
@@ -111,14 +109,12 @@ public sealed record SunSite(GeoCoordinate Place, Angle North, StandardOffset St
     public Fin<SunDay> Day(LocalDate date) =>
         from dated in Fault.Unless(Dated.Contains(date), RhinoReason.Outside, date)
         let altitude = fun((double hour) => Sun.AltitudeFromValues(
-            Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), Standard.Hours, Minutes, date.ToDateTimeUnspecified(), hour))
+            Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), Hours, Minutes, date.ToDateTimeUnspecified(), hour))
         let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
         from noon in Root(hour => altitude(hour + HourAccuracy) - altitude(hour - HourAccuracy), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
         from daylight in Lit(altitude, noon, RiseAltitude)
         from twilight in Lit(altitude, noon, Sun.TwilightZone())
         select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)), new NodaTime.Interval(At(date, twilight.Rise), At(date, twilight.Set)));
-
-    private int Minutes => Saving.Map(static saving => saving.Minutes).IfNone(0);
 
     private Instant At(LocalDate date, double hour) =>
         date.AtMidnight().WithOffset(Wall).ToInstant() + Duration.FromHours(hour);

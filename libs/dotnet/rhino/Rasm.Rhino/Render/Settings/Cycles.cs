@@ -14,7 +14,7 @@ public record CyclesSetting<T>([CallerMemberName] string Key = "") where T : not
     public IO<Option<T>> Applied =>
         from node in Cycles.Node
         from settings in node.Existing
-        from value in settings.Bind(held => SettingOverloads<T>.Read(held, Key, [])).Match(Some: static held => IO.pure(Some(held)), None: () => Default)
+        from value in settings.Bind(held => SettingOverloads<T>.Read(held, Key)).Match(Some: static held => IO.pure(Some(held)), None: () => Default)
         select value;
 
     public IO<Preference<T>> Application(T fallback) => Cycles.Node.Map(node => Preferences.Setting(node, Key, fallback));

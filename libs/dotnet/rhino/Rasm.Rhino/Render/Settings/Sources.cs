@@ -55,7 +55,7 @@ public static class RenderSettingsSources {
             archive: static (body, held) => Read(held, body),
             detached: static (body, held) => Read(held, body));
 
-    public static IO<Unit> Replace(RhinoDoc doc, RenderSettings replacement) =>
+    private static IO<Unit> Replace(RhinoDoc doc, RenderSettings replacement) =>
         Commits.Commit(doc, nameof(RhinoDoc.RenderSettings), new RedrawPolicy.Silent(), Committed(doc, replacement)).Map(static _ => unit);
 
     public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Opened(doc, static scope => IO.lift(scope.Settings.Duplicate));

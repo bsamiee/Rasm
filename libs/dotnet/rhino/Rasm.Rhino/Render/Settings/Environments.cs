@@ -1,3 +1,4 @@
+using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Render.Content;
 using Rhino;
 using Rhino.Render;
@@ -8,30 +9,30 @@ namespace Rasm.Rhino.Render.Settings;
 
 public static class Environments {
 
-    // --- [CURRENT]
-
-    public static IO<Option<RenderEnvironment>> Current(RhinoDoc doc, RenderSettings.EnvironmentUsage usage) =>
-        RenderSettingsSources.Read(doc, scope => IO.lift(() => Optional(scope.Settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering))));
-
     // --- [INTENSITY]
 
     private static readonly Seq<string> GainParameters = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
 
-    public static IO<Option<double>> Intensity(RenderEnvironment lighting) =>
-        IO.lift(() => Optional(lighting.FirstChild)).Bind(static child => child.Traverse(Gains).As()).Map(static found => found.Bind(static gains => gains.Head).Map(static gain => gain.Value));
+    public static Preference<double> Intensity(RenderEnvironment lighting) =>
+        Preferences.Of(
+            from texture in Lit(lighting)
+            from gain in Gain(texture)
+            select gain.Value,
+            intensity => Lit(lighting).Bind(texture => Contents.Edit(texture, RenderContent.ChangeContexts.Program, [Gained(intensity)])).Map(unit),
+            Some(Subscriptions.On<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h)
+                .Choose(args => Conversions.Present(Optional(lighting.FirstChild).Exists(child => child.Id == args.Content?.Id), unit))));
 
-    public static IO<Unit> SetIntensity(RenderEnvironment lighting, double intensity) =>
-        from texture in IO.lift(() => Conversions.Required(lighting.FirstChild, subject: (lighting.Id, nameof(RenderContent.FirstChild))))
-        from edited in Contents.Edit(texture, RenderContent.ChangeContexts.Program, [Gained(intensity)])
-        select unit;
+    private static IO<RenderContent> Lit(RenderEnvironment lighting) =>
+        IO.lift(() => Conversions.Required(lighting.FirstChild, subject: (lighting.Id, nameof(RenderContent.FirstChild))));
 
-    private static IO<Seq<(string Parameter, double Value)>> Gains(RenderContent texture) =>
-        GainParameters.TraverseM(parameter => ContentFields.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As().Map(static found => found.Somes());
+    private static IO<(string Parameter, double Value)> Gain(RenderContent texture) =>
+        from found in GainParameters.TraverseM(parameter => ContentFields.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As()
+        from gain in IO.lift(found.Somes().Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, GainParameters))))
+        select gain;
 
     private static Step<RenderContent> Gained(double intensity) =>
         Steps.Derived<RenderContent>(texture =>
-            from gains in Gains(texture)
-            from gain in IO.lift(gains.Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, GainParameters))))
+            from gain in Gain(texture)
             from written in ContentFields.SetParameter(texture, gain.Parameter, intensity)
             select texture);
 
@@ -50,6 +51,9 @@ public static class Environments {
             .Integer(sky.Skylight ? 1 : 0)
             .Number(sky.Shadow)
             .Integer(Conversions.Unset(environment)));
+
+    private static IO<Option<RenderEnvironment>> Current(RhinoDoc doc, RenderSettings.EnvironmentUsage usage) =>
+        RenderSettingsSources.Read(doc, scope => IO.lift(() => Optional(scope.Settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering))));
 
     // --- [PHYSICAL_SKY]
 
