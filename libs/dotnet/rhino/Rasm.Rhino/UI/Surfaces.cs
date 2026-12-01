@@ -7,6 +7,15 @@ using Rhino.UI.Theme;
 
 namespace Rasm.Rhino.UI;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+[Union]
+internal abstract partial record Drag {
+    internal sealed record Pressed(PointF From) : Drag;
+
+    internal sealed record Moved : Drag;
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Surface<TState> : Drawable where TState : notnull {
@@ -42,25 +51,31 @@ public static class Surfaces {
 
     public static IO<Surface<TState>> Of<TState>(TState initial, Action<Graphics, RectangleF, TState, ThemeZone> paint) where TState : notnull =>
         from surface in use(() => new Surface<TState>(initial, paint))
-        from captured in ViewOps.Loaded(surface, Products.Released(() => { if (surface.IsMouseCaptured) surface.ReleaseMouseCapture(); }))
         from themed in HostTheme.Applied(surface, IO.lift(surface.Invalidate))
         select surface;
 
     // --- [DRAGS]
 
-    public static IO<Unit> Dragged<TState, T>(Surface<TState> surface, Func<PointF, T> at, Func<Edit<T>, IO<Unit>> edited) where TState : notnull where T : notnull =>
-        from pressed in Subscriptions.On<MouseEventArgs>(h => surface.MouseDown += h, h => surface.MouseDown -= h).Attach(args => IO.lift(() => {
-            surface.Focus();
-            if (args.Buttons is MouseButtons.Primary) surface.CaptureMouse();
-        }))
+    public static IO<Unit> Dragged<T>(Control surface, Func<PointF, T> at, Func<Edit<T>, IO<Unit>> edited) where T : notnull =>
+        from drag in IO.lift(static () => Ref(Option<Drag>.None))
+        from loaded in ViewOps.Loaded(surface, Products.Released(() => { if (surface.IsMouseCaptured) surface.ReleaseMouseCapture(); }))
+        from pressed in Subscriptions.On<MouseEventArgs>(h => surface.MouseDown += h, h => surface.MouseDown -= h).Attach(args =>
+            from focused in IO.lift(surface.Focus)
+            from captured in IO.lift(() => args.Buttons is MouseButtons.Primary && surface.CaptureMouse())
+            from begun in drag.Exchange(held => captured ? Some<Drag>(new Drag.Pressed(args.Location)) : held)
+            select unit)
         from moved in Subscriptions.On<MouseEventArgs>(h => surface.MouseMove += h, h => surface.MouseMove -= h).Attach(args =>
-            IO.lift(() => surface.IsMouseCaptured && Mouse.IsAnyButtonPressed(MouseButtons.Primary))
-                .Bind(held => when(held, edited(new Edit<T>.Changed(Applies: false, at(args.Location)))).As()))
+            from live in IO.lift(() => surface.IsMouseCaptured)
+            from next in atomicIO(() => drag.Swap(held => held.Filter(_ => live).Map(current => current is Drag.Pressed { From: var origin } && origin == args.Location ? current : new Drag.Moved())))
+            from previewed in when(next.Exists(static current => current is Drag.Moved), edited(new Edit<T>.Changed(Applies: false, at(args.Location)))).As()
+            select unit)
         from released in Subscriptions.On<MouseEventArgs>(h => surface.MouseUp += h, h => surface.MouseUp -= h).Attach(args =>
-            IO.lift(() => surface.IsMouseCaptured).Bind(held => when(held,
-                IO.lift(surface.ReleaseMouseCapture)
-                >> IO.lift<Edit<T>>(() => Mouse.IsAnyButtonPressed(MouseButtons.Primary) ? new Edit<T>.Cancel() : new Edit<T>.Changed(Applies: true, at(args.Location)))
-                    .Bind(edited)).As()))
+            from live in IO.lift(() => surface.IsMouseCaptured)
+            from prior in drag.Exchange(static _ => None)
+            from freed in when(live, IO.lift(surface.ReleaseMouseCapture)).As()
+            from sent in when(live && prior.Exists(static held => held is Drag.Moved),
+                IO.lift<Edit<T>>(() => Mouse.IsAnyButtonPressed(MouseButtons.Primary) ? new Edit<T>.Cancel() : new Edit<T>.Changed(Applies: true, at(args.Location))).Bind(edited)).As()
+            select unit)
         select unit;
 
     // --- [FRAMES]
