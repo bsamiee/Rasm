@@ -13,6 +13,6 @@
 
     <ItemGroup Label="Algorithms and Data Structures">
         <PackageReference Include="QuikGraph" />
-        <TargetPathWithTargetPlatformMoniker Include="$(PkgQuikGraph)/lib/netstandard2.0/QuikGraph.dll" IncludeRuntimeDependency="false" />
+        <ReferenceCopyLocalPaths Include="$(PkgQuikGraph)/lib/netstandard2.0/QuikGraph.dll" />
     </ItemGroup>
 </Project>

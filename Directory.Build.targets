@@ -105,6 +105,12 @@
 
     <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
 
+    <Target Name="GetAnalyzerDependencyPaths" BeforeTargets="GetTargetPath" Condition="'$(IsRoslynComponent)' == 'true'">
+        <ItemGroup>
+            <TargetPathWithTargetPlatformMoniker Include="@(ReferenceCopyLocalPaths->'$(OutDir)%(DestinationSubDirectory)%(Filename)%(Extension)')" IncludeRuntimeDependency="false" />
+        </ItemGroup>
+    </Target>
+
     <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration">
         <ItemGroup>
             <_BuildOnlyReference Include="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithoutMetadataValue('OutputItemType', 'Analyzer'))" />
