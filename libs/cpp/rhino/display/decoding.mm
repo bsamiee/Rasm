@@ -69,17 +69,6 @@ struct Reads {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [RANGES]
-
-constexpr auto holds(std::size_t size, RasmRhinoRange range) noexcept -> bool { return range.first <= size && range.count <= size - range.first; }
-
-template <typename Row>
-auto rows_in(const std::vector<Row>& pool [[clang::lifetimebound]], RasmRhinoRange range) -> std::span<const Row> {
-    return std::span{pool}.subspan(range.first, range.count);
-}
-
-constexpr auto components_in(RasmRhinoRange range) noexcept { return std::views::iota(range.first, range.first + range.count); }
-
 // --- [CHECKS]
 
 template <typename... Values>
@@ -612,7 +601,7 @@ auto depth_of(const Rows& rows, const RasmRhinoScalar& scalar) -> std::expected<
         return stack.and_then([&rows, &operation](Stack held) { return operand_of(rows, operation).and_then(std::bind_front(advance, held)); });
     };
     return within(rows.operations.size(), scalar.program)
-        .and_then([&rows, &scalar, &step] { return std::ranges::fold_left(rows_in(rows.operations, scalar.program), std::expected<Stack, Refusal>{Stack{.current = 0U, .deepest = 0U}}, step); })
+        .and_then([&rows, &scalar, &step] { return std::ranges::fold_left(slice(rows.operations, scalar.program), std::expected<Stack, Refusal>{Stack{.current = 0U, .deepest = 0U}}, step); })
         .and_then([&scalar](Stack stack) { return require(stack.current == std::min<std::size_t>(scalar.program.count, 1U), Refusal::Invalid).transform([stack] { return stack.deepest; }); });
 }
 
@@ -691,14 +680,14 @@ auto measure_programs(Rows rows) -> std::expected<Rows, Refusal> {
 
 auto reach(const Rows& rows, const RasmRhinoStop& stop) -> std::vector<RasmRhinoScalar> {
     std::vector<RasmRhinoScalar> held{stop.position};
-    held.append_range(rows_in(rows.scalars, stop.color_components));
+    held.append_range(slice(rows.scalars, stop.color_components));
     return held;
 }
 
 auto reach(const Rows& rows, const RasmRhinoPaint& paint) -> std::vector<RasmRhinoScalar> {
     std::vector<RasmRhinoScalar> held{paint.at};
-    held.append_range(rows_in(rows.scalars, paint.color_components));
-    held.append_range(rows_in(rows.stops, paint.stops) | std::views::transform([&rows](const RasmRhinoStop& stop) { return reach(rows, stop); }) | std::views::join);
+    held.append_range(slice(rows.scalars, paint.color_components));
+    held.append_range(slice(rows.stops, paint.stops) | std::views::transform([&rows](const RasmRhinoStop& stop) { return reach(rows, stop); }) | std::views::join);
     return held;
 }
 
@@ -717,18 +706,18 @@ auto reach(const Rows& rows, const RasmRhinoStyle& style) -> std::vector<RasmRhi
 
 auto reach(const Rows& rows, const RasmRhinoGradient& gradient) -> std::vector<RasmRhinoScalar> {
     std::vector<RasmRhinoScalar> held{std::from_range, scalars_of(gradient)};
-    held.append_range(rows_in(rows.stops, gradient.stops) | std::views::transform([&rows](const RasmRhinoStop& stop) { return reach(rows, stop); }) | std::views::join);
+    held.append_range(slice(rows.stops, gradient.stops) | std::views::transform([&rows](const RasmRhinoStop& stop) { return reach(rows, stop); }) | std::views::join);
     return held;
 }
 
 auto reach(const Rows& rows, const RasmRhinoRail& rail) -> std::vector<RasmRhinoScalar> {
     std::vector<RasmRhinoScalar> held{std::from_range, scalars_of(rail)};
-    held.append_range(rows_in(rows.scalars, rail.places));
+    held.append_range(slice(rows.scalars, rail.places));
     return held;
 }
 
 auto reach(const Rows& rows, const RasmRhinoMotion& motion) -> std::vector<RasmRhinoScalar> {
-    std::vector<RasmRhinoScalar> held{std::from_range, rows_in(rows.scalars, motion.spans)};
+    std::vector<RasmRhinoScalar> held{std::from_range, slice(rows.scalars, motion.spans)};
     held.append_range(motion.kind == RasmRhinoMotionKindAlong ? reach(rows, rows.rails[motion.rail]) : std::vector<RasmRhinoScalar>{});
     return held;
 }
@@ -736,7 +725,7 @@ auto reach(const Rows& rows, const RasmRhinoMotion& motion) -> std::vector<RasmR
 auto reach(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::vector<RasmRhinoScalar> {
     const RasmRhinoPrimitiveData& data = primitive.data;
     std::vector<RasmRhinoScalar> held = scalars_of(primitive);
-    held.append_range(rows_in(rows.gradients, primitive.fill) | std::views::transform([&rows](const RasmRhinoGradient& gradient) { return reach(rows, gradient); }) | std::views::join);
+    held.append_range(slice(rows.gradients, primitive.fill) | std::views::transform([&rows](const RasmRhinoGradient& gradient) { return reach(rows, gradient); }) | std::views::join);
     switch (primitive.kind) {
     case RasmRhinoPrimitiveKindGeometry:
     case RasmRhinoPrimitiveKindPoint:
@@ -746,17 +735,17 @@ auto reach(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::vector
     case RasmRhinoPrimitiveKindObject:
         return held;
     case RasmRhinoPrimitiveKindPath:
-        held.append_range(std::array{data.path.places, data.path.samples, data.path.spans} | std::views::transform([&rows](RasmRhinoRange range) { return rows_in(rows.scalars, range); })
+        held.append_range(std::array{data.path.places, data.path.samples, data.path.spans} | std::views::transform([&rows](RasmRhinoRange range) { return slice(rows.scalars, range); })
                           | std::views::join);
         return held;
     case RasmRhinoPrimitiveKindRuler:
         held.append_range(reach(rows, rows.rails[data.ruler.rail]));
-        held.append_range(rows_in(rows.graduations, data.ruler.graduations) | std::views::transform([&rows](const RasmRhinoGraduation& graduation) { return rows_in(rows.scalars, graduation.marks); })
+        held.append_range(slice(rows.graduations, data.ruler.graduations) | std::views::transform([&rows](const RasmRhinoGraduation& graduation) { return slice(rows.scalars, graduation.marks); })
                           | std::views::join);
         return held;
     case RasmRhinoPrimitiveKindLabel:
-        held.append_range(rows_in(rows.scalars, data.label.along));
-        held.append_range(rows_in(rows.readings, data.label.readings) | std::views::transform(&RasmRhinoReadingRun::value));
+        held.append_range(slice(rows.scalars, data.label.along));
+        held.append_range(slice(rows.readings, data.label.readings) | std::views::transform(&RasmRhinoReadingRun::value));
         return held;
     }
     __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
@@ -770,27 +759,27 @@ auto style_scalars(const Rows& rows, std::uint32_t style) -> std::vector<RasmRhi
 
 auto reads_in(const Rows& rows, std::span<const RasmRhinoScalar> scalars) -> Reads {
     const auto operands = [&rows, scalars](Operand operand) {
-        return scalars | std::views::transform([&rows](const RasmRhinoScalar& scalar) { return rows_in(rows.operations, scalar.program); }) | std::views::join
+        return scalars | std::views::transform([&rows](const RasmRhinoScalar& scalar) { return slice(rows.operations, scalar.program); }) | std::views::join
                | std::views::filter([operand](const RasmRhinoOperation& operation) { return operand_of(operation.kind) == operand; }) | std::views::transform(&RasmRhinoOperation::component);
     };
     return Reads{.parts = operands(Operand::Placed) | std::ranges::to<std::vector>(), .components = std::flat_set<std::uint32_t>{std::from_range, operands(Operand::Component)}};
 }
 
 auto placement_reads(const Rows& rows, const RasmRhinoPart& part) -> Reads {
-    const std::span<const RasmRhinoMotion> motions = rows_in(rows.motions, part.motions);
+    const std::span<const RasmRhinoMotion> motions = slice(rows.motions, part.motions);
     std::vector<RasmRhinoScalar> scalars{std::from_range, scalars_of(part)};
     scalars.append_range(motions | std::views::transform([&rows](const RasmRhinoMotion& motion) { return reach(rows, motion); }) | std::views::join);
     scalars.append_range(style_scalars(rows, part.style));
     Reads held = reads_in(rows, scalars);
-    held.components.insert_range(motions | std::views::transform([](const RasmRhinoMotion& motion) { return components_in(motion.components); }) | std::views::join);
+    held.components.insert_range(motions | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); }) | std::views::join);
     return held;
 }
 
 auto drawing_reads(const Rows& rows, const RasmRhinoPart& part) -> Reads {
-    std::vector<RasmRhinoScalar> scalars = rows_in(rows.primitives, part.primitives) | std::views::transform([&rows](const RasmRhinoPrimitive& primitive) { return reach(rows, primitive); })
+    std::vector<RasmRhinoScalar> scalars = slice(rows.primitives, part.primitives) | std::views::transform([&rows](const RasmRhinoPrimitive& primitive) { return reach(rows, primitive); })
                                            | std::views::join | std::ranges::to<std::vector>();
     scalars.append_range(style_scalars(rows, part.readout_style));
-    scalars.append_range(rows_in(rows.readings, part.readout) | std::views::transform(&RasmRhinoReadingRun::value));
+    scalars.append_range(slice(rows.readings, part.readout) | std::views::transform(&RasmRhinoReadingRun::value));
     return reads_in(rows, scalars);
 }
 
@@ -863,7 +852,7 @@ auto identical(const Face& left, const Face& right) noexcept -> bool {
 }
 
 auto writes_of(const Rows& rows, const RasmRhinoInput& input) -> std::flat_set<std::uint32_t> {
-    const auto joined = [&rows](RasmRhinoRange joins) { return rows_in(rows.joins, joins) | std::views::transform(&RasmRhinoJoin::component); };
+    const auto joined = [&rows](RasmRhinoRange joins) { return slice(rows.joins, joins) | std::views::transform(&RasmRhinoJoin::component); };
     switch (input.kind) {
     case RasmRhinoInputKindPassive:
     case RasmRhinoInputKindPress:
@@ -875,10 +864,10 @@ auto writes_of(const Rows& rows, const RasmRhinoInput& input) -> std::flat_set<s
         return std::flat_set<std::uint32_t>{std::from_range, joined(input.joins)};
     case RasmRhinoInputKindHold: {
         const RasmRhinoDrag& drag = rows.drags[input.drag];
-        std::flat_set<std::uint32_t> held{
-            std::from_range, rows_in(rows.motions, drag.motions) | std::views::transform([](const RasmRhinoMotion& motion) { return components_in(motion.components); }) | std::views::join};
+        std::flat_set<std::uint32_t> held{std::from_range,
+                                          slice(rows.motions, drag.motions) | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); }) | std::views::join};
         held.insert_range(joined(drag.joins));
-        held.insert_range(components_in(drag.pressure));
+        held.insert_range(indices_of(drag.pressure));
         return held;
     }
     }
@@ -893,16 +882,16 @@ auto keeps(const Rows& live, const Rows& next, std::uint32_t held) -> bool {
         const auto operation = [](const RasmRhinoOperation& from, const RasmRhinoOperation& to) {
             return from.kind == to.kind && from.component == to.component && from.axis == to.axis && identical(from.constant, to.constant);
         };
-        return identical(left.constant, right.constant) && std::ranges::equal(rows_in(live.operations, left.program), rows_in(next.operations, right.program), operation);
+        return identical(left.constant, right.constant) && std::ranges::equal(slice(live.operations, left.program), slice(next.operations, right.program), operation);
     };
-    const auto scalars = [&live, &next, &scalar](RasmRhinoRange left, RasmRhinoRange right) { return std::ranges::equal(rows_in(live.scalars, left), rows_in(next.scalars, right), scalar); };
+    const auto scalars = [&live, &next, &scalar](RasmRhinoRange left, RasmRhinoRange right) { return std::ranges::equal(slice(live.scalars, left), slice(next.scalars, right), scalar); };
     const auto geometry = [&live, &next](std::uint32_t left, std::uint32_t right) { return live.geometries[left] == next.geometries[right]; };
     const auto rail = [&scalar, &scalars, &geometry](const RasmRhinoRail& left, const RasmRhinoRail& right) {
         return left.degree == right.degree && left.flags == right.flags && scalar(left.from, right.from) && scalar(left.to, right.to) && scalars(left.places, right.places)
                && (left.places.count != 0U || geometry(left.geometry, right.geometry));
     };
     const auto motions = [&live, &next, &scalars, &rail](RasmRhinoRange left, RasmRhinoRange right) {
-        return std::ranges::equal(rows_in(live.motions, left), rows_in(next.motions, right), [&](const RasmRhinoMotion& from, const RasmRhinoMotion& to) {
+        return std::ranges::equal(slice(live.motions, left), slice(next.motions, right), [&](const RasmRhinoMotion& from, const RasmRhinoMotion& to) {
             return from.kind == to.kind && from.axes == to.axes && from.turns == to.turns && identical(from.components, to.components) && identical(from.plane, to.plane)
                    && scalars(from.spans, to.spans) && (from.kind != RasmRhinoMotionKindAlong || rail(live.rails[from.rail], next.rails[to.rail]));
         });

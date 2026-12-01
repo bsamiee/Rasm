@@ -33,11 +33,6 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Source : std::uint8_t {
-    Current,
-    Initial,
-};
-
 enum class Pass : std::uint8_t {
     Behind,
     Tested,
@@ -59,19 +54,6 @@ constexpr double readout_clearance = 12.0;
 constexpr std::int32_t foremost = std::numeric_limits<std::int32_t>::max();
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct View {
-    std::optional<const ON_Viewport&> viewport;
-    std::optional<const CRhinoDoc&> document;
-    ON_Xform camera;
-    ON_Xform device;
-    ON_SHA1_Hash projection;
-    ON_4iRect port;
-    double dpi;
-    double point_size;
-    unsigned int serial;
-    bool dark;
-};
 
 struct Framed {
     ON_Xform xform;
@@ -159,24 +141,7 @@ private:
 
 // --- [ROWS]
 
-template <typename Element>
-auto slice(const std::vector<Element>& pool [[clang::lifetimebound]], RasmRhinoRange range) noexcept [[clang::nonallocating]] -> std::span<const Element> {
-    return std::span{pool}.subspan(range.first, range.count);
-}
-
-auto indices_of(RasmRhinoRange range) noexcept { return std::views::iota(range.first, range.first + range.count); }
-
 auto every(std::size_t count) noexcept { return std::views::indices(static_cast<std::uint32_t>(count)); }
-
-auto frame_of(const RasmRhinoPlane& face) -> ON_Plane {
-    std::expected<ON_Plane, Refusal> plane = plane_of(face);
-    if (!plane) {
-        __builtin_verbose_trap("rasm-rhino", "a decoded display list holds a plane plane_of refuses");
-    }
-    return *std::move(plane);
-}
-
-auto contains(RasmRhinoRange range, std::uint32_t index) noexcept -> bool { return index >= range.first && index - range.first < range.count; }
 
 auto held_by_cell(const Rows& rows, std::uint32_t part) noexcept -> bool {
     return std::ranges::any_of(rows.cells, [part](const RasmRhinoCell& cell) noexcept { return contains(cell.parts, part); });
@@ -368,19 +333,7 @@ auto mixed(const ON_Color& from, const ON_Color& to, double time) -> ON_Color {
     return static_cast<ON_Color>(blended);
 }
 
-auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color {
-    const std::span<const RasmRhinoScalar> hsva = slice(list.rows.scalars, components);
-    return hsva.empty() ? color_of(color) : [&] {
-        ON_Color mixed;
-        mixed.SetHSV(evaluate(list, evaluation, part, hsva[0]), evaluate(list, evaluation, part, hsva[1]), evaluate(list, evaluation, part, hsva[2]));
-        mixed.SetFractionalAlpha(1.0 - std::clamp(evaluate(list, evaluation, part, hsva[3]), 0.0, 1.0));
-        return mixed;
-    }();
-}
-
 // --- [LOOKS]
-
-auto surface_of(const RasmRhinoStyle& row [[clang::lifetimebound]], RasmRhinoStyleState state) noexcept -> const RasmRhinoSurface& { return std::span{row.states}[std::to_underlying(state)]; }
 
 auto resolved_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoStyle& row, RasmRhinoStyleState state) -> Look {
     const RasmRhinoSurface& surface = surface_of(row, state);
@@ -486,7 +439,7 @@ auto faint(Look look, float ghost) -> Look {
     return look;
 }
 
-// --- [VIEWS]
+// --- [PROJECTIONS]
 
 auto ground_of(const CDisplayPipelineAttributes& attributes, const CRhinoView* view) -> ON_Color {
     switch (attributes.m_eFillMode) {
@@ -509,46 +462,6 @@ auto dark_of(const ON_Color& ground) -> bool {
     const double luminance = (0.2126 * linear(ground.FractionRed())) + (0.7152 * linear(ground.FractionGreen())) + (0.0722 * linear(ground.FractionBlue()));
     const auto contrast = [](double lighter, double darker) { return (lighter + 0.05) / (darker + 0.05); };
     return contrast(1.0, luminance) >= contrast(luminance, 0.0);
-}
-
-auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
-    const CRhinoViewport* const rhino = pipeline.GetRhinoVP();
-    const CDisplayPipelineAttributes* const attributes = pipeline.DisplayAttrs();
-    const CRhinoDoc* const document = pipeline.GeometrySource();
-    const ON_Viewport& viewport = pipeline.VP();
-    ON_Xform camera;
-    ON_Xform device;
-    ON_4iRect port{0, 0, 0, 0};
-    const bool known = rhino != nullptr && attributes != nullptr && viewport.GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.GetXform(ON::world_cs, ON::screen_cs, device)
-                       && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
-    return known ? std::optional{View{
-                       .viewport = viewport,
-                       .document = document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document},
-                       .camera = camera,
-                       .device = device,
-                       .projection = viewport.ViewProjectionContentHash(),
-                       .port = port,
-                       .dpi = static_cast<double>(pipeline.DpiScale()),
-                       .point_size = static_cast<double>(attributes->m_nPointSize),
-                       .serial = rhino->RuntimeSerialNumber(),
-                       .dark = dark_of(ground_of(*attributes, pipeline.GetRhinoView())),
-                   }}
-                 : std::nullopt;
-}
-
-auto unviewed() -> View {
-    return {
-        .viewport = std::nullopt,
-        .document = std::nullopt,
-        .camera = ON_Xform::IdentityTransformation,
-        .device = ON_Xform::IdentityTransformation,
-        .projection = ON_SHA1_Hash::ZeroDigest,
-        .port = ON_4iRect::Zero,
-        .dpi = 1.0,
-        .point_size = 0.0,
-        .serial = 0U,
-        .dark = false,
-    };
 }
 
 auto pixels_of(const ON_4iRect& port) -> ON_Viewport {
@@ -591,15 +504,6 @@ auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::op
 
 // --- [PLACEMENTS]
 
-auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place, Source source) -> ON_3dPoint {
-    return ON_3dPoint{scalar_of(list, evaluation, part, place.x, source), scalar_of(list, evaluation, part, place.y, source), scalar_of(list, evaluation, part, place.z, source)};
-}
-
-auto fraction_of(const RasmRhinoComponent& component, double value) -> double {
-    const auto scaled = [logarithmic = has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic)](double held) { return logarithmic ? std::log(held) : held; };
-    return ON_Interval{scaled(component.range.t0), scaled(component.range.t1)}.NormalizedParameterAt(scaled(value));
-}
-
 auto along(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_Plane& plane, double value) -> ON_Xform {
     const std::array<double, 1> values{value};
     std::array<ON_3dPoint, 1> points{};
@@ -625,7 +529,9 @@ auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, con
     const auto mapped = [&](std::size_t index) {
         const double value = value_at(index);
         return spans.size() >= (2U * index) + 2U
-                   ? std::lerp(scalar_of(list, evaluation, part, spans[2U * index], source), scalar_of(list, evaluation, part, spans[(2U * index) + 1U], source), fraction_of(components[index], value))
+                   ? std::lerp(scalar_of(list, evaluation, part, spans[2U * index], source),
+                               scalar_of(list, evaluation, part, spans[(2U * index) + 1U], source),
+                               fraction_of(ON_Interval{components[index].range.t0, components[index].range.t1}, has_flag(components[index].flags, RasmRhinoComponentFlagBitsLogarithmic), value))
                    : value;
     };
     auto axes = std::views::zip(std::views::iota(0UZ), std::views::iota(0UZ, directions.size()) | std::views::filter([mask = motion.axes](std::size_t axis) { return (mask & (1U << axis)) != 0U; }));
@@ -824,7 +730,7 @@ auto held(List& list, unsigned int viewport) -> Evaluation& {
     return sized ? evaluation : (evaluation = fresh(list.rows, viewport));
 }
 
-auto digest_of(const List& list, const Evaluation& evaluation, std::optional<Clock::time_point> moving) -> std::uint64_t {
+auto view_digest_of(const List& list, const Evaluation& evaluation, std::optional<Clock::time_point> moving) -> std::uint64_t {
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.revision);
     sha1.AccumulateSubHash(evaluation.projection);
@@ -832,10 +738,7 @@ auto digest_of(const List& list, const Evaluation& evaluation, std::optional<Clo
     sha1.AccumulateDouble(evaluation.point_size);
     sha1.AccumulateBool(evaluation.dark);
     sha1.AccumulateUnsigned64(moving.transform([](Clock::time_point at) { return static_cast<std::uint64_t>(at.time_since_epoch().count()); }).value_or(0U));
-    const ON_SHA1_Hash hash = sha1.Hash();
-    std::array<std::uint8_t, sizeof(std::uint64_t)> word{};
-    std::ranges::copy(std::span{hash.m_digest}.first<sizeof(std::uint64_t)>(), word.begin());
-    return std::bit_cast<std::uint64_t>(word) | 1U;
+    return digest_of(sha1);
 }
 
 auto animating_of(const List& list, const Evaluation& evaluation, Clock::time_point now) -> bool {
@@ -856,7 +759,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     evaluation.dpi = view.dpi * list.rows.scale;
     evaluation.point_size = view.point_size;
     evaluation.dark = view.dark;
-    const std::uint64_t digest = digest_of(list, evaluation, animating_of(list, evaluation, now) ? std::optional{now} : std::nullopt);
+    const std::uint64_t digest = view_digest_of(list, evaluation, animating_of(list, evaluation, now) ? std::optional{now} : std::nullopt);
     if (digest != evaluation.revision) {
         const bool settled = evaluation.revision != 0U;
         evaluation.revision = digest;
@@ -1421,6 +1324,51 @@ auto part_bounds(List& list, Evaluation& evaluation, std::uint32_t index, std::o
 
 }
 
+// --- [VIEWS]
+
+auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
+    const CRhinoViewport* const rhino = pipeline.GetRhinoVP();
+    const CDisplayPipelineAttributes* const attributes = pipeline.DisplayAttrs();
+    const CRhinoDoc* const document = pipeline.GeometrySource();
+    const ON_Viewport& viewport = pipeline.VP();
+    ON_Xform camera;
+    ON_Xform device;
+    ON_Xform local;
+    ON_4iRect port{0, 0, 0, 0};
+    const bool known = rhino != nullptr && attributes != nullptr && viewport.GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.GetXform(ON::world_cs, ON::screen_cs, device)
+                       && viewport.GetXform(ON::screen_cs, ON::world_cs, local) && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
+    return known ? std::optional{View{
+                       .viewport = viewport,
+                       .document = document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document},
+                       .camera = camera,
+                       .device = device,
+                       .local = local,
+                       .projection = viewport.ViewProjectionContentHash(),
+                       .port = port,
+                       .dpi = static_cast<double>(pipeline.DpiScale()),
+                       .point_size = static_cast<double>(attributes->m_nPointSize),
+                       .serial = rhino->RuntimeSerialNumber(),
+                       .dark = dark_of(ground_of(*attributes, pipeline.GetRhinoView())),
+                   }}
+                 : std::nullopt;
+}
+
+auto unviewed() -> View {
+    return {
+        .viewport = std::nullopt,
+        .document = std::nullopt,
+        .camera = ON_Xform::IdentityTransformation,
+        .device = ON_Xform::IdentityTransformation,
+        .local = ON_Xform::IdentityTransformation,
+        .projection = ON_SHA1_Hash::ZeroDigest,
+        .port = ON_4iRect::Zero,
+        .dpi = 1.0,
+        .point_size = 0.0,
+        .serial = 0U,
+        .dark = false,
+    };
+}
+
 // --- [PARTS]
 
 auto redraw(const List& list) -> void {
@@ -1442,6 +1390,20 @@ auto evaluate(const List& list, Evaluation& evaluation, std::uint32_t part, cons
         evaluation.stamps[first] = evaluation.revision;
     }
     return evaluation.results[first];
+}
+
+auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place, Source source) -> ON_3dPoint {
+    return ON_3dPoint{scalar_of(list, evaluation, part, place.x, source), scalar_of(list, evaluation, part, place.y, source), scalar_of(list, evaluation, part, place.z, source)};
+}
+
+auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color {
+    const std::span<const RasmRhinoScalar> hsva = slice(list.rows.scalars, components);
+    return hsva.empty() ? color_of(color) : [&] {
+        ON_Color mixed;
+        mixed.SetHSV(evaluate(list, evaluation, part, hsva[0]), evaluate(list, evaluation, part, hsva[1]), evaluate(list, evaluation, part, hsva[2]));
+        mixed.SetFractionalAlpha(1.0 - std::clamp(evaluate(list, evaluation, part, hsva[3]), 0.0, 1.0));
+        return mixed;
+    }();
 }
 
 auto paint_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPaint& paint) noexcept -> ON_Color {

@@ -151,24 +151,6 @@ auto part_of(const Rows& rows, std::uint32_t primitive) noexcept -> std::uint32_
     return static_cast<std::uint32_t>(std::ranges::distance(rows.parts.begin(), owner));
 }
 
-template <typename Element>
-auto slice(const std::vector<Element>& pool [[clang::lifetimebound]], RasmRhinoRange range) noexcept -> std::span<const Element> {
-    return std::span{pool}.subspan(range.first, range.count);
-}
-
-auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place) noexcept -> ON_3dPoint {
-    return {evaluate(list, evaluation, part, place.x), evaluate(list, evaluation, part, place.y), evaluate(list, evaluation, part, place.z)};
-}
-
-auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places) -> ON_3dPointArray {
-    const std::span<const RasmRhinoScalar> scalars = slice(list.rows.scalars, places);
-    ON_3dPointArray points;
-    assign_range(points, std::views::iota(0UZ, scalars.size() / 3U), [&](std::size_t at) {
-        return ON_3dPoint{evaluate(list, evaluation, part, scalars[3U * at]), evaluate(list, evaluation, part, scalars[(3U * at) + 1U]), evaluate(list, evaluation, part, scalars[(3U * at) + 2U])};
-    });
-    return points;
-}
-
 auto samples_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPath& path) -> ON_3dPointArray {
     const std::span<const RasmRhinoScalar> samples = slice(list.rows.scalars, path.samples);
     const std::span<const RasmRhinoScalar> spans = slice(list.rows.scalars, path.spans);
@@ -298,7 +280,7 @@ auto grade(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhi
     });
     hatch.SetGradientType(static_cast<ON_GradientType>(gradient.type));
     hatch.SetGradientColors(stops);
-    hatch.SetGradientEndPoints(place_of(list, evaluation, part, gradient.from), place_of(list, evaluation, part, gradient.to));
+    hatch.SetGradientEndPoints(place_of(list, evaluation, part, gradient.from, Source::Current), place_of(list, evaluation, part, gradient.to, Source::Current));
     hatch.SetGradientRepeat(evaluate(list, evaluation, part, gradient.repeat));
     return hatch;
 }
@@ -707,8 +689,8 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
 
 auto build_path(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> Built {
     const RasmRhinoPath& path = row.data.path;
-    std::unique_ptr<ON_Curve> curve =
-        path.places.count > 0U ? curve_of(list, evaluation, part, path.places, path.degree, path.flags) : curve_through(samples_of(list, evaluation, part, path), path.degree, path.flags);
+    std::unique_ptr<ON_Curve> curve = path.places.count > 0U ? curve_of(list, evaluation, part, path.places, path.degree, path.flags, Source::Current)
+                                                             : curve_through(samples_of(list, evaluation, part, path), path.degree, path.flags);
     std::vector<Stroke> strokes = stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow));
     std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([&](ON_Hatch hatch) { return grade(list, evaluation, part, row.fill, std::move(hatch)); });
     return Built{.strokes = std::move(strokes), .runs = {}, .fill = std::move(fill), .body = nullptr, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
@@ -717,7 +699,7 @@ auto build_path(const List& list, Evaluation& evaluation, std::uint32_t part, co
 auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> Built {
     const RasmRhinoRuler& ruler = row.data.ruler;
     const RasmRhinoRail& rail = list.rows.rails[ruler.rail];
-    std::unique_ptr<ON_Curve> curve = rail.places.count != 0U ? curve_of(list, evaluation, part, rail.places, rail.degree, 0U)
+    std::unique_ptr<ON_Curve> curve = rail.places.count != 0U ? curve_of(list, evaluation, part, rail.places, rail.degree, 0U, Source::Current)
                                                               : std::unique_ptr<ON_Curve>{ON_Curve::Cast(list.rows.geometries[rail.geometry].get())->DuplicateCurve()};
     const std::array<double, 2> values{evaluate(list, evaluation, part, ruler.drawn_from), evaluate(list, evaluation, part, ruler.drawn_to)};
     std::array<ON_3dPoint, 2> ends{};
@@ -916,8 +898,16 @@ auto snap_curve(const CRhinoObject& object, const CRhinoSnapContext& context, co
 
 // --- [PRIMITIVES]
 
-auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags) -> std::unique_ptr<ON_Curve> {
-    return curve_through(places_of(list, evaluation, part, places), degree, flags);
+auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, Source source) -> ON_3dPointArray {
+    ON_3dPointArray points;
+    assign_range(points, slice(list.rows.scalars, places) | std::views::chunk(3U), [&](std::span<const RasmRhinoScalar> coordinates) {
+        return place_of(list, evaluation, part, RasmRhinoPlace{.x = coordinates[0], .y = coordinates[1], .z = coordinates[2]}, source);
+    });
+    return points;
+}
+
+auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags, Source source) -> std::unique_ptr<ON_Curve> {
+    return curve_through(places_of(list, evaluation, part, places, source), degree, flags);
 }
 
 auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Built& built) -> void {
@@ -947,7 +937,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
                            .similar = pipeline.ModelTransform().IsSimilarity() != 0});
         return {};
     case RasmRhinoPrimitiveKindPoint: {
-        const std::array<ON_3dPoint, 1> point{place_of(list, evaluation, part, row.data.point)};
+        const std::array<ON_3dPoint, 1> point{place_of(list, evaluation, part, row.data.point, Source::Current)};
         draw(pipeline, point, look);
         return {};
     }
@@ -972,7 +962,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
             });
     case RasmRhinoPrimitiveKindImage:
         return present(pipeline.Engine(), Refusal::Declined).and_then([&](const CRhinoDisplayEngine& engine) {
-            const ON_3dPoint at = engine.WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at);
+            const ON_3dPoint at = engine.WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at, Source::Current);
             const double half_width = 0.5 * static_cast<double>(row.data.image.size.width * pipeline.DpiScale());
             const double half_height = 0.5 * static_cast<double>(row.data.image.size.height * pipeline.DpiScale());
             return blit(list,
@@ -1031,11 +1021,11 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
     case RasmRhinoPrimitiveKindGeometry:
         return join(drawn, list.rows.geometries[row.data.geometry.geometry]->BoundingBox());
     case RasmRhinoPrimitiveKindPoint:
-        return at(place_of(list, evaluation, part, row.data.point));
+        return at(place_of(list, evaluation, part, row.data.point, Source::Current));
     case RasmRhinoPrimitiveKindLabel:
-        return at(place_of(list, evaluation, part, row.data.label.at));
+        return at(place_of(list, evaluation, part, row.data.label.at, Source::Current));
     case RasmRhinoPrimitiveKindImage:
-        return at(place_of(list, evaluation, part, row.data.image.at));
+        return at(place_of(list, evaluation, part, row.data.image.at, Source::Current));
     case RasmRhinoPrimitiveKindObject:
         return object_of(document_of(evaluation), row.data.object).transform([&](const CRhinoObject& object) { return join(drawn, object.BoundingBox()); }).value_or(drawn);
     case RasmRhinoPrimitiveKindSector:
@@ -1070,7 +1060,7 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
             return nearer(traced(held), dispatch(*list.rows.geometries[row.data.geometry.geometry], std::optional<double>{}, PickVisit{.context = held, .built = built}));
         });
     case RasmRhinoPrimitiveKindPoint:
-        return picked([&](const CRhinoPickContext& held) { return point_hit(held, place_of(list, evaluation, part, row.data.point)); });
+        return picked([&](const CRhinoPickContext& held) { return point_hit(held, place_of(list, evaluation, part, row.data.point, Source::Current)); });
     case RasmRhinoPrimitiveKindSector:
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
@@ -1083,7 +1073,8 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
                                       [&](std::optional<double> nearest, const Candidate& candidate) { return nearer(nearest, reached(candidate.min, candidate.max)); });
     case RasmRhinoPrimitiveKindImage: {
         ON_Xform screen;
-        const ON_3dPoint at = viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * (placement.sized * place_of(list, evaluation, part, row.data.image.at)) : ON_3dPoint::UnsetPoint;
+        const ON_3dPoint at =
+            viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * (placement.sized * place_of(list, evaluation, part, row.data.image.at, Source::Current)) : ON_3dPoint::UnsetPoint;
         const double half_width = 0.5 * static_cast<double>(row.data.image.size.width) * evaluation.dpi;
         const double half_height = 0.5 * static_cast<double>(row.data.image.size.height) * evaluation.dpi;
         return at.IsValid() ? reached(ON_2dPoint{at.x - half_width, at.y - half_height}, ON_2dPoint{at.x + half_width, at.y + half_height}) : std::nullopt;
@@ -1110,7 +1101,7 @@ auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         return RhCheckObjectSnapPoints(
             shape_of(row.data.shape.kind).snaps[normal_of(row.data.shape) == CRhinoWidgetGeometry::dn_none ? 0U : 1U], context, event, placed * std::bit_cast<ON_Xform>(row.data.shape.unit));
     case RasmRhinoPrimitiveKindPoint:
-        return snap_point(object, context, placed * place_of(list, evaluation, part, row.data.point), event);
+        return snap_point(object, context, placed * place_of(list, evaluation, part, row.data.point, Source::Current), event);
     case RasmRhinoPrimitiveKindGeometry: {
         const ON_Brep* const brep = ON_Brep::Cast(built.body ? built.body.get() : list.rows.geometries[row.data.geometry.geometry].get());
         const bool edged = brep != nullptr && std::ranges::fold_left(std::views::iota(0, brep->m_E.Count()), false, [&](bool snapped, int edge) {
