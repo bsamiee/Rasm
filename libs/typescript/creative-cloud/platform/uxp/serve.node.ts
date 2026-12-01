@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import Vulcan from '@adobe-fixed-uxp/uxp-devtools-helper/DevToolNativeLib';
 import { layer } from '@effect/platform-node/NodeHttpServer';
-import { Cause, Data, Deferred, Duration, Effect, FileSystem, Formatter, Layer, Match, Option, Path, Predicate, Record, Ref, Result, Schema, Stream } from 'effect';
+import { HostError } from '@rasm/object-model/host-object';
+import { Cause, Data, Deferred, Duration, Effect, FileSystem, Layer, Match, Option, Path, Predicate, Record, Ref, Result, Schema, Stream } from 'effect';
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Socket } from 'effect/socket';
 import { UxpManifest } from '#/manifest.shared';
@@ -11,7 +12,7 @@ import { UxpManifest } from '#/manifest.shared';
 interface Link {
     readonly send: (frame: Schema.Json) => Effect.Effect<void, Socket.SocketError>;
     readonly notify: (command: string, action: string, fields?: Record.ReadonlyRecord<string, Schema.Json>) => Effect.Effect<void, Socket.SocketError>;
-    readonly request: (command: string, action: string, fields?: Record.ReadonlyRecord<string, Schema.Json>) => Effect.Effect<typeof Reply.Type, UxpError | Socket.SocketError>;
+    readonly request: (command: string, action: string, fields?: Record.ReadonlyRecord<string, Schema.Json>) => Effect.Effect<typeof Reply.Type, HostError | Cause.TimeoutError | Socket.SocketError>;
     readonly pending: Ref.Ref<Record.ReadonlyRecord<string, Deferred.Deferred<typeof Reply.Type>>>;
 }
 interface Host extends Link {
@@ -56,17 +57,6 @@ const Info = Schema.Struct({ appId: Schema.String, appName: Schema.String, appVe
 const Release = Schema.fromJsonString(Schema.Struct({ id: Schema.Literal(0) })).annotate({ description: 'CDP answer to the Debugger.disable a broker sends for a debugger that left' });
 const Loaded = Schema.Struct({ pluginSessionId: Schema.NonEmptyString }).annotate({ description: 'Plugin/load or Plugin/reload answer naming the session a debugger attaches to' });
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class UxpError extends Schema.TaggedError<UxpError, { readonly brand: unique symbol }>()('UxpError', {
-    reason: Schema.TaggedUnion({ Refused: { error: Schema.String }, Unanswered: { within: Schema.Duration } }),
-    subject: Schema.String,
-    message: Schema.String,
-}) {
-    static readonly of = (reason: UxpError['reason'], subject: string) =>
-        UxpError.make({ reason, subject, message: [subject, reason._tag.toLowerCase(), ...UxpError.fields.reason.match(reason, { Refused: ({ error }) => [Formatter.format(error)], Unanswered: ({ within }) => ['within', Duration.format(within)] })].join(' ') });
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const address = (id: string) => `ws://${BROKER.host}:${BROKER.port}${PATHS.cdt}${id}`;
@@ -85,8 +75,8 @@ const link = Effect.fnUntraced(function* (socket: Socket.Socket, answerTimeout: 
         const key = String(sent.requestId);
         yield* Ref.update(pending, Record.set(key, answer));
         yield* send(sent);
-        const reply = yield* Deferred.await(answer).pipe(Effect.timeoutOrElse({ duration: answerTimeout, orElse: () => UxpError.of({ _tag: 'Unanswered', within: answerTimeout }, subject) }), Effect.ensuring(Ref.update(pending, Record.remove(key))));
-        return reply.error === undefined || reply.error === '' ? reply : yield* UxpError.of({ _tag: 'Refused', error: reply.error }, subject);
+        const reply = yield* Deferred.await(answer).pipe(Effect.timeoutOrElse({ duration: answerTimeout, orElse: () => new Cause.TimeoutError(`${subject} unanswered within ${Duration.format(answerTimeout)}`) }), Effect.ensuring(Ref.update(pending, Record.remove(key))));
+        return reply.error === undefined || reply.error === '' ? reply : yield* HostError.refused(subject)(reply.error);
     });
     return { send, notify: (command, action, fields) => Effect.flatMap(numbered(command, action, fields), send), request, pending } satisfies Link;
 });

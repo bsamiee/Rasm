@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { platform } from 'node:process';
+import { HostError } from '@rasm/object-model/host-object';
 import { Array, Cause, Config, Effect, FileSystem, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { PluginsInfo, UXP_HOSTS, type UxpManifest } from '#/manifest.shared';
@@ -18,11 +19,11 @@ const UNLISTED = '{"plugins":[]}';
 const placement = Effect.fnUntraced(function* ({ id, name, version, host }: typeof UxpManifest.Package.Type) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* Effect.mapError(Effect.flatten(Effect.fromNullishOr(ADOBE[platform])), (cause) => new Cause.UnknownError(cause, `${platform} holds no per-user Adobe folder`));
+    const root = yield* Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder`)));
     const [registry, external, folder] = [path.join(root, ...PluginsInfo.file(host.app)), path.join(root, 'UXP', 'Plugins', 'External'), `${id}_${SemVer.format(version)}`];
     const before = yield* fs.readFileString(registry).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(UNLISTED)));
     const folders = yield* fs.readDirectory(external).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
-    const { plugins: rows } = yield* Effect.mapError(Schema.decodeEffect(PluginsInfo)(before), (cause) => new Cause.UnknownError(cause, `${registry} holds no plugins array`));
+    const { plugins: rows } = yield* Effect.mapError(Schema.decodeEffect(PluginsInfo)(before), HostError.refused(`plugins array of ${registry}`));
     const held = rows.findIndex(({ pluginId }) => pluginId === id);
     const target = path.join(external, folder);
     const row = { ...rows[held], hostMinVersion: SemVer.format(host.minVersion), name, path: `$localPlugins/External/${folder}`, pluginId: id, status: 'enabled', type: 'uxp', versionString: SemVer.format(version) };
