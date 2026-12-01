@@ -5,7 +5,6 @@ using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Tone;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -77,9 +76,9 @@ public abstract partial record MeasuredValue {
 
     public sealed record Lighting(
         Vector3 KeyColor, Vector3 FillColor, Vector3 AmbientColor, float Ratio, float Range, float MeteredExposure, float MeanLuminance,
-        Vector2 Direction, float Hardness, float Split, bool Backlit, Seq<PaletteEntry> Palette) : MeasuredValue;
+        Vector2 Direction, float Hardness, float Split, bool Backlit, Seq<PaletteEntry> Clusters) : MeasuredValue;
 
     public sealed record Patches(ChartSamples Samples) : MeasuredValue;
     public sealed record Comparison(FrameComparison Result) : MeasuredValue;
-    public sealed record Cct(Temperature Value) : MeasuredValue;
+    public sealed record Cct(Wacton.Unicolour.Temperature Value) : MeasuredValue;
 }

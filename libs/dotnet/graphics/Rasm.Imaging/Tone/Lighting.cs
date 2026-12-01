@@ -47,7 +47,7 @@ public sealed record LightingReading(Gamut Gamut, MeasuredValue.Lighting Measure
 
     public Option<Wacton.Unicolour.Temperature> KeyWhite => Gamut.Temperature(Measured.KeyColor).ToOption();
 
-    public Seq<PaletteEntry> Palette => PaletteEntry.Merged(Measured.Palette, Gamut);
+    public Seq<PaletteEntry> Palette => PaletteEntry.Merged(Measured.Clusters, Gamut);
 
     public Option<(PaletteEntry Key, PaletteEntry Accent)> Gels =>
         Palette.Take(2).Filter(static entry => entry.Chroma >= 0.18f) switch {
