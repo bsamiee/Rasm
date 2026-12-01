@@ -3,7 +3,7 @@
 If:
     PathMatch: [libs/cpp/.*, tests/libs/cpp/.*]
 CompileFlags:
-    CompilationDatabase: .artifacts/cmake/default
+    CompilationDatabase: .artifacts/cmake/lint
 ---
 If:
     PathMatch: libs/cpp/rhino/.*
