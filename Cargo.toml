@@ -940,21 +940,15 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "8966cf7c1
 debug = "full" # Debuggers read every variable, parameter, and type of a member frame
 
 [profile.dev.package."*"]
-debug = "line-tables-only" # Dependency frames show file and line, their variables stay out of each link
-
-[profile.dev.build-override]
-debug = "full" # Build scripts and proc macros keep debug info Cargo otherwise drops from host units
+debug = "line-tables-only" # Dependency frames show file and line, and dependencies compile no variable or type info
 
 [profile.release]
-debug           = "line-tables-only" # Release frames show file and line through the packed debug info
-split-debuginfo = "packed"           # Line tables sit in a .dSYM beside each binary, which outlives the build folder
-strip           = "debuginfo"        # Installed binaries keep function names, so a panic names its frames with no .dSYM
-
-[profile.release.build-override]
-debug = "full" # Build scripts and proc macros of release builds keep their debug info
+debug = "line-tables-only" # Release frames show function, file, and line, read from the binary on Linux and from the build folder's objects on macOS
 
 [profile.release.package.rasm-lints]
-debug = "full" # Lint passes Dylint loads from its release build stop with their variables
+debug           = "full"     # Lint passes Dylint loads from its release build stop with their variables
+split-debuginfo = "unpacked" # Dylint loads a renamed copy, whose debug map still names the build folder's objects
+strip           = "none"
 
 [profile.dist]
 inherits        = "release" # `cargo dylint` builds lint libraries under unwinding `release`
