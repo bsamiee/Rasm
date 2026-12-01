@@ -81,7 +81,9 @@ extension NSWorkspace {
         configuration.promptsUserIfNeeded = false
         configuration.allowsRunningApplicationSubstitution = false
         configuration.createsNewApplicationInstance = newInstance
-        configuration.arguments = arguments + ["-ApplePersistenceIgnoreState", "YES"]
+        let trailingFlags: Int = arguments.lastIndex { argument in !argument.hasPrefix("-") }.map { index in index + 1 } ?? arguments.startIndex
+        configuration.arguments = arguments
+        configuration.arguments.insert(contentsOf: ["-ApplePersistenceIgnoreState", "YES"], at: trailingFlags)
         configuration.environment = environment
         let ends = clock.now.advanced(by: deadline)
         let hold = try await PermittedFrontList.shared.holding(
