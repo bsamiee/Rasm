@@ -71,7 +71,7 @@ public static class Instances {
         (from steps in IO.lift(() => Filled(definition, fields))
          from staged in use(() => attributes.Match(Some: static held => held.Duplicate(), None: doc.CreateDefaultAttributes))
          from filled in Edits.Apply(Stages.InPlace<ObjectAttributes>(), staged, steps)
-         from placed in IO.lift(() => Products.Each(xforms, (xform, index) =>
+         from placed in IO.lift(Products.Each(xforms, (xform, index) =>
              Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, xform, filled, history.ValueUnsafe(), reference)), index)))
          select placed).Bracket();
 

@@ -42,7 +42,7 @@ public static class PlugInRegistry {
 
     private static IO<Unit> LoadInstalled(Guid id) =>
         from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
-        from silent in IO.lift(() => Fault.Unless(info.LoadsSilently, RhinoReason.Unavailable, id))
+        from silent in IO.lift(Fault.Unless(info.LoadsSilently, RhinoReason.Unavailable, id))
         from loaded in when(!info.IsLoaded, Products.Accepted(() => PlugIn.LoadPlugIn(id))).As()
         select unit;
 
@@ -50,7 +50,7 @@ public static class PlugInRegistry {
 
     public static IO<Unit> SetLoadProtection(Guid id, bool loadSilently) =>
         from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
-        from changed in IO.lift(() => info.LoadsSilently != loadSilently)
+        let changed = info.LoadsSilently != loadSilently
         from loaded in IO.lift(Fault.Unless(!changed || !info.IsLoaded, RhinoReason.Unavailable, id))
         from written in when(changed, IO.lift(() => PlugIn.SetLoadProtection(id, loadSilently))).As()
         select unit;

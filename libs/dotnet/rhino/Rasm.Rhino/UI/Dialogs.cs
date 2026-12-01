@@ -172,7 +172,7 @@ public static class HostDialogs {
         shows.Read.Bind(showing => showing
             ? (from box in use(static () => new Eto.Forms.CheckBox { Text = LocalText.Of("Do not show again").Local })
                from answer in show(box)
-               from suppressed in IO.lift(() => box.Checked is true)
+               let suppressed = box.Checked is true
                from kept in when(suppressed, shows.Write(value: false)).As()
                select Some(answer)).Bracket()
             : IO.pure(Option<T>.None));

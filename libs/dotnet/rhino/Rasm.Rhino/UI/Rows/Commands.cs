@@ -91,7 +91,7 @@ internal sealed record CommandHost(RowScope Scope) {
     public IO<IO<bool>> Press(Command<Invoke>.Run run) =>
         Commanded(run).Map(command =>
             from refreshed in Refresh
-            from enabled in IO.lift(() => command.Enabled)
+            let enabled = command.Enabled
             from executed in when(enabled, IO.lift(command.Execute)).As()
             select enabled);
 

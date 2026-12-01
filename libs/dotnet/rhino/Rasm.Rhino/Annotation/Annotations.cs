@@ -41,7 +41,7 @@ public static class Annotations {
          from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
          from layer in DimensionLayer(doc).Read
          from layered in IO.lift(() => layer.Iter(dimension => held.LayerIndex = doc.Layers.FindId(dimension).Index))
-         from id in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
+         from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
          select id).Bracket();
 
     [SupportedOSPlatform("macos27.0")]

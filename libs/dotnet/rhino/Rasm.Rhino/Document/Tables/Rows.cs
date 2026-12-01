@@ -210,9 +210,9 @@ public static class Rows {
 
     public static IO<T> Add<T>(RhinoDoc doc, TableKind<T> kind, Option<string> key, Seq<RowEdit<T>> edits) where T : ModelComponent =>
         (from fresh in use(kind.Fresh)
-         from placed in IO.lift(() => kind.Place(doc, None, key.IfNone(() => kind.FreeName(doc))))
+         from placed in IO.lift(kind.Place(doc, None, key.IfNone(() => kind.FreeName(doc))))
          from staged in Edits.Apply(Stages.InPlace<T>(), fresh, (placed + edits).Map(static edit => edit.Write))
-         from index in IO.lift(() => Conversions.Present(kind.Add(doc, staged)).ToFin(Fault.Of(RhinoReason.Declined, staged.Name)))
+         from index in IO.lift(Conversions.Present(kind.Add(doc, staged)).ToFin(Fault.Of(RhinoReason.Declined, staged.Name)))
          from added in Find(kind.Table(doc), new ComponentRef<T>.ByIndex(index))
          select added).Bracket();
 
@@ -246,7 +246,7 @@ public static class Rows {
 
     public static IO<Seq<RowPlan<T, RowSpec<T>>>> Plan<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowSpec<T>> specs, Prune prune) where T : ModelComponent =>
         from rows in IO.lift(() => kind.Live(doc).Filter(static row => !row.IsReference).Strict())
-        from matched in IO.lift(() => Plan(rows, specs, kind.Key, static spec => spec.Key, kind.Names, prune, kind.Purge, Some(fun((Seq<RowSpec<T>> unique) => Arranged(kind, unique)))))
+        from matched in IO.lift(Plan(rows, specs, kind.Key, static spec => spec.Key, kind.Names, prune, kind.Purge, Some(fun((Seq<RowSpec<T>> unique) => Arranged(kind, unique)))))
         let parents = toHashMap(rows.Map(row => (row.Id, kind.Parent(row))))
         let pending = toSeq(matched
             .Filter(step => step is not RowPlan<T, RowSpec<T>>.Change change
@@ -289,7 +289,7 @@ public static class Rows {
 
     public static IO<ComponentIdentity> Remove<T>(RhinoDoc doc, TableKind<T> kind, T row, Prune prune) where T : ModelComponent =>
         from purge in IO.lift(() => prune.Resolve(kind.Purge))
-        from unused in IO.lift(() => Fault.Unless(!kind.InUse(doc)(row), RhinoReason.Taken, kind.Key(row)))
+        from unused in IO.lift(Fault.Unless(!kind.InUse(doc)(row), RhinoReason.Taken, kind.Key(row)))
         from removed in Deleted(doc, kind, row, purge)
         select removed;
 

@@ -23,7 +23,7 @@ public static class UnitText {
     private static IO<LengthValue> Whole(string text, StringParserSettings settings) =>
         from read in IO.lift(() => (Value: Optional(LengthValue.Create(text, settings, out bool whole)), Whole: whole))
         from owned in use(IO.lift(read.Value.ToFin(Fault.Of(RhinoReason.Unreadable, text))))
-        from stated in IO.lift(() => Fault.Unless(read.Whole && !owned.IsUnset(), RhinoReason.Unreadable, text))
+        from stated in IO.lift(Fault.Unless(read.Whole && !owned.IsUnset(), RhinoReason.Unreadable, text))
         select owned;
 
     private static Fin<double> Read(LengthValue parsed, LengthUnit spaceUnit, string text) =>

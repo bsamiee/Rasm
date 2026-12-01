@@ -105,7 +105,7 @@ public sealed class NamedChange {
 
     public static IO<Seq<Committed<Seq<NamedEvent>>>> Apply(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> changes) =>
         from held in NamedTable.Read(doc, tables)
-        from valid in IO.lift(() => changes.Fold(Fin.Succ(held), static (entries, change) => entries.Bind(change.projected)))
+        from valid in IO.lift(changes.Fold(Fin.Succ(held), static (entries, change) => entries.Bind(change.projected)))
         from journal in atomIO(new NamedJournal([], []))
         from committed in toSeq(changes.Segment(static (current, previous, _) => !current.Table.Batches || !previous.Table.Batches))
             .TraverseM(segment => Applied(doc, tables, toSeq(segment), journal)).As()

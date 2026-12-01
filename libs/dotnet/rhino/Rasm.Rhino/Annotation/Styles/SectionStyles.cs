@@ -70,7 +70,7 @@ public static class SectionStyles {
         from patterns in Products.Acquired(Products.Many(() => native.Patterns, required: false))
         let bound = toHashSet(styles.Choose(static style => Conversions.Present(style.BoundaryLinetypeIndex)))
         from linetypes in bound.IsEmpty ? IO.pure(Seq<Linetype>()) : Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path)))
-        from rows in IO.lift(() => styles.Traverse(style => Row(doc, style, patterns, linetypes)).As())
+        from rows in IO.lift(styles.Traverse(style => Row(doc, style, patterns, linetypes)).As())
         select new StyleSpec {
             HatchPatterns = patterns.Map(static pattern => StyleTables.Copied(HatchPatterns.Kind, pattern)).Strict(),
             Linetypes = linetypes.Filter(row => bound.Contains(row.Index)).Map(static row => StyleTables.Copied(Linetypes.Kind, row)).Strict(),

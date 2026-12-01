@@ -121,7 +121,7 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
     private static IO<Map<PresetName, Preset>> Listed(DirectoryInfo folder) =>
         from files in IO.lift(() => toSeq(folder.EnumerateFiles($"*{Extension}")).Strict())
             .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FileInfo>()))
-        from rows in IO.lift(() => Conversions.Unique(
+        from rows in IO.lift(Conversions.Unique(
             files.Choose(static file => PresetName.Validated(Path.GetFileNameWithoutExtension(file.Name)).ToOption()
                 .Map(name => (Name: name, Preset: new Preset(name, Read(file)) { File = Some(file) }))).Strict(),
             static row => row.Name))

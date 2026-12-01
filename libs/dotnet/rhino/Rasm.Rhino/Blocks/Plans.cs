@@ -95,7 +95,7 @@ public static class Plans {
 
     private static IO<Unit> Changed(RhinoDoc doc, InstanceDefinition live, PlannedDefinition planned, bool stored) =>
         from written in unless(stored, Put(doc, Some(live), planned)).As()
-        from held in IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(planned.Metadata.Name), subject: planned.Metadata.Name))
+        from held in IO.lift(Conversions.Required(doc.InstanceDefinitions.Find(planned.Metadata.Name), subject: planned.Metadata.Name))
         from metadata in IO.lift(() => DefinitionMetadata.Of(held))
         from named in when(metadata != planned.Metadata, Products.Accepted(() => doc.InstanceDefinitions.Modify(
             held, planned.Metadata.Name, Conversions.Unset(planned.Metadata.Description), Conversions.Unset(planned.Metadata.Url), Conversions.Unset(planned.Metadata.UrlDescription), quiet: true))).As()
@@ -123,8 +123,8 @@ public static class Plans {
         from index in IO.lift(() => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.CreateFromFile(
             linked.Path, linked.Metadata.Name, Conversions.Unset(linked.Metadata.Description), Conversions.Unset(linked.Metadata.Url), Conversions.Unset(linked.Metadata.UrlDescription),
             linked.UpdateType, linked.LayerStyle, conflict, linked.SkipNested)), subject: linked.Path))
-        from made in IO.lift(() => Conversions.Required(doc.InstanceDefinitions[index], subject: linked.Path))
-        from named in IO.lift(() => Fault.Unless(string.Equals(made.Name, linked.Metadata.Name, StringComparison.OrdinalIgnoreCase), RhinoReason.Taken, (linked.Path, made.Name)))
+        from made in IO.lift(Conversions.Required(doc.InstanceDefinitions[index], subject: linked.Path))
+        from named in IO.lift(Fault.Unless(string.Equals(made.Name, linked.Metadata.Name, StringComparison.OrdinalIgnoreCase), RhinoReason.Taken, (linked.Path, made.Name)))
         from relative in when(linked.Relative, Links.Relink(doc, made, linked.Path, linked.UpdateType, linked.LayerStyle, linked.Relative)).As()
         select unit;
 

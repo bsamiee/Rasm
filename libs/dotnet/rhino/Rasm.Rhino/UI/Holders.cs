@@ -228,7 +228,7 @@ public static class SectionCommands {
 
     private static IO<Seq<Seq<Command<Invoke>>>> Listing(HistoryBinding history, RowScope scope) =>
         from held in history.History
-        from pastes in IO.lift(static () => Clipboard.Instance.ContainsText)
+        let pastes = Clipboard.Instance.ContainsText
         from zone in IO.lift(() => history.Clock.ToZonedClock().Zone)
         let stamp = LocalDateTimePattern.Create("g", LocalText.Culture)
         select Seq(

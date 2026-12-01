@@ -71,7 +71,7 @@ public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {
             var binding => new ControlRows(scope => new BindingGroup(Seq(binding(scope))) switch {
                 var bound =>
                     from shown in scope.Shown(bound)
-                    from value in IO.lift(() => shown.Recalled(owner, @default))
+                    from value in IO.lift(shown.Recalled(owner, @default))
                     select rows(value, next => scope.Commit(bound, ValueSet.Fields(owner, next)).Map(static _ => unit)),
             }) {
                 Signals = scope => IO.pure(Seq(new HostEvent<TState>(owner, store(scope).Changed).Choose(static _ => Some(unit)))),

@@ -133,7 +133,7 @@ public sealed record ValueBinding(ValueSet Defaults, IO<ValueSet> Capture, Func<
             preference.Read.Map(held => ValueSet.Fields(owner, held)),
             incoming =>
                 from held in preference.Read
-                from next in IO.lift(() => incoming.Recalled(owner, held))
+                from next in IO.lift(incoming.Recalled(owner, held))
                 select preference.Write(next).Map(_ => ValueSet.Fields(owner, held).Diff(ValueSet.Fields(owner, next))));
 }
 

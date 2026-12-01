@@ -41,7 +41,7 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
     // --- [DOCUMENT]
 
     public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) =>
-        use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(() => Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor).Traverse(Of).As())).Bracket();
+        use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor).Traverse(Of).As())).Bracket();
 
     public IO<Unit> Write(RhinoDoc doc) =>
         from held in Read(doc)
