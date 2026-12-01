@@ -157,11 +157,11 @@ const serve = <E, F>({
 
 - `setup` throws for a `plugin` record without `create`, for a command or panel key its manifest lacks, and after one successful call
 - `serve` logs each `unhandledrejection` event at error once the manifest sets `featureFlags.unhandledRejection`
-- Hosts log an exception leaving a callback at error under any flag, and `featureFlags.uncaughtException` delivers each as an `error` event too
+- Hosts log an exception leaving a callback at error under any flag, and `featureFlags.uncaughtException` delivers each as an `error` event
 - Panel handlers receive their root node: `create(rootNode)`, `show(rootNode, data)`, `hide(rootNode, data)`, `destroy(rootNode)`
 - Hosts can run `main` at launch with no panel shown, and `main` builds every state a panel reads
 - `show` renders from state `main` built, and panel visibility reaches `document` as a `uxpcommand` event
-- Panels act through the served contract's handlers with payloads its request classes build, and each write names its undo step from the payload
+- Panels and commands act through one set of handlers with payloads their request classes build, and each write names its undo step from the payload
 - Panels hold host controls alone, and actions redraw from returned state and disable controls when host state offers nothing to act on
 - `document.theme` holds `getCurrent` and `onUpdated` in every host, and each panel root takes its host's theme fill as text color
 - InDesign holds no `--uxp-host-*` value and no `matchMedia`, and paints text black
@@ -194,7 +194,7 @@ One manifest serves one host, `host.app` naming `ID`, `PS`, `premierepro`, `ame`
 - Storage providers hold no `unlinkSync`, and a temporary file's native storage entry deletes it through `delete()`
 - Storage entries preserve native `url` schemes for file reads and expose `nativePath` for host-native writes
 - Typings declare the plugin `manifest` as `never`, and plugins decode `plugin:/manifest.json` through a schema
-- `adobe:uxp` exports `Entry` as a type alone, and `UxpHost.Entry` decodes a storage entry by its `isEntry: true` field, its `url` typed `string` and returned as a string or `URL`
+- `adobe:uxp` exports `Entry` as a type alone, and a schema decodes a storage entry by its `isEntry: true` field, its `url` typed `string` and returned as a string or `URL`
 - `domains` entries name a host with a top-level domain or `localhost` (`ws://localhost:<port>`), and an IP literal entry is discarded
 - `shell.openPath` and `shell.openExternal` open a path or URL behind a consent dialog, with no arguments or process output
 - Plugin data sits under `UXP/PluginsStorage/<product>/<major>/External/<pluginId>/PluginData`
@@ -382,7 +382,7 @@ xh -b 127.0.0.1:14001/__uxp_debugger__/hooks/watch manifestPath==<manifest>
 - Hosts hold one debugger connection per session, and a second connection replaces the first, VS Code's own included
 - Paused plugins block their host's JavaScript thread, and an `atelier` call reaching a breakpoint answers after `continue_execution`
 - Attach, a TypeScript breakpoint, a read of its locals, and detach hold in Photoshop, InDesign, After Effects, Premiere Pro, and Media Encoder
-- Loads over an installed plugin of one id leave the installed instance running without its host module, its link open, and no `destroy` call before quit
+- Loads over an installed plugin of one id leave the installed instance running without its host module, its sockets open, and no `destroy` call before quit
 - Debugger launches empty `plugins` of `PluginsInfo/v1/<host>.json` while their host is quit and restore the file after its quit
 - Hosts with no `PluginsInfo/v1/<host>.json` scan `Plugins/External` and log every other host's folder at error
 - Illustrator answers `Plugin/load` for a manifest with an entry point and leaves one with none unanswered past the broker's 5000 ms bound
@@ -401,4 +401,4 @@ xh -b 127.0.0.1:14001/__uxp_debugger__/hooks/watch manifestPath==<manifest>
 - `uxp-cli create-cdp-url` loads the folder as a plugin session and prints a `ws://` URL for any CDP client, `@bubblydoo/vitest-pool-cdp` included
 - `uxp-cli open-devtools` brings Chrome forward through `open -a`, and agents take `create-cdp-url`
 - `vitest-pool-uxp` runs with `maxWorkers: 1`, `isolate: false`, `fileParallelism: false`, the settings its README requires
-- Installs writing the plugin folder and its `PluginsInfo` row reach a running host at its next launch
+- Installs write the plugin folder and its `PluginsInfo` row, and a running host loads the new code at its next launch
