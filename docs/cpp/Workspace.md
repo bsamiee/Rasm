@@ -117,7 +117,6 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `runtime/status.hpp` holds `Refusal` and the `status_of` overloads an entry answers through
 - `runtime/handles.hpp` holds `Pool`
 - `runtime/callbacks.hpp` holds `Registration`, `ask`, and `notify`, which call through the copy `registration_of` takes from a pool
-- `runtime/retirement.hpp` holds `ProtectedRegion`, which ends an object retired during a call out on a main loop turn after that call
 - `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, flag sets, and scalars, `build_from` refusing with the first refused part
 - `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the geometry decoders
 - `runtime/retirement.hpp` holds `ProtectedRegion`, and an object retired through it ends on the main queue once no region is in progress
