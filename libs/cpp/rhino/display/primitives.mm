@@ -404,7 +404,7 @@ auto pick_context_of(const CRhinoViewport& viewport, ON_2dPoint pointer, double 
     return context;
 }
 
-auto inside_fill(const CRhinoPickContext& context, const Built& built) -> bool {
+auto inside_fill(const CRhinoPickContext& context, const PrimitiveCache& built) -> bool {
     double along = 0.0;
     if (!built.fill || built.strokes.empty() || !ON_Intersect(context.m_pick_line, built.fill->Plane(), &along)) {
         return false;
@@ -429,7 +429,7 @@ auto dispatch(const ON_Geometry& geometry, Result otherwise, Visit apply) -> Res
         };
         static_cast<void>((take(std::type_identity<Class>{}) || ...));
         return found ? *std::move(found) : std::move(fallback);
-    }(geometry, std::move(otherwise), apply, std::type_identity<Drawn>{});
+    }(geometry, std::move(otherwise), apply, std::type_identity<DrawableClasses>{});
 }
 
 struct BuildVisit {
@@ -438,19 +438,29 @@ struct BuildVisit {
     std::uint32_t part;
     std::reference_wrapper<const RasmRhinoPrimitive> row;
 
-    auto operator()(const ON_Curve& curve) const -> Built {
+    auto operator()(const ON_Curve& curve) const -> PrimitiveCache {
         std::vector<Stroke> strokes = stroke_of(std::unique_ptr<ON_Curve>{curve.DuplicateCurve()}, open_ends);
         std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([this](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.get().fill, hatch); });
-        return Built{.strokes = std::move(strokes), .runs = {}, .fill = std::move(fill), .body = nullptr, .subd = {}, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
+        return PrimitiveCache{
+            .strokes = std::move(strokes),
+            .runs = {},
+            .fill = std::move(fill),
+            .body = nullptr,
+            .subd = {},
+            .material = std::nullopt,
+            .filled = {},
+            .wires = {},
+            .digest = 0U,
+        };
     }
 
-    auto operator()(const ON_Hatch& hatch) const -> Built {
+    auto operator()(const ON_Hatch& hatch) const -> PrimitiveCache {
         std::vector<Stroke> strokes =
             std::views::iota(0, hatch.LoopCount())
             | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch.LoopCurve3d(loop)}, .cache = {}, .color = ON_Color::UnsetColor, .heads = open_ends}; })
             | std::ranges::to<std::vector>();
         std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
-        return Built{
+        return PrimitiveCache{
             .strokes = std::move(strokes),
             .runs = {},
             .fill = grade(list, evaluation, part, row.get().fill, hatch),
@@ -463,16 +473,16 @@ struct BuildVisit {
         };
     }
 
-    auto operator()(const ON_Mesh&) const -> Built { return shaded(nullptr, {}); }
+    auto operator()(const ON_Mesh&) const -> PrimitiveCache { return build_shaded(nullptr, {}); }
 
-    auto operator()(const ON_Brep&) const -> Built { return shaded(nullptr, {}); }
+    auto operator()(const ON_Brep&) const -> PrimitiveCache { return build_shaded(nullptr, {}); }
 
-    auto operator()(const ON_Surface& surface) const -> Built { return shaded(std::unique_ptr<ON_Geometry>{surface.BrepForm()}, {}); }
+    auto operator()(const ON_Surface& surface) const -> PrimitiveCache { return build_shaded(std::unique_ptr<ON_Geometry>{surface.BrepForm()}, {}); }
 
-    auto operator()(const ON_SubD& subd) const -> Built { return shaded(nullptr, CRhinoSubDDisplay::Create(subd)); }
+    auto operator()(const ON_SubD& subd) const -> PrimitiveCache { return build_shaded(nullptr, CRhinoSubDDisplay::Create(subd)); }
 
-    auto operator()(const ON_Annotation& annotation) const -> Built {
-        return Built{
+    auto operator()(const ON_Annotation& annotation) const -> PrimitiveCache {
+        return PrimitiveCache{
             .strokes = {},
             .runs = {},
             .fill = std::nullopt,
@@ -485,15 +495,15 @@ struct BuildVisit {
         };
     }
 
-    auto operator()(const ON_PointCloud&) const -> Built { return Built{}; }
+    auto operator()(const ON_PointCloud&) const -> PrimitiveCache { return PrimitiveCache{}; }
 
-    auto operator()(const ON_TextDot&) const -> Built { return Built{}; }
+    auto operator()(const ON_TextDot&) const -> PrimitiveCache { return PrimitiveCache{}; }
 
-    auto operator()(const ON_Light&) const -> Built { return Built{}; }
+    auto operator()(const ON_Light&) const -> PrimitiveCache { return PrimitiveCache{}; }
 
-    auto operator()(const ON_NurbsCage&) const -> Built { return Built{}; }
+    auto operator()(const ON_NurbsCage&) const -> PrimitiveCache { return PrimitiveCache{}; }
 
-    auto shaded(std::unique_ptr<ON_Geometry> body, CRhinoSubDDisplay subd) const -> Built {
+    auto build_shaded(std::unique_ptr<ON_Geometry> body, CRhinoSubDDisplay subd) const -> PrimitiveCache {
         const ON_wString& texture = text_of(list.get().rows, row.get().data.geometry.texture);
         ON_Material material;
         if (!texture.IsEmpty()) {
@@ -501,7 +511,7 @@ struct BuildVisit {
             material.SetDisableLighting(true);
             material.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture);
         }
-        return Built{
+        return PrimitiveCache{
             .strokes = {},
             .runs = {},
             .fill = std::nullopt,
@@ -517,7 +527,7 @@ struct BuildVisit {
 
 struct DrawVisit {
     std::reference_wrapper<CRhinoDisplayPipeline> pipeline;
-    std::reference_wrapper<Built> built;
+    std::reference_wrapper<PrimitiveCache> built;
     std::reference_wrapper<const Look> look;
     ON_Color fill;
     ON_Color stroke;
@@ -611,7 +621,7 @@ struct DrawVisit {
 
 struct PickVisit {
     std::reference_wrapper<const CRhinoPickContext> context;
-    std::reference_wrapper<const Built> built;
+    std::reference_wrapper<const PrimitiveCache> built;
 
     auto operator()(const ON_Curve&) const -> std::optional<double> { return std::nullopt; }
 
@@ -681,7 +691,7 @@ struct PickVisit {
 
 // --- [BUILDS]
 
-auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row, Source source) -> Built {
+auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row, Source source) -> PrimitiveCache {
     const RasmRhinoSector& sector = row.data.sector;
     const double inner = scalar_of(list, evaluation, part, sector.inner, source);
     const double outer = scalar_of(list, evaluation, part, sector.outer, source);
@@ -693,14 +703,14 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
     const ON_Interval angles{std::min(from, to), full ? std::min(from, to) + ON_2PI : std::max(from, to)};
     const auto arc_at = [&](double radius) { return std::make_unique<ON_ArcCurve>(ON_Arc{ON_Circle{plane, radius}, angles}); };
     if (outer <= 0.0) {
-        return Built{};
+        return PrimitiveCache{};
     }
     if (equal(outer, inner)) {
         std::unique_ptr<ON_Curve> arc = arc_at(outer);
         if (from > to) {
             arc->Reverse();
         }
-        return Built{
+        return PrimitiveCache{
             .strokes = stroke_of(std::move(arc), heads_of(sector.start_arrow, sector.end_arrow)),
             .runs = {},
             .fill = std::nullopt,
@@ -739,21 +749,41 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
         loops.push_back(Stroke{.curve = std::move(boundary), .cache = {}, .color = ON_Color::UnsetColor, .heads = open_ends});
     }
     std::optional<ON_Hatch> fill = fill_of(plane, loops).transform([&](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.fill, hatch); });
-    return Built{.strokes = std::move(loops), .runs = {}, .fill = std::move(fill), .body = nullptr, .subd = {}, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
+    return PrimitiveCache{
+        .strokes = std::move(loops),
+        .runs = {},
+        .fill = std::move(fill),
+        .body = nullptr,
+        .subd = {},
+        .material = std::nullopt,
+        .filled = {},
+        .wires = {},
+        .digest = 0U,
+    };
 }
 
-auto build_path(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row, Source source) -> Built {
+auto build_path(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row, Source source) -> PrimitiveCache {
     const RasmRhinoPath& path = row.data.path;
     std::unique_ptr<ON_Curve> curve = path.places.count > 0U ? curve_of(list, evaluation, part, path.places, path.degree, path.flags, source)
                                                              : curve_through(samples_of(list, evaluation, part, path, source), path.degree, path.flags);
     std::vector<Stroke> strokes = stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow));
     std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([&](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.fill, hatch); });
-    return Built{.strokes = std::move(strokes), .runs = {}, .fill = std::move(fill), .body = nullptr, .subd = {}, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
+    return PrimitiveCache{
+        .strokes = std::move(strokes),
+        .runs = {},
+        .fill = std::move(fill),
+        .body = nullptr,
+        .subd = {},
+        .material = std::nullopt,
+        .filled = {},
+        .wires = {},
+        .digest = 0U,
+    };
 }
 
-auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> Built {
-    return Built{
-        .strokes = stroke_of(drawn_of(list, evaluation, part, row.data.ruler), open_ends),
+auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> PrimitiveCache {
+    return PrimitiveCache{
+        .strokes = stroke_of(ruler_curve_of(list, evaluation, part, row.data.ruler), open_ends),
         .runs = {},
         .fill = std::nullopt,
         .body = nullptr,
@@ -765,7 +795,7 @@ auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, c
     };
 }
 
-auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> Built {
+auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> PrimitiveCache {
     const RasmRhinoStyle& style = style_of(list, evaluation, list.rows.parts[part].style);
     const double height = evaluate(list, evaluation, part, std::span{style.states}[evaluation.placements[part].state].font_size) * evaluation.dpi;
     std::vector<Run> runs;
@@ -774,14 +804,24 @@ auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, c
                            height,
                            static_cast<double>(style.tracking) * evaluation.dpi,
                            style.flags));
-    return Built{.strokes = {}, .runs = std::move(runs), .fill = std::nullopt, .body = nullptr, .subd = {}, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
+    return PrimitiveCache{
+        .strokes = {},
+        .runs = std::move(runs),
+        .fill = std::nullopt,
+        .body = nullptr,
+        .subd = {},
+        .material = std::nullopt,
+        .filled = {},
+        .wires = {},
+        .digest = 0U,
+    };
 }
 
-auto built_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> Built {
+auto cache_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> PrimitiveCache {
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        return dispatch(*list.rows.geometries[row.data.geometry.geometry], Built{}, BuildVisit{.list = list, .evaluation = evaluation, .part = part, .row = row});
+        return dispatch(*list.rows.geometries[row.data.geometry.geometry], PrimitiveCache{}, BuildVisit{.list = list, .evaluation = evaluation, .part = part, .row = row});
     case RasmRhinoPrimitiveKindSector:
         return build_sector(list, evaluation, part, row, source);
     case RasmRhinoPrimitiveKindPath:
@@ -789,13 +829,23 @@ auto built_of(const List& list, Evaluation& evaluation, std::uint32_t part, std:
     case RasmRhinoPrimitiveKindRuler:
         return build_ruler(list, evaluation, part, row);
     case RasmRhinoPrimitiveKindShape:
-        return Built{.strokes = record_shape(row.data.shape), .runs = {}, .fill = std::nullopt, .body = nullptr, .subd = {}, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
+        return PrimitiveCache{
+            .strokes = record_shape(row.data.shape),
+            .runs = {},
+            .fill = std::nullopt,
+            .body = nullptr,
+            .subd = {},
+            .material = std::nullopt,
+            .filled = {},
+            .wires = {},
+            .digest = 0U,
+        };
     case RasmRhinoPrimitiveKindLabel:
         return build_label(list, evaluation, part, row);
     case RasmRhinoPrimitiveKindPoint:
     case RasmRhinoPrimitiveKindImage:
     case RasmRhinoPrimitiveKindObject:
-        return Built{};
+        return PrimitiveCache{};
     }
     unreachable_enumerator();
 }
@@ -862,7 +912,7 @@ auto draw_lines(const CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> 
 auto pen_of(const Look& look) -> Pen {
     const auto dpi = static_cast<float>(look.dpi);
     return Pen{
-        .halo = faded(look.halo, look.opacity),
+        .halo = with_opacity(look.halo, look.opacity),
         .width = static_cast<float>(look.width) * dpi,
         .spread = 2.0F * look.halo_width * dpi,
         .dashed = look.dash_on > 0.0F,
@@ -879,7 +929,7 @@ auto draw_fill(CRhinoDisplayPipeline& pipeline, const ON_Hatch& hatch, ON_Color 
         hatch.GetGradientColors(stops);
         hatch.GetGradientEndPoints(from, to);
         for (const int stop : std::views::iota(0, stops.Count())) {
-            stops[stop].m_color = faded(stops[stop].m_color, opacity);
+            stops[stop].m_color = with_opacity(stops[stop].m_color, opacity);
         }
         pipeline.DrawHatch(hatch, 0.0F, stops.Count(), stops.Array(), from, to, hatch.GetGradientType(), static_cast<float>(hatch.GetGradientRepeat()), ON_Color::UnsetColor, &cache);
         return;
@@ -893,7 +943,7 @@ auto draw_fill(CRhinoDisplayPipeline& pipeline, const ON_Hatch& hatch, ON_Color 
 }
 
 auto draw_stroke(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Look& look, const Pen& pen) -> void {
-    const ON_Color color = faded(stroke.color.IsUnset() ? look.stroke : look.ink, look.opacity);
+    const ON_Color color = with_opacity(stroke.color.IsUnset() ? look.stroke : look.ink, look.opacity);
     const std::array<std::optional<Head>, 2> heads{
         head_at(pipeline, *stroke.curve, stroke.heads[0], 0U, look.extent, look.dpi),
         head_at(pipeline, *stroke.curve, stroke.heads[1], 1U, look.extent, look.dpi),
@@ -922,9 +972,9 @@ auto draw_stroke(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Look& lo
     }
 }
 
-auto draw_built(const List& list, Evaluation& evaluation, std::uint32_t primitive, Built& built, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_cache(const List& list, Evaluation& evaluation, std::uint32_t primitive, PrimitiveCache& built, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
     const Pen pen = pen_of(look);
-    if (const ON_Color fill = faded(look.fill, look.opacity); built.fill && visible(fill)) {
+    if (const ON_Color fill = with_opacity(look.fill, look.opacity); built.fill && visible(fill)) {
         draw_fill(pipeline, *built.fill, fill, look.opacity, built.filled);
     }
     if (pen.dashed || list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
@@ -933,7 +983,7 @@ auto draw_built(const List& list, Evaluation& evaluation, std::uint32_t primitiv
             if (pen.spread > 0.0F) {
                 draw_lines(pipeline, lines, pen.halo, pen.width + pen.spread);
             }
-            draw_lines(pipeline, lines, faded(look.stroke, look.opacity), pen.width);
+            draw_lines(pipeline, lines, with_opacity(look.stroke, look.opacity), pen.width);
         }
     }
     for (Stroke& stroke : built.strokes) {
@@ -981,11 +1031,11 @@ auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
     return curve_through(places_of(list, evaluation, part, places, source), degree, flags);
 }
 
-auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, Built& built) -> void {
+auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, PrimitiveCache& built) -> void {
     const std::uint32_t part = list.rows.owners[primitive];
     const std::uint64_t digest = digest_of(list, evaluation, part, primitive, source);
     if (built.digest != digest) {
-        built = built_of(list, evaluation, part, primitive, source);
+        built = cache_of(list, evaluation, part, primitive, source);
         built.digest = digest;
     }
 }
@@ -993,19 +1043,19 @@ auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, So
 auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
     const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    Built& built = source == Source::Initial ? evaluation.ghost[primitive] : evaluation.built[primitive];
+    PrimitiveCache& built = source == Source::Initial ? evaluation.ghost[primitive] : evaluation.built[primitive];
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        draw_built(list, evaluation, primitive, built, look, pipeline);
+        draw_cache(list, evaluation, primitive, built, look, pipeline);
         if (!dispatch(*list.rows.geometries[row.data.geometry.geometry],
                       false,
                       DrawVisit{
                           .pipeline = pipeline,
                           .built = built,
                           .look = look,
-                          .fill = faded(look.fill, look.opacity),
-                          .stroke = faded(look.stroke, look.opacity),
-                          .ink = faded(look.ink, look.opacity),
+                          .fill = with_opacity(look.fill, look.opacity),
+                          .stroke = with_opacity(look.stroke, look.opacity),
+                          .ink = with_opacity(look.ink, look.opacity),
                           .similar = pipeline.ModelTransform().IsSimilarity() != 0,
                       })) {
             verbose_abort("geometry outside the drawn classes");
@@ -1020,7 +1070,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
     case RasmRhinoPrimitiveKindShape:
-        draw_built(list, evaluation, primitive, built, look, pipeline);
+        draw_cache(list, evaluation, primitive, built, look, pipeline);
         return;
     case RasmRhinoPrimitiveKindLabel: {
         const auto accepted = [primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; };
@@ -1045,7 +1095,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
         const CRhinoDoc* const document = pipeline.GeometrySource();
         if (const std::optional<const CRhinoObject&> object = object_of(document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document}, row.data.object)) {
             const ON_Xform placed = pipeline.ModelTransform();
-            const ON_Color stroke = faded(look.stroke, look.opacity);
+            const ON_Color stroke = with_opacity(look.stroke, look.opacity);
             pipeline.DrawObject(&*object, &placed, visible(stroke) ? stroke : ON_Color::UnsetColor);
         }
         return;
@@ -1060,8 +1110,8 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
     const auto dpi = static_cast<float>(look.dpi);
     const float diameter = static_cast<float>(look.extent) * dpi;
     const float inner = static_cast<float>(look.inner) * dpi;
-    const ON_Color stroke = faded(look.stroke, look.opacity);
-    const ON_Color fill = faded(look.fill, look.opacity);
+    const ON_Color stroke = with_opacity(look.stroke, look.opacity);
+    const ON_Color fill = with_opacity(look.fill, look.opacity);
     const int count = static_cast<int>(points.size());
     if (!style || points.empty()) {
         return;
@@ -1077,7 +1127,7 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
 auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive) -> ON_BoundingBox {
     const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    const Built& built = evaluation.built[primitive];
+    const PrimitiveCache& built = evaluation.built[primitive];
     const auto join = [](ON_BoundingBox held, const ON_BoundingBox& next) {
         held.Union(next);
         return held;
@@ -1108,7 +1158,7 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
 auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double> {
     const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    const Built& built = evaluation.built[primitive];
+    const PrimitiveCache& built = evaluation.built[primitive];
     const Placement& placement = evaluation.placements[part];
     const auto reach = static_cast<double>(style_of(list, evaluation, list.rows.parts[part].style).reach);
     const std::optional<CRhinoPickContext> context = pick_context_of(viewport, pointer, reach * evaluation.dpi, placement);
@@ -1159,7 +1209,7 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
 auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
     const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    const Built& built = evaluation.built[primitive];
+    const PrimitiveCache& built = evaluation.built[primitive];
     const ON_Xform& placed = evaluation.placements[part].sized;
     const auto traced = [&] {
         return std::ranges::fold_left(built.strokes, false, [&](bool snapped, const Stroke& stroke) { return snap_curve(object, context, *stroke.curve, placed, event) || snapped; });

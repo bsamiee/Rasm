@@ -56,7 +56,7 @@ enum class Source : std::uint8_t {
     Initial,
 };
 
-using Drawn = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Surface, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
+using DrawableClasses = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Surface, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
 
 class Host {
 public:
@@ -174,11 +174,11 @@ struct Interaction {
     std::uint32_t modifiers;
 };
 
-struct Marked {
+struct MarkState {
     bool selected;
     bool locked;
 
-    auto operator==(const Marked&) const -> bool = default;
+    auto operator==(const MarkState&) const -> bool = default;
 };
 
 struct Change {
@@ -210,7 +210,7 @@ struct Stroke {
     std::array<ON_Arrowhead::arrow_type, 2> heads;
 };
 
-struct Built {
+struct PrimitiveCache {
     std::vector<Stroke> strokes;
     std::vector<Run> runs;
     std::optional<ON_Hatch> fill;
@@ -275,8 +275,8 @@ struct Evaluation {
     std::vector<double> stack;
     std::vector<Placement> placements;
     std::vector<ON_Xform> cell_inverses;
-    std::vector<Built> built;
-    std::vector<Built> ghost;
+    std::vector<PrimitiveCache> built;
+    std::vector<PrimitiveCache> ghost;
     std::vector<Marks> marks;
     std::vector<std::optional<Run>> readouts;
     std::vector<Candidate> candidates;
@@ -351,7 +351,7 @@ struct List {
     Registration<RasmRhinoDisplayCallbacks> registration;
     std::vector<Value> values;
     std::vector<Change> changes;
-    std::vector<Marked> marked;
+    std::vector<MarkState> marked;
     std::vector<Evaluation> evaluations;
     std::flat_map<std::uint64_t, Svg> images;
     std::optional<Rows> pending;
@@ -423,7 +423,7 @@ inline auto text_of(const Rows& rows [[clang::lifetimebound]], RasmRhinoRange ra
 
 // --- [LOOKS]
 
-inline auto faded(ON_Color color, double opacity) -> ON_Color {
+inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
     color.SetFractionalAlpha(1.0 - ((1.0 - color.FractionAlpha()) * std::clamp(opacity, 0.0, 1.0)));
     return color;
 }
@@ -460,7 +460,7 @@ auto same(const Rows& left_rows, const RasmRhinoMotion& left, const Rows& right_
 
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
 
-auto unviewed() -> View;
+auto empty_view() -> View;
 
 // --- [PARTS]
 
@@ -472,7 +472,7 @@ auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
 
 auto frame_at(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlane& axes, const RasmRhinoPlace& origin, Source source) -> ON_Plane;
 
-auto mapped_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double value, Source source) -> double;
+auto motion_value_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double value, Source source) -> double;
 
 auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform;
 
@@ -500,7 +500,7 @@ auto restore(List& list) noexcept -> void;
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void;
 
-auto mark(List& list, std::uint32_t part, Marked marked) noexcept -> void;
+auto mark(List& list, std::uint32_t part, MarkState marked) noexcept -> void;
 
 auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 
@@ -514,15 +514,16 @@ auto redraw(const List& list) -> void;
 
 // --- [PRIMITIVES]
 
-inline auto drawn(const ON_Geometry& geometry) -> bool {
-    return []<typename... Class>(const ON_Geometry& held, std::type_identity<std::tuple<Class...>>) { return ((Class::Cast(&held) != nullptr) || ...); }(geometry, std::type_identity<Drawn>{});
+inline auto is_drawable(const ON_Geometry& geometry) -> bool {
+    return
+        []<typename... Class>(const ON_Geometry& held, std::type_identity<std::tuple<Class...>>) { return ((Class::Cast(&held) != nullptr) || ...); }(geometry, std::type_identity<DrawableClasses>{});
 }
 
 auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, Source source) -> ON_3dPointArray;
 
 auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags, Source source) -> std::unique_ptr<ON_Curve>;
 
-auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, Built& built) -> void;
+auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, PrimitiveCache& built) -> void;
 
 auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> void;
 
@@ -539,7 +540,7 @@ auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
 auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents)
     -> void;
 
-auto drawn_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve>;
+auto ruler_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve>;
 
 auto marks_of(const List& list, Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t primitive, const Look& look, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
 

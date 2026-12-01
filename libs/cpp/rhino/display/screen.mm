@@ -40,15 +40,15 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
     return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
 }
 
-auto draw_rounded(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
+auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
     const auto dpi = static_cast<float>(look.dpi);
     const float outset = static_cast<float>(spread) * dpi;
     const float width = static_cast<float>(look.width) * dpi;
     const float halo_width = static_cast<float>(look.halo_width) * dpi;
     rectangle.InflateRect(outset, outset);
     const float radius = std::max(0.0F, std::min((static_cast<float>(look.corner) * dpi) + outset, std::min(rectangle.Width(), rectangle.Height()) * 0.5F));
-    const ON_Color halo = faded(look.halo, look.opacity);
-    const ON_Color stroke = faded(look.stroke, look.opacity);
+    const ON_Color halo = with_opacity(look.halo, look.opacity);
+    const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const bool stroked = visible(stroke) && width > 0.0F;
     if (visible(halo) && halo_width > 0.0F) {
         pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius, halo, width + (2.0F * halo_width), ON_Color::UnsetColor);
@@ -70,7 +70,7 @@ auto bands_of(int image, int from, int to, int corner) -> std::array<Band, 3> {
     };
 }
 
-auto nine(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRect& frame, int corner) -> void {
+auto draw_nine_slice(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRect& frame, int corner) -> void {
     const std::array<Band, 3> columns = bands_of(bitmap.width, frame.left, frame.right, corner);
     for (const auto [down, caches] : std::views::zip(bands_of(bitmap.height, frame.top, frame.bottom, corner), bitmap.slices)) {
         for (const auto [across, cache] : std::views::zip(columns, caches)) {
@@ -94,9 +94,9 @@ auto nine(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRect& frame, i
 
 }
 
-auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded(pipeline, rectangle, 0.0, look, faded(look.fill, look.opacity)); }
+auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, 0.0, look, with_opacity(look.fill, look.opacity)); }
 
-auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }
+auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }
 
 auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const RasmRhinoShadow& shadow = look.row.get().shadow;
@@ -115,13 +115,13 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
         return pixels_of(cast);
     }();
     image->get().visit(Overloaded{
-        [&](Bitmap& bitmap) { nine(*engine, bitmap, frame, corner); },
+        [&](Bitmap& bitmap) { draw_nine_slice(*engine, bitmap, frame, corner); },
         [](const Svg&) { verbose_abort("shadow image not a bitmap"); },
     });
 }
 
 auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void {
-    const ON_Color ink = faded(look.ink, look.opacity);
+    const ON_Color ink = with_opacity(look.ink, look.opacity);
     CRhinoDisplayEngine* const engine = pipeline.Engine();
     if (engine == nullptr || !visible(ink)) {
         return;

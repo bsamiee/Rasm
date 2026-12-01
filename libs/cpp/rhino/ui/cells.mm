@@ -77,8 +77,8 @@ auto spans(const display::List& list, const RasmRhinoCell& row) -> bool {
 }
 
 auto colored(CRhinoUserInterfaceControl& control, const display::Look& look) -> void {
-    control.SetTextColor(display::faded(look.ink, look.opacity));
-    control.SetBackgroundColor(display::faded(look.fill, look.opacity));
+    control.SetTextColor(display::with_opacity(look.ink, look.opacity));
+    control.SetBackgroundColor(display::with_opacity(look.fill, look.opacity));
     control.SetTextHeight(static_cast<float>(look.font_size));
 }
 
@@ -199,8 +199,8 @@ public:
             const bool ringed = HasKeyboardFocus() && CRhinoUserInterfaceObject::KeyboardFocusReason() != FocusReason::Pointer;
             const display::Look look = display::style_look_of(list, display::evaluation_of(list, pipeline, now), styled->second, state_of(list, refused_));
             colored(*this, look);
-            SetBorderColor(display::faded(look.stroke, look.opacity));
-            SetSelectionColor(display::faded(look.halo, look.opacity));
+            SetBorderColor(display::with_opacity(look.stroke, look.opacity));
+            SetSelectionColor(display::with_opacity(look.halo, look.opacity));
             CRhinoUserInterfaceTextBox::Draw(pipeline);
             if (ringed || refused_) {
                 ring(pipeline, list, styled->second, rectangle, refused_ ? RasmRhinoStyleStateFaulted : RasmRhinoStyleStateFocused, now);

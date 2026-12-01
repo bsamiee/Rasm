@@ -288,7 +288,7 @@ auto check(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::expect
     return either(rows.gradients.size(), primitive.fill, 1U).and_then([&rows, &primitive, &data] -> std::expected<void, Refusal> {
         switch (primitive.kind) {
         case RasmRhinoPrimitiveKindGeometry:
-            return within(rows.geometries.size(), data.geometry.geometry).and_then([&rows, &data] { return require(drawn(*rows.geometries[data.geometry.geometry]), Refusal::Unsupported); });
+            return within(rows.geometries.size(), data.geometry.geometry).and_then([&rows, &data] { return require(is_drawable(*rows.geometries[data.geometry.geometry]), Refusal::Unsupported); });
         case RasmRhinoPrimitiveKindPoint:
         case RasmRhinoPrimitiveKindImage:
         case RasmRhinoPrimitiveKindObject:
@@ -1080,7 +1080,7 @@ auto define(List& list, Rows rows) -> void {
     };
     list.values = values_of(list.values, rows.values, held.transform([&list](std::uint32_t part) { return std::span<const std::uint32_t>{list.rows.writes[part]}; }));
     list.changes.resize(rows.parts.size(), Change{.at = {}, .from = RasmRhinoStyleStateIdle, .to = RasmRhinoStyleStateIdle});
-    list.marked.resize(rows.parts.size(), Marked{.selected = false, .locked = false});
+    list.marked.resize(rows.parts.size(), MarkState{.selected = false, .locked = false});
     auto [keys, svgs] = std::move(list.images).extract();
     const auto entries = std::views::zip(keys, svgs);
     const auto stale = std::ranges::remove_if(entries, [&rows](const auto& entry) {

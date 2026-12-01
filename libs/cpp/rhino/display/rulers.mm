@@ -65,7 +65,7 @@ struct Tick {
     bool fixed;
 };
 
-struct Measured {
+struct LineMetrics {
     Line line;
     ON_2dPoint min;
     ON_2dPoint max;
@@ -175,7 +175,7 @@ auto track_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
     };
 }
 
-auto normalized_of(const Track& track, double value) -> double {
+auto track_fraction_of(const Track& track, double value) -> double {
     const double raw = fraction_of(track.range, track.logarithmic, value);
     return !ON_IsValid(raw) ? ON_DBL_QNAN : track.closed ? raw - std::floor(raw) : std::clamp(raw, 0.0, 1.0);
 }
@@ -187,7 +187,7 @@ auto within_turn(const Track& track, double first, double value) -> bool {
 auto parameters_of(const Track& track, std::span<const double> values) -> std::vector<double> {
     const ON_Curve& curve = track.curve.get();
     const ON_Interval domain = curve.Domain();
-    const std::vector<double> normalized = values | std::views::transform([&track](double value) { return normalized_of(track, value); }) | std::ranges::to<std::vector>();
+    const std::vector<double> normalized = values | std::views::transform([&track](double value) { return track_fraction_of(track, value); }) | std::ranges::to<std::vector>();
     if (!track.by_length) {
         return normalized | std::views::transform([&domain](double fraction) { return std::isfinite(fraction) ? domain.ParameterAt(fraction) : ON_DBL_QNAN; }) | std::ranges::to<std::vector>();
     }
@@ -268,7 +268,7 @@ auto sides_of(const View& view, const ON_3dPoint& point) -> std::array<double, 5
     return {clip.w - ON_ZERO_TOLERANCE, clip.x - (view.port.left * clip.w), (view.port.right * clip.w) - clip.x, clip.y - (view.port.top * clip.w), (view.port.bottom * clip.w) - clip.y};
 }
 
-auto kept_of(std::span<const double> start, std::span<const double> end) -> std::optional<ON_Interval> {
+auto clip_interval_of(std::span<const double> start, std::span<const double> end) -> std::optional<ON_Interval> {
     const auto [low, high] = std::ranges::fold_left(std::views::zip(start, end), std::array{0.0, 1.0}, [](const std::array<double, 2>& kept, const auto& sides) {
         const auto [from, to] = sides;
         const double crossing = from / (from - to);
@@ -282,8 +282,8 @@ auto append_stroke(const View& view, std::span<const ON_3dPoint> polyline, doubl
     for (const auto [from, to] : polyline | std::views::pairwise) {
         const std::array<double, 5> start = sides_of(view, from);
         const std::array<double, 5> end = sides_of(view, to);
-        const std::optional<ON_Interval> ahead = kept_of(std::span{start}.first<1>(), std::span{end}.first<1>());
-        const std::optional<ON_Interval> shown = kept_of(start, end);
+        const std::optional<ON_Interval> ahead = clip_interval_of(std::span{start}.first<1>(), std::span{end}.first<1>());
+        const std::optional<ON_Interval> shown = clip_interval_of(start, end);
         const auto at = [&](double along) { return screen_of(view, from + ((to - from) * along)).value_or(ON_3dPoint::UnsetPoint); };
         const auto apart = [](const ON_3dPoint& here, const ON_3dPoint& there) { return std::hypot(there.x - here.x, there.y - here.y); };
         if (shown && ahead) {
@@ -371,7 +371,7 @@ auto fade_of(std::span<const ON_2dPoint> screen, std::size_t index, const ON_4iR
     return std::clamp(((std::min(index == 0U ? spacing : room(index - 1U), room(index + 1U)) / spacing) - rank_emergence) / (1.0 - rank_emergence), 0.0, 1.0);
 }
 
-auto crowded(std::span<const ON_2dPoint> screen, std::size_t index, double length) noexcept [[clang::nonallocating]] -> bool {
+auto is_crowded(std::span<const ON_2dPoint> screen, std::size_t index, double length) noexcept [[clang::nonallocating]] -> bool {
     const auto close = [&](std::size_t neighbor) noexcept { return neighbor < screen.size() && distance(screen[index], screen[neighbor]) < length; };
     return (index > 0U && close(index - 1U)) || close(index + 1U);
 }
@@ -529,7 +529,7 @@ auto rule_ticks(const Ruling& ruling, const Rank& rank, Marks& marks) -> void {
         has_flag(ruling.ruler.get().flags, RasmRhinoRulerFlagBitsRight) ? std::optional{-1.0} : std::nullopt,
     };
     for (const auto [index, tick, across] : std::views::zip(std::views::indices(ticks.size()), ticks, crossings)) {
-        if (!across || (!tick.fixed && crowded(screen, index, tick.length))) {
+        if (!across || (!tick.fixed && is_crowded(screen, index, tick.length))) {
             continue;
         }
         for (const std::optional<double>& side : sides) {
@@ -763,7 +763,7 @@ auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document)
     return text;
 }
 
-auto measured_of(ON_wString text, const ON_Font& font, double scale, double spacing, double baseline) -> Measured {
+auto measure_line(ON_wString text, const ON_Font& font, double scale, double spacing, double baseline) -> LineMetrics {
     ON_TextBox box;
     ON_TextBox listed;
     ON_SimpleArray<const ON_FontGlyph*> found;
@@ -784,7 +784,7 @@ auto measured_of(ON_wString text, const ON_Font& font, double scale, double spac
     std::exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0);
     const double left = laid ? scale * box.m_bbmin.i : 0.0;
     const double right = placed ? starts.back() + cells.back() + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
-    return Measured{
+    return LineMetrics{
         .line =
             Line{
                 .text = std::move(text),
@@ -815,7 +815,7 @@ auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const 
     }
 }
 
-auto drawn_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve> {
+auto ruler_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve> {
     std::optional<Track> track = track_of(list, evaluation, part, list.rows.rails[ruler.rail]);
     if (!track) {
         return nullptr;
@@ -912,19 +912,19 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
         static_cast<void>(cased.Replace(breaking, L"\n"));
     }
     const std::wstring_view whole{cased.Array(), static_cast<std::size_t>(cased.Length())};
-    const std::vector<Measured> measured =
+    const std::vector<LineMetrics> measured =
         std::views::zip(std::views::iota(0UZ), whole | std::views::split(L'\n')) | std::views::transform([&](const auto& row) {
             const auto& [index, line] = row;
-            return measured_of(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, scale, tracking, static_cast<double>(index) * leading);
+            return measure_line(ON_wString{std::to_address(line.begin()), static_cast<int>(std::ranges::distance(line))}, font, scale, tracking, static_cast<double>(index) * leading);
         })
         | std::ranges::to<std::vector>();
-    const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const Measured& line) {
+    const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const LineMetrics& line) {
         static_cast<void>(held.Set(line.min, true));
         static_cast<void>(held.Set(line.max, true));
         return held;
     });
     return Run{
-        .lines = measured | std::views::transform(&Measured::line) | std::ranges::to<std::vector>(),
+        .lines = measured | std::views::transform(&LineMetrics::line) | std::ranges::to<std::vector>(),
         .font = font,
         .min = box.IsValid() ? ON_2dPoint{box.m_min} : ON_2dPoint::Origin,
         .max = box.IsValid() ? ON_2dPoint{box.m_max} : ON_2dPoint::Origin,

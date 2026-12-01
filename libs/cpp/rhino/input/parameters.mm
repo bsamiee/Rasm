@@ -640,7 +640,7 @@ auto along_of(const display::List& list, display::Evaluation& evaluation, std::u
 }
 
 auto placed_of(const Solving& solving, std::size_t index, double value) -> double {
-    return display::mapped_of(solving.list, solving.evaluation, solving.part, solving.motion, index, value, display::Source::Current);
+    return display::motion_value_of(solving.list, solving.evaluation, solving.part, solving.motion, index, value, display::Source::Current);
 }
 
 auto valued_of(const Solving& solving, std::size_t index, double value) -> double {
