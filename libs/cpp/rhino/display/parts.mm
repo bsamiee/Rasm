@@ -293,7 +293,7 @@ auto readout_state(const List& list, std::uint32_t part, RasmRhinoStyleState sta
 
 // --- [TIMES]
 
-auto elapsed_of(Clock::time_point since, Clock::time_point now) -> double { return std::chrono::duration<double>(now - since).count(); }
+auto elapsed_of(Clock::time_point since, Clock::time_point now) -> double { return now > since ? std::chrono::duration<double>(now - since).count() : 0.0; }
 
 auto running(const RasmRhinoTransition& transition, Clock::time_point since, Clock::time_point now) -> bool { return transition.seconds > 0.0 && elapsed_of(since, now) < transition.seconds; }
 
