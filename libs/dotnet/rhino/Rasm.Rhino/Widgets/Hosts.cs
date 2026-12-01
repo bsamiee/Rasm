@@ -52,11 +52,19 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds) {
         Native.Call<Unit>(this, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline)));
 }
 
-public sealed record DeclaredProperty<T>(string Caption, Measure Measure, T State, Seq<double> Values, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
+public sealed record DeclaredProperty<T>(string Caption, Measure Measure, T State, Seq<double> Values, Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
     public string Captioned(int component) =>
         Measure.Components.Count is 1 ? Caption : string.Create(CultureInfo.InvariantCulture, $"{Caption} {component + 1}");
 
-    public Fin<T> With(int component, double value) => Set(State, Values.Map((held, at) => at == component ? value : held).ToArray());
+    public Func<T, Fin<T>> With(int component, double value) => current => Assigned(current, Read, Set, Measure.Components.Count, [(component, value)]);
+
+    internal static Fin<T> Assigned(T current, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set, int width, Seq<(int At, double Value)> changes) {
+        Span<double> row = stackalloc double[width];
+        read(current, row);
+        foreach ((int at, double value) in changes)
+            row[at] = value;
+        return set(current, row);
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -65,15 +73,15 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 
     // --- [STATE]
 
-    private readonly List<(string Caption, Measure Measure, int First, Func<T, ReadOnlySpan<double>, Fin<T>> Set)> properties = [];
-    private readonly List<Func<T, EditArgument, IO<T>>> edits = [];
+    private readonly List<(string Caption, Measure Measure, int First, Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set)> properties = [];
+    private readonly List<Func<T, EditArgument, IO<Func<T, Fin<T>>>>> edits = [];
 
     public bool Reads { get; private set; }
 
     public int Width => properties.Sum(static held => held.Measure.Components.Count);
 
     public Seq<DeclaredProperty<T>> Properties =>
-        toSeq(properties).Map(held => new DeclaredProperty<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Set)).Strict();
+        toSeq(properties).Map(held => new DeclaredProperty<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Read, held.Set)).Strict();
 
     private bool Held() {
         Reads = true;
@@ -91,29 +99,36 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
                 measure,
                 (whole, written) => Merged(items(whole), read, written),
                 (whole, given) => Spread(items(whole), read, change, given.ToArray()).Map(changed => set(whole, changed))),
-            run => Edit((whole, given) => items(whole).TraverseM(item => run(item, given)).As().Map(changed => set(whole, changed)))));
+            run => Edit((whole, given) => items(whole).TraverseM(item => run(item, given)).As().Map<Func<T, Fin<T>>>(changes =>
+                current => items(current).Zip(changes).Traverse(static pair => pair.Item2(pair.Item1)).As().Map(changed => set(current, changed))))));
 
     private uint Property(string caption, Measure measure, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set) {
         uint first = declared(measure);
         read(state, values.Reserve(measure.Components.Count));
-        properties.Add((caption, measure, (int)first, set));
+        properties.Add((caption, measure, (int)first, read, set));
         return first;
     }
 
-    private StateEdit Edit(Func<T, EditArgument, IO<T>> run) {
+    private StateEdit Edit(Func<T, EditArgument, IO<Func<T, Fin<T>>>> run) {
         edits.Add(run);
         return new StateEdit { Index = (uint)edits.Count - 1u };
     }
 
     // --- [STEPS]
 
-    public Fin<T> Stepped(double[] moved) =>
-        toSeq(properties).Fold(Fin.Succ(state), (stepped, held) =>
-            values.Rows.Slice(held.First, held.Measure.Components.Count).SequenceEqual(moved.AsSpan(held.First, held.Measure.Components.Count))
-                ? stepped
-                : stepped.Bind(current => held.Set(current, moved.AsSpan(held.First, held.Measure.Components.Count))));
+    public Func<T, Fin<T>> Stepped(double[] moved) =>
+        toSeq(properties)
+            .Map(held => (held.Read, held.Set, Width: held.Measure.Components.Count, Changes: toSeq(Enumerable.Range(held.First, held.Measure.Components.Count))
+                .Filter(at => !values.Rows[at].Equals(moved[at]))
+                .Map(at => (At: at - held.First, Value: moved[at]))
+                .Strict()))
+            .Filter(static held => !held.Changes.IsEmpty)
+            .Strict() switch {
+                var changed => current => changed.Fold(Fin.Succ(current), static (stepped, held) =>
+                    stepped.Bind(next => DeclaredProperty<T>.Assigned(next, held.Read, held.Set, held.Width, held.Changes))),
+            };
 
-    public IO<T> Ran(uint edit, EditArgument given) =>
+    public IO<Func<T, Fin<T>>> Ran(uint edit, EditArgument given) =>
         IO.lift(toSeq(edits).At((int)edit).ToFin(Fault.Of(RhinoReason.OutOfRange, edit))).Bind(run => run(state, given));
 
     // --- [SELECTIONS]
@@ -246,7 +261,8 @@ internal sealed unsafe class WidgetPeer<T>(
             RasmRhinoDisplayEventKind.Dropped => Dropped(ValuesOf(raised), raised.replacement),
             RasmRhinoDisplayEventKind.Ran => Committed(at => at.Declared.Ran(raised.edit, new EditArgument(TextOf(raised), Conversions.Present(raised.@object.id), raised.point))),
             RasmRhinoDisplayEventKind.Canceled => Canceled,
-            RasmRhinoDisplayEventKind.Transformed => Committed(at => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WidgetBinding<T>.Transformed))).Bind(transform => transform(at.State, raised.xform)))),
+            RasmRhinoDisplayEventKind.Transformed => Committed(_ => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WidgetBinding<T>.Transformed)))).Map<Func<T, Fin<T>>>(transform =>
+                state => transform(state, raised.xform))),
             RasmRhinoDisplayEventKind.Removed => ended.Map(static _ => RasmRhinoStatus.Done),
             RasmRhinoDisplayEventKind.Detached => Detached.Map(static _ => RasmRhinoStatus.Done),
         };
@@ -254,41 +270,44 @@ internal sealed unsafe class WidgetPeer<T>(
     private IO<RasmRhinoStatus> Moved(double[] values) =>
         from at in Current
         from marked in IO.lift(() => pressed |= Some(at.State))
-        from answer in at.Declared.Stepped(values).Match(
+        let change = at.Declared.Stepped(values)
+        from answer in change(at.State).Match(
             Succ: next =>
                 from installed in Lowered(next, held: true, refusal: None, _ => Defined)
-                from written in installed.Traverse(_ => binding.Edited(new Edit<T>.Changed(Applies: false, next))).As()
+                from written in installed.Traverse(_ => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: false, change))).As()
                 select installed.IsSome ? RasmRhinoStatus.Done : RasmRhinoStatus.Declined,
             Fail: error => Refusing(at, error, held: true))
         select answer;
 
     private IO<RasmRhinoStatus> Dropped(double[] values, void** replacement) =>
         from at in Current
-        let next = at.Declared.Stepped(values).IfFail(at.State)
-        from installed in Lowered(next, held: false, refusal: None, _ => Defined)
-        from committed in installed.IsSome ? IO.pure(next) : Lowered(at.State, held: false, refusal: None, _ => Defined).Map(_ => at.State)
+        let change = at.Declared.Stepped(values)
+        let next = change(at.State)
+        from installed in Lowered(next.IfFail(at.State), held: false, refusal: None, _ => Defined)
+        from committed in installed.IsSome ? IO.pure(next.IfFail(at.State)) : Lowered(at.State, held: false, refusal: None, _ => Defined).Map(_ => at.State)
         from written in shell.Filter(_ => replacement is not null).Match(
             Some: construct => construct(committed).Map(made => {
                 *replacement = (void*)Interop.RhinoObjectConstPointer(made);
                 return unit;
             }),
-            None: () => binding.Edited(new Edit<T>.Changed(Applies: true, committed)))
+            None: () => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, installed.IsSome && next.IsSucc ? change : Fin.Succ)))
         from released in IO.lift(() => pressed = None)
         select RasmRhinoStatus.Done;
 
     private IO<RasmRhinoStatus> Canceled =>
         from restored in pressed.Traverse(state => Lowered(state, held: false, refusal: None, _ => Defined)).As()
-        from cancelled in binding.Edited(new Edit<T>.Cancel())
+        from cancelled in binding.Edited(new Edit<Func<T, Fin<T>>>.Cancel())
         from released in IO.lift(() => pressed = None)
         select RasmRhinoStatus.Done;
 
-    private IO<RasmRhinoStatus> Committed(Func<Accepted, IO<T>> step) =>
+    private IO<RasmRhinoStatus> Committed(Func<Accepted, IO<Func<T, Fin<T>>>> step) =>
         from at in Current
-        from stepped in step(at).Map(static next => Fin.Succ(next)) | @catch(static error => error.IsExpected, static error => IO.pure(Fin.Fail<T>(error)))
+        from stepped in step(at).Map(change => change(at.State).Map(next => (Change: change, Next: next)))
+            | @catch(static error => error.IsExpected, static error => IO.pure(Fin.Fail<(Func<T, Fin<T>> Change, T Next)>(error)))
         from answer in stepped.Match(
-            Succ: next =>
-                from installed in Lowered(next, held: false, refusal: None, _ => Defined)
-                from written in installed.Traverse(_ => binding.Edited(new Edit<T>.Changed(Applies: true, next))).As()
+            Succ: moved =>
+                from installed in Lowered(moved.Next, held: false, refusal: None, _ => Defined)
+                from written in installed.Traverse(_ => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, moved.Change))).As()
                 select installed.IsSome ? RasmRhinoStatus.Done : RasmRhinoStatus.Declined,
             Fail: error => Refusing(at, error, held: false))
         select answer;
@@ -370,13 +389,13 @@ public static unsafe class Hosts {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<T> Edit<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull =>
-        (from held in atomIO(initial)
+        (from held in IO.lift(() => Ref(initial))
          from shown in Show(
-             new WidgetBinding<T>(held.ValueIO, edit => edit.Held.Traverse(value => writeIO(held, value)).As().Map(static _ => unit)),
+             new WidgetBinding<T>(IO.lift(() => held.Value), edit => edit.Held.Traverse(change => IO.lift(() => atomic(() => change(held.Value).Map(next => held.Value = next)))).As().Map(static _ => unit)),
              definition,
              new WidgetHost.Overlay { Document = Some(doc) })
          from dragged in Native.Find<Unit>(shown, (session, _) => NativeMethods.rasm_rhino_display_list_drag(session, shown.Handle, doc.RuntimeSerialNumber))
-         from value in dragged.Match(Some: _ => held.ValueIO, None: static () => IO.fail<T>(Errors.Cancelled))
+         from value in dragged.Match(Some: _ => IO.lift(() => held.Value), None: static () => IO.fail<T>(Errors.Cancelled))
          select value).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
@@ -488,9 +507,9 @@ public static unsafe class Hosts {
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Handled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition, RhinoObject owner)
         where T : notnull =>
         Hosted(
-            new WidgetBinding<T>(
+            WidgetBinding<T>.Of(
                 IO.lift(() => Conversions.Required(doc.Objects.FindId(owner.Id)).Bind(objects.State)),
-                edit => edit.Applied.Traverse(state => Written(doc, objects, Seq((owner.Id, state)))).As().Map(static _ => unit)) {
+                state => Written(doc, objects, Seq((owner.Id, state)))) with {
                 Changed = Some(Replaced(doc).Choose(id => Conversions.Present(id == owner.Id, unit))),
             },
             fresh => definition(fresh.State) with { Panels = [] },
@@ -502,9 +521,9 @@ public static unsafe class Hosts {
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Paneled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         new WidgetHost.Overlay { Document = Some(doc) } switch {
             var host => Hosted(
-                new WidgetBinding<Seq<(Guid Id, T State)>>(
+                WidgetBinding<Seq<(Guid Id, T State)>>.Of(
                     IO.lift(() => Some(Selected(doc, objects).Map(static held => (held.Owner.Id, held.State))).Filter(static held => !held.IsEmpty).ToFin(Fault.Of(RhinoReason.Missing, objects.Codec.Name))),
-                    edit => edit.Applied.Traverse(selection => Written(doc, objects, selection)).As().Map(static _ => unit)) {
+                    selection => Written(doc, objects, selection)) with {
                     Changed = Some(Replaced(doc).Choose(static _ => Some(unit))),
                 },
                 fresh => fresh.Each(
@@ -587,10 +606,7 @@ public static unsafe class Hosts {
         };
 
     private static IO<Unit> Sent<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, int at, Edit<double> edit) where T : notnull =>
-        edit.Switch(
-            (Binding: binding, Property: property, At: at),
-            changed: static (held, changed) => IO.lift(held.Property.With(held.At, changed.Value)).Bind(next => held.Binding.Edited(new Edit<T>.Changed(changed.Applies, next))),
-            cancel: static (held, _) => held.Binding.Edited(new Edit<T>.Cancel()));
+        binding.Edited(edit.Mapped(value => property.With(at, value)));
 
     // --- [PROMPTS]
 
@@ -602,7 +618,7 @@ public static unsafe class Hosts {
             from step in Getters.Choice(doc, new GetterRequest<GetOption, StageStep<T, T>>(Finished) {
                 Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<T, T>>(None, transitions.Done(state))) },
                 Options = Declare(state, tolerances, definition).Bind(property => property.Measure.Components.Map((component, at) =>
-                    OptionSpecs.Of(property.Captioned(at), Typed(property.Measure, component), property.Values[at], value => property.With(at, value).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
+                    OptionSpecs.Of(property.Captioned(at), Typed(property.Measure, component), property.Values[at], value => property.With(at, value)(state).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
             })
             select step);
 

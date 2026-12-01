@@ -11,12 +11,14 @@ public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, Wi
     public Seq<int> Locked { get; init; }
 }
 
-public sealed record WidgetBinding<T>(IO<T> Read, Func<Edit<T>, IO<Unit>> Edited) where T : notnull {
+public sealed record WidgetBinding<T>(IO<T> Read, Func<Edit<Func<T, Fin<T>>>, IO<Unit>> Edited) where T : notnull {
     public Option<HostEvent<Unit>> Changed { get; init; }
     public Option<Func<T, Transform, Fin<T>>> Transformed { get; init; }
     public bool Follows { get; init; }
     public IO<WidgetPresence> Presence { get; init; } = IO.pure(WidgetPresence.Shown);
 
-    public static WidgetBinding<T> Of(Preference<T> held) =>
-        new(held.Read, edit => edit.Applied.Traverse(held.Write).As().Map(static _ => unit)) { Changed = Some(held.Signal) };
+    public static WidgetBinding<T> Of(Preference<T> held) => Of(held.Read, held.Write) with { Changed = Some(held.Signal) };
+
+    internal static WidgetBinding<T> Of(IO<T> read, Func<T, IO<Unit>> write) =>
+        new(read, edit => edit.Applied.Traverse(change => read.Bind(current => IO.lift(change(current))).Bind(write)).As().Map(static _ => unit));
 }

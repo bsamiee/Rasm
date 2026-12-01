@@ -238,12 +238,10 @@ internal sealed class WidgetInstances<TState>(
             (Self: this, Cell: cell, Position: position, Component: component),
             changed: static (at, changed) =>
                 from tolerances in Tolerances
-                let row = at.Cell.Value
-                from next in IO.lift(at.Self.Declarations(row.State, tolerances).At(at.Position).ToFin(Fault.Of(RhinoReason.OutOfRange, at.Position))
-                    .Bind(property => property.With(at.Component, changed.Value)))
-                from edited in at.Self.Edited(at.Cell, new Edit<TState>.Changed(changed.Applies, next))
+                from property in IO.lift(at.Self.Declarations(at.Cell.Value.State, tolerances).At(at.Position).ToFin(Fault.Of(RhinoReason.OutOfRange, at.Position)))
+                from edited in at.Self.Edited(at.Cell, new Edit<Func<TState, Fin<TState>>>.Changed(changed.Applies, property.With(at.Component, changed.Value)))
                 select edited,
-            cancel: static (at, _) => at.Self.Edited(at.Cell, new Edit<TState>.Cancel()));
+            cancel: static (at, _) => at.Self.Edited(at.Cell, new Edit<Func<TState, Fin<TState>>>.Cancel()));
 
     public IO<Unit> Posed(HashMap<KnobAt, double> values) =>
         from tolerances in Tolerances
@@ -268,22 +266,29 @@ internal sealed class WidgetInstances<TState>(
 
     // --- [GESTURE]
 
-    private IO<Unit> Edited(Ref<Instance<TState>> cell, Edit<TState> edit) =>
+    private IO<Unit> Edited(Ref<Instance<TState>> cell, Edit<Func<TState, Fin<TState>>> edit) =>
         edit.Switch(
             (Self: this, Cell: cell),
             changed: static (at, changed) => at.Self.Changed(at.Cell, changed.Value, changed.Applies),
             cancel: static (at, _) => at.Self.Restored);
 
-    private IO<Unit> Changed(Ref<Instance<TState>> cell, TState next, bool applies) =>
-        from moved in IO.lift(() => inputs.Filter(port => !port.Driven && !port.Same(cell.Value.State, next)).Strict())
-        from written in unless(moved.IsEmpty, Written(cell, next, moved)).As()
+    private IO<Unit> Changed(Ref<Instance<TState>> cell, Func<TState, Fin<TState>> change, bool applies) =>
+        from applied in IO.lift(() => Applied(cell, change))
+        from written in unless(applied.Moved.IsEmpty, Written(cell, applied.Before, applied.Moved)).As()
         from closed in when(applies, gesture.Exchange(static _ => None).Map(static _ => unit)).As()
         select unit;
 
-    private IO<Unit> Written(Ref<Instance<TState>> cell, TState next, Seq<WidgetInput<TState>> moved) =>
-        from opened in when(gesture.Value.IsNone, Opened(cell)).As()
+    private Fin<(TState Before, Seq<WidgetInput<TState>> Moved)> Applied(Ref<Instance<TState>> cell, Func<TState, Fin<TState>> change) =>
+        atomic(() =>
+            from row in Fin.Succ(cell.Value)
+            from next in change(row.State)
+            let moved = inputs.Filter(port => !port.Driven && !port.Same(row.State, next)).Strict()
+            from swapped in Fin.Succ(moved.IsEmpty ? row : cell.Swap(current => current with { State = next }))
+            select (Before: row.State, Moved: moved));
+
+    private IO<Unit> Written(Ref<Instance<TState>> cell, TState before, Seq<WidgetInput<TState>> moved) =>
+        from opened in when(gesture.Value.IsNone, Opened(cell, before)).As()
         from written in IO.lift(() => {
-            atomic(() => cell.Swap(row => row with { State = next }));
             Stored(moved);
             Optional(owner.Document).Iter(document => moved.Iter(port => document.Solution.DelayedExpire(port.Parameter)));
         })
@@ -294,11 +299,11 @@ internal sealed class WidgetInstances<TState>(
             var states => moved.Iter(port => port.Write(states)),
         };
 
-    private IO<Unit> Opened(Ref<Instance<TState>> cell) =>
+    private IO<Unit> Opened(Ref<Instance<TState>> cell, TState pressed) =>
         from prior in IO.lift(() => inputs.Map(static port => (port.Parameter, Data: port.Parameter.PersistentDataWeak)).Strict())
         from withdrawn in DocumentEdits.Recorded(
             owner, new Record(new VerbNoun("Edit", owner.Nomen.Name), [.. prior.Map(static row => (Grasshopper2.Undo.Action)new PersistentDataAction(row.Parameter, Guid.Empty))]))
-        from opened in gesture.Exchange(_ => Some(new Gesture(cell, cell.Value.State, prior, withdrawn)))
+        from opened in gesture.Exchange(_ => Some(new Gesture(cell, pressed, prior, withdrawn)))
         select unit;
 
     private IO<Unit> Restored =>
