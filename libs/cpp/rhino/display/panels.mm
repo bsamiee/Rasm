@@ -41,7 +41,7 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
 }
 
 auto draw_rounded(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
-    const float dpi = pipeline.DpiScale();
+    const auto dpi = static_cast<float>(look.dpi);
     const float outset = static_cast<float>(spread) * dpi;
     const float width = static_cast<float>(look.width) * dpi;
     const float halo_width = static_cast<float>(look.halo_width) * dpi;
@@ -101,7 +101,7 @@ auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const 
 
 auto shade(State& state, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> std::expected<void, Refusal> {
     const RasmRhinoShadow& shadow = look.row.get().shadow;
-    const float dpi = pipeline.DpiScale();
+    const auto dpi = static_cast<float>(look.dpi);
     const float reach = shadow.blur * dpi;
     const int corner = static_cast<int>(std::lround(reach + (static_cast<float>(look.corner) * dpi)));
     const ON_4iRect frame = [&] {
@@ -134,6 +134,15 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, doubl
             engine.DrawString(glyph.data(), ink, at + offset, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), false);
         }
     });
+}
+
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look, bool focused) -> std::expected<void, Refusal> {
+    const ON_4fRect box{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
+    fill(pipeline, box, look);
+    if (focused) {
+        outline(pipeline, box, look);
+    }
+    return write(pipeline, run, candidate.at, candidate.angle, look);
 }
 
 auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle) -> std::expected<void, Refusal> {

@@ -49,8 +49,6 @@ constexpr float behind_on = static_cast<float>(std::countl_one(behind_pattern));
 
 constexpr float behind_off = static_cast<float>(std::countr_zero(behind_pattern));
 
-constexpr double readout_clearance = 12.0;
-
 constexpr std::int32_t foremost = std::numeric_limits<std::int32_t>::max();
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -343,6 +341,7 @@ auto resolved_of(const List& list, Evaluation& evaluation, std::uint32_t part, c
         .inner = scalar(surface.inner),
         .corner = scalar(surface.corner),
         .font_size = scalar(surface.font_size),
+        .dpi = evaluation.dpi,
         .dash_on = surface.dash_on,
         .dash_off = surface.dash_off,
     };
@@ -365,6 +364,7 @@ auto blended(const Look& from, const Look& to, double time) -> Look {
         .inner = number(from.inner, to.inner),
         .corner = number(from.corner, to.corner),
         .font_size = number(from.font_size, to.font_size),
+        .dpi = to.dpi,
         .dash_on = length(from.dash_on, to.dash_on),
         .dash_off = length(from.dash_off, to.dash_off),
     };
@@ -909,7 +909,7 @@ auto readout_candidate(const List& list, Evaluation& evaluation, std::uint32_t i
     const double dpi = evaluation.dpi;
     const double inset_x = static_cast<double>(row.inset_x) * dpi;
     const double inset_y = static_cast<double>(row.inset_y) * dpi;
-    const double clearance = readout_clearance * dpi;
+    const double clearance = static_cast<double>(row.gap) * dpi;
     const double width = run.max.x - run.min.x + (2.0 * inset_x);
     const double height = run.max.y - run.min.y + (2.0 * inset_y);
     const ON_BoundingBox box = [&] {
@@ -1205,15 +1205,6 @@ auto draw_pass(List& list, State& state, Evaluation& evaluation, CRhinoDisplayPi
     flush(pipeline, evaluation, batch);
 }
 
-auto write_label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look, bool focused) -> void {
-    const ON_4fRect box{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
-    fill(pipeline, box, look);
-    if (focused) {
-        outline(pipeline, box, look);
-    }
-    static_cast<void>(write(pipeline, run, candidate.at, candidate.angle, look));
-}
-
 auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, const Selection& selection, Clock::time_point now) -> void {
     const auto chosen = [&](std::uint32_t index) { return contains(selection.parts, index) && selected(list, evaluation, selection, index); };
     for (const Candidate& candidate : evaluation.candidates | std::views::filter([&chosen](const Candidate& held) { return held.verdict == Verdict::Accepted && chosen(held.part); })) {
@@ -1221,21 +1212,21 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
         switch (candidate.claim) {
         case Claim::Readout:
             if (const std::optional<Run>& run = evaluation.readouts[candidate.part]) {
-                write_label(pipeline,
-                            *run,
-                            candidate,
-                            look_with(list, evaluation, candidate.part, list.rows.parts[candidate.part].readout_style, readout_state(list, candidate.part, state), now),
-                            list.interaction.focused == candidate.part);
+                static_cast<void>(label(pipeline,
+                                        *run,
+                                        candidate,
+                                        look_with(list, evaluation, candidate.part, list.rows.parts[candidate.part].readout_style, readout_state(list, candidate.part, state), now),
+                                        list.interaction.focused == candidate.part));
             }
             break;
         case Claim::Tick: {
             const Marks& marks = evaluation.marks[candidate.primitive];
             const Mark& mark = marks.labels[candidate.run];
-            write_label(pipeline,
-                        marks.runs[mark.run],
-                        candidate,
-                        faint(look_with(list, evaluation, candidate.part, list.rows.primitives[candidate.primitive].data.ruler.label_style, state, now), static_cast<float>(mark.fade)),
-                        false);
+            static_cast<void>(label(pipeline,
+                                    marks.runs[mark.run],
+                                    candidate,
+                                    faint(look_with(list, evaluation, candidate.part, list.rows.primitives[candidate.primitive].data.ruler.label_style, state, now), static_cast<float>(mark.fade)),
+                                    false));
             break;
         }
         case Claim::Label:
@@ -1251,11 +1242,11 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
         const RasmRhinoPart& part = list.rows.parts[index];
         const std::optional<ON_Xform> device = device_of(projection_of(list, part, view.port, *selection.port), prefix_of(part, *selection.port, evaluation.dpi));
         if (const std::optional<Run>& run = evaluation.readouts[index]; run && device) {
-            write_label(pipeline,
-                        *run,
-                        readout_candidate(list, evaluation, index, *run, *device, *selection.port, 0.0, true),
-                        look_with(list, evaluation, index, part.readout_style, readout_state(list, index, evaluation.placements[index].state), now),
-                        list.interaction.focused == index);
+            static_cast<void>(label(pipeline,
+                                    *run,
+                                    readout_candidate(list, evaluation, index, *run, *device, *selection.port, 0.0, true),
+                                    look_with(list, evaluation, index, part.readout_style, readout_state(list, index, evaluation.placements[index].state), now),
+                                    list.interaction.focused == index));
         }
     }
 }

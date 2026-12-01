@@ -494,7 +494,7 @@ struct DrawVisit {
 
     auto operator()(const ON_PointCloud& cloud) const -> bool {
         if (const std::expected<ERhinoPointStyle, Refusal> style = point_styles.decode(look.row.get().point_style); style && visible(stroke)) {
-            pipeline.DrawPointCloud(cloud, static_cast<float>(look.extent) * pipeline.DpiScale(), *style, stroke, &built.wires);
+            pipeline.DrawPointCloud(cloud, static_cast<float>(look.extent * look.dpi), *style, stroke, &built.wires);
         }
         return true;
     }
@@ -779,7 +779,7 @@ auto base_of(ON_Arrowhead::arrow_type type) -> double {
         .value_or(0.0);
 }
 
-auto head_at(const CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, ON_Arrowhead::arrow_type type, std::size_t end, double extent) -> std::optional<Head> {
+auto head_at(const CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, ON_Arrowhead::arrow_type type, std::size_t end, double extent, double dpi) -> std::optional<Head> {
     const double parameter = curve.Domain()[static_cast<int>(end)];
     const ON_Xform& placed = pipeline.ModelTransform();
     const ON_3dPoint point = placed * curve.PointAt(parameter);
@@ -789,7 +789,7 @@ auto head_at(const CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, ON_Ar
     if (type == ON_Arrowhead::arrow_type::None || type == ON_Arrowhead::arrow_type::UserBlock || !along.Unitize() || !pipeline.VP().GetWorldToScreenScale(point, &pixels) || pixels <= 0.0) {
         return std::nullopt;
     }
-    const double size = extent * static_cast<double>(pipeline.DpiScale()) / pixels;
+    const double size = extent * dpi / pixels;
     ON_3dVector across = ON_CrossProduct(pipeline.VP().CameraZ(), along);
     if (!across.Unitize()) {
         across.PerpendicularTo(along);
@@ -819,7 +819,7 @@ auto draw_lines(CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> lines,
 }
 
 auto draw_built(Built& built, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
-    const float dpi = pipeline.DpiScale();
+    const auto dpi = static_cast<float>(look.dpi);
     const float width = static_cast<float>(look.width) * dpi;
     const float spread = 2.0F * static_cast<float>(look.halo_width) * dpi;
     const ON_Color fill = faded(look.fill, look.opacity);
@@ -858,7 +858,8 @@ auto draw_built(Built& built, const Look& look, CRhinoDisplayPipeline& pipeline)
     }
     for (Stroke& stroke : built.strokes) {
         const ON_Color color = faded(stroke.color.IsUnset() ? look.stroke : look.ink, look.opacity);
-        const std::array<std::optional<Head>, 2> heads{head_at(pipeline, *stroke.curve, stroke.heads[0], 0U, look.extent), head_at(pipeline, *stroke.curve, stroke.heads[1], 1U, look.extent)};
+        const std::array<std::optional<Head>, 2> heads{head_at(pipeline, *stroke.curve, stroke.heads[0], 0U, look.extent, look.dpi),
+                                                       head_at(pipeline, *stroke.curve, stroke.heads[1], 1U, look.extent, look.dpi)};
         const bool headed = heads[0] || heads[1];
         const std::optional<ON_Interval> shaft = headed && !dashed ? shaft_of(*stroke.curve, heads) : std::nullopt;
         const auto line = [&](ON_Color paint, float thickness) {
@@ -964,19 +965,14 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
             evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; }),
             std::expected<void, Refusal>{},
             [&](std::expected<void, Refusal> held, const Candidate& candidate) {
-                const ON_4fRect box{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
-                fill(pipeline, box, look);
-                if (list.interaction.focused == part) {
-                    outline(pipeline, box, look);
-                }
-                const std::expected<void, Refusal> written = write(pipeline, built.runs[candidate.run], candidate.at, candidate.angle, look);
+                const std::expected<void, Refusal> written = label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == part);
                 return held ? written : held;
             });
     case RasmRhinoPrimitiveKindImage:
         return present(pipeline.Engine(), Refusal::Declined).and_then([&](const CRhinoDisplayEngine& engine) {
             const ON_3dPoint at = engine.WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at, Source::Current);
-            const double half_width = 0.5 * static_cast<double>(row.data.image.size.width * pipeline.DpiScale());
-            const double half_height = 0.5 * static_cast<double>(row.data.image.size.height * pipeline.DpiScale());
+            const double half_width = 0.5 * static_cast<double>(row.data.image.size.width) * look.dpi;
+            const double half_height = 0.5 * static_cast<double>(row.data.image.size.height) * look.dpi;
             return blit(list,
                         state,
                         primitive,
@@ -998,7 +994,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void {
     const std::expected<ERhinoPointStyle, Refusal> style = point_styles.decode(look.row.get().point_style);
-    const float dpi = pipeline.DpiScale();
+    const auto dpi = static_cast<float>(look.dpi);
     const float diameter = static_cast<float>(look.extent) * dpi;
     const float width = static_cast<float>(look.width) * dpi;
     const float inner = static_cast<float>(look.inner) * dpi;

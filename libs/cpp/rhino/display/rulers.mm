@@ -87,6 +87,7 @@ struct Ruling {
     double spacing;
     double length;
     double cap;
+    double dpi;
     RasmRhinoStyleFlags flags;
 };
 
@@ -209,7 +210,7 @@ auto accumulate(ON_SHA1& sha1, const Evaluation& evaluation, const View& view) -
     sha1.AccumulateInteger32(view.port.top);
     sha1.AccumulateInteger32(view.port.right);
     sha1.AccumulateInteger32(view.port.bottom);
-    sha1.AccumulateDouble(view.dpi);
+    sha1.AccumulateDouble(evaluation.dpi);
 }
 
 auto screen_of(const View& view, const ON_3dPoint& point) -> std::optional<ON_3dPoint> {
@@ -321,8 +322,8 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
 }
 
 auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline, Marks& marks) -> void {
-    const double on = static_cast<double>(look.dash_on) * view.dpi;
-    const double off = static_cast<double>(look.dash_off) * view.dpi;
+    const double on = static_cast<double>(look.dash_on) * evaluation.dpi;
+    const double off = static_cast<double>(look.dash_off) * evaluation.dpi;
     if (!(on > 0.0)) {
         return;
     }
@@ -393,9 +394,9 @@ auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::s
         return measure(tick_label_of(ruling.list, graduation, major[0], major[1], ruling.document), ruling.font, ruling.height, ruling.tracking, ruling.flags);
     };
     std::vector<Run> runs = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsLabels) ? majors | std::views::transform(label) | std::ranges::to<std::vector>() : std::vector<Run>{};
-    const double spacing = runs.empty() ? ruling.spacing : std::max(ruling.spacing, std::ranges::fold_left(runs, 0.0, [](double held, const Run& run) {
-                                                                                        return std::max(held, run.max.x - run.min.x);
-                                                                                    }) + (label_clearance * ruling.view.dpi));
+    const double spacing =
+        runs.empty() ? ruling.spacing
+                     : std::max(ruling.spacing, std::ranges::fold_left(runs, 0.0, [](double held, const Run& run) { return std::max(held, run.max.x - run.min.x); }) + (label_clearance * ruling.dpi));
     return Rank{.graduation = graduation, .values = std::move(values), .parameters = std::move(parameters), .screen = std::move(screen), .runs = std::move(runs), .spacing = spacing};
 }
 
@@ -467,7 +468,7 @@ auto mark_of(const Run& run, std::uint32_t index, double fade, const Across& acr
 auto ticks_of(const Ruling& ruling, const Rank& rank) -> std::vector<Tick> {
     const RasmRhinoGraduation& graduation = rank.graduation.get();
     const double step = graduation.step;
-    const double major = static_cast<double>(ruling.ruler.major) * ruling.view.dpi;
+    const double major = static_cast<double>(ruling.ruler.major) * ruling.dpi;
     const double divisions = static_cast<double>(graduation.divisions);
     const double first = std::floor(ruling.visible.Min() / step);
     const std::vector<std::array<double, 2>> intervals =
@@ -476,7 +477,7 @@ auto ticks_of(const Ruling& ruling, const Rank& rank) -> std::vector<Tick> {
                   | std::views::transform([first, step](std::size_t multiple) { return std::array{(first + static_cast<double>(multiple)) * step, step}; }) | std::ranges::to<std::vector>()
             : rank.values | std::views::pairwise | std::views::transform([](const auto& pair) { return std::array{std::get<0>(pair), std::get<1>(pair) - std::get<0>(pair)}; })
                   | std::ranges::to<std::vector>();
-    const double shortest = std::max(static_cast<double>(std::min(ruling.ruler.medium, ruling.ruler.minor)), 1.0) * ruling.view.dpi;
+    const double shortest = std::max(static_cast<double>(std::min(ruling.ruler.medium, ruling.ruler.minor)), 1.0) * ruling.dpi;
     const bool room = static_cast<double>(intervals.size()) * std::max(divisions - 1.0, 0.0) * shortest <= ruling.length;
     std::vector<Tick> ticks = rank.values | std::views::transform([major](double value) { return Tick{.value = value, .length = major, .fixed = true}; }) | std::ranges::to<std::vector>();
     ticks.append_range(std::array{ruling.drawn.Min(), ruling.drawn.Max()} | std::views::filter([&rank, &ruling](double end) {
@@ -490,7 +491,7 @@ auto ticks_of(const Ruling& ruling, const Rank& rank) -> std::vector<Tick> {
                                const bool medium = 2U * part == graduation.divisions;
                                return Tick{
                                    .value = interval[0] + (interval[1] * static_cast<double>(part) / divisions),
-                                   .length = static_cast<double>(medium ? ruling.ruler.medium : ruling.ruler.minor) * ruling.view.dpi,
+                                   .length = static_cast<double>(medium ? ruling.ruler.medium : ruling.ruler.minor) * ruling.dpi,
                                    .fixed = false,
                                };
                            });
@@ -534,7 +535,7 @@ auto rule_labels(const Ruling& ruling, const Rank& rank, bool emerging, std::spa
     const bool right = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsRight);
     const double side = right && !left ? 1.0 : -1.0;
     const bool ticked = side < 0.0 ? right : left;
-    const double major = static_cast<double>(ruling.ruler.major) * ruling.view.dpi;
+    const double major = static_cast<double>(ruling.ruler.major) * ruling.dpi;
     const bool turns = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsTurned);
     for (const auto [index, value, parameter, run] : std::views::zip(std::views::indices(rank.values.size()), rank.values, rank.parameters, rank.runs)) {
         const double fade = emerging ? fade_of(rank.screen, index, ruling.view.port, rank.spacing) : 1.0;
@@ -562,7 +563,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     const double drawn_from = value(ruler.drawn_from);
     const double drawn_to = value(ruler.drawn_to);
     const std::array<double, 5> read{
-        value(rail.from), value(rail.to), drawn_from, drawn_to, value(std::span{lettering.states}[static_cast<std::size_t>(evaluation.placements[part].state)].font_size) * view.dpi};
+        value(rail.from), value(rail.to), drawn_from, drawn_to, value(std::span{lettering.states}[static_cast<std::size_t>(evaluation.placements[part].state)].font_size) * evaluation.dpi};
     const CRhinoDoc* const source = pipeline.GeometrySource();
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.defined);
@@ -599,7 +600,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     }
     const std::size_t lead = static_cast<std::size_t>(std::lround(seen->Min() * static_cast<double>(cull_chords)));
     const std::size_t tail = static_cast<std::size_t>(std::lround(seen->Max() * static_cast<double>(cull_chords)));
-    const double spacing = static_cast<double>(ruler.spacing) * view.dpi;
+    const double spacing = static_cast<double>(ruler.spacing) * evaluation.dpi;
     const double length = projected_length(view, std::span{chords}.subspan(lead, tail - lead + 1U));
     const Ruling ruling{
         .list = list,
@@ -613,11 +614,12 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         .drawn = drawn,
         .visible = ON_Interval{drawn.ParameterAt(seen->Min()), drawn.ParameterAt(seen->Max())},
         .height = read[4],
-        .tracking = static_cast<double>(lettering.tracking) * view.dpi,
-        .gap = static_cast<double>(lettering.gap) * view.dpi,
+        .tracking = static_cast<double>(lettering.tracking) * evaluation.dpi,
+        .gap = static_cast<double>(lettering.gap) * evaluation.dpi,
         .spacing = spacing,
         .length = length,
         .cap = (length / spacing) + 2.0,
+        .dpi = evaluation.dpi,
         .flags = lettering.flags,
     };
     const std::vector<std::vector<double>> marked =

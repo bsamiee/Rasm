@@ -299,6 +299,7 @@ struct Look {
     double inner;
     double corner;
     double font_size;
+    double dpi;
     float dash_on;
     float dash_off;
 };
