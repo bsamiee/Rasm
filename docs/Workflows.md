@@ -45,7 +45,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, so every `cfg(windows)` branch compiles
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
 - Plugin `@rasm/nx-cmake` tags each C++ project `technology:cmake`, and rows `macOS` and `Windows` add the tagged projects no OS tag limits
-- Rows `Linux` and `macOS` run `test--ctest` once more per sanitizer workflow their `sanitizers` field lists, on the machine holding the toolchain and ports
+- Row `Linux` runs `test--ctest` once more per sanitizer workflow its `sanitizers` field lists, on the machine holding the toolchain and ports
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
 - Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable` over `check,test,build,pack--dotnet`, Rhino, Unreal, and Claude Code projects aside, so .NET packs place native assets as releases do
 - Row `Windows` runs `check,test -c headless` over `os:win32` projects, Rust crates and Claude Code projects aside

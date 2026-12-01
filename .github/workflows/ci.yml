@@ -112,7 +112,6 @@ jobs:
                       graph: true
                       hk: true
                       steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
-                      sanitizers: xcode-asan
                       exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin,tag:host:rhino,tag:host:unreal,tag:host:claude-code'
                     - name: Windows
                       runner: windows-2025

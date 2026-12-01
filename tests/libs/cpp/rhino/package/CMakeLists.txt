@@ -9,6 +9,4 @@ project(rasm-rhino-package-tests LANGUAGES C)
 # --- [TESTS] ----------------------------------------------------------------------------
 
 add_consumer_test(rasm-rhino-consumer PACKAGE rasm-rhino SOURCE consumer)
-if(NOT RASM_SANITIZERS)
-    add_mach_o_tests(rasm-rhino TARGET rasm-rhino)
-endif()
+add_mach_o_tests(rasm-rhino TARGET rasm-rhino)

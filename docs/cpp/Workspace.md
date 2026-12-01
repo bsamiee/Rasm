@@ -49,8 +49,7 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 |  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers, header-set checks     |
 |  [07]   | `unreal`     | `unreal` | `Release`        | C++20, a build folder per engine root         |
 |  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Package `rhino_sdk_cpp`, consumer tests       |
-|  [09]   | `xcode-asan` | `xcode`  | `RelWithDebInfo` | `rhino_sdk_cpp`, `address;undefined`          |
-|  [10]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
+|  [09]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
 
 Each family builds what its toolchain serves:
 - `llvm` builds portable packages, suites, fuzz targets, and named modules
@@ -66,6 +65,8 @@ Each family builds what its toolchain serves:
 - List file paths opening `${CMAKE_SOURCE_DIR}`, `${CMAKE_CURRENT_SOURCE_DIR}`, `${CMAKE_CURRENT_LIST_DIR}`, or `${PROJECT_SOURCE_DIR}` into another member's folder draw a static edge to that member, which adds none of the packages it requires (`@rasm/nx-cmake`)
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
+- `xcode` disables Catch2 until Xcode's libc++ accepts a Catch2 comparison of two non-void `std::expected` values, where its `operator==` constraint recurses
+- `xcode` has no sanitizer preset, as none of its tests runs package code
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
 - `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
 - C faces state source property `LANGUAGE` `C`, so verification compiles each as C17 (`CMAKE_C_STANDARD` of `tree`) and units include it as Objective-C++
@@ -203,9 +204,9 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
 - `tests/libs/cpp/rhino/runtime` tests the `runtime` headers naming no SDK type through Catch2 and reject cases and a `Pool` model fuzz harness in `llvm`
 - Suite `runtime` lists the package headers it compiles in a file set, whose paths draw its Nx edge to `rasm-rhino`
-- `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every face header, and tests the dylib's facts in `xcode`, facts aside in `xcode-asan`
-- `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, `fuzz`, or `xcode-asan`
-- Hidden test preset `sanitizers` sets the runtime options of `asan`, `fuzz`, and `xcode-asan`, and test preset `tsan` sets its own
+- `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every face header, and tests the dylib's facts in `xcode`
+- `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, or `fuzz`
+- Hidden test preset `sanitizers` sets the runtime options of `asan` and `fuzz`, and test preset `tsan` sets its own
 
 ## [09]-[DEBUGGING]
 
@@ -217,6 +218,6 @@ Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cp
 
 ## [10]-[CI]
 
-Workflow `ci.yml` builds C++ projects in rows `Linux`, `macOS`, and `Windows`, and tests them under sanitizers in rows `Linux` and `macOS`:
+Workflow `ci.yml` builds C++ projects in rows `Linux`, `macOS`, and `Windows`, and tests them under sanitizers in row `Linux`:
 - Action `.github/actions/tools` installs the Metal toolchain of the selected Xcode on macOS rows where the repository tracks a `.metal` file
 - Use `docs/Workflows.md` for the targets, runners, mise environments, and uploaded logs of each row, and for job `cmake` of `release.yml`
