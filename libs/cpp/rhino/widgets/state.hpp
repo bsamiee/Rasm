@@ -507,18 +507,14 @@ auto define(State& state, RasmRhinoHandle handle, typename EngineType::Definitio
 }
 
 template <typename EngineType>
-auto remove(std::shared_ptr<State> state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {
-    return find<EngineType>(*state, handle).and_then([&state, handle](const std::shared_ptr<EngineType>& engine) -> std::expected<void, Refusal> {
+auto remove(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {
+    return find<EngineType>(state, handle).and_then([](const std::shared_ptr<EngineType>& engine) -> std::expected<void, Refusal> {
         for (const unsigned int serial : engine->live()) {
             if (const auto object = engine->object(serial); object && object->Document() != nullptr) {
                 object->Document()->DeleteObject(CRhinoObjRef{&*object}, true, true);
             }
         }
-        if (!engine->live().empty()) {
-            return std::unexpected{Refusal::Declined};
-        }
-        state->pool<EngineType>().release(handle);
-        return {};
+        return engine->live().empty() ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Declined};
     });
 }
 

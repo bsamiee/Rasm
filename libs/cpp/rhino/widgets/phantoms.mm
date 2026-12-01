@@ -211,7 +211,7 @@ rasm_rhino_widgets_phantom_object_define(RasmRhinoSession* _Nonnull session, Ras
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_phantom_object_delete(RasmRhinoSession* _Nonnull session, RasmRhinoPhantomObjectHandle phantom) noexcept {
-    return status_of(remove<PhantomEngine>(session->widgets, phantom.handle));
+    return status_of(remove<PhantomEngine>(*session->widgets, phantom.handle));
 }
 
 }

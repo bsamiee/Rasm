@@ -363,7 +363,7 @@ extern "C" RasmRhinoStatus rasm_rhino_widgets_define(RasmRhinoSession* _Nonnull 
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_delete(RasmRhinoSession* _Nonnull session, RasmRhinoWidgetHandle widget) noexcept {
-    return status_of(remove<WidgetEngine>(session->widgets, widget.handle));
+    return status_of(remove<WidgetEngine>(*session->widgets, widget.handle));
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_widgets_find(RasmRhinoObject object, void* _Nonnull widgets) noexcept {
