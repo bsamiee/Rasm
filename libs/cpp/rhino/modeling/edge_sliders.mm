@@ -8,6 +8,7 @@
 #include <utility>
 #include <variant>
 
+#include "rhino/modeling/geometry.hpp"
 #include "rhino/modeling/modeling.h"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
@@ -94,12 +95,10 @@ auto read_pick(const RasmRhinoEdgeSlider& slider, const ON_3dPoint& point, bool 
     });
 }
 
-auto slide_edges(RasmRhinoEdgeSlider& slider, ON_Geometry& output, bool across, bool absolute, double amount, double smoothness) -> std::expected<void, Refusal> {
-    return slider.held.visit([&output, across, absolute, amount, smoothness]<typename Geometry, typename Slider>(const EdgeSlider<Geometry, Slider>& edge_slider) -> std::expected<void, Refusal> {
-        Geometry* const target = Geometry::Cast(&output);
-        return target == nullptr                                                          ? std::unexpected{Refusal::Mismatched}
-               : edge_slider.slider->Slide(*target, across, absolute, amount, smoothness) ? std::expected<void, Refusal>{}
-                                                                                          : std::unexpected{Refusal::Declined};
+auto slide_edges(RasmRhinoEdgeSlider& slider, bool across, bool absolute, double amount, double smoothness) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+    return slider.held.visit([across, absolute, amount, smoothness]<typename Geometry, typename Slider>(const EdgeSlider<Geometry, Slider>& edge_slider) {
+        return modify(std::make_unique<Geometry>(),
+                      [&edge_slider, across, absolute, amount, smoothness](Geometry& slid) { return edge_slider.slider->Slide(slid, across, absolute, amount, smoothness); });
     });
 }
 
@@ -130,13 +129,15 @@ rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* _Nonnull sl
         *pick);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_slide(RasmRhinoEdgeSlider* _Nonnull slider, RasmRhinoEdgeSlide slide, void* _Nonnull geometry) noexcept {
-    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), std::ref(*static_cast<ON_Geometry*>(geometry))),
-                                boolean_of<RasmRhinoSlideDirectionAlong, RasmRhinoSlideDirectionAcross>(slide.direction),
-                                boolean_of<RasmRhinoSlideMeasureProportional, RasmRhinoSlideMeasureAbsolute>(slide.measure),
-                                number_of(slide.amount),
-                                number_of(slide.smoothness))
-                         .and_then(std::identity{}));
+extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_slide(
+    RasmRhinoEdgeSlider* _Nonnull slider, RasmRhinoSlideDirection direction, RasmRhinoSlideOffsetMode offset_mode, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
+    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider)),
+                                boolean_of<RasmRhinoSlideDirectionAlong, RasmRhinoSlideDirectionAcross>(direction),
+                                boolean_of<RasmRhinoSlideOffsetModeProportional, RasmRhinoSlideOffsetModeAbsolute>(offset_mode),
+                                number_of(amount),
+                                number_of(smoothness))
+                         .and_then(std::identity{}),
+                     *slid);
 }
 
 }

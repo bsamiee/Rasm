@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "rhino/runtime/runtime.h"
 
 #ifdef __cplusplus
@@ -18,10 +21,10 @@ typedef enum RasmRhinoSlideDirection {
     RasmRhinoSlideDirectionAlong,
 } RasmRhinoSlideDirection;
 
-typedef enum RasmRhinoSlideMeasure {
-    RasmRhinoSlideMeasureAbsolute,
-    RasmRhinoSlideMeasureProportional,
-} RasmRhinoSlideMeasure;
+typedef enum RasmRhinoSlideOffsetMode {
+    RasmRhinoSlideOffsetModeProportional,
+    RasmRhinoSlideOffsetModeAbsolute,
+} RasmRhinoSlideOffsetMode;
 
 typedef enum RasmRhinoSlideSide {
     RasmRhinoSlideSidePositive,
@@ -34,13 +37,6 @@ typedef struct RasmRhinoRadiusSplineData {
     double t;
     double distance;
 } RasmRhinoRadiusSplineData;
-
-typedef struct RasmRhinoEdgeSlide {
-    double amount;
-    double smoothness;
-    RasmRhinoSlideDirection direction;
-    RasmRhinoSlideMeasure measure;
-} RasmRhinoEdgeSlide;
 
 typedef struct RasmRhinoEdgeSliderPick {
     RasmRhinoPoint point;
@@ -60,8 +56,10 @@ typedef struct RasmRhinoEdgeSlider RasmRhinoEdgeSlider;
 __attribute__((nothrow)) RasmRhinoStatus
 rasm_rhino_modeling_radius_spline_make(RasmRhinoInterval domain, const RasmRhinoRadiusSplineData* _Nullable data, size_t count, RasmRhinoCurveForm form, void* _Nullable* _Nonnull spline);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(
-    const void* _Nonnull surface, const void* _Nonnull curve, const void* _Nonnull heights, const double* _Nullable parameters, size_t count, void* _Nullable* _Nonnull offset);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(const void* _Nonnull surface,
+                                                                                 const void* _Nonnull curve,
+                                                                                 const void* _Nonnull heights,
+                                                                                 void* _Nullable* _Nonnull offset);
 
 // --- [SURFACES]
 
@@ -101,7 +99,8 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_edge_slider_pick_re
                                                                                    RasmRhinoSlideDirection direction,
                                                                                    RasmRhinoEdgeSliderPick* _Nonnull pick);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_edge_slider_slide(RasmRhinoEdgeSlider* _Nonnull slider, RasmRhinoEdgeSlide slide, void* _Nonnull geometry);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_edge_slider_slide(
+    RasmRhinoEdgeSlider* _Nonnull slider, RasmRhinoSlideDirection direction, RasmRhinoSlideOffsetMode offset_mode, double amount, double smoothness, void* _Nullable* _Nonnull slid);
 
 #ifdef __cplusplus
 }
