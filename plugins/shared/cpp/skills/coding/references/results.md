@@ -299,6 +299,7 @@ struct std::formatter<rasm::imaging::Fault> {
 Entry points decode their input once, run their workflow, and translate its outcome to their caller's vocabulary in one place, as imperative code at a system boundary. Processes print each failure and return an exit status:
 
 ```cpp
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
