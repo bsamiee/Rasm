@@ -56,7 +56,7 @@ Toolchain files set standard library, hardening, and sanitizer flags through `CM
 - Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)` and loop names through `CMP0124`, which vcpkg's policy version 3.16 leaves `OLD`
 - `xcode` runs `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib` for the host architecture, as macOS 27 runs on arm64 alone
 - `unreal` runs `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
-- On Linux, `unreal` runs clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`, linking that SDK's `libc++.a` and `libc++abi.a`
+- On Linux, `unreal` runs clang and libc++ of the SDK `LINUX_MULTIARCH_ROOT` names, else the in-tree one `Linux_SDK.json` names, as Unreal Build Tool does, under `-nostdinc++`, linking that SDK's `libc++.a` and `libc++abi.a`
 - `unreal` compiles `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, and `-fno-exceptions` on Linux, as Unreal Build Tool compiles modules
 - `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family
 - Hardening defines a libc++ mode on every host and `_MSVC_STL_HARDENING` on Windows alone, where `llvm` compiles against the MSVC STL

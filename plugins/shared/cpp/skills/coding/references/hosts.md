@@ -9,7 +9,7 @@ Toolchains decide which standard library a binary holds, and code passing standa
 - Portable code built with LLVM's clang links `libc++.a` through `-Wl,-load_hidden,` beside `-lc++abi` under `-nostdlib++` on macOS, so each binary holds a private standard library
 - LLVM builds on Linux link `libc++.a` and `libc++abi.a` through LLD, compiler-rt, and libunwind, as position-independent code exporting neither archive's symbols (`-Wl,--exclude-libs`)
 - Unreal Engine modules build with `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
-- On Linux, Unreal modules build with clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`
+- On Linux, Unreal modules build with clang and libc++ of the SDK `LINUX_MULTIARCH_ROOT` names, else the in-tree one `Linux_SDK.json` names, under `-nostdinc++`
 - Unreal Build Tool compiles modules `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, so a package an Unreal plug-in builds compiles alike
 - Standard library, hardening, and sanitizer flags go through a toolchain file's `CMAKE_<LANG>_*_INIT` variables, which reach every unit, `try_compile`, and port its triplet builds
 - Targets name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
