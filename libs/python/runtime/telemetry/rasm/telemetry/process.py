@@ -5,6 +5,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import closing, contextmanager, ExitStack
 from datetime import timedelta
 import faulthandler
+from functools import partial
 from importlib import import_module
 from io import BufferedWriter
 import logging
@@ -174,8 +175,8 @@ def instrumented(
             dumps = sorted((path for path, held in ended.items() if held.st_size), key=lambda path: ended[path].st_mtime_ns, reverse=True)
             for path in ended.keys() - set(dumps[: settings.files]):
                 path.unlink(missing_ok=True)
-        armed, dumped = not faulthandler.is_enabled(), sink
-        if armed and isinstance(dumped, Path):
+        held, dumped = faulthandler.is_enabled(), sink
+        if isinstance(dumped, Path):
             folder, running = dumped, threading.Event()
 
             def crashed() -> Path:
@@ -195,8 +196,8 @@ def instrumented(
             stack.callback(running.clear)
             if hasattr(os, "register_at_fork"):
                 os.register_at_fork(after_in_child=forked)
-        if armed and not isinstance(dumped, Path):
-            stack.callback(faulthandler.disable)
+        if not isinstance(dumped, Path):
+            stack.callback(partial(faulthandler.enable, all_threads=True) if held else faulthandler.disable)
             faulthandler.enable(file=dumped, all_threads=True)
         stack.enter_context(unhandled(structlog.stdlib.get_logger(service)))
         yield reload

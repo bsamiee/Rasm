@@ -42,7 +42,7 @@ Keys belong to one site at a time, and `focus` is a request the surface refuses 
 - `focus` opens from a hook holding a tool call while no surface is attached are refused, so a decision there is an `ask`
 - `ctrl+x tab` moves the keys into the band or a pane, a click on a pane focuses it, and `ctrl+x x` closes a focused pane
 - First Escape in a `closeOnEscape` pane returns the keys, and a second at an idle empty prompt closes it
-- Button `hotkey` arms only inside the focused site, and band Buttons take none by owner rule
+- Button `hotkey` arms only inside the focused site, and band Buttons take none
 
 ## [04]-[DRAWING]
 

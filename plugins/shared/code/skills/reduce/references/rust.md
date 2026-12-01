@@ -1,19 +1,19 @@
 # [RUST]
 
-Rust targets hold `.rs` files of packages root `Cargo.toml` lists as workspace members. Placeholders: `<package>` names a package as Cargo prints it (`rasm-stats`), `<crate_name>` its library name as rustdoc names its JSON file and `nx show projects` prints it (`rasm_stats`), `<crate>` a dependency, `<paths>` files a pass touches, `<target>` folder a session reduces, `<dir>` session scratch folder, and `<roots>` `libs products tools tests`.
+Rust targets hold `.rs` files of packages root `Cargo.toml` lists as workspace members. Placeholders: `<package>` names a package as Cargo prints it (`mesh-tools`), `<crate_name>` its library name as rustdoc names its JSON file (`mesh_tools`), `<crate>` a dependency, `<paths>` files a pass touches, `<target>` folder a session reduces, `<dir>` session scratch folder, `<roots>` folders holding Rust code, `<config>` the folder holding the repository's checker configuration, and `<rustc-src>` the unpacked `rustc-nightly-src` archive of the pinned nightly.
 
 ## [01]-[SKILLS]
 
-| [INDEX] | [TARGET] | [SKILLS]                    | [CONDITION]                                                |
-| :-----: | :------- | :-------------------------- | :--------------------------------------------------------- |
-|  [01]   | Any Rust | `rust:coding`               | Every target, whatever it imports                          |
-|  [02]   | Tests    | `rust:testing`, `code:test` | Package under `tests/`, `#[cfg(test)]` module, pass on one |
+| [INDEX] | [TARGET] | [SKILLS]                    | [CONDITION]                                      |
+| :-----: | :------- | :-------------------------- | :----------------------------------------------- |
+|  [01]   | Any Rust | `rust:coding`               | Every target, whatever it imports                |
+|  [02]   | Tests    | `rust:testing`, `code:test` | Test package, `#[cfg(test)]` module, pass on one |
 
 `rust:coding` states core crate forms across its references, each read whole with it: `tokio`, `tokio-util`, `futures`, and `tracing` in async, `serde` and `sysexits` in boundaries, `validated` and `nonempty-collections` in results, `itertools` in iterators, `strum` and `enum-map` in types, `typed_floats` in numerics. Catalog crates take no skill of their own.
 
 ## [02]-[SOURCES]
 
-Rust targets read crates `rust:coding` opens with, `typed_floats`, `core`, `alloc`, and `std` every session at their `Cargo.lock` release, as most hand-rolled Rust in this repository restates one of them. rustdoc JSON lists every public path, trait member, inherent method, and derive a crate holds. Package reads, one command per step:
+Rust targets read crates `rust:coding` opens with, `typed_floats`, `core`, `alloc`, and `std` every session at their `Cargo.lock` release. rustdoc JSON lists every public path, trait member, inherent method, and derive a crate holds. Package reads, one command per step:
 1. Version: catalog pin of `<crate>`, named to Cargo as `<crate>@<version>`, as `Cargo.lock` can hold more than one release of a crate
 2. Build: rustdoc JSON of `<crate>@<version>`, crates outside `Cargo.lock` read from docs.rs JSON at their catalog version
 3. Guide: crate root `//!` documentation, read whole, as Rust crates hold their guide there
@@ -28,8 +28,8 @@ Rust targets read crates `rust:coding` opens with, `typed_floats`, `core`, `allo
 12. Tracing: `tracing` guide whole and `instrument` attribute of `tracing-attributes` through step 6
 13. Floats: `typed_floats` class table deciding each float newtype by its signs, zeros, infinities, and NaN
 14. Standard library: `core`, `alloc`, and `std` JSON of `rust-docs-json` component through steps 3 to 5
-15. Compiler: `rustc_*` source at pinned nightly's commit and `clippy_utils` through steps 4 and 5, for lints under `tools/dylint`
-16. Workspace: each `rasm-*` dependency through steps 3 to 5, built with private and hidden items, its folder from its catalog row
+15. Compiler: `rustc_*` source at pinned nightly's commit and `clippy_utils` through steps 4 and 5, for dylint lint libraries
+16. Workspace: each workspace path dependency through steps 3 to 5, built with private and hidden items, its folder from its catalog row
 17. Catalog: `[workspace.dependencies]` listed whole every session, each crate fitting a target job read through steps 2 to 6 and added where it fits
 
 ```bash
@@ -58,7 +58,7 @@ jq -r '.index[.root | tostring].docs' <dir>/cargo/doc/{jiff,rust_decimal}.json
 jq -r '.index[.root | tostring].docs' <dir>/cargo/doc/tracing.json
 jq -r '.index[.root | tostring].docs' <dir>/cargo/doc/typed_floats.json | rg '^\| '
 ls "$(rustc --print sysroot)/share/doc/rust/json"
-rustc -vV | rg -o '^commit-hash: (\w+)' -r '$1' | diff - <(cat .cargo/rustc-source/git-commit-hash; echo) && rg -n 'pub fn <member>' .cargo/rustc-source/compiler/<rustc_crate>
+rustc -vV | rg -o '^commit-hash: (\w+)' -r '$1' | diff - <(cat <rustc-src>/git-commit-hash; echo) && rg -n 'pub fn <member>' <rustc-src>/compiler/<rustc_crate>
 cargo rustdoc --locked --target-dir <dir>/cargo -p clippy_utils --lib -- -Zunstable-options --output-format json
 yq -p toml -oy '.workspace.dependencies' Cargo.toml
 ```
@@ -106,33 +106,33 @@ jq -r --arg c <crate_name> '.paths as $p | (if .index[.root | tostring].name == 
     | .index[] | select(.crate_id == 0 and .inner.use.id != null) | ($p[.inner.use.id | tostring] // empty) as $t | select($t.crate_id == $k)
     | "\(.span.filename):\(.span.begin[0])\t\($t.path[-1])\t\(.inner.use.name)"' <dir>/cargo/doc/<dependent_crate_name>.json | sort
 rg -nw '<name>' .
-jscpd --config .config/jscpd.json --similarity 0.6 --min-nodes 60 --format rust --reporters json --output <dir>/jscpd <roots>;
+jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format rust --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
-mkdir -p <dir>/clippy && sd 'excessive-nesting-threshold( *)= *(\d+)' 'excessive-nesting-threshold${1}= <threshold - 1>' < .config/clippy.toml > <dir>/clippy/clippy.toml
+mkdir -p <dir>/clippy && sd 'excessive-nesting-threshold( *)= *(\d+)' 'excessive-nesting-threshold${1}= <threshold - 1>' < <config>/clippy.toml > <dir>/clippy/clippy.toml
 CLIPPY_CONF_DIR=<dir>/clippy cargo clippy --locked -p <package> --no-deps --all-targets --all-features --message-format json -- -D clippy::excessive_nesting |
     jq -r 'select(.message.code.code == "clippy::excessive_nesting") | .message.spans[0] | "\(.file_name):\(.line_start)"' | sort -u
-nx run rasm:check--cargo-shear
+cargo shear
 ```
 
 Commands read by their own rules:
-- Binaries: packages with no library take `--bin <name>` in place of `--lib`, their JSON named by the binary (`mcp_muxer`)
+- Binaries: packages with no library take `--bin <name>` in place of `--lib`, their JSON named by the binary (`<bin_name>.json`)
 - Hidden items: `nutype` declares each type inside `#[doc(hidden)]` module `__nutype_<Name>__`, and JSON without `--document-hidden-items` omits it
 - Generated names: families and importers read last path segment, and a `nutype` type beside its `<Name>Error` is one declaration
 - Levels: `private` counts an item its own module reads alone, and `public` one the crate root reaches, as `unreachable_pub` denies every other `pub`
-- Narrowing: `check` after a narrowed item reports `pub` items the root never reaches (`unreachable_pub`) and items no code reads (`dead_code`)
+- Narrowing: `cargo check` after a narrowed item reports `pub` items the root never reaches (`unreachable_pub`) and items no code reads (`dead_code`)
 - Derive readers: derive dropped from its type makes `cargo check` over the package and its dependents name each reader (E0599, E0369, E0277)
 - Importers: full paths at call sites (`<crate>::<item>(..)`) and macro bodies hold no `use` item, and `rg -nw` reads them
 - Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
 - Nesting levels: each `{}` block and each `impl`, `trait`, and inline `mod` item, and methods hold one nested block fewer than free functions
 - Nesting gaps: `match` arms and closures without braces and combinator chains count none, and the map reads them per member
 - Nesting scope: Clippy exits 101 on a site, and `--no-deps` lints `<package>` alone, as path dependencies failing the threshold stop compilation
-- Shear: `shear/unused_workspace_dependency` lists catalog rows held for later members, and the command drops its rows
+- Shear: `shear/unused_workspace_dependency` lists catalog rows held for later members, and those rows stay
 - Shear gaps: artifact dependencies read through `env!("CARGO_BIN_FILE_<NAME>")` and lint fixture files outside any module tree read as unused
 
 ## [04]-[MECHANISMS]
 
-Rust resolves types, values, and macros in separate namespaces and attaches members to a type through `impl` blocks. One concept under one name is a type holding its constructors, constants, conversions, and members as associated items. Most cuts delete a free item, hand-written `impl`, or constant by moving its job onto its type, a derive, or a std member. Root `Cargo.toml` lints decide which forms compile: `unreachable_pub` sets each item's level, `multiple_inherent_impl` holds one inherent `impl` per type, `partial_pub_fields` makes a struct plain data or guarded whole, and `inline_modules` puts each module in its own file.
+Rust resolves types, values, and macros in separate namespaces and attaches members to a type through `impl` blocks. One concept under one name is a type holding its constructors, constants, conversions, and members as associated items. Most cuts delete a free item, hand-written `impl`, or constant by moving its job onto its type, a derive, or a std member. Lints `[workspace.lints]` sets to `deny` decide which forms compile: `unreachable_pub` sets each item's level, `multiple_inherent_impl` holds one inherent `impl` per type, `partial_pub_fields` makes a struct plain data or guarded whole, and `inline_modules` puts each module in its own file.
 
 [NAMES]:
 - Namespaces: one `use` imports a module and its same-named function, and tuple or unit struct names are both type and constructor (`Meters(1.0)`)
@@ -162,12 +162,12 @@ Rust resolves types, values, and macros in separate namespaces and attaches memb
 - Macros: local `macro_rules!` states one table no derive reaches once (a field list generating a codec's read and write)
 
 Host and package rules bind where a probe or the installed source proved them:
-- Nightly: `rust-toolchain.toml` pins a nightly, and forms needing a library or language feature add it to their crate root's `#![feature]` line
+- Nightly: under a `rust-toolchain.toml` nightly, forms needing a library or language feature add it to their crate root's `#![feature]` line
 - Float classes: `typed_floats` `PositiveFinite` refuses -0.0, which `nutype` `greater_or_equal = 0.0` accepts as IEEE comparison does
 - Boundary values: probes test -0.0, NaN, subnormals, and infinities against a class before newtype readers move onto it
 - Accessors: `derive_more` `AsRef` implements `AsRef<T>` per field type, and `#[as_ref]` fields sharing one type fail with E0119
 - Error sources: `thiserror` `#[from]` writes one `From` per source type, and source types more than one variant holds take `map_err` at each call
-- Licenses: `check--cargo-deny` of root project `rasm` refuses crates with a license `.config/deny.toml` omits, and candidates pass it first
+- Licenses: `cargo deny check licenses` refuses crates with a license the repository's `deny.toml` omits, and candidates pass it first
 
 ## [05]-[PATTERNS]
 
@@ -201,16 +201,16 @@ Rows hold under conditions below:
 
 ## [06]-[CHECK]
 
-Checks run per pass, each command in its own background call, with `--files` taking `<paths>` joined by commas:
+Checks run per pass, each command in its own background call, `<fix>` and `<check>` naming the repository's own fix and check commands:
 
 ```bash
-hk fix <paths>
-nx affected -t check --files=<paths> --exclude=rasm
+<fix> <paths>
+<check> <paths>
 cargo clippy --locked -p <package> --all-targets --all-features --target x86_64-unknown-linux-gnu
 ```
 
-- Scope: root project `rasm` runs repository-wide checks that report findings outside pass paths, and passes exclude it
-- Manifest: `<paths>` holding `Cargo.toml` or `Cargo.lock` -> same `nx affected` line without `--exclude=rasm`, as project `rasm` runs `cargo deny`
-- Targets: `check` runs `check--clippy`, `check--dylint`, and `check--rustdoc` of each package a change reaches, dependents included
+- Scope: repository-wide checks report findings outside pass paths, and passes leave them out
+- Manifest: `<paths>` holding `Cargo.toml` or `Cargo.lock` -> repository-wide checks and `cargo deny check` run too
+- Packages: clippy, dylint, and rustdoc run over each package a change reaches, dependents included
 - Platform: units holding `cfg` arms -> Linux line, as macOS checks compile macOS arms alone
-- Windows: arms compile in CI alone, as no local toolchain holds the `x86_64-pc-windows-msvc` standard library
+- Windows: arms compile where a toolchain holds the `x86_64-pc-windows-msvc` standard library, in CI otherwise

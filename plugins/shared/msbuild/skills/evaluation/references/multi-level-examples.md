@@ -22,7 +22,7 @@ Repository with a root `Directory.Build.props`, a nested `tests/Directory.Build.
 <Project>
     <PropertyGroup>
         <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>
-        <ArtifactsPath>$([MSBuild]::NormalizePath('$(RepositoryRoot)', '.artifacts'))</ArtifactsPath>
+        <ArtifactsPath>$([MSBuild]::NormalizePath('$(RepositoryRoot)', 'artifacts'))</ArtifactsPath>
         <Stage>library</Stage>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>

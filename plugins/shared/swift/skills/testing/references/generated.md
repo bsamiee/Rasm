@@ -7,18 +7,16 @@
 `await propertyCheck(count:input:perform:)` calls its body with new inputs `count` times, 100 by default, and stops at the first iteration that records an error:
 
 ```swift
-@Test(arguments: [Shape.clicks, .stroke, .drag])
-func pairsEveryPressWithOneReleaseOfItsEventNumber(shape: Shape) async {
-    await propertyCheck(input: draws, hosts) { (draw: Draw, host: Host) in
-        let pressing = input(shape, draw)
-        let presses: [CGEvent] = events(try timeline(of: pressing, host), among: downs.union(ups)).map(\.event)
-        let order: [Bool] = presses.map { (event: CGEvent) -> Bool in downs.contains(event.type) }
-        expectNoDifference(order, Array(repeating: [true, false], count: pressing.schedule.count).flatMap(\.self))
+@Test(arguments: [Rounding.down, .up, .nearest])
+func splitsEveryTotalIntoSharesSummingToIt(rounding: Rounding) async {
+    await propertyCheck(input: totals, parties) { (total: Total, party: Party) in
+        let shares: [Int] = split(total, among: party, rounding: rounding)
+        expectNoDifference(shares.reduce(0, +), total.cents)
     }
 }
 ```
 
-`InputTests` declares `draws` and `hosts` at file scope, each a `zip` of built-in generators mapped onto a record, and each argument case runs its own check:
+`totals` and `parties` sit at file scope, each a `zip` of built-in generators mapped onto a record, and each argument case runs its own check:
 - Inputs take 1 to 10 generators, each spread to one body parameter, and `zip` combines 2 to 10 into one tuple generator
 - Failures print the mapped value through `String(describingForTest:)`, so a record names each drawn field
 - Iterations each seed a new `Xoshiro` from `SystemRandomNumberGenerator`, so every run draws new inputs and prints the seed it failed on
@@ -53,7 +51,7 @@ Built-in generators each pair a draw with a shrinker:
 - Built-ins combined through `zip` and `map` combine their shrinkers, and `Generator(run:)` declares a value with none, so a record maps from a `zip`
 - Strings shrink by length alone, as character generators hold no shrinker
 - Uniform draws reach a limit rarely, and `Gen.frequency` rows of `Gen.always(<limit>)` give limits and hostile values a stated share of draws
-- `rows` in `AccumulationTests` weights an empty refusal list `2` against `1`, so 2 draws in 3 take the success path
+- `Gen.frequency` rows weighting an empty refusal list `2` against `1` send 2 draws in 3 down the success path
 - `Gen.letterOrNumber` draws ASCII letters and digits alone, `Gen.character(in:)` one scalar per character, so combining marks enter as `Gen.always` rows
 - Sets and dictionaries hold at most their count, fewer as draws collide (`Gen<Modifier>.case.set(ofAtMost: 0...3)` over five cases)
 - No member counts which partition a check reached; a test drawing values through `Generator.run(using:)` from a seeded `Xoshiro` counts them
@@ -66,7 +64,7 @@ Built-in generators each pair a draw with a shrinker:
 
 ## [04]-[SHRINKING]
 
-Shrinking is on in this workspace: package trait `EnableShrinking` is a default trait under Swift 6.2 and later, and root `Package.swift` names no traits for its row. `.shrinking(false)` turns it off for a test or suite:
+Shrinking is on where a dependency row names no traits, as package trait `EnableShrinking` is a default trait under Swift 6.2 and later. `.shrinking(false)` turns it off for a test or suite:
 - Failing iterations record no issue while shrinking runs, and each candidate runs the body with its issues dropped, a failing one replacing the input
 - Searches end when no candidate fails, and a final run over shrunk input records its issues, with both inputs and step count in its message
 - Bodies run once per candidate, so effects outside the process (files) repeat, and checks sharing such state take `.shrinking(false)`
@@ -102,19 +100,19 @@ Counterexamples become named example tests:
 Production members take their random source as `inout some RandomNumberGenerator`, and tests pass a `Xoshiro`, which yields one sequence per seed:
 
 ```swift
-private let hosts = zip(Gen.int(in: 100...900), Gen.int(in: 100...600), Gen.int(in: 15...100), Gen.int(in: 4...34), Gen.int64(in: 0...10_000), Gen.uint64())
-    .map { (host: (Int, Int, Int, Int, Int64, UInt64)) -> Host in
-        Host(interval: .milliseconds(host.0), delay: .milliseconds(host.1), repeatInterval: .milliseconds(host.2), frame: .milliseconds(host.3), first: host.4, seed: host.5)
+private let schedules = zip(Gen.int(in: 100...900), Gen.int(in: 15...100), Gen.uint64())
+    .map { (schedule: (Int, Int, UInt64)) -> Schedule in
+        Schedule(interval: .milliseconds(schedule.0), frame: .milliseconds(schedule.1), seed: schedule.2)
     }
 
-private func timeline(of input: Input, _ host: Host) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
-    var generator = Xoshiro(seed: (host.seed, 1, 2, 3))
-    return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: host.frame, layout: layout, numbering: (host.first, 1), using: &generator)
+private func timeline(of plan: Plan, _ schedule: Schedule) -> [Duration] {
+    var generator = Xoshiro(seed: (schedule.seed, 1, 2, 3))
+    return plan.timeline(interval: schedule.interval, frame: schedule.frame, using: &generator)
 }
 ```
 
-`Input.timeline` draws click jitter from the generator it takes:
-- `Gen.uint64()` draws the seed as a field of `Host`, so failures print the random source and `.fixedSeed` replays it
+`Plan.timeline` draws jitter from the generator it takes:
+- `Gen.uint64()` draws the seed as a field of `Schedule`, so failures print the random source and `.fixedSeed` replays it
 - `Xoshiro(seed:)` takes four `UInt64` words, and its base64 `String` form returns `nil` when malformed
 - Zero in all four words yields zero forever, so words fixed beside a drawn one stay nonzero
-- Example tests seed a literal (`Xoshiro(seed: (1, 2, 3, 4))` in `pacesPressesOfAKeyAtTheKeyRepeatIntervalWhereNoEveryIsGiven`)
+- Example tests seed a literal (`Xoshiro(seed: (1, 2, 3, 4))`)

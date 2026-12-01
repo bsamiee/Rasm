@@ -91,13 +91,13 @@ Effect's default clock expects bigint nanoseconds, and UXP's `process.hrtime.big
 
 Each entry point translates one `Exit` into the form its host expects:
 
-| [INDEX] | [ENTRY]                        | [BEHAVIOR]                                                                |
-| :-----: | :----------------------------- | :------------------------------------------------------------------------ |
-|  [01]   | Plugin `main` module           | One `serve` call building one `ManagedRuntime`, the link forked inside it |
-|  [02]   | `entrypoints.setup`            | One call per plugin with `plugin`, `panels`, and `commands`               |
-|  [03]   | Panel `create`, `show`, `hide` | Forks its work and returns inside a 300 ms default timeout                |
-|  [04]   | Command `run`, `cancel`        | `run` resolved on success, rejected with the squashed cause               |
-|  [05]   | Script                         | One synchronous run answering once through `uxp.script.setResult`         |
+| [INDEX] | [ENTRY]                        | [BEHAVIOR]                                                        |
+| :-----: | :----------------------------- | :---------------------------------------------------------------- |
+|  [01]   | Plugin `main` module           | One `serve` call building one `ManagedRuntime`                    |
+|  [02]   | `entrypoints.setup`            | One call per plugin with `plugin`, `panels`, and `commands`       |
+|  [03]   | Panel `create`, `show`, `hide` | Forks its work and returns inside a 300 ms default timeout        |
+|  [04]   | Command `run`, `cancel`        | `run` resolved on success, rejected with the squashed cause       |
+|  [05]   | Script                         | One synchronous run answering once through `uxp.script.setResult` |
 
 Hosts show nothing for a rejected command, and Photoshop logs nothing for it. One registration takes every command and panel and runs each through one runtime that logs its failure:
 
@@ -153,17 +153,17 @@ const serve = <E, F>({
 };
 ```
 
-`UxpHost` is the service holding `uxp` and `fs`, `UxpHost.layer` merges it with the host `Clock` layer, `Logger.LogToStderr` set `true`, Effect's `Path.layer`, and `Socket.layerWebSocketConstructorGlobal`, the constructor a link dials through: hosts record `console.error` at error level in their log file where Effect's default logger writes `console.log`, and an entry's top-level `runFork` or `runSyncExit` logs under the same reference by providing the layer outside its `tapCause`. `UxpPlugin` holds the plugin id and host app `UxpManifest.Identity` decodes from the plugin folder's manifest, the fields a running plugin reads, so a manifest key the model lacks never stops a load, and a failed read fails `PlatformError` as Effect's `FileSystem.readFileString` does. `layer` builds once beside commands and panels, and the link `UxpPlugin.dial` returns takes the manifest `id` as `plugin` and forks its launch there, where a failed or dropped link logs while commands and panels run. `Layer.provideMerge` keeps the host `Clock` in runtime context, where `runPromise` otherwise reads Effect's default clock. One `Effect.all` under `runtime.scope` allocates each command's `FiberHandle` and each panel's `ScopedRef`. Reruns interrupt the running command, and `cancel` clears it. `@adobe-uxp-types/uxp` declares `cancel` for future use. Panels receive `fork`, a `FiberSet.makeRuntime` runner in the shown scope for synchronous host callbacks that logs each run's failure once and ignores it. `show` replaces the shown scope and `hide` closes it, interrupting every fork. Plugin records declare no `destroy`, and the host ends every scope the layers opened with the plugin's context: InDesign calls panel handlers and plugin `destroy` during unload with its main thread waiting on them, where a handler or scope release reaching its DOM deadlocks it. `@adobe-uxp-types/uxp` merges `setup`'s parameter with `entrypoints`, failing records without `getCommand`, `getPanel`, `setup`, and `_pluginInfo`. Decoded `setup` runs through `call` with `entrypoints` as receiver, its throw logs as a defect, and `runFork` calls it before `main` returns.
+`UxpHost` is the service holding `uxp` and `fs`, `UxpHost.layer` merges it with the host `Clock` layer, `Logger.LogToStderr` set `true`, Effect's `Path.layer`, and `Socket.layerWebSocketConstructorGlobal`, the constructor a WebSocket client dials through: hosts record `console.error` at error level in their log file where Effect's default logger writes `console.log`, and an entry's top-level `runFork` or `runSyncExit` logs under the same reference by providing the layer outside its `tapCause`. `UxpPlugin` holds the plugin id and host app `UxpManifest.Identity` decodes from the plugin folder's manifest, the fields a running plugin reads, so a manifest key the model lacks never stops a load, and a failed read fails `PlatformError` as Effect's `FileSystem.readFileString` does. `layer` builds once beside commands and panels. `Layer.provideMerge` keeps the host `Clock` in runtime context, where `runPromise` otherwise reads Effect's default clock. One `Effect.all` under `runtime.scope` allocates each command's `FiberHandle` and each panel's `ScopedRef`. Reruns interrupt the running command, and `cancel` clears it. `@adobe-uxp-types/uxp` declares `cancel` for future use. Panels receive `fork`, a `FiberSet.makeRuntime` runner in the shown scope for synchronous host callbacks that logs each run's failure once and ignores it. `show` replaces the shown scope and `hide` closes it, interrupting every fork. Plugin records declare no `destroy`, and the host ends every scope the layers opened with the plugin's context: InDesign calls panel handlers and plugin `destroy` during unload with its main thread waiting on them, where a handler or scope release reaching its DOM deadlocks it. `@adobe-uxp-types/uxp` merges `setup`'s parameter with `entrypoints`, failing records without `getCommand`, `getPanel`, `setup`, and `_pluginInfo`. Decoded `setup` runs through `call` with `entrypoints` as receiver, its throw logs as a defect, and `runFork` calls it before `main` returns.
 
 - `setup` throws for a `plugin` record without `create`, for a command or panel key its manifest lacks, and after one successful call
-- `serve` logs each `unhandledrejection` event at error, as `@rasm/uxp/vite` writes `featureFlags.unhandledRejection` into every built manifest
-- Hosts log an exception leaving a callback at error under any flag, and `featureFlags.uncaughtException` delivers each as an `error` event too
+- `serve` logs each `unhandledrejection` event at error once the manifest sets `featureFlags.unhandledRejection`
+- Hosts log an exception leaving a callback at error under any flag, and `featureFlags.uncaughtException` delivers each as an `error` event
 - Panel handlers receive their root node: `create(rootNode)`, `show(rootNode, data)`, `hide(rootNode, data)`, `destroy(rootNode)`
 - Hosts can run `main` at launch with no panel shown, and `main` builds every state a panel reads
 - `show` renders from state `main` built, and panel visibility reaches `document` as a `uxpcommand` event
-- Panels act through the served contract's handlers with payloads its request classes build, and each write names its undo step from the payload
+- Panels and commands act through one set of handlers with payloads their request classes build, and each write names its undo step from the payload
 - Panels hold host controls alone, and actions redraw from returned state and disable controls when host state offers nothing to act on
-- `document.theme` holds `getCurrent` and `onUpdated` in every host, `UxpPlugin.theme` streams it, and each panel root takes its host's theme fill of `UxpManifest.fills` as text color
+- `document.theme` holds `getCurrent` and `onUpdated` in every host, and each panel root takes its host's theme fill as text color
 - InDesign holds no `--uxp-host-*` value and no `matchMedia`, and paints text black
 - Controls hold typed values as `[label, value]` tuples, reading `Array.get(options, element.selectedIndex)` and showing one by `selectedIndex`
 
@@ -194,7 +194,7 @@ One manifest serves one host, `host.app` naming `ID`, `PS`, `premierepro`, `ame`
 - Storage providers hold no `unlinkSync`, and a temporary file's native storage entry deletes it through `delete()`
 - Storage entries preserve native `url` schemes for file reads and expose `nativePath` for host-native writes
 - Typings declare the plugin `manifest` as `never`, and plugins decode `plugin:/manifest.json` through a schema
-- `adobe:uxp` exports `Entry` as a type alone, and `UxpHost.Entry` decodes a storage entry by its `isEntry: true` field, its `url` typed `string` and returned as a string or `URL`
+- `adobe:uxp` exports `Entry` as a type alone, and a schema decodes a storage entry by its `isEntry: true` field, its `url` typed `string` and returned as a string or `URL`
 - `domains` entries name a host with a top-level domain or `localhost` (`ws://localhost:<port>`), and an IP literal entry is discarded
 - `shell.openPath` and `shell.openExternal` open a path or URL behind a consent dialog, with no arguments or process output
 - Plugin data sits under `UXP/PluginsStorage/<product>/<major>/External/<pluginId>/PluginData`
@@ -355,15 +355,15 @@ Each host groups changes into one undo step through one call, and every state ch
 
 Debugger routes need UXP developer mode, `{"developer": true}` in `/Library/Application Support/Adobe/UXP/Developer/settings.json`, and a running host:
 
-| [INDEX] | [HOST]                  | [DEBUG]                                                | [TEST]                                 |
-| :-----: | :---------------------- | :----------------------------------------------------- | :------------------------------------- |
-|  [01]   | Photoshop               | UXP Debugger, `debugger` MCP, Atelier `execute_script` | `@bubblydoo/vitest-pool-uxp` `uxpPool` |
-|  [02]   | InDesign                | UXP Debugger, `debugger` MCP, Atelier `execute_script` | Atelier `execute_script`               |
-|  [03]   | Premiere, Media Encoder | UXP Debugger, `debugger` MCP, Atelier `diagnostics`    | None                                   |
-|  [04]   | After Effects           | UXP Debugger, `debugger` MCP, Atelier `execute_script` | Atelier `execute_script`               |
-|  [05]   | Illustrator             | UXP Debugger, `debugger` MCP, Atelier `execute_script` | Atelier `execute_script`               |
+| [INDEX] | [HOST]                  | [DEBUG]                                                  | [TEST]                                 |
+| :-----: | :---------------------- | :------------------------------------------------------- | :------------------------------------- |
+|  [01]   | Photoshop               | UXP Debugger, `debugger` MCP, `atelier` `execute_script` | `atelier` `execute_script`             |
+|  [02]   | InDesign                | UXP Debugger, `debugger` MCP, `atelier` `execute_script` | `atelier` `execute_script`             |
+|  [03]   | Premiere, Media Encoder | UXP Debugger, `debugger` MCP, `atelier` `diagnostics`    | None                                   |
+|  [04]   | After Effects           | UXP Debugger, `debugger` MCP, `atelier` `execute_script` | `atelier` `execute_script`             |
+|  [05]   | Illustrator             | UXP Debugger, `debugger` MCP, `atelier` `execute_script` | `atelier` `execute_script`             |
 
-UXP Debugger (`jaroslavbereza.uxpdebugger`) serves UXP Developer Tool's broker from a VS Code window on `127.0.0.1:14001`, and a host launched while it listens connects to it. Hooks under `/__uxp_debugger__/hooks` act on a manifest registered in its panel, and built manifests sit at `.artifacts/vite/<project>/manifest.json`:
+UXP Debugger (`jaroslavbereza.uxpdebugger`) serves UXP Developer Tool's broker from a VS Code window on `127.0.0.1:14001`, and a host launched while it listens connects to it. Hooks under `/__uxp_debugger__/hooks` act on a manifest registered in its panel, `<manifest>` naming the built manifest in the build output folder:
 
 ```bash
 xh -b POST 127.0.0.1:14001/__uxp_debugger__/hooks/<load|refresh|reload|unload> manifestPath=<manifest>
@@ -378,11 +378,11 @@ xh -b 127.0.0.1:14001/__uxp_debugger__/hooks/watch manifestPath==<manifest>
 - UXP Debugger stays the broker, as Photoshop and InDesign stall in launch while `@adobe-fixed-uxp/uxp-devtools-cli` `uxp service start` listens on the port, and its `plugin reload`, `unload`, and `debug` reach no host
 - `debugger` MCP attaches through `create_debug_session` with `language` `javascript`, then `attach_to_process` with `stopOnEntry` `false`
 - `attach_to_process` `adapterConfig` holds `websocketAddress` `ws://127.0.0.1:14001/socket/cdt/<session>`, `sourceMaps` `true`, and `cwd` of the build folder
-- `set_breakpoint` takes a TypeScript source path, as `@rasm/uxp/vite` writes `main.js.map` beside each bundle, and `detach_from_process` leaves its host running
+- `set_breakpoint` takes a TypeScript source path once the build writes `main.js.map` beside each bundle, and `detach_from_process` leaves its host running
 - Hosts hold one debugger connection per session, and a second connection replaces the first, VS Code's own included
-- Paused plugins block their host's JavaScript thread, and an Atelier call reaching a breakpoint answers after `continue_execution`
+- Paused plugins block their host's JavaScript thread, and an `atelier` call reaching a breakpoint answers after `continue_execution`
 - Attach, a TypeScript breakpoint, a read of its locals, and detach hold in Photoshop, InDesign, After Effects, Premiere Pro, and Media Encoder
-- Loads over an installed plugin of one id leave the installed instance running without its host module, its link open, and no `destroy` call before quit
+- Loads over an installed plugin of one id leave the installed instance running without its host module, its sockets open, and no `destroy` call before quit
 - Debugger launches empty `plugins` of `PluginsInfo/v1/<host>.json` while their host is quit and restore the file after its quit
 - Hosts with no `PluginsInfo/v1/<host>.json` scan `Plugins/External` and log every other host's folder at error
 - Illustrator answers `Plugin/load` for a manifest with an entry point and leaves one with none unanswered past the broker's 5000 ms bound
@@ -393,12 +393,11 @@ xh -b 127.0.0.1:14001/__uxp_debugger__/hooks/watch manifestPath==<manifest>
 - Plugin sessions answer CDP at `ws://127.0.0.1:14001/socket/cdt/<session>`: `Runtime.evaluate` takes the `contextId` of `Runtime.executionContextCreated`, and `Debugger.setBreakpointByUrl` a `main.js` line
 - VS Code logs each connected host's UXP console to `logs/<run>/window1/exthost/JaroslavBereza.uxpdebugger/UXP – <host> <version>.log`
 
-- Atelier `execute_script` reaches Photoshop and After Effects through linked Atelier plugins, and InDesign through `do script` with `language uxpscript`
-- Atelier `execute_script` reaches Illustrator through its Atelier plugin while one is loaded and linked, else through `do javascript`
+- `atelier` `execute_script` reaches Photoshop and After Effects through the plugin it links in each, and InDesign through `do script` with `language uxpscript`
+- `atelier` `execute_script` reaches Illustrator through its linked plugin while one is loaded, else through `do javascript`
 - Premiere and Media Encoder declare no script command
-- Atelier `diagnostics` reads a host's reports and UXP logs whether the host runs or not
-- `uxp-cli` and `vitest-pool-uxp` find Photoshop alone and throw `Photoshop is not open` without it
-- `uxp-cli create-cdp-url` loads the folder as a plugin session and prints a `ws://` URL for any CDP client, `@bubblydoo/vitest-pool-cdp` included
+- `atelier` `diagnostics` reads a host's reports and UXP logs whether the host runs or not
+- `uxp-cli` finds Photoshop alone and throws `Photoshop is not open` without it
+- `uxp-cli create-cdp-url` loads the folder as a plugin session and prints a `ws://` URL for any CDP client
 - `uxp-cli open-devtools` brings Chrome forward through `open -a`, and agents take `create-cdp-url`
-- `vitest-pool-uxp` runs with `maxWorkers: 1`, `isolate: false`, `fileParallelism: false`, the settings its README requires
-- `nx install` writes the plugin folder and its `PluginsInfo` row, and a running host loads the new code at its next launch
+- Installs write the plugin folder and its `PluginsInfo` row, and a running host loads the new code at its next launch

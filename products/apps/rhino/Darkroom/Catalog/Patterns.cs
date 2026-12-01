@@ -1,9 +1,10 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Metal;
 using Rasm.Metal.Encoding;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -12,21 +13,7 @@ namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct RampGradient(Matrix4x4 Frame, Vector2 Extent, uint Kind);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct CornerColors(Vector2 Extent);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct GridLayer(
-    Matrix4x4 Frame, float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band, uint Pattern, HashSeed Seed);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct StripeBins(uint Profile);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct StripeLayer(Matrix4x4 Frame, Vector2 Bend, float Wavelength, float Start, float Width);
+internal readonly record struct CornerColors;
 
 [SmartEnum<string>]
 internal sealed partial class GradientKind {
@@ -35,7 +22,7 @@ internal sealed partial class GradientKind {
     public static readonly GradientKind Angular = new("angular");
     public static readonly GradientKind Box = new("box");
 
-    public uint Code => (uint)Map(linear: GradientKindCode.Linear, radial: GradientKindCode.Radial, angular: GradientKindCode.Angular, box: GradientKindCode.Box);
+    public GradientKindCode Code => Map(linear: GradientKindCode.Linear, radial: GradientKindCode.Radial, angular: GradientKindCode.Angular, box: GradientKindCode.Box);
 }
 
 [SmartEnum<string>]
@@ -44,7 +31,7 @@ internal sealed partial class GridPattern {
     public static readonly GridPattern Checker = new("checker");
     public static readonly GridPattern Brick = new("brick");
 
-    public uint Code => (uint)Map(lines: GridPatternCode.Lines, checker: GridPatternCode.Checker, brick: GridPatternCode.Brick);
+    public GridPatternCode Code => Map(lines: GridPatternCode.Lines, checker: GridPatternCode.Checker, brick: GridPatternCode.Brick);
 }
 
 internal sealed record Gradient(GradientKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, Seq<RampStop> Colors, GeneratedLayer Layer) : IPixelStage<Gradient> {
@@ -52,11 +39,10 @@ internal sealed record Gradient(GradientKind Kind, FieldPlacement Placement, Sho
 
     public static Fin<Option<PixelPass>> Pass(Gradient state, PixelPass input, PassContext context) =>
         from colors in RampLight.Integral(state.Colors, context.Working)
-        from bins in RampLight.Associated(colors.Samples, context)
+        from sums in RampBlocks.Summed(colors, None, context)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<RampGradient>(new RampGradient(
-                new Matrix4x4(state.Placement.Frame(context.Extent)), new Vector2(state.Width, state.Height), state.Kind.Code)),
-            [bins, new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true))], context.Extent)));
+            new PixelKernel<RampGradient>(new RampGradient { Frame = state.Placement.Frame(context.Extent), Extent = new Vector2(state.Width, state.Height), Kind = state.Kind.Code }),
+            sums, context.Extent)));
 }
 
 internal sealed record CornerGradient(
@@ -68,7 +54,7 @@ internal sealed record CornerGradient(
 
     public static Fin<Option<PixelPass>> Pass(CornerGradient state, PixelPass input, PassContext context) =>
         RampLight.Table(RampLight.Lights([state.TopLeft, state.TopRight, state.BottomRight, state.BottomLeft], context.Working), context)
-            .Map(colors => Some(state.Layer.Over(input, new PixelPass.Kernel(new PixelKernel<CornerColors>(new CornerColors(context.Extent.Point(Vector2.One))), [colors], context.Extent))));
+            .Map(colors => Some(state.Layer.Over(input, new PixelPass.Kernel(new PixelKernel<CornerColors>(default), [colors], context.Extent))));
 }
 
 internal sealed record Grid(
@@ -91,9 +77,19 @@ internal sealed record Grid(
         let lattice = new BrickPattern(
             state.Cell, state.Cell * state.Aspect, state.Offset, 2, 1f, 0, state.LineWidth.Share, state.Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<GridLayer>(new GridLayer(
-                new Matrix4x4(state.Placement.Frame(context.Extent)), lattice.RowHeight, lattice.BrickWidth, lattice.Offset, lattice.OffsetFrequency, lattice.Squash, lattice.SquashFrequency,
-                lattice.MortarSize, lattice.Band, state.Pattern.Code, new HashSeed(state.Seed, 0u, Stream))),
+            new PixelKernel<GridLayer>(new GridLayer {
+                Frame = state.Placement.Frame(context.Extent),
+                Seed = new HashSeed(state.Seed, 0u, Stream).Terms,
+                Pattern = state.Pattern.Code,
+                RowHeight = lattice.RowHeight,
+                BrickWidth = lattice.BrickWidth,
+                Offset = lattice.Offset,
+                OffsetFrequency = lattice.OffsetFrequency,
+                Squash = lattice.Squash,
+                SquashFrequency = lattice.SquashFrequency,
+                MortarSize = lattice.MortarSize,
+                Band = lattice.Band,
+            }),
             [colors], context.Extent)));
 }
 
@@ -103,15 +99,28 @@ internal sealed record Stripes(
     public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, Presets.Grayscale, GeneratedLayer.Default, Timing.Default);
 
     public static Fin<Option<PixelPass>> Pass(Stripes state, PixelPass input, PassContext context) =>
-        from colors in RampLight.Integral(state.Colors, context.Working)
-        from table in RampLight.Table(colors.Samples, context)
-        from extent in PixelExtent.Validated(colors.Samples.Length, 1)
-        let bins = new PixelPass.Kernel(new PixelKernel<StripeBins>(new StripeBins(state.Profile.Code)), [table], extent)
+        from colors in RampLight.Levels(state.Colors, context.Working)
+        from sums in RampBlocks.Summed(colors, Some(state.Profile), context)
         let start = state.Phase + ((double)state.Speed * (float)state.Timing.At(context).TotalSeconds)
-        let bend = float.SinCos((float)state.Bend.Radians)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
-            new PixelKernel<StripeLayer>(new StripeLayer(
-                new Matrix4x4(state.Placement.Frame(context.Extent)), new Vector2(bend.Sin, bend.Cos), state.Wavelength, (float)(start - double.Floor(start)),
-                (float)(1d / state.Wavelength.Pixels(context.Extent)))),
-            [bins, new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true))], context.Extent)));
+            new PixelKernel<StripeLayer>(new StripeLayer {
+                Frame = state.Placement.Frame(context.Extent), Bend = (float)state.Bend.Radians, Wavelength = state.Wavelength, Start = (float)(start - double.Floor(start)),
+            }),
+            sums, context.Extent)));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class RampBlocks {
+    private const int Bins = 64;
+
+    public static Fin<Seq<PixelPass>> Summed(ColorRamp ramp, Option<WaveProfile> profile, PassContext context) =>
+        from table in RampLight.Table(ramp.Samples, context)
+        from extent in PixelExtent.Validated(Bins, ramp.Samples.Length / Bins)
+        let bins = new PixelPass.Kernel(
+            new PixelKernel<RampBins>(new RampBins { HasProfile = profile.IsSome.Flag, Profile = profile.Map(static wave => wave.Code).IfNone(default(WaveProfileCode)), Offset = ramp.Sampling.Offset }),
+            [table], extent)
+        select Seq<PixelPass>(
+            bins, new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true)),
+            new PixelPass.Filtered(new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 0, Exclusive: true)), new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false)));
 }

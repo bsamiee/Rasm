@@ -1,6 +1,6 @@
 # [PYTHON]
 
-Python targets hold `.py` and `.pyi` files under each uv root `git ls-files ':!:.config/**' '*uv.lock'` lists and PEP 723 plugin scripts beside their `.py.lock`, with `<uv-root>` naming each target's root, `<project>` uv member folder holding its `pyproject.toml`, `<package>` folder holding `__init__.py`, `<python>` root interpreter `<uv-root>/.venv/bin/python -I -W ignore`, `<paths>` touched files, and `<dir>` session scratch folder.
+Python targets hold `.py` and `.pyi` files under each uv root `git ls-files '*uv.lock'` lists and PEP 723 scripts beside their `.py.lock`, with `<uv-root>` naming each target's root, `<project>` uv member folder holding its `pyproject.toml`, `<package>` folder holding `__init__.py`, `<python>` root interpreter `<uv-root>/.venv/bin/python -I -W ignore`, `<paths>` touched files, `<dir>` session scratch folder, `<roots>` folders holding Python code, and `<config>` the folder holding the repository's checker configuration.
 
 ## [01]-[SKILLS]
 
@@ -11,17 +11,17 @@ Python targets hold `.py` and `.pyi` files under each uv root `git ls-files ':!:
 |  [03]   | Command line        | `python:cyclopts`                                      | Hand `sys.argv` or `argparse` parsing           |
 |  [04]   | Telemetry           | `python:telemetry`                                     | Hand logging setup, `print` diagnostics, timers |
 |  [05]   | Docstrings          | `python:document`                                      | Pass writing declarations                       |
-|  [06]   | Blender             | `blender:coding`                                       | Imports `bpy`, file under Blender uv root       |
+|  [06]   | Blender             | `blender:coding`                                       | Imports `bpy`                                   |
 |  [07]   | Blender add-on      | `blender:extensions`, `blender:interface`              | `register`, `Panel`, `Menu`, draw handlers      |
 |  [08]   | Blender output      | `blender:nodes`, `blender:render`                      | `NodeTree`, `RenderSettings`, compositor        |
-|  [09]   | Tests               | `code:test`                                            | Suite under `tests/`, no Python testing skill   |
+|  [09]   | Tests               | `code:test`                                            | Test suite, no Python testing skill             |
 
-`python:coding` states anyio forms in its concurrency reference and numpy forms in its numerics reference, both read whole with it. Members take forms their `pyproject.toml` `requires-python` lowest bound accepts. Blender roots and root libraries they install (`>=3.13`) take no 3.14 or 3.15 form.
+`python:coding` states anyio forms in its concurrency reference and numpy forms in its numerics reference, both read whole with it. Members take forms their `pyproject.toml` `requires-python` lowest bound accepts, and code Blender runs takes forms its bundled interpreter accepts.
 
 ## [02]-[SOURCES]
 
-Python targets read core packages `expression`, `msgspec`, `anyio`, and `numpy` every session, their root interpreter's standard library, and Blender's RNA, as most hand-rolled repository code restates one of them. Package reads, one command per step:
-1. Version: release each uv root locks of each core package and each package step 11 adds, as roots resolve one package apart (`anyio`, `numpy`)
+Python targets read core packages `expression`, `msgspec`, `anyio`, and `numpy` every session, their root interpreter's standard library, and Blender's RNA. Package reads, one command per step:
+1. Version: release each uv root locks of each core package and each package step 11 adds, as uv roots can resolve one package to different releases
 2. Guide: README each distribution's metadata holds, read whole, as wheels hold no agent guide, then its documentation URL through `search:web`
 3. `expression`: inventory of every public module read whole, as its results, options, collections, and effects replace hand control flow
 4. `msgspec`: inventory of every public module and each `.pyi` stub, as compiled `_core` states its signatures in stubs alone
@@ -29,7 +29,7 @@ Python targets read core packages `expression`, `msgspec`, `anyio`, and `numpy` 
 6. `numpy`: inventory of every public module, each module naming job's field (`numpy.linalg`, `numpy.random`, `numpy.fft`) read whole
 7. Member: source of one member, compiled member signature from its `.pyi` stub through `search:code`
 8. Standard library: `builtins`, `functools`, `itertools`, `operator`, `collections`, `enum`, `typing`, and job's module as inventory `<module>`
-9. Host: each RNA property and function of `bpy.types` in installed Blender with enum identifiers, as Blender roots' `bpy` wheels can trail it
+9. Host: each RNA property and function of `bpy.types` in installed Blender with enum identifiers, as a `bpy` wheel can trail it
 10. Workspace: first-party files target imports, each read whole
 11. Central manifest: dependency groups of each uv root whole, each package fitting target's job added to its project, its API read through step 3
 
@@ -42,15 +42,15 @@ rg -n '^(class|def) |^    def ' -g '*.pyi' "$(<python> -c 'import msgspec, os; p
 <python> -c "import sys; print(*sorted(sys.stdlib_module_names), sep='\n')"
 blender --background --factory-startup --python-exit-code 1 --python-expr "import bpy; print(*(f'{n}\t{kind}\t{m.identifier}\t{\" \".join(i.identifier for i in getattr(m, \"enum_items\", ()))}\t{m.description}' for n in dir(bpy.types) for rna in [getattr(getattr(bpy.types, n), 'bl_rna', None)] if rna for kind, members in (('property', rna.properties), ('function', rna.functions)) for m in members), sep='\n')" | rg '\t(property|function)\t' > <dir>/inventory-bpy.tsv
 ruff analyze graph <target> | jq -r '[.[]] | add | unique[]'
-git ls-files ':!:.config/**' '*uv.lock' && yq -p toml -oy '."dependency-groups"' <uv-root>/pyproject.toml && yq -p toml -oy '.project.dependencies' <project>/pyproject.toml
+git ls-files '*uv.lock' && yq -p toml -oy '."dependency-groups"' <uv-root>/pyproject.toml && yq -p toml -oy '.project.dependencies' <project>/pyproject.toml
 ```
 
 Reads hold by root:
-- Interpreter: `<python>` reads release its root installs, as `uv pip list` reads `VIRTUAL_ENV` mise points at root `.venv`
-- Installs: root `default-groups = "all"` installs every root catalog row, and step 3's command reads any root package with no install
+- Interpreter: `<python>` reads release its root installs, as `uv pip list` reads the environment `VIRTUAL_ENV` names
+- Installs: `[tool.uv]` `default-groups = "all"` installs every dependency group, and step 3's command reads any root package with no install
 - Imports: inventories import each module, and modules missing optional dependencies print their error in inventory and stay unread
 - Members: `<python> -m inspect` reads class members (`expression.core.option:Some.map`), as `type` aliases hold no members
-- Blender: modules importing `bpy` load inside Blender alone, read through step 9 and Blender root's `bpy-stubs`, `rna_enums` literals included
+- Blender: modules importing `bpy` load inside Blender alone, read through step 9 and `bpy-stubs`, `rna_enums` literals included
 
 ## [03]-[MAPPING]
 
@@ -63,7 +63,7 @@ Maps list what each target file declares and exports and who reads it, one comma
 6. Operations: module functions with first parameter taking a class their own file declares, each a lead for a member of the class
 7. Importers: files importing each unit module, package entry importers standing for its private modules' readers
 8. Text: sites spelling names as strings (`__all__`, `bl_idname`, `bpy.ops.<category>.<name>`, wire tags, entry points, `importlib`) and mentions
-9. Like work: clone pairs touching target across `<roots>` (`libs products plugins tools`), ranked by lines times similarity
+9. Like work: clone pairs touching target across `<roots>`, ranked by lines times similarity
 10. Nesting: block depth per site past one level, deepest first, then local `def` depth per function
 
 ```bash
@@ -80,9 +80,9 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
     | [($m | map(select(.symbolType == "field" and (.signature | test("ClassVar") | not))) | length), ($f | map(select(.signature | test("^@staticmethod"))) | length), ($f | length), $p, .name] | @tsv'
 ast-grep outline <paths> --items structure --json=stream | jq -r '.path as $p | [.items[] | select(.symbolType == "class") | .name] as $c | .items[] | select(.symbolType == "function")
     | (.signature | capture("^(async )?def \\w+(\\[[^]]*\\])?\\(\\*?\\w+: (?<t>\\w+)").t // "") as $t | select($c | index($t)) | "\($p)\t\(.name)\t\($t)"'
-ruff analyze graph --direction dependents <roots> tests | jq -r '[.[$ARGS.positional[]][]?] - $ARGS.positional | unique[]' --args <paths>
+ruff analyze graph --direction dependents <roots> | jq -r '[.[$ARGS.positional[]][]?] - $ARGS.positional | unique[]' --args <paths>
 rg -nw '<name>' .
-jscpd --config .config/jscpd.json --similarity 0.6 --min-nodes 60 --format python --reporters json --output <dir>/jscpd <roots>;
+jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format python --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 ruff check --select PLR1702 --config 'lint.pylint.max-nested-blocks=1' --output-format json <paths> |
@@ -93,12 +93,11 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
 Commands read by their own rules:
 - Exports: package entries list names they import, and step 1 prints their `__all__` size with no unlisted names
 - Levels: one run per package entry, its count read repository-wide, as products and other members read library names
-- Namespaces: entry `__all__` naming private module (`"grades"`) publishes its names as `grades.<name>`, a form `rg -w` counts
+- Namespaces: entry `__all__` naming private module (`"units"`) publishes its names as `units.<name>`, a form `rg -w` counts
 - Families: class, its default instance, and its builder print as one family (`Clock`, `CLOCK`, `clock`), one concept under each name
 - Classes: columns count fields (`ClassVar` none, `__slots__` one), static methods, and methods, `0` fields beside static methods marking a namespace
 - Clones: jscpd exits 1 whenever pairs print, and ranking reads its report regardless
 - Nesting: ruff `PLR1702` counts `if`, `for`, `while`, `try`, `with`, and `match` blocks, exiting 1 on sites past `max-nested-blocks`
-- Limits: hk rule `no-fourth-nesting-level-python` holds code to 3 levels of `if`, `for`, `while`, `match`, conditional expressions, and closures
 - Closures: outline names local `def` by its enclosing path (`completed.held.kept`), a depth neither checker reads outside control flow
 
 ## [04]-[MECHANISMS]
@@ -108,7 +107,7 @@ Python binds every name at runtime in its module or class namespace, and classes
 [NAMES]:
 - Classes: class holds its constructors (`X.of`), defaults (`X()`), shared values (`ClassVar`), and derived facts (`@property`) under one name
 - Modules: module is namespace of functions and values, `history.folder` reading as one concept where static-method classes restate it
-- Entries: entry `__all__` row naming private module (`"grades"`) exports module's whole `__all__` under one name, read as `grades.cdl`
+- Entries: entry `__all__` row naming private module (`"units"`) exports module's whole `__all__` under one name, read as `units.meter`
 - Levels: `_` makes names file-private, `_` module's `__all__` package-internal, and entry `__init__.py` `__all__` public to type checkers
 - Keys: `__name__`, `__qualname__`, enum `.name`, `msgspec.structs.fields`, `__set_name__`, and `__init_subclass__` turn declared names into keys
 - Enums: member value holds any object (data tuple `__init__` unpacks, `enum.member` callable), and iteration lists every member
@@ -158,7 +157,7 @@ Host, checker, and codec rules bind where they read code, each read from its sou
 
 ## [05]-[PATTERNS]
 
-Patterns common in repository Python are leads the map confirms before any rebuild:
+Python code repeats patterns below, each a lead the map confirms before any rebuild:
 
 | [INDEX] | [PATTERN]         | [LOOK_FOR]                                                          | [REBUILD]                                     |
 | :-----: | :---------------- | :------------------------------------------------------------------ | :-------------------------------------------- |
@@ -180,11 +179,11 @@ Rebuilds skip code matching each condition:
 - Row [01] -> local lists folding only by tuple concatenation stay local, as mutating locals is no side effect
 - Row [02] -> entry points reading a result once through `match` stay, and so do `try` blocks around awaited calls
 - Row [03] -> steps yielding to their driver per item keep loop and list, as comprehensions refuse `yield`
-- Row [04] -> classes Blender registers or readers pass as values (`place=(RenderHistory, key)`) stay classes
+- Row [04] -> classes Blender registers or readers pass as values (`place=(History, key)`) stay classes
 - Row [04] -> fieldless cases overriding static methods of their base (`MirrorBall` under `Panorama`) are union cases and stay
 - Row [05] -> functions hosts or registries call by name, or reading each of their records alike, stay module functions
 - Row [06] -> handle holders needing `field(compare=False, repr=False)` keep frozen `dataclass`, and services owning mutable state keep their class
-- Row [07] -> values of other types built from `X` (`InterfacePanel.of("clock", Clock())`) and functions doing other jobs keep their own names
+- Row [07] -> values of other types built from `X` (`Panel.of("clock", Clock())`) and functions doing other jobs keep their own names
 - Row [08] -> keys hosts spell outside identifier rules (`"Standard Modal Map"`) stay one literal their readers share
 - Row [09] -> identifiers Blender or wire formats spell keep their value, and arms computing different results over shared data stay one `match`
 - Row [10] -> wire records differing from their domain record in names, units, or nesting stay
@@ -193,18 +192,18 @@ Rebuilds skip code matching each condition:
 
 ## [06]-[CHECK]
 
-Check per pass, each command its own background call, `--files` taking `<paths>` joined by commas:
+Check per pass, each command its own background call, `<fix>` and `<check>` naming the repository's own fix and check commands:
 
 ```bash
-hk fix <paths>
-nx affected -t check --files=<paths> --exclude=rasm
-nx run <root-project>:check--ty
+<fix> <paths>
+<check> <paths>
+ty check --project <uv-root> <paths>
 ty check --python "$(uv python find --script <script>)" <script>
 ```
 
-Warning: `uv run --exact --package <member>` run by hand syncs root `.venv` to one member and uninstalls every other package, as check targets run it under their own `UV_PROJECT_ENVIRONMENT`. Checks run through `nx` alone, and removed environments return through the `run` command of their `.config/mise.toml` `[deps.<row>]` row (`uv`, `blender`, `darkroom`):
-- Scope: passes exclude root project `rasm`, as its repository-wide knip, jscpd, and cargo-deny fail on other work in shared working trees
-- Types: `<paths>` in root or Blender root members -> `rasm:check--ty` or `rasm-blender:check--ty`, targets `nx affected` never selects
-- Manifest: `<paths>` holding `pyproject.toml` or `uv.lock` -> `nx affected` line without `--exclude=rasm`, `check--uv` running `uv lock --check`
-- Blender: `check--blender` of extension projects validates them with Blender's own validator inside `nx affected` run
-- Plugin script: PEP 723 scripts under `plugins/` in no uv root -> `ty` line over each, `hk fix` running ruff
+Warning: `uv run --exact --package <member>` syncs root `.venv` to one member and uninstalls every other package unless `UV_PROJECT_ENVIRONMENT` names an environment of its own, and `uv sync --locked --all-packages` in the root restores it:
+- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they fail on other work in shared working trees
+- Types: `<paths>` in a uv root -> `ty` line over that root
+- Manifest: `<paths>` holding `pyproject.toml` or `uv.lock` -> `uv lock --check` in its root, and repository-wide checks run too
+- Blender: extension projects -> `blender --command extension validate <folder>`, Blender's own validator
+- Script: PEP 723 scripts in no uv root -> `ty` line over each, with `ruff check --fix` and `ruff format`

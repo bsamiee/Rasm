@@ -22,6 +22,11 @@ namespace rasm::rhino {
 template <auto First, auto... Rest>
 concept Enumerators = std::is_enum_v<decltype(First)> && (std::same_as<decltype(First), decltype(Rest)> && ...);
 
+template <typename... Cases>
+struct Overloaded : Cases... {
+    using Cases::operator()...;
+};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Face, typename Sdk>

@@ -58,7 +58,10 @@ internal sealed record GeneratedLayer(BlendingMode Mode, float Exposure) {
     public static GeneratedLayer Added { get; } = Default with { Mode = BlendingMode.Add };
 
     public PixelPass Over(PixelPass input, PixelPass layer, float opacity = 1f) =>
-        Mode.Composite(input, Exposure is 0f ? layer : new PixelPass.Point(layer, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(float.Exp2(Exposure))))), opacity, []);
+        (Exposure is 0f ? layer : new PixelPass.Point(layer, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(float.Exp2(Exposure)))))) switch {
+            var gained when Mode == BlendingMode.Normal => Mode.Composite(input, gained, opacity, []),
+            var gained => Mode.Mixed(input, gained, opacity, [new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(gained), Inverted: false)]).IfNone(input),
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

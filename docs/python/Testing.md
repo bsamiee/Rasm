@@ -16,7 +16,7 @@ Effects of root `[tool.pytest]` options:
 - `strict = true` enables every strictness option of the installed pytest, later ones included, and `uv.lock` pins pytest
 - `timeout` fails a test running past its seconds through pytest-timeout, and `--disable-socket --allow-unix-socket` fails each network connection
 - `randomly` shuffles test order per run and prints the `--randomly-seed` value that reruns it
-- `cache_dir = "$PYTEST_CACHE_DIR"` takes the folder from mise `[env]`, as pytest expands variables there and reads no cache variable
+- `cache_dir = ".cache/pytest"` holds the cache of runs `@rasm/nx-uv` does not start
 - Plugins `-p` names that pytest cannot find exit with code 4
 - `rootdir` sets node ids and the cache folder and never changes `sys.path`
 - Suites under a Blender root list each plugin the table loads, as their environment installs no root dependency group

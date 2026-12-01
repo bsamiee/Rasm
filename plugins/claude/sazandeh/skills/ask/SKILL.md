@@ -95,7 +95,7 @@ Fields:
 HTML, images, Mermaid, and emoji refuse, and content over 2000 units goes on an artifact page the question links.
 
 ```yaml
-- decide: Which date library should @rasm/time wrap? It replaces three hand-rolled parsers.
+- decide: Which date library should the time module wrap? It replaces three hand-rolled parsers.
   header: Library
   recommended: date-fns
   options:

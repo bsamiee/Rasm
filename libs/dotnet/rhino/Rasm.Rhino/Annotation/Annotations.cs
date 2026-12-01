@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Rasm.Rhino.Annotation.Styles;
+using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Document.Tables;
+using Rasm.Rhino.Persistence;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -24,10 +26,20 @@ public static class Annotations {
         select annotation;
 
     [SupportedOSPlatform("macos27.0")]
-    public static unsafe IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<Guid> page, Option<ObjectAttributes> attributes = default) =>
-        (from held in use(() => attributes.Match(Some: static given => given.Duplicate(), None: doc.CreateDefaultAttributes))
+    public static unsafe Preference<Option<Guid>> DimensionLayer(RhinoDoc doc) =>
+        Preferences.Of(
+            Native.Call<Guid>(doc, (_, layer) => NativeMethods.rasm_rhino_document_dimension_layer_exchange(doc.RuntimeSerialNumber, null, layer)).Map(Conversions.Present),
+            layer => Native.Call<Unit>(doc, (_, _) => {
+                Guid written = Conversions.Unset(layer);
+                return NativeMethods.rasm_rhino_document_dimension_layer_exchange(doc.RuntimeSerialNumber, &written, null);
+            }),
+            Some(Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit))));
+
+    [SupportedOSPlatform("macos27.0")]
+    public static IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<Guid> page) =>
+        (from held in use(doc.CreateDefaultAttributes)
          from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
-         from layer in Native.Find<Guid>(doc, (_, found) => NativeMethods.rasm_rhino_document_dimension_layer_read(doc.RuntimeSerialNumber, found))
+         from layer in DimensionLayer(doc).Read
          from layered in IO.lift(() => layer.Iter(dimension => held.LayerIndex = doc.Layers.FindId(dimension).Index))
          from id in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
          select id).Bracket();

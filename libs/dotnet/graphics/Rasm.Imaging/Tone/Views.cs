@@ -1,5 +1,7 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Pixels;
 using TinyEXR;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -25,12 +27,40 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
         Encoding.Transfer is Transfer.Pq signal && (source > Peak || black is not 0f) ? new ColorTransform.Eetf(source, Peak, black, kneeOffset, signal) : None;
 }
 
-public sealed partial record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
+public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
 
     // --- [FORMATION]
 
     public ColorTransform Formed(ColorEncoding source, ColorEncoding target) =>
         ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
+
+    // --- [LEGEND]
+
+    public PixelPass Legend(ColorEncoding working, float low, float high, PixelExtent samples) =>
+        new PixelPass.Point(
+            new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, samples, samples, block => {
+                Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
+                for (int x = 0; x < ramp.Length; x++)
+                    ramp[x] = new Vector4(new Vector3((float)x / (ramp.Length - 1)), 1f);
+            }))),
+            ColorTransform.Of([
+                new ColorTransform.Log(LogCurve.Allocation(float.Log2(Metering.MiddleGray) + low, float.Log2(Metering.MiddleGray) + high, 0f), Inverted: true),
+                Formed(working, Signal.IfNone(working)),
+            ]));
+
+    public static Seq<(Vector4 Color, float Low, float High)> Bands(ReadOnlySpan<Vector4> rendered, float low, float high) {
+        (Seq<(Vector4 Color, float Low, float High)> bands, int start, float step) = ([], 0, (high - low) / (rendered.Length - 1));
+        for (int at = 1; at <= rendered.Length; at++) {
+            if (at < rendered.Length && rendered[at] == rendered[start])
+                continue;
+            if (at - start > 1)
+                bands = bands is [.., var last] && last.Color == rendered[start]
+                    ? bands.Take(bands.Count - 1).Add(last with { High = low + ((at - 1) * step) })
+                    : bands.Add((rendered[start], low + (start * step), low + ((at - 1) * step)));
+            start = at;
+        }
+        return bands;
+    }
 
     // --- [TABLES]
 
@@ -62,6 +92,10 @@ public sealed partial record ViewTransform(ColorEncoding Scene, Seq<ColorTransfo
     // --- [CURVES]
 
     public static ViewTransform PbrNeutral { get; } = Of(new(Gamut.StandardRgb, new Transfer.Linear()), new ColorTransform.PbrNeutral());
+
+    public static Fin<ViewTransform> Aces(DisplayDevice device) =>
+        AcesRendering.Of(device).Map(rendering => new ViewTransform(
+            new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), [new ColorTransform.Aces(rendering)], Some(new ColorEncoding(device.LimitingGamut, new Transfer.Linear()))));
 
     public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default) =>
         (basis.Inset(inset, rotation), basis.Inset(purity * inset, rotation)).Apply((rendering, recovery) => new ColorEncoding(basis, new Transfer.Linear()) switch {

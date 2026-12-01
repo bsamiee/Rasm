@@ -1,4 +1,7 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document.Tables;
 using Rasm.Rhino.Viewport;
 using Rhino;
@@ -18,6 +21,51 @@ public abstract partial record PickRegion {
 }
 
 public sealed record PickRequest(ViewportTarget Viewport, PickRegion Region, PickMode PickMode, bool PickGroupsEnabled, bool SubObjectSelectionEnabled);
+
+public sealed class PickCandidate {
+    internal PickCandidate(RasmRhinoPickFilterEvent candidate) => this.candidate = candidate;
+
+    private readonly RasmRhinoPickFilterEvent candidate;
+
+    public Option<RhinoObject> Object => Optional(RhinoObject.FromRuntimeSerialNumber(candidate.@object));
+
+    public ObjectType ObjectType => candidate.object_type;
+
+    public Option<RhinoView> View => Optional(RhinoView.FromRuntimeSerialNumber(candidate.view));
+
+    public PickStyle PickStyle => candidate.style;
+
+    public PickMode PickMode => candidate.mode;
+
+    public bool PickGroupsEnabled => candidate.flags.HasFlag(RasmRhinoPickFlagBits.PickGroups);
+
+    public bool SubObjectSelectionEnabled => candidate.flags.HasFlag(RasmRhinoPickFlagBits.SubObjectSelection);
+}
+
+public sealed record PickFilterDefinition {
+    public GeometryAttributeFilter GeometryAttributeFilter { get; init; }
+
+    public Func<PickCandidate, bool> IsAcceptableCandidate { get; init; } = static _ => true;
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+file sealed class PickFilter : IDisposable {
+    public PickFilter(PickFilterDefinition definition) =>
+        (this.definition, getter) = (definition, new Lazy<GetObject>(() => new GetObject { GeometryAttributeFilter = definition.GeometryAttributeFilter }, LazyThreadSafetyMode.None));
+
+    private readonly PickFilterDefinition definition;
+    private readonly Lazy<GetObject> getter;
+
+    public bool Accepts(PickCandidate candidate) =>
+        (definition.GeometryAttributeFilter is 0 || candidate.Object.Exists(target => getter.Value.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset)))
+        && definition.IsAcceptableCandidate(candidate);
+
+    public void Dispose() {
+        if (getter.IsValueCreated)
+            getter.Value.Dispose();
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,4 +120,21 @@ public static class Selections {
             Fault.Unless(call(reference) is not 0, RhinoReason.Declined, reference.ObjectId, index)))).As()
         from captures in references.TraverseM(PickCapture.Of).As()
         select captures;
+
+    // --- [FILTERS]
+
+    [SupportedOSPlatform("macos27.0")]
+    public static unsafe IO<Unit> Filter(PickFilterDefinition definition) =>
+        IO.lift(() => new PickFilter(definition))
+            .Bind(filter => Native.Register(definition, filter, static (session, context, handle) =>
+                NativeMethods.rasm_rhino_input_pick_filter_register(session, new RasmRhinoPickFilterCallbacks { on = &Decide, released = &Native.Released, context = context }, handle)))
+            .Map(static _ => unit);
+
+    [SupportedOSPlatform("macos27.0")]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe RasmRhinoStatus Decide(void* context, RasmRhinoPickFilterEvent* candidate) =>
+        Native.Dispatch<PickFilter>(context, filter => IO.lift(() => {
+            *candidate->accepted = filter.Accepts(new PickCandidate(*candidate)) ? 1U : 0U;
+            return RasmRhinoStatus.Done;
+        }));
 }

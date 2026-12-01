@@ -1,24 +1,19 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
+using Rasm.Metal;
+using Rasm.Metal.Encoding;
 using UnitsNet;
 
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct GlitchOffsets(
-    Vector2 Block, Vector2 Shift, float Jitter, float Density, float Tear, float TearPeriod, uint Blocked, HashSeed Seed);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct GlitchCorruption(Vector2 Block, float Density, float Luma, float Chroma, HashSeed Seed);
 
 internal sealed record PixelSort(SortMetric Key, float Low, float High, SortDirection Direction) : IPixelStage<PixelSort> {
     public static PixelSort Default { get; } = new(SortMetric.Luma, 0f, 0.3f, SortDirection.Right);
@@ -39,8 +34,8 @@ internal sealed record CodecDamage(int Quality, JpegColor ColorType, int Generat
     public static Fin<Option<PixelPass>> Pass(CodecDamage state, PixelPass input, PassContext context) =>
         state.Coded.Traverse(lines =>
                 PixelExtent.Validated(int.CreateSaturating(double.Max(1d, double.Round((double)context.Extent.Width * lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As()
-            .Map(size => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(
-                new RasterCodec.Jpeg(state.Quality, state.ColorType), state.Generations, size, VideoStandard.Encoding(context)))));
+            .Bind(size => RasterCodec.Jpeg.Validated(state.Quality, state.ColorType).Map(codec => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(
+                codec, state.Generations, size, VideoStandard.Encoding(context))))));
 }
 
 internal sealed record Glitch(
@@ -90,19 +85,23 @@ internal sealed record Glitch(
         (Split is not 0f, Moves, Plane: Offsets(context)) switch {
             (true, _, var plane) => Some<PixelPass>(new PixelPass.Warped(
                 input,
-                CoordinateMap.Integrated(
-                    context.Integration,
-                    tau => Sample(plane, 1d - Slide + (Slide * tau), Vector4.UnitX),
-                    tau => Sample(plane, (Slide * (1d - tau)) - 1d, Vector4.UnitZ))
+                (CoordinateMap.Integrated(context.Integration, tau => Sample(plane, 1d - Slide + (Slide * tau), Vector4.UnitX))
+                    + CoordinateMap.Integrated(context.Integration, tau => Sample(plane, (Slide * (1d - tau)) - 1d, Vector4.UnitZ)))
                 .Add(Sample(plane, 0d, new Vector4(0f, 1f, 0f, 1f))))),
             (false, true, var plane) => Some<PixelPass>(new PixelPass.Warped(input, [new WarpSample(Moved(plane), Vector4.One)])),
             (false, false, _) => None,
         };
 
     private PixelPass.Kernel Offsets(PassContext context) =>
-        new(new PixelKernel<GlitchOffsets>(new GlitchOffsets(
-                Block(context.Extent), new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), SplitJitter, BlockDensity, (float)Tear.Pixels(context.Extent),
-                (float)TearPeriod.Pixels(context.Extent), Convert.ToUInt32(Blocks), new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream))),
+        new(new PixelKernel<GlitchOffsets>(new GlitchOffsets {
+            Block = Block(context.Extent),
+            Shift = new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)),
+            Jitter = SplitJitter,
+            Density = BlockDensity,
+            Tear = (float)Tear.Pixels(context.Extent),
+            TearPeriod = (float)TearPeriod.Pixels(context.Extent),
+            Seed = Field(context),
+        }),
             [], context.Extent);
 
     private WarpSample Sample(PixelPass.Kernel plane, double share, Vector4 gains) =>
@@ -116,9 +115,16 @@ internal sealed record Glitch(
     private CoordinateMap.Offsets Moved(PixelPass.Kernel plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
 
     private PixelPass.Kernel Corrupted(PixelPass signal, PassContext context) =>
-        new(new PixelKernel<GlitchCorruption>(new GlitchCorruption(
-                Block(context.Extent), BlockDensity, LumaCorruption, ChromaCorruption, new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream))),
+        new(new PixelKernel<GlitchCorruption>(new GlitchCorruption {
+            Block = Block(context.Extent),
+            Density = BlockDensity,
+            Luma = LumaCorruption,
+            Chroma = ChromaCorruption,
+            Seed = Field(context),
+        }),
             [signal], context.Extent);
 
     private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
+
+    private SeedTerms Field(PassContext context) => new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream).Terms;
 }

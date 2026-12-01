@@ -2,7 +2,7 @@
 
 ## [01]-[IMPORTS]
 
-Root `Package.swift` builds every target under strict memory safety with warnings as errors. Pointer parameters, `Unmanaged`, and `unsafeDowncast` make an expression unsafe, and C functions taking CF objects and scalars alone need no marker (`CFGetTypeID`, `AXValueGetType`, `CFRunLoopAddSource`):
+Targets build under strict memory safety (`.strictMemorySafety()`) with warnings as errors. Pointer parameters, `Unmanaged`, and `unsafeDowncast` make an expression unsafe, and C functions taking CF objects and scalars alone need no marker (`CFGetTypeID`, `AXValueGetType`, `CFRunLoopAddSource`):
 
 ```swift
 @unsafe @preconcurrency import ApplicationServices
@@ -27,7 +27,7 @@ extension AXUIElement {
 |  [02]   | Closure passed to `withUnsafeMutableBytes` | Own `unsafe` inside, as an outer marker stops at its braces         |
 |  [03]   | `guard` or `if` condition list             | One `unsafe` per clause reading a pointer                           |
 |  [04]   | Binary operator, `??`, or ternary          | `unsafe` leading the whole expression, refused right of an operator |
-|  [05]   | Expression with no unsafe use              | None, an extra marker warns and the package raises it to error      |
+|  [05]   | Expression with no unsafe use              | None, an extra marker warns and warnings as errors fail it          |
 
 ## [02]-[CORE_FOUNDATION_VALUES]
 

@@ -52,7 +52,7 @@ PIXI_WORKSPACE_MANIFEST = "{{config_root}}/.config/pixi.toml"
 
 # --- [ARTIFACTS]
 
-DOTNET_DbgMiniDumpName = "{{ env.ARTIFACTS_DIR }}/dotnet/dumps/%e-%p.dmp"
+DOTNET_DbgMiniDumpName = "{{ env.ARTIFACTS_DIR }}/dotnet/%e-%p.dmp"
 FOUNDRY_OUTPUT_DIR     = "{{ env.ARTIFACTS_DIR }}/foundry"
 
 # --- [CACHES]
@@ -68,7 +68,6 @@ NODE_COMPILE_CACHE             = "{{ env.CACHE_DIR }}/node"
 NX_WORKSPACE_DATA_DIRECTORY    = "{{ env.CACHE_DIR }}/nx/workspace-data"
 PLAYWRIGHT_BROWSERS_PATH       = "{{ env.CACHE_DIR }}/playwright/browsers"
 PLAYWRIGHT_TRANSFORM_CACHE_DIR = "{{ env.CACHE_DIR }}/playwright/transform"
-PYTEST_CACHE_DIR               = "{{ env.CACHE_DIR }}/pytest"
 RUFF_CACHE_DIR                 = "{{ env.CACHE_DIR }}/ruff"
 RYL_SCHEMA_ALLOWED_ORIGINS     = "https://www.schemastore.org"
 RYL_SCHEMA_CACHE_DIR           = "{{ env.CACHE_DIR }}/ryl/schemas"
@@ -81,7 +80,6 @@ X_VCPKG_REGISTRIES_CACHE       = "{{ env.CACHE_DIR }}/vcpkg/registries"
 
 # --- [INSTALLED_TOOLS]
 
-CODELLDB_PATH      = { tools = true, value = '''{% set codelldb = tools["github:vadimcn/codelldb"]?.path %}{% if codelldb %}{{ codelldb }}/extension/adapter/codelldb{% endif %}''' }
 GHIDRA_INSTALL_DIR = { tools = true, value = '{{ tools["github:NationalSecurityAgency/ghidra"]?.path or "" }}' }
 JAVAC_PLUGINS      = { tools = true, value = '{% for jar in ["checker-qual", "dataflow-errorprone", "dataflow-nullaway", "error-prone", "jspecify", "nullaway"] %}{% set tool = tools["http:" ~ jar]?.path %}{% if tool %}{{ tool }}/{{ jar }}.jar{% if not loop.last %}:{% endif %}{% endif %}{% endfor %}' }
 VCPKG_ROOT         = { tools = true, value = '{{ tools["github:microsoft/vcpkg-tool"]?.path or "" }}' }
@@ -112,6 +110,7 @@ RUSTUP_AUTO_INSTALL         = "0"
 RUSTUP_TOOLCHAIN            = false
 SHELLCHECK_OPTS             = "--rcfile={{config_root}}/.config/shellcheckrc"
 SWIFT_BACKTRACE             = "enable=yes,interactive=no,warnings=suppressed"
+TEST_RUNNER_SWIFT_BACKTRACE = "enable=yes,interactive=no"
 UV_PYTHON_PREFERENCE        = "only-managed"
 VCPKG_DISABLE_METRICS       = "1"
 VCPKG_FORCE_SYSTEM_BINARIES = "1"
@@ -156,8 +155,9 @@ run     = "pixi run --locked uv sync --locked --all-packages"
 sources = []
 
 [deps.vcpkg]
-outputs = [".cache/vcpkg/registries"]
-run     = '''node -e "require('node:fs').mkdirSync(process.env.X_VCPKG_REGISTRIES_CACHE, { recursive: true })"'''
+outputs = [".cache/vcpkg/registries", ".cache/vcpkg/functions/installed"]
+run     = '''node -e "const { globSync, mkdirSync, readFileSync } = require('node:fs'); const { execFileSync } = require('node:child_process'); const { join } = require('node:path'); const root = join(process.env.CACHE_DIR, 'vcpkg', 'functions'); mkdirSync(process.env.X_VCPKG_REGISTRIES_CACHE, { recursive: true }); const ports = globSync('.config/cmake/ports/*/vcpkg.json').map((manifest) => JSON.parse(readFileSync(manifest, 'utf8'))).flatMap((port) => [port.dependencies, ...Object.values(port.features ?? {}).map((feature) => feature.dependencies)].flat()).filter((dependency) => dependency?.host).map((dependency) => dependency.name); execFileSync('vcpkg', ['x-set-installed', ...new Set(ports), '--x-install-root=' + join(root, 'installed'), '--x-buildtrees-root=' + join(root, 'buildtrees'), '--x-packages-root=' + join(root, 'packages')], { stdio: 'inherit' })"'''
+sources = ["vcpkg.json", ".config/cmake/ports/*/vcpkg.json"]
 
 # --- [HOOKS] ----------------------------------------------------------------------------
 
@@ -193,18 +193,15 @@ usvg       = "github:linebender/resvg"
 
 ast-grep                  = "latest"
 carapace                  = "latest"
-duckdb                    = "latest"
 fd                        = "latest"
 "github:harehare/mq"      = "latest"
 "http:tree-sitter-python" = { depends = ["node", "tree-sitter"], format = "tar.gz", os = ["unix"], postinstall = { run = "{{ vars.tree_sitter_parser }}", when = "always" }, strip_components = 1, url = "https://static.crates.io/crates/tree-sitter-python/tree-sitter-python-{{ version }}.crate", version = "latest", version_json_path = ".versions[].num", version_list_url = "https://crates.io/api/v1/crates/tree-sitter-python/versions", version_order = "semver" }
 "http:tree-sitter-rust"   = { depends = ["node", "tree-sitter"], format = "tar.gz", os = ["unix"], postinstall = { run = "{{ vars.tree_sitter_parser }}", when = "always" }, strip_components = 1, url = "https://static.crates.io/crates/tree-sitter-rust/tree-sitter-rust-{{ version }}.crate", version = "latest", version_json_path = ".versions[].num", version_list_url = "https://crates.io/api/v1/crates/tree-sitter-rust/versions", version_order = "semver" }
 "http:tree-sitter-swift"  = { depends = ["tree-sitter"], format = "tar.gz", os = ["unix"], postinstall = { run = "{{ vars.tree_sitter_parser }}", when = "always" }, strip_components = 1, url = "https://static.crates.io/crates/tree-sitter-swift/tree-sitter-swift-{{ version }}.crate", version = "latest", version_json_path = ".versions[].num", version_list_url = "https://crates.io/api/v1/crates/tree-sitter-swift/versions", version_order = "semver" }
-hyperfine                 = "latest"
 jq                        = "latest"
 ripgrep                   = "latest"
 sd                        = "latest"
 tree-sitter               = "latest"
-xh                        = "latest"
 yq                        = "latest"
 
 # --- [CHECKERS]
@@ -239,6 +236,7 @@ cargo-deny                          = "latest"
 cargo-insta                         = "latest"
 cargo-nextest                       = "latest"
 "cargo:cargo-edit"                  = "latest"
+"cargo:cargo-mutants"               = "latest"
 cmake                               = "latest"
 "conda:clang-format"                = { os = ["macos"], version = "latest" }
 "conda:clang-tools"                 = { depends = ["conda:clangxx"], os = ["macos"], postinstall = { run = 'resources="$(clang++ -print-resource-dir)" && mkdir -p "$MISE_TOOL_INSTALL_PATH/lib/clang" && ln -sfn "$resources" "$MISE_TOOL_INSTALL_PATH/lib/clang/${resources##*/}"', when = "always" }, version = "latest" }
@@ -247,9 +245,10 @@ cmake                               = "latest"
 dotnet                              = "latest"
 "dotnet:ClangSharpPInvokeGenerator" = "latest"
 "github:llvm/llvm-project"          = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
-"github:microsoft/vcpkg-tool"       = { additional_asset_patterns = ["vcpkg-standalone-bundle.tar.gz"], bin = "vcpkg", version = "latest" }
+"github:microsoft/vcpkg-tool"       = { additional_asset_patterns = ["vcpkg-standalone-bundle.tar.gz"], bin = "vcpkg", depends = ["node"], postinstall = { run = '''node -e "const { cpSync, globSync, rmSync } = require('node:fs'); const { join } = require('node:path'); const source = join(process.env.MISE_TOOL_INSTALL_PATH, 'scripts', 'cmake'); const target = join(process.env.CACHE_DIR, 'vcpkg', 'functions', 'scripts'); rmSync(target, { recursive: true, force: true }); globSync('vcpkg_*.cmake', { cwd: source }).forEach((name) => cpSync(join(source, name), join(target, name)))"''', when = "always" }, version = "latest" }
 "http:emsdk"                        = { bin_path = "upstream/emscripten", depends = ["uv"], postinstall = { run = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}uv run --directory "{{ at }}" emsdk.py install {{ version }} && uv run --directory "{{ at }}" emsdk.py activate {{ version }}''', when = "always" }, strip_components = 1, url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/{{ version }}.tar.gz", version = "4.0.13" }
 "http:rhino-sdk-cpp"                = { os = ["macos"], strip_components = 1, url = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{{ version }}.tar.gz", version = "latest", version_expr = 'fromJSON(body) | map({ trimPrefix(#.name, "v") }) | sortVersions()', version_list_url = "https://api.github.com/repos/mcneel/rhino_sdk_cpp/tags?per_page=100" }
+"http:lldb"                         = { bin_path = "bin", filter_bins = ["lldb-dap"], os = ["macos"], postinstall = { run = 'find "$MISE_TOOL_INSTALL_PATH" -mindepth 2 -maxdepth 2 ! -name "lldb*" ! -name "liblldb*" ! -name "debugserver" -exec rm -rf {} +', when = "always" }, strip_components = 1, url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-{{ version }}/LLVM-{{ version }}-macOS-ARM64.tar.zst", version = "latest", version_expr = 'fromJSON(body) | filter(not #.prerelease and any(#.assets, #.name endsWith "-macOS-ARM64.tar.zst")) | map({ trimPrefix(#.tag_name, "llvmorg-") }) | sortVersions()', version_list_url = "https://api.github.com/repos/llvm/llvm-project/releases?per_page=30" }
 "http:rustc-source"                 = { os = ["unix"], postinstall = { run = 'rm -rf "$MISE_TOOL_INSTALL_PATH/src/llvm-project" && ln -sfn "$MISE_TOOL_INSTALL_PATH" "$MISE_CONFIG_ROOT/.cargo/rustc-source"', when = "always" }, strip_components = 1, url = "https://static.rust-lang.org/dist/{{ version }}/rustc-nightly-src.tar.xz", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] | trim_start(pat='nightly-') }}" }
 java                                = "latest"
 make                                = { os = ["windows"], version = "latest" }
@@ -261,13 +260,14 @@ uv                                  = "latest"
 
 # --- [DIAGNOSTICS]
 
-"dotnet:dotnet-counters"    = "latest"
-"dotnet:dotnet-dump"        = "latest"
-"dotnet:dotnet-stack"       = "latest"
-"dotnet:dotnet-trace"       = "latest"
-"dotnet:ilspycmd"           = { postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}dotnet tool uninstall ilspycmd --tool-path "{{ at }}/bin" && dotnet tool install ilspycmd --tool-path "{{ at }}/bin" --version {{ version }} --allow-roll-forward''', version = "latest" }
-"github:Samsung/netcoredbg" = "latest"
-"github:vadimcn/codelldb"   = { bin_path = "extension/adapter", format = "zip", os = ["macos"], version = "latest" }
+"dotnet:dotnet-counters"           = "11.0.757901"
+"dotnet:dotnet-dump"               = "11.0.757901"
+"dotnet:dotnet-stack"              = "11.0.757901"
+"dotnet:dotnet-trace"              = "11.0.757901"
+"dotnet:ilspycmd"                  = { postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}dotnet tool uninstall ilspycmd --tool-path "{{ at }}/bin" && dotnet tool install ilspycmd --tool-path "{{ at }}/bin" --version {{ version }} --allow-roll-forward''', version = "latest" }
+"github:microsoft/vscode-js-debug" = { asset_pattern = "js-debug-dap-*.tar.gz", bin_path = "js-debug/src", version = "latest" }
+"github:vadimcn/codelldb"          = { bin_path = "extension/adapter", format = "zip", os = ["macos"], version = "latest" }
+"github:viewizard/dncdbg"          = { matching_regex = '^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$', version = "latest" }
 
 # --- [CONTAINERS]
 

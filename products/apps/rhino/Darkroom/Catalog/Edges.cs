@@ -120,7 +120,7 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
         .Traverse(drawn =>
             from taper in state.TaperNear.Traverse(near =>
                 from ramp in RampLight.Of(state.TaperRamp, context.Working)
-                from table in RampLight.Table(ramp.Samples, context)
+                from table in KernelTables.Data(toSeq(ramp.Samples))
                 select (near.Meters.ToDouble(), table)).As()
             from lines in toSeq(LineClass.Items).Traverse(line => line.Stroke(state) switch {
                 var stroke => ContourWidth.Of(stroke.Width.Pixels(context.Extent), stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)

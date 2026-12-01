@@ -32,7 +32,7 @@ const singleExecutable = Effect.fnUntraced(function* (entry: string, name: strin
                 ssr: true,
                 emitAssets: true,
                 minify: 'oxc',
-                sourcemap: 'hidden',
+                sourcemap: true,
                 rolldownOptions: {
                     input: { [name]: entry },
                     output: {
@@ -64,9 +64,12 @@ const singleExecutable = Effect.fnUntraced(function* (entry: string, name: strin
                     { fileName: `${name}.zip`, source: archive },
                     {
                         fileName: 'main.mjs',
-                        source: `import { enableCompileCache, flushCompileCache } from 'node:module';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\nimport { env } from 'node:process';\nenableCompileCache(join(env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'node-compile-cache'), ${JSON.stringify(owner.name)}));\nawait import(${JSON.stringify(`./${name}.mjs`)});\nflushCompileCache();\n`,
+                        source: `import { enableCompileCache, flushCompileCache } from 'node:module';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\nimport { env, report } from 'node:process';\nObject.assign(report, { compact: true, excludeEnv: true, filename: 'stderr', reportOnFatalError: true, reportOnUncaughtException: true });\nenableCompileCache(join(env.NODE_COMPILE_CACHE ?? join(tmpdir(), 'node-compile-cache'), ${JSON.stringify(owner.name)}));\nawait import(${JSON.stringify(`./${name}.mjs`)});\nflushCompileCache();\n`,
                     },
-                    { fileName: 'sea.json', source: JSON.stringify({ main: join(dir, 'main.mjs'), mainFormat: 'module', output: join(dir, name), useVfs: true, vfsArchive: join(dir, `${name}.zip`), execArgv: ['--disable-warning=ExperimentalWarning'], execArgvExtension: 'none' }) },
+                    {
+                        fileName: 'sea.json',
+                        source: JSON.stringify({ main: join(dir, 'main.mjs'), mainFormat: 'module', output: join(dir, name), useVfs: true, vfsArchive: join(dir, `${name}.zip`), execArgv: ['--disable-warning=ExperimentalWarning'], execArgvExtension: 'none' }),
+                    },
                 ]),
                 Effect.flatMap(Effect.forEach((asset) => Effect.sync(() => this.emitFile({ type: 'asset', ...asset })), { discard: true })),
                 Effect.runPromiseWith(context),

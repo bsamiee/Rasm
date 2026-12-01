@@ -6,16 +6,16 @@ State reduced from events of independent sources is one fold: each source maps i
 
 ```swift
 enum Change: Sendable {
-    case listed(OrderedDictionary<Instance, InstanceState>)
-    case watched(instance: Instance, state: InstanceState)
+    case listed(OrderedDictionary<Job, JobState>)
+    case watched(job: Job, state: JobState)
 }
 
-func states(of changes: some AsyncSequence<Change, Never> & Sendable) -> some AsyncSequence<OrderedDictionary<Instance, InstanceState>, Never> & Sendable {
-    changes.reductions(into: (listed: OrderedDictionary<Instance, InstanceState>(), watched: OrderedDictionary<Instance, InstanceState>())) { held, change in
+func states(of changes: some AsyncSequence<Change, Never> & Sendable) -> some AsyncSequence<OrderedDictionary<Job, JobState>, Never> & Sendable {
+    changes.reductions(into: (listed: OrderedDictionary<Job, JobState>(), watched: OrderedDictionary<Job, JobState>())) { held, change in
         held.watched.removeAll { _, state in state.is(\.exited) }
         switch change {
             case .listed(let listing): held.listed = listing
-            case .watched(let instance, let state): held.watched[instance] = state
+            case .watched(let job, let state): held.watched[job] = state
         }
     }
     .map { held in held.listed.merging(held.watched) { _, watched in watched } }
@@ -23,7 +23,7 @@ func states(of changes: some AsyncSequence<Change, Never> & Sendable) -> some As
 }
 ```
 
-`Instance` names one running process, and `InstanceState` is a `@CasePathable` enum of `running`, `failed`, and `exited`. A periodic listing of every process and the reports of watched processes merge into `changes`, and a watched report wins over the listing:
+`Job` names one running process, and `JobState` is a `@CasePathable` enum of `running`, `failed`, and `exited`. A periodic listing of every process and the reports of watched processes merge into `changes`, and a watched report wins over the listing:
 - Arms write the part their event replaces, and a rule every event applies (dropping exited watches) runs before the `switch`
 - Held state is cases and keyed tables, and a record of flags each arm tests and resets becomes one case per state
 - `reductions` emits after each event and never its initial value, `chain([initial].async, <fold>)` serves a consumer reading state before the first event
@@ -61,13 +61,13 @@ let parents: [Int: Int] = Dictionary(uniqueKeysWithValues: walk.compactMap { ste
 Recursive values are enums with cases holding `Self` or a collection of it. `indirect case` marks each case holding `Self` by value, as `indirect enum` boxes every payload case on the heap, and a `[Self]` or `[String: Self]` payload stores its elements out of line with no marker. Interpretations recurse in one member that passes each child the context its parent decides, independent children accumulate every failure through `traverse` and `combine`, and a step reading their results binds after them:
 
 ```swift
-enum AppleEventValue: Sendable {
+enum ScriptValue: Sendable {
     case number(Double)
     case text(String)
     case list([Self])
     indirect case specifier(want: DescType, key: Self, from: Self)
 
-    func descriptor(as types: Set<String>) -> Result<NSAppleEventDescriptor, AggregateError<AppleEventFailure>> {
+    func descriptor(as types: Set<String>) -> Result<NSAppleEventDescriptor, AggregateError<ScriptFailure>> {
         switch self {
             case .number(let value): .success((types.contains("integer") ? Int32(exactly: value) : nil).map(NSAppleEventDescriptor.init(int32:)) ?? NSAppleEventDescriptor(double: value))
             case .text(let text): .success(NSAppleEventDescriptor(string: text))
@@ -80,14 +80,14 @@ enum AppleEventValue: Sendable {
                     [(keyAEDesiredClass, NSAppleEventDescriptor(typeCode: want)), (keyAEKeyData, key), (keyAEContainer, container)]
                         .reduce(into: NSAppleEventDescriptor.record()) { record, field in record.setDescriptor(field.1, forKeyword: AEKeyword(field.0)) }
                         .coerce(toDescriptorType: DescType(typeObjectSpecifier))
-                        .map(Result.success) ?? .failure(AggregateError(first: AppleEventFailure(subject: "\(self)", reason: .unencodable)))
+                        .map(Result.success) ?? .failure(AggregateError(first: ScriptFailure(subject: "\(self)", reason: .unencodable)))
                 }
         }
     }
 }
 ```
 
-`AppleEventFailure` is the module error with an `unencodable` reason. A list reports every item that fails, a specifier its key and container failures together, and the record coerces once both arrive:
+`ScriptFailure` is the module error with an `unencodable` reason. A list reports every item that fails, a specifier its key and container failures together, and the record coerces once both arrive:
 - `types` comes from the scripting dictionary entry the parent resolved, and a key with no declared type reads as an integer
 - Interpretations reading only their children's results take one `fold` member with one replacement per case, generic over `E: Error`
 - `fold` recurses through a local function capturing the non-escaping replacements, and replacements that never throw bind `E` to `Never` with no `try`

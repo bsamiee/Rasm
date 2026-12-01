@@ -14,9 +14,20 @@ namespace Rasm.Imaging.Procedural;
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct HashSeed(int Seed, uint Period, uint Stream);
 
-[StructLayout(LayoutKind.Sequential)]
-[method: JsonConstructor]
-public readonly record struct Octaves(float Detail, float Roughness, float Lacunarity);
+[ComplexValueObject]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class Octaves {
+    private const float MostDetail = 15f;
+
+    public float Detail { get; }
+    public float Roughness { get; }
+    public float Lacunarity { get; }
+
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity) =>
+        validationError = float.IsFinite(detail) && detail <= MostDetail && roughness >= 0f && float.IsFinite(roughness) && lacunarity >= 0f && float.IsFinite(lacunarity)
+            ? null
+            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity));
+}
 
 [SmartEnum<int>]
 public sealed partial class NoiseDimensions {
@@ -77,16 +88,17 @@ public sealed partial class VoronoiNoise {
     public float Randomness { get; }
     public float Smoothness { get; }
 
-    public static Fin<VoronoiNoise> Validated(NoiseDimensions dimensions, Octaves octaves, VoronoiFeature feature, float exponent, float randomness, float smoothness) =>
-        TryCreate(dimensions, octaves, feature, exponent, randomness, smoothness, out VoronoiNoise? noise, out Fault<ImagingReason>? fault) ? noise : fault;
-
     static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) =>
-        validationError = feature != VoronoiFeature.NSphereRadius && octaves is { Lacunarity: 0f, Detail: > 0f, Roughness: > 0f } ? Fault.Of(ImagingReason.Degenerate, octaves) : null;
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
+        bool spaced = randomness is not -1f && octaves is not { Lacunarity: 0f, Detail: > 0f, Roughness: > 0f };
+        bool averaged = spaced && octaves.Detail > -1f && exponent > 0f;
+        validationError = float.IsFinite(randomness) && smoothness >= 0f && float.IsFinite(smoothness) && !float.IsNaN(exponent) && feature.Map(f1: averaged, f2: averaged, distanceToEdge: spaced, nSphereRadius: true)
+                ? null
+                : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
+    }
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-[JsonPolymorphic]
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
 [JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
 [JsonDerivedType(typeof(Gabor), nameof(Gabor))]
@@ -95,21 +107,17 @@ public sealed partial class VoronoiNoise {
 [JsonDerivedType(typeof(White), nameof(White))]
 public abstract partial record NoiseBasis {
     public sealed record Perlin(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, Fractal Fractal, float Offset, float Gain) : NoiseBasis {
-        public static Perlin Default { get; } = new(NoiseDimensions.Three, new Octaves(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f);
-        public static Perlin Plain { get; } = Default with { Octaves = Default.Octaves with { Detail = 0f } };
+        public static Perlin Default { get; } = new(NoiseDimensions.Three, Octaves.Create(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f);
+        public static Perlin Plain { get; } = Default with { Octaves = Octaves.Create(0f, Default.Octaves.Roughness, Default.Octaves.Lacunarity) };
     }
 
     public sealed record Voronoi(VoronoiNoise Noise) : NoiseBasis {
         public static Voronoi Default { get; } = new(VoronoiNoise.Create(NoiseDimensions.Three, Perlin.Default.Octaves, VoronoiFeature.F1, 2f, 1f, 0f));
     }
 
-    public sealed record Gabor(NoiseDimensions Dimensions, float Frequency, float Anisotropy, Angle Orientation) : NoiseBasis {
-        public static Gabor Default { get; } = new(NoiseDimensions.Three, 2f, 1f, Angle.FromDegrees(45d));
-    }
+    public sealed record Gabor(NoiseDimensions Dimensions, float Frequency, float Anisotropy, Angle Orientation) : NoiseBasis;
 
-    public sealed record Magic(MagicNoise Noise) : NoiseBasis {
-        public static Magic Default { get; } = new(MagicNoise.Create(2, 0f));
-    }
+    public sealed record Magic(MagicNoise Noise) : NoiseBasis;
 
     public sealed record Wave(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, WaveForm Form, WaveProfile Profile, Angle Phase, float DetailScale) : NoiseBasis {
         public static Wave Default { get; } = new(NoiseDimensions.Three, Perlin.Default.Octaves, 0f, WaveForm.Bands, WaveProfile.Sine, Angle.Zero, 1f);
@@ -128,13 +136,11 @@ public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, Short
 public abstract partial record ProceduralField {
     public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
 
-    public sealed record Tiled(PixelPass Tile, Option<HashSeed> Seed) : ProceduralField;
+    public sealed record Tiled(PixelPass Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
 
     public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
 
     public sealed record Distance(DistanceField Field, Matrix3x2 Frame) : ProceduralField;
-
-    public sealed record Coverage(DistanceField Field, Matrix3x2 Frame, float Growth, float Band) : ProceduralField;
 
     public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
 
@@ -143,16 +149,23 @@ public abstract partial record ProceduralField {
     public sealed record Surface(GlassSurface Glass, float Scale, float Held, HashSeed Seed) : ProceduralField;
 
     public sealed record Glyphs : ProceduralField {
-        private Glyphs(string characters, GlyphFont font, double cell) => (Characters, Font, Cell) = (characters, font, cell);
+        private Glyphs(string characters, Seq<string> elements, GlyphFont font, double cell) => (Characters, Elements, Font, Cell) = (characters, elements, font, cell);
 
         public string Characters { get; }
+        public Seq<string> Elements { get; }
         public GlyphFont Font { get; }
         public double Cell { get; }
+        public int Side => int.Max(1, (int)double.Ceiling(Cell));
+        public int Columns => (int)double.Ceiling(double.Sqrt(Elements.Count));
 
         public static Fin<Glyphs> Validated(string characters, GlyphFont font, double cell) {
             StringInfo text = new(characters);
             Seq<string> glyphs = toSeq(Enumerable.Range(0, text.LengthInTextElements).Select(element => text.SubstringByTextElements(element, 1)));
-            return Fault.Unless(!glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count, ImagingReason.Range, characters).Map(_ => new Glyphs(characters, font, cell));
+            return Fault.Unless(
+                    !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
+                    && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
+                    ImagingReason.Range, characters)
+                .Map(_ => new Glyphs(characters, glyphs, font, cell));
         }
     }
 

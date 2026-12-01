@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Darkroom.Chain;
@@ -18,9 +19,12 @@ namespace Darkroom.Output;
 
 [SmartEnum<string>]
 internal sealed partial class LayerReader {
-    public static readonly LayerReader Blender = new("blender", ChannelNaming.Blender, view: false);
-    public static readonly LayerReader NukeWorld = new("nuke-world", ChannelNaming.Nuke, view: false);
-    public static readonly LayerReader NukeView = new("nuke-view", ChannelNaming.Nuke, view: true);
+    private static readonly ChannelNaming Nuke =
+        new("rgba", "z", "Pworld", Matrix4x4.Create(Vector4.UnitX, -Vector4.UnitZ, Vector4.UnitY, Vector4.UnitW), Matrix4x4.CreateScale(1f, 1f, -1f));
+
+    public static readonly LayerReader Blender = new("blender", new ChannelNaming("Combined", "Depth", "Position", Matrix4x4.Identity, Matrix4x4.Identity), view: false);
+    public static readonly LayerReader NukeWorld = new("nuke-world", Nuke, view: false);
+    public static readonly LayerReader NukeView = new("nuke-view", Nuke, view: true);
 
     public ChannelNaming Naming { get; }
     public bool View { get; }
@@ -46,7 +50,9 @@ internal sealed partial class TargetFile {
             frame, ChainScene.Working.Gamut, metadata.Software, None, source.Scene.FocalLength, source.Scene.Camera.Bind(static camera => camera.Focus).Map(static focus => (float)focus.FNumber)))));
     public static readonly TargetFile Layered = new("layered", FileExtension.Create(".tif"), [OutputDepth.UInt8, OutputDepth.Float32], Encoded(static (doc, source, target, _) => Document(doc, source, target)));
     public static readonly TargetFile Jpeg = new("jpeg", FileExtension.Create(".jpg"), [OutputDepth.UInt8], Encoded(static (_, source, target, _) =>
-        source.Formed(OutputDepth.UInt8).Map(formed => (ImageFile)new ImageFile.Raster(formed.Frame, formed.Encoding, Alpha: false, new RasterCodec.Jpeg(target.Quality, JpegColor.Ratio420)))));
+        from formed in source.Formed(OutputDepth.UInt8)
+        from codec in IO.lift(RasterCodec.Jpeg.Validated(target.Quality, JpegColor.Ratio420))
+        select (ImageFile)new ImageFile.Raster(formed.Frame, formed.Encoding, Alpha: false, codec)));
     public static readonly TargetFile Bmp = new("bmp", FileExtension.Create(".bmp"), [OutputDepth.UInt8], Windowed);
     public static readonly TargetFile Targa = new("targa", FileExtension.Create(".tga"), [OutputDepth.UInt8], Windowed);
 
@@ -92,7 +98,7 @@ internal sealed partial class TargetFile {
 
     private static Fin<Seq<ExrLayer<PixelPass>>> Layers(RhinoDoc doc, SaveSource source, LayerReader reader, SavedChannel channel, PixelFrame frame) =>
         from identities in channel.Identified(doc, source, frame)
-        let named = identities.Map(static owner => (Name: Named(owner), Colors: Map((owner.Id, owner.Color))))
+        let named = Named(identities).Map(matte => (Name: $"{channel.Key}.{matte.Name}", matte.Colors))
         let mattes = named.IsEmpty ? named : (Name: channel.Key.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
         from painted in mattes.Traverse(matte => ImageFile.Matte(channel.Plane(frame), matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba))).As()
         select channel.Layers(channel.PartName, channel.Plane(frame), reader, source.Scene.Camera) + painted;
@@ -102,30 +108,34 @@ internal sealed partial class TargetFile {
         from channels in source.Channels(target.Position)
         from planes in channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome)
             .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Encoding)).As()
-        let layers = new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true).Cons(planes)
-        from flattened in IO.lift(ImageFile.Document.Composite(layers))
-        from composite in flattened.Unassociated(beauty.Frame.Size)
-        from document in IO.lift(ImageFile.Document.From(
-            target.ColorDepth, beauty.Encoding, layers, new PixelFrame(beauty.Frame.Origin, beauty.Frame.Size, beauty.Frame.Extent, block => composite.Block.CopyTo(block))))
+        from document in ImageFile.Document.From(
+            target.ColorDepth, beauty.Encoding, new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true).Cons(planes), static (pass, size) => pass.Unassociated(size))
         select (ImageFile)document;
 
     private static IO<DocumentLayer> Layer(RhinoDoc doc, SaveSource source, SavedChannel channel, PixelFrame frame, Option<ColorEncoding> encoding) =>
         channel.Sources.IsNone
             ? source.Rendered(channel.Plane(frame)).Map(DocumentLayer (plane) => new DocumentLayer.Raster(channel.PartName, plane, BlendingMode.Normal, 1f, Visible: false))
             : from identities in IO.lift(channel.Identified(doc, source, frame))
-              from mattes in identities.TraverseM(owner =>
-                  from matte in IO.lift(ImageFile.Matte(channel.Plane(frame), Map((owner.Id, owner.Color))))
+              from mattes in Named(identities).TraverseM(named =>
+                  from matte in IO.lift(ImageFile.Matte(channel.Plane(frame), named.Colors))
                   from painted in source.Rendered(encoding.IsSome ? matte : new PixelPass.Point(matte, ChainScene.Working.To(ChainScene.Display.Encoding)))
-                  select (DocumentLayer)new DocumentLayer.Raster(Named(owner), painted, BlendingMode.Normal, 1f, Visible: true)).As()
+                  select (DocumentLayer)new DocumentLayer.Raster(named.Name, painted, BlendingMode.Normal, 1f, Visible: true)).As()
               select (DocumentLayer)new DocumentLayer.Folder(channel.PartName, None, 1f, Visible: true, Open: false, mattes);
 
-    private static string Named(IdentitySource source) => source.Name.IfNone(() => source.Id.ToString(CultureInfo.InvariantCulture));
+    private static Seq<(string Name, Map<ushort, Vector3> Colors)> Named(Seq<IdentitySource> identities) =>
+        toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))
+            .Map(static group => (group.Key, toMap(group.Select(static owner => (owner.Id, owner.Color)))));
 }
 
 internal sealed record OutputTarget(TargetFile FileFormat, bool Alpha, OutputDepth ColorDepth, ExrCompression Codec, Option<LayerReader> Reader, bool Position, int Quality) {
     public static OutputTarget Default { get; } = new(TargetFile.Png, Alpha: false, OutputDepth.UInt8, ExrCompression.Zip, Reader: None, Position: false, Quality: 95);
 
     public OutputTarget Retyped(TargetFile file) => this with { FileFormat = file, ColorDepth = file.Depths.Exists(depth => depth == ColorDepth) ? ColorDepth : file.Depths[0] };
+
+    public static void Upgrade(JsonObject stored) {
+        if ((string?)stored[nameof(Codec)] is "dwaa" or "dwab")
+            stored[nameof(Codec)] = ExrCompression.Zip.Key;
+    }
 }
 
 internal sealed record OutputBook(Lst<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
@@ -135,8 +145,8 @@ internal sealed record OutputBook(Lst<OutputTarget> Targets, OutputFolder Folder
     private static readonly DictionaryCodec<OutputBook> Codec = ArchivableDictionaries.Json(nameof(OutputBook), 6, Some(new RecordUpgrade<OutputBook>(static stored =>
         from book in ArchivableDictionaries.Json<JsonObject>(nameof(OutputBook), 5).Decode(stored)
         from read in ArchivableDictionaries.Decoded(nameof(OutputBook), () => {
-            foreach (JsonObject target in toSeq((book[nameof(Targets)] as JsonArray)?.OfType<JsonObject>()).Filter(static target => (string?)target[nameof(OutputTarget.Codec)] is "dwaa" or "dwab"))
-                target[nameof(OutputTarget.Codec)] = ExrCompression.Zip.Key;
+            foreach (JsonObject target in toSeq((book[nameof(Targets)] as JsonArray)?.OfType<JsonObject>()))
+                OutputTarget.Upgrade(target);
             return book.Deserialize<OutputBook>(ArchivableDictionaries.Options);
         })
         select read)));

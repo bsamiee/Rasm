@@ -89,9 +89,8 @@ function(set_member_options)
                 add_custom_command(
                     TARGET ${target}
                     POST_BUILD
-                    COMMAND "$<$<CONFIG:Debug,RelWithDebInfo>:${CMAKE_COMMAND};-E;rm;-rf;$<TARGET_FILE:${target}>.dSYM>"
-                    COMMAND "$<$<CONFIG:Debug,RelWithDebInfo>:${dsymutil};$<TARGET_FILE:${target}>>"
-                    COMMAND_EXPAND_LISTS
+                    COMMAND "${CMAKE_COMMAND}" -E rm -rf "$<TARGET_FILE:${target}>.dSYM"
+                    COMMAND "${dsymutil}" "$<TARGET_FILE:${target}>"
                     VERBATIM
                 )
                 set_property(TARGET ${target} APPEND PROPERTY ADDITIONAL_CLEAN_FILES "$<TARGET_FILE:${target}>.dSYM")

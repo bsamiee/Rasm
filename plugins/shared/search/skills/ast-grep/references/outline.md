@@ -72,7 +72,7 @@ Config is found from the working directory, never from a target path:
 
 Rows compare by key, a broken file still yields partial rows and a diff reads them as false removals:
 - Consumers key rows by `(symbolType, owner, name)`, a key holds a bag because overloads and owners local to them repeat
-- Repository catalogs print a `symbolType` `null` row named `ERROR` for `ERROR` and `MISSING` nodes
+- Catalogs holding parse failure documents print a `symbolType` `null` row named `ERROR` for `ERROR` and `MISSING` nodes
 - Error rows mark their file unknown, its other rows neither removed nor unchanged
 - Error rows print under `--items all` and `structure`, `digest` and `expanded` list one as a private member of an item whose walked body failed
 - Bundled extractors print no error row, rows inside an `ERROR` region of newest syntax go missing and the file reads as complete
@@ -357,15 +357,9 @@ Over `def fn(alpha, beta=1, *rest, gamma: int = 2):` and `def none(): pass`, `--
 
 ## [07]-[CATALOGS]
 
-Catalogs sit in `tools/ast-grep/outline/<lang>.yml` and load as checked in, with no build expanding them:
-- Java catalog adds nested types, record components, and enum members to bundled Java rows
-- YAML has no bundled extractors, its whole outline comes from its catalog
-- TypeScript, Python, C#, Rust, and Swift catalogs own custom languages `tsxlang`, `pythonlang`, `csharplang`, `rustlang`, and `swiftlang`
-- Owned catalogs mark export-list names, `__all__` members, and bare `pub` exported, and list nested types, extension members, and stored properties
-- Other languages outline through bundled extractors alone
-- Owned catalogs load with their custom rows alone, a run ignoring them prints bundled rows at exit 0 (3 of 5 items in one file)
-- `pythonlang` prints `lazy import` and `lazy from` lines as import rows whose signature keeps `lazy`
-- PEP 696 type parameter defaults and PEP 798 unpacked comprehensions still print `ERROR` rows under `pythonlang`
+Catalogs load as checked in, with no build expanding them:
+- YAML has no bundled extractors, its whole outline comes from a project catalog
+- Custom-language catalogs load with their `customLanguages` row alone, a run outside that config printing bundled rows at exit 0
 - Kinds and fields of a built-in language come from `node-types.json` of the grammar crate the ast-grep release pins
 - Kinds and fields of a custom language come from `src/node-types.json` of the package or build its `libraryPath` loads
 - Every declaration kind a body accepts, supertypes expanded through `subtypes`, holds a document, expression, statement, and text kinds hold none

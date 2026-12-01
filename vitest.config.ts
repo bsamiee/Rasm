@@ -1,5 +1,6 @@
 import { globSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { pid } from 'node:process';
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, type PackageJson } from '@nx/devkit/internal';
@@ -25,7 +26,7 @@ const browser = (name: string): BrowserConfigOptions => ({
     instances: [{ browser: 'chromium' }],
     locators: { errorFormat: 'aria' },
     screenshotDirectory: join(ARTIFACTS, name, 'screenshots'),
-    trace: { mode: 'retain-on-failure', tracesDir: join(ARTIFACTS, name, 'traces') },
+    trace: { mode: 'retain-on-failure', tracesDir: join(ARTIFACTS, name, 'traces', String(pid)) },
 });
 
 const bounded: Vite.Plugin = {

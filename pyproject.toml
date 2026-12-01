@@ -52,7 +52,6 @@ execution     = [
     "cloudpickle",                                      # Kernel and closure transfer to processes and subinterpreters
     "loky",                                             # Reusable process pool with worker restart
     "pebble",                                           # Worker kill at a terminal deadline and per-worker task recycling
-    "tblib",                                            # Picklable tracebacks for worker exceptions across processes
     "wasmtime",                                         # In-process WASM guest sandbox for workers
     "watchfiles",                                       # File-change watching over Rust notify backend
 ]
@@ -815,17 +814,17 @@ ignore_names      = ["[!_]*", "_*_"] # Public names are API, `_x_` and `__x__` n
 
 [tool.pytest]
 addopts                   = [
-    "--disable-plugin-autoload",                # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
+    "--disable-plugin-autoload",              # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
     "-p",
     "hypothesispytest",
     "-p",
-    "pytester",                                 # Inner pytest runs for the suites of pytest plugins
+    "pytester",                               # Inner pytest runs for the suites of pytest plugins
     "-p",
     "randomly",
     "-p",
-    "rasm.testing.hosting",                     # Hosted HTTP servers of `tests/support/python`
+    "rasm.testing.hosting",                   # Hosted HTTP servers of `tests/support/python`
     "-p",
-    "pytest_socket",                            # Named by its module, the entry point name `socket` being the standard library module the hosting plugin imports first
+    "pytest_socket",                          # Named by its module, the entry point name `socket` being the standard library module the hosting plugin imports first
     "-p",
     "timeout",
     "--tb=short",
@@ -833,13 +832,13 @@ addopts                   = [
     "--disable-socket",
     "--allow-unix-socket",
 ]
-cache_dir                 = "$PYTEST_CACHE_DIR"
+cache_dir                 = ".cache/pytest"
 collect_imported_tests    = false
 empty_parameter_set_mark  = "fail_at_collect"
 filterwarnings            = ["error"]
 strict                    = true
 timeout                   = "30"
-tmp_path_retention_policy = "failed"            # Keeps the folders of failed tests alone
+tmp_path_retention_policy = "failed"          # Keeps the folders of failed tests alone
 
 # --- [TOMBI] ----------------------------------------------------------------------------
 

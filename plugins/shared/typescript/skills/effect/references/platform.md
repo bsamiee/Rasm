@@ -48,10 +48,10 @@ Engines with a file API and no Node runtime build `FileSystem` and `Path` from t
 Channels enter a stream through `Stream.pipeThroughChannel`, `decodeSchema` reading bytes and `decodeSchemaString` text. CSV headers a source names map to fields through `Schema.encodeKeys` on the row:
 
 ```ts
-const ayahs = (csv: string, headed: { readonly [K in keyof typeof AyahRow.fields]: string }) => Stream.make(csv).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(AyahRow.pipe(Schema.encodeKeys(headed)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
+const entries = (csv: string, headed: { readonly [K in keyof typeof EntryRow.fields]: string }) => Stream.make(csv).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(EntryRow.pipe(Schema.encodeKeys(headed)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
 ```
 
-`AyahRow` is a struct of `surah`, `number`, and `text`. `headers: true` keys each record by the first row, and an empty cell for an optional field decodes as a missing key:
+`EntryRow` is a struct of `section`, `number`, and `text`. `headers: true` keys each record by the first row, and an empty cell for an optional field decodes as a missing key:
 - Each format holds an encoder beside its decoder (`Ndjson.encodeSchema(S)`, `Csv.encodeSchemaString(S)`, `Xml.encodeString`)
 - `Xml.toEvents(element)` turns an `Xml.Element` tree into the events `Xml.encodeString` writes, unindented
 - `Schema.Uint8ArrayFromHex` and `Schema.Uint8ArrayFromBase64` decode bytes inside a record, where the table's members decode a lone value

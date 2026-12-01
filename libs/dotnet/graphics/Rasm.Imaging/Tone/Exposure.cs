@@ -6,10 +6,22 @@ namespace Rasm.Imaging.Tone;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Metering(float Low, float High, float Center, Vector2 Start, Vector2 End) {
+[ComplexValueObject(SkipFactoryMethods = true)]
+public sealed partial class Metering {
     public const float MiddleGray = 0.18f;
 
-    public static Metering Default { get; } = new(0f, 1f, 0f, Vector2.Zero, Vector2.One);
+    public float Low { get; }
+    public float High { get; }
+    public float Center { get; }
+    public Vector2 Start { get; }
+    public Vector2 End { get; }
+
+    public static Fin<Metering> Validated(float low, float high, float center, Vector2 start, Vector2 end) =>
+        Fault.Unless(
+                low is >= 0f and <= 1f && high >= low && high <= 1f && center is >= 0f and <= 1f
+                && Vector2.GreaterThanOrEqualAll(start, Vector2.Zero) && Vector2.LessThanOrEqualAll(start, end) && Vector2.LessThanOrEqualAll(end, Vector2.One),
+                ImagingReason.Range, (low, high, center, start, end))
+            .Map(_ => new Metering(low, high, center, start, end));
 
     public Rectangle Window(PixelExtent extent) =>
         (Vector2.Round(extent.Point(Start)), Vector2.Round(extent.Point(End))) switch {

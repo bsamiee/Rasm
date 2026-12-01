@@ -12,7 +12,7 @@ Products reach code through stages where each coarser decision binds the next, e
 
 ## [01]-[RECORDS]
 
-Records sit in one folder per product, `docs/research/<product>/`, and every stage writes there before it ends:
+Records sit in one folder per product, `<records>/<product>/`, and every stage writes there before it ends:
 
 | [INDEX] | [RECORD]                 | [HOLDS]                                                                          |
 | :-----: | :----------------------- | :------------------------------------------------------------------------------- |
@@ -54,7 +54,7 @@ Stages run in order, parallel agents inside each, and a stage closes when its ow
 
 Stage rules:
 - References: each app's whole member set comes from its own listing (menus, windows, bundle strings, settings) written to a file before any capture
-- Drive: apps through Rasad, Adobe apps through Atelier, opened behind the owner's work
+- Drive: apps through the `rasad` MCP server, Adobe apps through `atelier`, opened behind the owner's work
 - Concepts: a feature of one app becomes the concept beneath it, built once for every device kind, its logic owned by a library
 - Panels: a panel is decided in discussion first, its decisions saved verbatim, then drawn
 - Reopening: a later session never reopens a decision and takes one it judges wrong to the owner
@@ -65,7 +65,7 @@ Stage rules:
 - Labs: every graph and device claim is measured on the real device, one reference utility running at a time
 - Restore: every value a lab or probe changes is restored and read back, and the requirement JSON cites each measurement
 - Approach: Codex and Antigravity review it apart (`delegate:codex`, `delegate:antigravity`), each finding ruled in an adjudication file
-- Architecture: names from the field (`writing:names`), placement from `libs/ARCHITECTURE.md`, one owning file per declaration
+- Architecture: names from the field (`writing:names`), placement from the repository's layout guide, one owning file per declaration
 - Plan: units are one file or one type with its extensions, and probes are `kind: probe` units build units depend on
 - Tests: tests the owner asked for are written first, by their own units
 
@@ -80,7 +80,7 @@ Owner questions carry intent or preference alone; facts are found by reading, ru
 
 ## [04]-[AGENTS]
 
-Conductor work follows the memory rules on phased work and briefs:
+Conductor rules:
 - Parts: one focused agent per part (a route, a reader, a panel, a file), never one agent for a whole stage
 - Briefs: a `codex exec` or `agy` brief carries the memory rules binding its work, as neither reads Claude Code memory or its triggers
 - Compiles: agents compile nothing; the conductor, or the workflow's one compile agent per layer, runs builds
@@ -130,7 +130,7 @@ Results by status:
 
 ## [07]-[FAILURES]
 
-Forms the Hamvar work hit, with the form that replaces each:
+Forms earlier product work hit, with the form that replaces each:
 
 | [INDEX] | [FOUND]                                                      | [INSTEAD]                                                         |
 | :-----: | :----------------------------------------------------------- | :---------------------------------------------------------------- |

@@ -1,0 +1,96 @@
+{
+  "configurations": [
+    {
+      "id": "544183B7-31DF-4BA8-9347-DB33B4D89D55",
+      "name": "Test Scheme Action",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "codeCoverage": false,
+    "addressSanitizer": {
+      "enabled": true
+    },
+    "undefinedBehaviorSanitizerEnabled": true
+  },
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "EncodingTests",
+        "name": "EncodingTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "RPCTests",
+        "name": "RPCTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "ConcurrencyTests",
+        "name": "ConcurrencyTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "FilesTests",
+        "name": "FilesTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "ProcessesTests",
+        "name": "ProcessesTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "DiagnosticsTests",
+        "name": "DiagnosticsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "HostTests",
+        "name": "HostTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "TelemetryTests",
+        "name": "TelemetryTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "UpdaterTests",
+        "name": "UpdaterTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "AppleEventsTests",
+        "name": "AppleEventsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:..",
+        "identifier": "AutomationTests",
+        "name": "AutomationTests"
+      }
+    }
+  ],
+  "version": 1
+}

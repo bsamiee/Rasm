@@ -50,6 +50,8 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
 
     internal static readonly JsonTypeInfo<QueueJob> Info = ArchivableDictionaries.Info<QueueJob>();
 
+    private static readonly JsonTypeInfo<JsonObject> Stored = ArchivableDictionaries.Info<JsonObject>();
+
     internal sealed record Entry(QueuedEntry Queued, string Folder, NamePart Stem, bool Overwrite, Seq<Output> Outputs);
 
     internal sealed record Output(SequenceNumber Frame, OutputTarget Target, Seq<NamePart> Scope, Option<OutputVersion> Version, Seq<NamePart> Parts);
@@ -90,7 +92,13 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
         select new QueueEntry<Unit>(entry.Queued, settings, entry.Folder, entry.Stem, entry.Overwrite, frames, outputs);
 
     internal static IO<QueueJob> Read(string path) =>
-        from found in FilePublication.Read(path, Info, static job => Fin.Succ(job))
+        from found in FilePublication.Read(path, Stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
+            foreach (JsonObject target in toSeq((stored[nameof(Entries)] as JsonArray)?.OfType<JsonObject>())
+                .Bind(static entry => toSeq((entry[nameof(Entry.Outputs)] as JsonArray)?.OfType<JsonObject>()))
+                .Choose(static output => Optional(output[nameof(Output.Target)] as JsonObject)))
+                OutputTarget.Upgrade(target);
+            return stored.Deserialize(Info);
+        }))
         from job in IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path)))
         select job;
 }

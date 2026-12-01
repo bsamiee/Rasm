@@ -40,22 +40,22 @@ public static class CurveConstruction {
 
     [SupportedOSPlatform("macos27.0")]
     public static unsafe IO<NurbsCurve> OffsetNormal(Tolerances tolerances, Surface surface, Curve curve, Law height, Spacing sampling) =>
-        from path in Products.Of(curve.ToNurbsCurve)
-        from stations in IO.lift(() => height.Sampling(sampling).Along(tolerances, path))
-        let interior = stations.Filter(station => station.Parameter > path.Domain.T0 && station.Parameter < path.Domain.T1)
-        let data = (Parameter: path.Domain.T0, Normalized: 0d).Cons(interior).Add((Parameter: path.Domain.T1, Normalized: 1d))
-            .Map(station => new RasmRhinoRadiusSplineData { t = station.Parameter, distance = height.At(station.Normalized) }).ToArray()
-        from heights in NativeGeometry.Made<NurbsCurve>(path, (_, made) => {
-            fixed (RasmRhinoRadiusSplineData* keys = data)
-                return NativeMethods.rasm_rhino_modeling_radius_spline_make(path.Domain, keys, (nuint)data.Length, path.IsClosed ? RasmRhinoCurveForm.Closed : RasmRhinoCurveForm.Open, made);
-        })
-        from offset in NativeGeometry.Made<NurbsCurve>(path, (source, made) => {
-            RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface), source, (void*)Interop.NativeGeometryConstPointer(heights), null, 0, made);
-            GC.KeepAlive(surface);
-            GC.KeepAlive(heights);
-            return status;
-        })
-        select offset;
+        (from path in Products.Acquired(Products.Of(curve.ToNurbsCurve))
+         from stations in IO.lift(() => height.Sampling(sampling).Along(tolerances, path))
+         let interior = stations.Filter(station => station.Parameter > path.Domain.T0 && station.Parameter < path.Domain.T1)
+         let data = (Parameter: path.Domain.T0, Normalized: 0d).Cons(interior).Add((Parameter: path.Domain.T1, Normalized: 1d))
+             .Map(station => new RasmRhinoRadiusSplineData { t = station.Parameter, distance = height.At(station.Normalized) }).ToArray()
+         from heights in Products.Acquired(Native.Made<NurbsCurve>(height, (_, made) => {
+             fixed (RasmRhinoRadiusSplineData* keys = data)
+                 return NativeMethods.rasm_rhino_modeling_radius_spline_make(path.Domain, keys, (nuint)data.Length, Convert.ToByte(path.IsClosed), (void**)made);
+         }))
+         from offset in NativeGeometry.Made<NurbsCurve>(path, (source, made) => {
+             RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface), source, (void*)Interop.NativeGeometryConstPointer(heights), made);
+             GC.KeepAlive(surface);
+             GC.KeepAlive(heights);
+             return status;
+         })
+         select offset).Bracket();
 
     // --- [JOINS]
 

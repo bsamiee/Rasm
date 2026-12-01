@@ -9,6 +9,7 @@ Hooks, declared tools, and agent types share one `host` call and one runtime. Te
 - `next({ ...e, field })` rewrites what the rest of the chain sees, and an answer without `next` answers for the chain
 - `tool.call` and `agent.register` hear the model's and other plugins' calls; calls the mod raised itself pass by, so an `ask` inside a `tool.call` hook never reenters it
 - `ui.press`, `ui.input`, and `ui.select` hear every plugin's controls to route or audit them, and a mod's own controls run their element handlers without them
+- `classic.PreToolUse` runs mod hooks above the command hooks of settings files, so a mod's `next(e)` reaches them, and a failing command hook draws the engine's red hook line
 - `classic.Stop` and `classic.SubagentStop` hooks pass every later stop of a chain once `stop_hook_active`, and a block already made for one agent and text passes on the second try
 - `turn.step` takes a `Channel` of the engine's chunks ending in the step's result, the one streaming event, and `reply(e, { answer, toolUses })` answers a step with no model request
 - Hook failures log `<event>[:<tool>] hook failed: throw|timeout[: <message>]` to the debug log and pass the event on, and an Escape-interrupted hook settles with the abort reason, logging nothing
@@ -18,8 +19,8 @@ Hooks, declared tools, and agent types share one `host` call and one runtime. Te
 `host(on, mod, ...mods)` takes one or more mods, a library's (`enforce(policy)`) the same shape as a plugin's own:
 - Tables chain in argument order, the first outermost, so each mod's `next(e)` reaches the next mod's hook before the engine
 - Layers merge into one runtime, and hooks, `turn.step` streams, tools, and agent types merge across mods
-- The first mod alone declares `render` or `band`, and a later mod declaring either fails to type-check
-- `enforce(policy)` from `@rasm/claude-code/enforcement` is a mod: it judges tool calls and their output by a `@rasm/agent-policy` policy, its refusals and notes in report lines
+- `render` and `band` belong to the first mod alone, and a later mod declaring either fails to type-check
+- `enforce(policy)` from `@rasm/claude-code/enforcement` is a mod: it judges tool calls and their output by a policy, its refusals and notes in report lines
 
 ## [03]-[BUDGETS]
 
@@ -61,4 +62,3 @@ Every layer and handler reads the library's services and the platform services b
 - `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect's platform services over the engine's calls, one argument vector per spawn and no shell, each handle's `pid` 0
 - `Bash` from `@rasm/claude-code/bash`: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
 - `exec` of `Bash.shell` runs one parsed command as the Bash tool's shell would, its handle holding the program's pid, and needs the plugin's `hooks/main.wasm`
-- Service keys follow the deterministic form the Effect language service checks: `@rasm/<package>/<path>/<Name>`

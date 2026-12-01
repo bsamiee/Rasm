@@ -2,9 +2,29 @@ cmake_minimum_required(VERSION 4.5)
 
 # --- [FEATURES] -------------------------------------------------------------------------
 
-if(NOT CMAKE_DISABLE_FIND_PACKAGE_Catch2)
-    list(APPEND VCPKG_MANIFEST_FEATURES tests)
-endif()
+block(SCOPE_FOR VARIABLES PROPAGATE VCPKG_MANIFEST_FEATURES)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" catalog)
+    file(GLOB_RECURSE lists CONFIGURE_DEPENDS "libs/cpp/CMakeLists.txt" "tests/libs/cpp/CMakeLists.txt")
+    foreach(list IN LISTS lists)
+        file(READ "${list}" calls)
+        string(REGEX MATCHALL "find_package\\([^)]+\\)" calls "${calls}")
+        set(named "")
+        foreach(call IN LISTS calls)
+            string(REGEX MATCHALL "[^ \t\r\n()]+" words "${call}")
+            list(GET words 1 package)
+            string(TOLOWER "${package}" feature)
+            string(JSON row ERROR_VARIABLE absent GET "${catalog}" features "${feature}")
+            if(CMAKE_DISABLE_FIND_PACKAGE_${package} AND "REQUIRED" IN_LIST words)
+                set(named "")
+                break()
+            elseif(NOT absent AND NOT CMAKE_DISABLE_FIND_PACKAGE_${package})
+                list(APPEND named "${feature}")
+            endif()
+        endforeach()
+        list(APPEND VCPKG_MANIFEST_FEATURES ${named})
+    endforeach()
+    list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
+endblock()
 
 # --- [PROJECT] --------------------------------------------------------------------------
 

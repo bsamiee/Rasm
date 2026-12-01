@@ -1,20 +1,16 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Encoding;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct VideoSync(
-    float Interlace, float Jitter, float Wrinkle, float WrinkleBand, float Switching, float SwitchBand, float Crest, float Bounce, int Lines, HashSeed Seed);
 
 [SmartEnum<string>]
 internal sealed partial class VideoStandard {
@@ -91,9 +87,9 @@ internal sealed record CrtDisplay(
             Lines, Interlaced, TelevisionSystem.Ntsc.Frame((float)Timing.At(context).TotalSeconds), Scales, Mask, Pitch.Pixels(context.Extent), MaskStrength, ScanlineDepth));
 
     private Fin<CoordinateMap> Glass(PixelExtent extent) =>
-        ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent).Map(window =>
-            new LensProfile(new LensDistortion(-Curvature, 0d, 0d, 0d, 0d), 0d, LensDirection.Distort, Framing, new Resampling(Sampling.Linear, WrapMode.Black))
-                .Map(new Projection.Rectilinear(extent, window)));
+        from window in ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent)
+        from lens in LensDistortion.Validated(-Curvature, 0d, 0d, 0d, 0d)
+        select new LensProfile(lens, 0d, LensDirection.Distort, Framing, new Resampling(Sampling.Linear, WrapMode.Black)).Map(new Projection.Rectilinear(extent, window));
 }
 
 internal sealed record AnalogVideo(
@@ -150,9 +146,18 @@ internal sealed record AnalogVideo(
         let height = context.Extent.Height
         let side = context.Extent.ShortSide
         let sync = new PixelPass.Kernel(
-            new PixelKernel<VideoSync>(new VideoSync(
-                Interlace * side, (float)Jitter.Pixels(context.Extent), Wrinkle * side, (float)WrinkleHeight.Pixels(context.Extent), HeadSwitch * side,
-                (float)HeadSwitchHeight.Pixels(context.Extent), (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height), (float)Bounce.Pixels(context.Extent), Lines, new HashSeed(Seed, Shot(context), Stream))),
+            new PixelKernel<VideoSync>(new VideoSync {
+                Interlace = Interlace * side,
+                Jitter = (float)Jitter.Pixels(context.Extent),
+                Wrinkle = Wrinkle * side,
+                WrinkleBand = (float)WrinkleHeight.Pixels(context.Extent),
+                Switching = HeadSwitch * side,
+                SwitchBand = (float)HeadSwitchHeight.Pixels(context.Extent),
+                Crest = (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height),
+                Bounce = (float)Bounce.Pixels(context.Extent),
+                Lines = Lines,
+                Seed = new HashSeed(Seed, Shot(context), Stream).Terms,
+            }),
             [table], context.Extent)
         select input.Through(new CoordinateMap.Composed(
             new CoordinateMap.Composed(

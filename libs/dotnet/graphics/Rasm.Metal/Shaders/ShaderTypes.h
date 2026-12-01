@@ -1,0 +1,83 @@
+#pragma once
+
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
+#include <stdint.h>
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+typedef metal::texture2d<float, metal::access::read> TableTexture;
+#else
+typedef struct packed_float2 {
+    float x;
+    float y;
+} packed_float2;
+
+typedef struct packed_float3 {
+    float x;
+    float y;
+    float z;
+} packed_float3;
+
+typedef struct packed_float4 {
+    float x;
+    float y;
+    float z;
+    float w;
+} packed_float4;
+
+typedef struct TableTexture {
+    uint64_t Handle;
+} TableTexture;
+#endif
+
+typedef packed_float4 packed_quaternion;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct packed_float3x2 {
+    packed_float2 Rows[3];
+} packed_float3x2;
+
+typedef struct packed_float4x4 {
+    packed_float4 Rows[4];
+} packed_float4x4;
+
+typedef struct StepHeader {
+    uint32_t Stride;
+    uint32_t Reserved[3];
+} StepHeader;
+
+#ifdef __METAL_VERSION__
+template <typename T>
+struct Optional {
+    T Value;
+    bool HasValue;
+};
+
+static_assert(sizeof(TableTexture) == sizeof(uint64_t), "a table texture is the resource identifier the encoder writes");
+static_assert(sizeof(StepHeader) == 16, "a record starts on the alignment of every term it holds");
+#endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+inline auto transform(const packed_float4x4 matrix) -> metal::float4x4 { return metal::float4x4(float4(matrix.Rows[0]), float4(matrix.Rows[1]), float4(matrix.Rows[2]), float4(matrix.Rows[3])); }
+
+inline auto transform(const packed_float3x2 matrix) -> metal::float3x2 { return metal::float3x2(float2(matrix.Rows[0]), float2(matrix.Rows[1]), float2(matrix.Rows[2])); }
+
+template <typename Terms>
+inline auto terms_of(const device uchar* const record) -> const device Terms& {
+    return *reinterpret_cast<const device Terms*>(record + sizeof(StepHeader));
+}
+
+inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device StepHeader*>(record)->Stride; }
+
+template <typename Terms>
+inline auto records_after(const device Terms& terms) -> const device uchar* {
+    return reinterpret_cast<const device uchar*>(&terms) + (sizeof(Terms) + sizeof(StepHeader) - 1) / sizeof(StepHeader) * sizeof(StepHeader);
+}
+#endif

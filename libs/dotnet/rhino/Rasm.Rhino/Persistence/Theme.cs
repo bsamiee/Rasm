@@ -5,6 +5,7 @@ using MathNet.Numerics.RootFinding;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using QuikGraph.Algorithms.TopologicalSort;
+using Rasm.Rhino.UI.Styling;
 using Rhino.ApplicationSettings;
 using Rhino.PlugIns;
 using Rhino.Runtime;
@@ -37,14 +38,59 @@ public abstract partial record ThemeKey {
 
     public sealed record Widget(WidgetColor Member) : ThemeKey;
 
-    public sealed record Appearance(string Member) : ThemeKey;
+    public sealed record Setting(Type Owner, string Member) : ThemeKey;
+
+    public sealed record Ground : ThemeKey;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ColorBinding {
-    public sealed record Set(Unicolour Value) : ColorBinding;
+
+    // --- [CASES]
+
+    public sealed record Set(Unicolour Value) : ColorBinding {
+        public Seq<ColorModifier> Modifiers { get; init; }
+    }
 
     public sealed record Inherit(ThemeKey Source, Seq<ColorModifier> Modifiers) : ColorBinding;
+
+    public sealed record Pair(ColorBinding Light, ColorBinding Dark) : ColorBinding;
+
+    public sealed record Contrasting(ColorBinding Test, double Ratio, ColorBinding Passing, ColorBinding Failing) : ColorBinding;
+
+    // --- [COMPOSITION]
+
+    public ColorBinding With(params Seq<ColorModifier> modifiers) =>
+        Switch<Seq<ColorModifier>, ColorBinding>(
+            modifiers,
+            set: static (added, set) => set with { Modifiers = set.Modifiers + added },
+            inherit: static (added, inherit) => inherit with { Modifiers = inherit.Modifiers + added },
+            pair: static (added, pair) => new Pair(pair.Light.With(added), pair.Dark.With(added)),
+            contrasting: static (added, contrasting) => contrasting with { Passing = contrasting.Passing.With(added), Failing = contrasting.Failing.With(added) });
+
+    // --- [RESOLUTION]
+
+    internal Seq<ThemeKey> Sources =>
+        Switch(
+            set: static set => set.Modifiers.Bind(static modifier => modifier.Sources),
+            inherit: static inherit => inherit.Source.Cons(inherit.Modifiers.Bind(static modifier => modifier.Sources)),
+            pair: static pair => pair.Light.Sources + pair.Dark.Sources,
+            contrasting: static contrasting => ((ThemeKey)new ThemeKey.Ground()).Cons(contrasting.Test.Sources + contrasting.Passing.Sources + contrasting.Failing.Sources));
+
+    internal Fin<Unicolour> Resolved(Func<ThemeKey, Fin<Unicolour>> value, bool dark, double floor) =>
+        Switch(
+            (Value: value, Dark: dark, Floor: floor),
+            set: static (state, set) => Modified(set.Value, set.Modifiers, state.Value, state.Dark, state.Floor),
+            inherit: static (state, inherit) => state.Value(inherit.Source).Bind(color => Modified(color, inherit.Modifiers, state.Value, state.Dark, state.Floor)),
+            pair: static (state, pair) => (state.Dark ? pair.Dark : pair.Light).Resolved(state.Value, state.Dark, state.Floor),
+            contrasting: static (state, contrasting) =>
+                from test in contrasting.Test.Resolved(state.Value, state.Dark, state.Floor)
+                from ground in state.Value(new ThemeKey.Ground())
+                from chosen in (test.Contrast(ground) >= contrasting.Ratio ? contrasting.Passing : contrasting.Failing).Resolved(state.Value, state.Dark, state.Floor)
+                select chosen);
+
+    private static Fin<Unicolour> Modified(Unicolour color, Seq<ColorModifier> modifiers, Func<ThemeKey, Fin<Unicolour>> value, bool dark, double floor) =>
+        modifiers.FoldM(color, (current, modifier) => modifier.Applied(current, value, dark, floor)).As();
 }
 
 [SmartEnum]
@@ -65,13 +111,56 @@ public sealed partial class ColorChannel {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ColorModifier {
+
+    // --- [CASES]
+
     public sealed record Adjust(ColorChannel Channel, double Amount) : ColorModifier;
 
-    public sealed record Mix(Unicolour Toward, double Amount) : ColorModifier;
+    public sealed record Mix(ColorBinding Toward, double Amount) : ColorModifier;
 
     public sealed record Tint(Unicolour Neutral, Unicolour Accent) : ColorModifier;
 
     public sealed record Legible(ThemeKey Against, double Ratio) : ColorModifier;
+
+    // --- [RESOLUTION]
+
+    private const double ContrastAccuracy = 1e-4;
+    private const int ContrastIterations = 64;
+
+    private static readonly Unicolour White = new(ColourSpace.Oklch, 1d, 0d, 0d);
+    private static readonly Unicolour Black = new(ColourSpace.Oklch, 0d, 0d, 0d);
+
+    internal static bool IsDark(Unicolour ground) => ground.Contrast(White) > ground.Contrast(Black);
+
+    internal Seq<ThemeKey> Sources =>
+        Switch(
+            adjust: static _ => Seq<ThemeKey>(),
+            mix: static mix => mix.Toward.Sources,
+            tint: static _ => Seq<ThemeKey>(),
+            legible: static legible => Seq(legible.Against));
+
+    internal Fin<Unicolour> Applied(Unicolour color, Func<ThemeKey, Fin<Unicolour>> value, bool dark, double floor) =>
+        Switch(
+            (Color: color, Value: value, Dark: dark, Floor: floor),
+            adjust: static (state, adjust) => adjust.Channel.Apply(state.Color, adjust.Amount),
+            mix: static (state, mix) => mix.Toward.Resolved(state.Value, state.Dark, state.Floor).Map(toward => state.Color.Mix(toward, ColourSpace.Oklch, mix.Amount)),
+            tint: static (state, tint) => (Math.Abs(state.Color.Oklch.C - tint.Neutral.Oklch.C) <= Math.Abs(state.Color.Oklch.C - tint.Accent.Oklch.C) ? tint.Neutral : tint.Accent) switch {
+                var hue => new Unicolour(ColourSpace.Oklch, state.Color.Oklch.L, hue.Oklch.C, hue.Oklch.H, state.Color.Alpha.A),
+            },
+            legible: static (state, legible) => state.Value(legible.Against).Map(against => Lifted(state.Color, against, Math.Max(legible.Ratio, state.Floor))));
+
+    private static Unicolour Lifted(Unicolour color, Unicolour against, double ratio) =>
+        color.Contrast(against) >= ratio
+            ? color
+            : Lightened(color, (against.Contrast(White) >= against.Contrast(Black) ? Seq(1d, 0d) : Seq(0d, 1d))
+                .Choose(extreme => Bisection.TryFindRoot(lightness => Lightened(color, lightness).Contrast(against) - ratio, Math.Min(color.Oklch.L, extreme), Math.Max(color.Oklch.L, extreme), ContrastAccuracy, ContrastIterations, out double root)
+                    ? Some(root)
+                    : None)
+                .Head
+                .IfNone(() => Lightened(color, 1d).Contrast(against) >= Lightened(color, 0d).Contrast(against) ? 1d : 0d));
+
+    private static Unicolour Lightened(Unicolour color, double lightness) =>
+        new(ColourSpace.Oklch, lightness, color.Oklch.C, color.Oklch.H, color.Alpha.A);
 }
 
 public sealed record RhinoTheme(string Name) {
@@ -97,7 +186,7 @@ public sealed record RhinoTheme(string Name) {
     private static extern string SettingId(ThemeBase zone);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern string Combine(ThemeBase? owner, string parentId, string childId);
+    internal static extern string Combine(ThemeBase? owner, string parentId, string childId);
 
     // --- [APPLICATION]
 
@@ -155,14 +244,17 @@ public sealed record RhinoTheme(string Name) {
             entry: static (color, key) => Keyed(key).Swap(Some(color)),
             paint: static (color, key) => Moded(key, Preferences.Property(() => AppearanceSettings.GetPaintColor(key.Member), held => AppearanceSettings.SetPaintColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
             widget: static (color, key) => Moded(key, Preferences.Property(() => AppearanceSettings.GetWidgetColor(key.Member), held => AppearanceSettings.SetWidgetColor(key.Member, held, forceUiUpdate: true)).Swap(color)),
-            appearance: static (color, key) => Moded(key, AppearanceColors.Find(member => string.Equals(member.Name, key.Member, StringComparison.Ordinal)).Match(
+            setting: static (color, key) => Moded(key, SettingColors.Find(member => member.Owner == key.Owner && string.Equals(member.Name, key.Member, StringComparison.Ordinal)).Match(
                 Some: member => Preferences.Property(member.Read, member.Write).Swap(color),
-                None: () => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Missing, key.Member))))));
+                None: () => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Missing, key)))),
+            ground: static (_, key) => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Unsupported, key))));
 
-    private static readonly Seq<(string Name, Func<Color> Read, Action<Color> Write)> AppearanceColors =
-        toSeq(typeof(AppearanceSettings).GetProperties(BindingFlags.Public | BindingFlags.Static))
-            .Choose(static member => member is { GetMethod: { } getter, SetMethod: { } setter } && member.PropertyType == typeof(Color)
-                ? Some((member.Name, Read: getter.CreateDelegate<Func<Color>>(), Write: setter.CreateDelegate<Action<Color>>()))
+    private static readonly Seq<(Type Owner, string Name, Func<Color> Read, Action<Color> Write)> SettingColors =
+        toSeq(typeof(AppearanceSettings).Assembly.GetExportedTypes())
+            .Filter(static type => type is { IsAbstract: true, IsSealed: true } && string.Equals(type.Namespace, typeof(AppearanceSettings).Namespace, StringComparison.Ordinal))
+            .Bind(static type => toSeq(type.GetProperties(BindingFlags.Public | BindingFlags.Static)))
+            .Choose(static member => member is { GetMethod: { } getter, SetMethod: { } setter, DeclaringType: { } owner } && member.PropertyType == typeof(Color)
+                ? Some((Owner: owner, member.Name, Read: getter.CreateDelegate<Func<Color>>(), Write: setter.CreateDelegate<Action<Color>>()))
                 : None)
             .Strict();
 
@@ -189,14 +281,11 @@ public sealed record RhinoTheme(string Name) {
 
     // --- [PALETTE]
 
-    private const double ContrastAccuracy = 1e-4;
-    private const int ContrastIterations = 64;
-
     public IO<HashMap<ThemeKey, Color>> Palette => Running.Bind(PaletteFor);
 
     private IO<HashMap<ThemeKey, Color>> PaletteFor(bool dark) =>
         from live in Live(dark)
-        from resolved in IO.lift(Resolved(live.Values, live.Hooked))
+        from resolved in IO.lift(Resolved(live.Values, live.Hooked, dark))
         select resolved;
 
     private static IO<(HashMap<ThemeKey, Color> Values, HashSet<PaintColor> Hooked)> Live(bool dark) =>
@@ -209,39 +298,25 @@ public sealed record RhinoTheme(string Name) {
             .Map(static member => (Member: member, Hooked: GetPaintColorHook(owner: null, member) is not null, Color: AppearanceSettings.GetPaintColor(member))).Strict())
         from widgets in IO.lift(() => toSeq(Enum.GetValues<WidgetColor>())
             .Map(member => (Key: (ThemeKey)new ThemeKey.Widget(member) { Dark = Some(dark) }, Color: AppearanceSettings.GetWidgetColor(member))).Strict())
-        from appearance in IO.lift(() => AppearanceColors
-            .Map(member => (Key: (ThemeKey)new ThemeKey.Appearance(member.Name) { Dark = Some(dark) }, Color: member.Read())).Strict())
+        from settings in IO.lift(() => SettingColors
+            .Map(member => (Key: (ThemeKey)new ThemeKey.Setting(member.Owner, member.Name) { Dark = Some(dark) }, Color: member.Read())).Strict())
         select (
-            toHashMap(entries + paints.Map(paint => (Key: (ThemeKey)new ThemeKey.Paint(paint.Member) { Dark = Some(dark) }, paint.Color)) + widgets + appearance),
+            toHashMap(entries + paints.Map(paint => (Key: (ThemeKey)new ThemeKey.Paint(paint.Member) { Dark = Some(dark) }, paint.Color)) + widgets + settings),
             toHashSet(paints.Filter(static paint => paint.Hooked).Map(static paint => paint.Member)));
 
-    private Fin<HashMap<ThemeKey, Color>> Resolved(HashMap<ThemeKey, Color> live, HashSet<PaintColor> hooked) {
+    private Fin<HashMap<ThemeKey, Color>> Resolved(HashMap<ThemeKey, Color> live, HashSet<PaintColor> hooked, bool dark) {
         HashMap<ThemeKey, ColorBinding> bound = toHashMap(toSeq(live.Keys).Choose(key => (Colors(key) || Colors(key with { Dark = None })).Map(binding => (key, binding))));
-        HashMap<ThemeKey, Seq<ThemeKey>> dependencies = bound.Map((key, binding) => binding.Switch(
-            key,
-            set: static (_, _) => Seq<ThemeKey>(),
-            inherit: static (at, inherit) => (inherit.Source with { Dark = inherit.Source.Dark || at.Dark }) switch {
-                var source => (source == at ? Seq<ThemeKey>() : Seq(source))
-                    + inherit.Modifiers.Choose(static modifier => modifier is ColorModifier.Legible legible ? Some(legible.Against) : None)
-                        .Map(against => against with { Dark = against.Dark || at.Dark }),
-            }).Filter(bound.ContainsKey));
+        HashMap<ThemeKey, Seq<ThemeKey>> dependencies = bound.Map((key, binding) => binding.Sources
+            .Map(source => source with { Dark = source.Dark || key.Dark })
+            .Filter(source => source != key && bound.ContainsKey(source)));
 
-        Func<ThemeKey, HashMap<ThemeKey, Fin<Unicolour>>, Fin<Unicolour>> value = (key, known) =>
+        Fin<Unicolour> Value(ThemeKey key, HashMap<ThemeKey, Fin<Unicolour>> known) =>
             known.Find(key).IfNone(() => live.Find(key).Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key)));
 
         Fin<Unicolour> Resolve(ThemeKey key, HashMap<ThemeKey, Fin<Unicolour>> known) =>
             key is ThemeKey.Paint { Member: var member } && hooked.Contains(member)
                 ? Fault.Of(RhinoReason.Unsupported, member)
-                : bound[key].Switch(
-                    (Key: key, Known: known, Value: value),
-                    set: static (_, set) => set.Value,
-                    inherit: static (state, inherit) => (inherit.Source with { Dark = inherit.Source.Dark || state.Key.Dark }) switch {
-                        var source =>
-                            from color in state.Value(source, state.Known)
-                            let read = fun((ThemeKey against) => state.Value(against with { Dark = against.Dark || state.Key.Dark }, state.Known))
-                            from modified in inherit.Modifiers.FoldM(color, (current, modifier) => Modified(current, modifier, read)).As()
-                            select modified,
-                    });
+                : bound[key].Resolved(source => Value(source with { Dark = source.Dark || key.Dark }, known), dark, 0d);
 
         return Try.lift(() => toSeq(dependencies.Keys)
                 .ToBidirectionalGraph(key => dependencies[key].Map(target => new Edge<ThemeKey>(key, target)), allowParallelEdges: false)
@@ -253,45 +328,29 @@ public sealed record RhinoTheme(string Name) {
             .Map(static rows => toHashMap(rows));
     }
 
-    // --- [MODIFIERS]
+    // --- [RESOLUTION]
 
-    private static Fin<Unicolour> Modified(Unicolour color, ColorModifier modifier, Func<ThemeKey, Fin<Unicolour>> value) =>
-        modifier.Switch(
-            (Color: color, Value: value),
-            adjust: static (state, adjust) => adjust.Channel.Apply(state.Color, adjust.Amount),
-            mix: static (state, mix) => state.Color.Mix(mix.Toward, ColourSpace.Oklch, mix.Amount),
-            tint: static (state, tint) => (Math.Abs(state.Color.Oklch.C - tint.Neutral.Oklch.C) <= Math.Abs(state.Color.Oklch.C - tint.Accent.Oklch.C) ? tint.Neutral : tint.Accent) switch {
-                var hue => new Unicolour(ColourSpace.Oklch, state.Color.Oklch.L, hue.Oklch.C, hue.Oklch.H, state.Color.Alpha.A),
-            },
-            legible: static (state, legible) => state.Value(legible.Against).Map(against => Legible(state.Color, against, legible.Ratio)));
+    internal static IO<HashMap<ThemeKey, Unicolour>> HostPalette =>
+        from dark in Running
+        from live in Live(dark)
+        select toHashMap(toSeq(live.Values.AsIterable()).Map(static row => (row.Key with { Dark = None }, ToUnicolour(row.Value))));
 
-    private static Unicolour Legible(Unicolour color, Unicolour against, double ratio) =>
-        color.Contrast(against) >= ratio
-            ? color
-            : (against.Oklch.L < 0.5d ? 1d : 0d) switch {
-                var extreme => Lightened(color,
-                    Bisection.TryFindRoot(lightness => Lightened(color, lightness).Contrast(against) - ratio, Math.Min(color.Oklch.L, extreme), Math.Max(color.Oklch.L, extreme), ContrastAccuracy, ContrastIterations, out double root)
-                        ? root
-                        : extreme),
-            };
+    internal static Fin<Unicolour> Resolved(ColorBinding binding, HashMap<ThemeKey, Unicolour> palette, Unicolour ground, double floor) =>
+        binding.Resolved(key => key is ThemeKey.Ground ? ground : palette.Find(key with { Dark = None }).ToFin(Fault.Of(RhinoReason.Missing, key)), ColorModifier.IsDark(ground), floor);
 
-    private static Unicolour Lightened(Unicolour color, double lightness) =>
-        new(ColourSpace.Oklch, lightness, color.Oklch.C, color.Oklch.H, color.Alpha.A);
+    internal static Unicolour ToUnicolour(Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 
-    private static Unicolour ToUnicolour(Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
-
-    private static Color ToColor(Unicolour color) =>
+    internal static Color ToColor(Unicolour color) =>
         color.MapToRgbGamut().Rgb.Byte255 switch {
             var rgb => Color.FromArgb(color.Alpha.A255, rgb.R, rgb.G, rgb.B),
         };
 
     // --- [SIGNALS]
 
-    private static readonly HostEvent<Unit> ThemeChanged =
+    internal static readonly HostEvent<Unit> ThemeChanged =
         Subscriptions.On<EventHandler, EventArgs>(static h => ThemeSettings.ThemeChanged += h, static h => ThemeSettings.ThemeChanged -= h, static handler => handler.Invoke).Choose(static _ => Some(unit));
 
-    public static IO<Unit> Changed(Func<bool, IO<Unit>> react) =>
-        Subscriptions.Merged(ThemeChanged, Preferences.AppSettingsChanged).Attach(_ => Running.Bind(react));
+    public static IO<Unit> Changed(Func<bool, IO<Unit>> react) => HostTheme.Changed.Attach(_ => Running.Bind(react));
 
     // --- [DERIVATION]
 

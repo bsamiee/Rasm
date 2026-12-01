@@ -403,6 +403,11 @@ version = "0.13.14"
 backend = "cargo:cargo-edit"
 specifiers = ["latest"]
 
+[[tools."cargo:cargo-mutants"]]
+version = "27.1.0"
+backend = "cargo:cargo-mutants"
+specifiers = ["latest"]
+
 [[tools."cargo:svg_to_ico"]]
 version = "1.3.1"
 backend = "cargo:svg_to_ico"
@@ -639,52 +644,29 @@ backend = "dotnet:ClangSharpPInvokeGenerator"
 specifiers = ["latest"]
 
 [[tools."dotnet:dotnet-counters"]]
-version = "10.0.750501"
+version = "11.0.757901"
 backend = "dotnet:dotnet-counters"
-specifiers = ["latest"]
+specifiers = ["11.0.757901"]
 
 [[tools."dotnet:dotnet-dump"]]
-version = "10.0.750501"
+version = "11.0.757901"
 backend = "dotnet:dotnet-dump"
-specifiers = ["latest"]
+specifiers = ["11.0.757901"]
 
 [[tools."dotnet:dotnet-stack"]]
-version = "10.0.750501"
+version = "11.0.757901"
 backend = "dotnet:dotnet-stack"
-specifiers = ["latest"]
+specifiers = ["11.0.757901"]
 
 [[tools."dotnet:dotnet-trace"]]
-version = "10.0.750501"
+version = "11.0.757901"
 backend = "dotnet:dotnet-trace"
-specifiers = ["latest"]
+specifiers = ["11.0.757901"]
 
 [[tools."dotnet:ilspycmd"]]
 version = "11.2.0.10050"
 backend = "dotnet:ilspycmd"
 specifiers = ["latest"]
-
-[[tools.duckdb]]
-version = "2.0.1"
-backend = "aqua:duckdb/duckdb"
-specifiers = ["latest"]
-
-[tools.duckdb."platforms.linux-x64"]
-checksum = "sha256:b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca"
-checksum_source = "mise-versions"
-url = "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz"
-url_api = "https://api.github.com/repos/duckdb/duckdb/releases/assets/771954061"
-
-[tools.duckdb."platforms.macos-arm64"]
-checksum = "sha256:7809dc1ea9215db53f76bdd539e38186c2310b6a3b5800581bf65876048556aa"
-checksum_source = "mise-versions"
-url = "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-osx-arm64.tar.gz"
-url_api = "https://api.github.com/repos/duckdb/duckdb/releases/assets/771954432"
-
-[tools.duckdb."platforms.windows-x64"]
-checksum = "sha256:8e40d1e9c53dfd70dd671c1f886506211bd054272e7eed35e8aa979ad7bcc9b7"
-checksum_source = "mise-versions"
-url = "https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-windows-amd64.tar.gz"
-url_api = "https://api.github.com/repos/duckdb/duckdb/releases/assets/771954589"
 
 [[tools.editorconfig-checker]]
 version = "4.0.2"
@@ -870,28 +852,6 @@ checksum_source = "mise-versions"
 url = "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip"
 url_api = "https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/assets/665189215"
 
-[[tools."github:Samsung/netcoredbg"]]
-version = "3.2.0-1092"
-backend = "github:Samsung/netcoredbg"
-specifiers = ["latest"]
-
-[tools."github:Samsung/netcoredbg"."platforms.linux-x64"]
-checksum = "sha256:080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa"
-checksum_source = "mise-versions"
-url = "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-linux-amd64.tar.gz"
-url_api = "https://api.github.com/repos/Samsung/netcoredbg/releases/assets/457716187"
-
-[tools."github:Samsung/netcoredbg"."platforms.macos-arm64"]
-checksum = "sha256:f4fa33b3ff874910cc184b4bb3b9c56d0abdf5c6521cee0b144d7c6e4a6e59ea"
-url = "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-osx-arm64.zip"
-url_api = "https://api.github.com/repos/Samsung/netcoredbg/releases/assets/457716467"
-
-[tools."github:Samsung/netcoredbg"."platforms.windows-x64"]
-checksum = "sha256:3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a"
-checksum_source = "mise-versions"
-url = "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-win64.zip"
-url_api = "https://api.github.com/repos/Samsung/netcoredbg/releases/assets/457716570"
-
 [[tools."github:docker/buildx"]]
 version = "0.39.1"
 backend = "github:docker/buildx"
@@ -1038,6 +998,31 @@ checksum_source = "mise-versions"
 url = "https://github.com/microsoft/vcpkg-tool/releases/download/2026-11-30/vcpkg-standalone-bundle.tar.gz"
 url_api = "https://api.github.com/repos/microsoft/vcpkg-tool/releases/assets/812345749"
 
+[[tools."github:microsoft/vscode-js-debug"]]
+version = "1.140.1"
+backend = "github:microsoft/vscode-js-debug"
+specifiers = ["latest"]
+
+[tools."github:microsoft/vscode-js-debug".options]
+asset_pattern = "js-debug-dap-*.tar.gz"
+
+[tools."github:microsoft/vscode-js-debug"."platforms.linux-x64"]
+checksum = "sha256:c72fab31bcbfdce6ad1f42adfd28eff8d4681dd3b03b5e2e6f9e72e6f9927faf"
+checksum_source = "mise-versions"
+url = "https://github.com/microsoft/vscode-js-debug/releases/download/v1.140.1/js-debug-dap-v1.140.1.tar.gz"
+url_api = "https://api.github.com/repos/microsoft/vscode-js-debug/releases/assets/732500244"
+
+[tools."github:microsoft/vscode-js-debug"."platforms.macos-arm64"]
+checksum = "sha256:c72fab31bcbfdce6ad1f42adfd28eff8d4681dd3b03b5e2e6f9e72e6f9927faf"
+url = "https://github.com/microsoft/vscode-js-debug/releases/download/v1.140.1/js-debug-dap-v1.140.1.tar.gz"
+url_api = "https://api.github.com/repos/microsoft/vscode-js-debug/releases/assets/732500244"
+
+[tools."github:microsoft/vscode-js-debug"."platforms.windows-x64"]
+checksum = "sha256:c72fab31bcbfdce6ad1f42adfd28eff8d4681dd3b03b5e2e6f9e72e6f9927faf"
+checksum_source = "mise-versions"
+url = "https://github.com/microsoft/vscode-js-debug/releases/download/v1.140.1/js-debug-dap-v1.140.1.tar.gz"
+url_api = "https://api.github.com/repos/microsoft/vscode-js-debug/releases/assets/732500244"
+
 [[tools."github:pmd/pmd"]]
 version = "7.30.0"
 backend = "github:pmd/pmd"
@@ -1113,6 +1098,32 @@ specifiers = ["latest"]
 checksum = "sha256:2f114a990e1b368dd1dbd33c80c0e719767af2d228391ec0df0571c957f9ac91"
 url = "https://github.com/vadimcn/codelldb/releases/download/v1.12.3/codelldb-darwin-arm64.vsix"
 url_api = "https://api.github.com/repos/vadimcn/codelldb/releases/assets/526730278"
+
+[[tools."github:viewizard/dncdbg"]]
+version = "1.3.0"
+backend = "github:viewizard/dncdbg"
+specifiers = ["latest"]
+
+[tools."github:viewizard/dncdbg".options]
+matching_regex = '^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$'
+
+[tools."github:viewizard/dncdbg"."platforms.linux-x64"]
+checksum = "sha256:ef12cb9078b03a5a1586a974a6da001fca65e77e2ee4129c87f7cdd2df5d980f"
+checksum_source = "mise-versions"
+url = "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/viewizard/dncdbg/releases/assets/624591384"
+
+[tools."github:viewizard/dncdbg"."platforms.macos-arm64"]
+checksum = "sha256:c75896e967e9199387470bd5495f2abf8654551c474d02be7930dd9f05dfee3e"
+checksum_source = "mise-versions"
+url = "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-macos-arm64.zip"
+url_api = "https://api.github.com/repos/viewizard/dncdbg/releases/assets/624591407"
+
+[tools."github:viewizard/dncdbg"."platforms.windows-x64"]
+checksum = "sha256:6da4486a2a7922e0a696d370e1bb0cb639281c87119f457d542d9d145efc4ae3"
+checksum_source = "mise-versions"
+url = "https://github.com/viewizard/dncdbg/releases/download/v1.3.0/dncdbg-1.3.0-windows-x64.zip"
+url_api = "https://api.github.com/repos/viewizard/dncdbg/releases/assets/624591477"
 
 [[tools.google-java-format]]
 version = "2.0.0"
@@ -1310,6 +1321,18 @@ url = "https://maven-central.storage-download.googleapis.com/maven2/org/jspecify
 checksum = "sha256:070d75f261fe4c5b8202508366715f7f2d4660f88c8ef7e6d3575e48c9683b66"
 url = "https://maven-central.storage-download.googleapis.com/maven2/org/jspecify/jspecify/1.0.1/jspecify-1.0.1.jar"
 
+[[tools."http:lldb"]]
+version = "23.1.5"
+backend = "http:lldb"
+specifiers = ["latest"]
+
+[tools."http:lldb".options]
+strip_components = "1"
+
+[tools."http:lldb"."platforms.macos-arm64"]
+checksum = "blake3:6fc240f2592a4f191131f6f742d4ebed1cd0523370e04f3b3f9bcfcafb0b911e"
+url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-macOS-ARM64.tar.zst"
+
 [[tools."http:nullaway"]]
 version = "0.14.4"
 backend = "http:nullaway"
@@ -1425,29 +1448,6 @@ url = "https://files.mcneel.com/yak/tools/0.19.1/osx-arm64/yak"
 [tools."http:yak"."platforms.windows-x64"]
 checksum = "sha256:656221a1e887a702191b9811a477517d02b5f663be2cc6528f5e0c815da37d12"
 url = "https://files.mcneel.com/yak/tools/0.19.1/win-x64/yak.exe"
-
-[[tools.hyperfine]]
-version = "2.0.0"
-backend = "aqua:sharkdp/hyperfine"
-specifiers = ["latest"]
-
-[tools.hyperfine."platforms.linux-x64"]
-checksum = "sha256:ae2beda2ac99c098427e4f755244552daf20e514422889cca6d44421e2d93c87"
-checksum_source = "mise-versions"
-url = "https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/sharkdp/hyperfine/releases/assets/619831673"
-
-[tools.hyperfine."platforms.macos-arm64"]
-checksum = "sha256:590b839cfea386b384ce0b42d16daf2910277cf30950656194bb3a5f20dea81e"
-checksum_source = "mise-versions"
-url = "https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/sharkdp/hyperfine/releases/assets/619831330"
-
-[tools.hyperfine."platforms.windows-x64"]
-checksum = "sha256:3dec51acee1060908e67948838d6bc0a7aacde0774acebfa4afb220dcf0bc078"
-checksum_source = "mise-versions"
-url = "https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/sharkdp/hyperfine/releases/assets/619834237"
 
 [[tools.jactionlint]]
 version = "2.7.0"
@@ -1976,29 +1976,6 @@ checksum = "sha256:297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8
 checksum_source = "mise-versions"
 url = "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-pc-windows-msvc.zip"
 url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/788885003"
-
-[[tools.xh]]
-version = "0.26.3"
-backend = "aqua:ducaale/xh"
-specifiers = ["latest"]
-
-[tools.xh."platforms.linux-x64"]
-checksum = "sha256:cbbf53bd76007d57d95e4bed8ba7fb3b7fcec22af4bdfc1ff119cd5de351e74f"
-checksum_source = "mise-versions"
-url = "https://github.com/ducaale/xh/releases/download/v0.26.3/xh-v0.26.3-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/ducaale/xh/releases/assets/661697813"
-
-[tools.xh."platforms.macos-arm64"]
-checksum = "sha256:50d61bd755942752b054297a1612ec191654f137f8939673cda83c686cb5b0f2"
-checksum_source = "mise-versions"
-url = "https://github.com/ducaale/xh/releases/download/v0.26.3/xh-v0.26.3-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/ducaale/xh/releases/assets/661699462"
-
-[tools.xh."platforms.windows-x64"]
-checksum = "sha256:23d92fd78ff6a93c4e1c4de3a6b614bb8a31999acb441793630bcc37f9cd6c45"
-checksum_source = "mise-versions"
-url = "https://github.com/ducaale/xh/releases/download/v0.26.3/xh-v0.26.3-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/ducaale/xh/releases/assets/661699030"
 
 [[tools.yq]]
 version = "4.54.3"

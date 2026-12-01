@@ -28,7 +28,7 @@ Covers C++ and Objective-C++ design from signature shape to C boundaries, with t
 - [18]-[C_ABI](references/c-abi.md): C interfaces from header and units to the choices and decisions of a design
 - [19]-[CURRENT_FORMS](references/current-forms.md): Members replacing older forms, the libraries holding each, and packages for absent ones
 - [20]-[PLATFORMS](references/platforms.md): Toolchains, hosts, and Objective-C++
-- [21]-[CHECKS](references/checks.md): Warning, clang-tidy check, query check, sanitizer, or review enforcing each rule
+- [21]-[CHECKS](references/checks.md): Warning, clang-tidy check, query check, hardening trap, or review enforcing each rule
 
 ## [01]-[FUNCTIONS]
 

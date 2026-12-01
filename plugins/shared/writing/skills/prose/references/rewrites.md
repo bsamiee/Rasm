@@ -124,8 +124,8 @@ Identifier and file renames update every reference:
 - BEFORE: `# NuGet sources and the package source mapping` (tree comment)
 - AFTER: `# NuGet sources and package source mapping`
 
-- BEFORE: `` `libs/` and `tests/` hold the language-specific code ``
-- AFTER: `` `libs/` and `tests/` hold language-specific code ``
+- BEFORE: `` `src/` and `test/` hold the language-specific code ``
+- AFTER: `` `src/` and `test/` hold language-specific code ``
 
 - BEFORE: `# The instance, an effect under a condition with a None arm` (test case comment)
 - AFTER: `# Instance, an effect under a condition with a None arm` (opener deleted, rest as written)

@@ -11,7 +11,7 @@ Covers module families `effect` exports by path (`effect/<family>`) and the `@ef
 - [01]-[HTTP](references/http.md): HttpApi contracts, middleware, handlers, HTTP clients, raw routes, and GraphQL clients
 - [02]-[RPC](references/rpc.md): RPC groups, servers, clients, protocols, and sockets
 - [03]-[REACTIVITY](references/reactivity.md): Atoms over HttpApi and RPC clients, invalidation keys, and React hooks
-- [04]-[SQL](references/sql.md): Statements, schema queries, transactions, drivers, and table reconciliation
+- [04]-[SQL](references/sql.md): Statements, schema queries, transactions, and drivers
 - [05]-[AI](references/ai.md): Tools, language and decision models, and chat platforms
 - [06]-[MCP](references/mcp.md): MCP servers and clients
 - [07]-[PROCESSES](references/processes.md): Child processes, worker threads and pools, and command-line programs
@@ -86,7 +86,7 @@ Family errors are one class holding a tagged `reason` union: `HttpClientError`, 
 
 ## [05]-[TELEMETRY]
 
-Libraries emit logs, spans, and metrics and export nothing. Each host entry provides one telemetry layer, `layer` of `@rasm/telemetry/otlp` in browser, Worker, and plug-in runtimes and `layerNodeFromConfig` of `@rasm/telemetry/node` in a Node process, and Node roots pass its `teardown` to `runMain`. A collector's transport selects the export member that layer composes:
+Libraries emit logs, spans, and metrics and export nothing. Each host entry provides one telemetry layer, and Node roots pass a `teardown` flushing it to `runMain`. A collector's transport selects the export member that layer composes:
 
 | [INDEX] | [TRANSPORT]                     | [LAYER]                                                                    |
 | :-----: | :------------------------------ | :------------------------------------------------------------------------- |
@@ -102,7 +102,7 @@ Libraries emit logs, spans, and metrics and export nothing. Each host entry prov
 - Resources read `OTEL_SERVICE_NAME`, `OTEL_SERVICE_VERSION`, and `OTEL_RESOURCE_ATTRIBUTES`, named variables winning over attributes
 - `OTEL_SDK_DISABLED` disables every signal, and `OTEL_METRIC_EXPORT_INTERVAL`, `OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BLRP_SCHEDULE_DELAY` set push intervals
 - `OTEL_BSP_MAX_QUEUE_SIZE` and `OTEL_BLRP_MAX_QUEUE_SIZE` bound the pending span and log queues, dropping arrivals past them
-- `OTEL_EXPORTER_OTLP_PROTOCOL` reaches no Effect member, so the telemetry layer maps `http/json` and `http/protobuf` to an `OtlpSerialization` layer
+- `OTEL_EXPORTER_OTLP_PROTOCOL` reaches no Effect member, so a root's telemetry layer maps `http/json` and `http/protobuf` to an `OtlpSerialization` layer
 - `OtlpExporter.Flusher` `flush` waits for every export in flight at its call and drains items queued before it, never fails, and has no timeout
 - Short-lived hosts bound `flush` with `Effect.timeoutOption`
 - `NodeSdk.layer` enables a signal only for a processor or reader its configuration names and takes no instrumentations
@@ -114,8 +114,7 @@ Loggers are the set `Logger.CurrentLoggers` holds, the root rewrites it, and a s
 - `Logger.map(Logger.formatSimple, (line) => host.log(line))` writes each formatted line to a host's own log call
 - `Logger.tracerLogger` writes each log as an event on the current local span, writing none under an external or ended span
 - `Logger.LogToStderr` set `true` moves default and pretty loggers to stderr, and `Logger.withConsoleError(Logger.formatJson)` logs JSON to stderr
-- `Logger.toFile(logger, path)` batches into one file it never rotates, `toRotatingFile` of `@rasm/telemetry/node` rotating by size and age
-- `layerNode` reads services `SystemLog` and `SystemSamples` of `@rasm/telemetry/system` when present, and macOS roots provide `Darwin.layerTelemetry` of `@rasm/darwin` for the unified log and kernel counters
+- `Logger.toFile(logger, path)` batches into one file it never rotates
 - `References.MinimumLogLevel` drops lines before any logger runs, so per-scope floors set it to the lowest floor and filter inside each logger
 - `Command.run` parses `--log-level` into `References.MinimumLogLevel`, and a root running no command provides that reference
 - `ErrorReporter.layer([ErrorReporter.make(report)], { mergeWithExisting: true })` receives each reported failure
@@ -129,8 +128,9 @@ Spans name an operation, and attributes hold the values that differ per call:
 - HTTP server and client spans take the method alone as name, and `HttpMiddleware.SpanNameGenerator` and `HttpClient.SpanNameGenerator` rename them
 - Request span names are `<method> <target>` over a low-cardinality target (a route, a URI template), each concrete value an attribute
 - `HttpTraceContext.toHeaders(span)` writes a span to headers, and `fromHeaders(headers)` returns an `Option` of the remote span to parent from
-- `spawn` of `@rasm/process` writes its span to a child as `TRACEPARENT` through `toHeaders`, and children inherit baggage and trace state
-- `layerFromEnvironment` of `@rasm/telemetry/node` parents a child's spans through `Layer.parentSpan(makeExternalSpan(...))`
+- Parents spawning a child set its environment from `HttpTraceContext.toHeaders(span)` with upper-cased keys (`TRACEPARENT`)
+- Children extract that context through `W3CTraceContextPropagator` over `EnvironmentGetter` of `@opentelemetry/propagator-env-carrier`
+- `Layer.parentSpan(makeExternalSpan(spanContext))` of `@effect/opentelemetry/OtelTracer` parents a child's spans to the extracted context
 
 Metrics take names from `@opentelemetry/semantic-conventions` (`METRIC_*`, `ATTR_*`, `/incubating` for development ones), and an attribute read from the outcome records after the run:
 

@@ -211,7 +211,7 @@ const Clean = Schema.Struct({
 const document = JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(Clean, { includeAnnotationKey: (key) => key.startsWith('$') || key.startsWith('x-') || key === 'hidden' }));
 ```
 
-`Clean` holds the options of the `clean` executor, which decodes them through it, and the `executor-schemas` sync generator writes `document` as the executor's `schema.json`. Nx fills each `default` and routes the words after `--` to the `$default: { $source: 'unparsed' }` key before the decode runs, and resolves `#/definitions/` references alone, which draft-07 conversion writes from `$defs`:
+`Clean` holds the options of a `clean` executor, which decodes them through it, and a sync generator writes `document` as the executor's `schema.json`. Nx fills each `default` and routes the words after `--` to the `$default: { $source: 'unparsed' }` key before the decode runs, and resolves `#/definitions/` references alone, which draft-07 conversion writes from `$defs`:
 - `toJsonSchemaDocument` describes the encoded side of `toCodecJson(X)` with standard keys, `includeAnnotationKey` passing vendor keys
 - Annotations stay where a reader receives them: `title`, `description`, `default`, and `examples` reach a JSON Schema document alone, and a schema no host lists takes none
 - `fromJsonString(X)` keeps the encoded type of `X` a peer types against, where `toCodecJson` types it `Json`

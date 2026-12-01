@@ -33,6 +33,26 @@
                 "type": "string"
             }
         },
+        "built": {
+            "type": "array",
+            "description": "Invocations printing xcodebuild -showBuildSettings -json for the runs, whose rows of an application that installs name the bundle at TARGET_BUILD_DIR the swap takes in place of an archive, and its INSTALL_PATH, the runs taking no -archivePath, as an archive strips its products and leaves out the object files a Debug binary's debug map names",
+            "items": {
+                "type": "array",
+                "minItems": 1,
+                "items": [
+                    {
+                        "type": "string"
+                    }
+                ],
+                "additionalItems": {
+                    "type": "string"
+                }
+            }
+        },
+        "symbols": {
+            "type": "string",
+            "description": "Folder each swapped application's dSYM is copied into from its archive's dSYMs folder, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it"
+        },
         "dryRun": {
             "type": "boolean",
             "description": "Prints each invocation and runs none"

@@ -1,3 +1,4 @@
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
@@ -39,14 +40,19 @@ public abstract partial record ThresholdMap {
 
     public static ThresholdMap Bayer8 { get; } = Of(OrderedDither.Bayer8x8);
 
-    public static ThresholdMap Of(OrderedDither dither) => Matrix(ref dither) switch { var matrix => new Ordered(new(matrix.Data, matrix.Rows, matrix.Columns)) };
+    internal static ThresholdMap Of(OrderedDither dither) {
+        DenseMatrix<float> matrix = Matrix(ref dither);
+        float[] thresholds = GC.AllocateUninitializedArray<float>(matrix.Count);
+        TensorPrimitives.Subtract(matrix.Data, 0.5f / matrix.Count, thresholds);
+        return new Ordered(new(thresholds, matrix.Rows, matrix.Columns));
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "thresholdMatrix")]
     private static extern ref readonly DenseMatrix<float> Matrix(ref OrderedDither dither);
 }
 
 public sealed record DiffusionKernel(ReadOnlyMemory2D<float> Weights, int Offset) {
-    public static DiffusionKernel Of(ErrorDither dither) => Matrix(ref dither) switch { var matrix => new(new(matrix.Data, matrix.Rows, matrix.Columns), Start(ref dither)) };
+    internal static DiffusionKernel Of(ErrorDither dither) => Matrix(ref dither) switch { var matrix => new(new(matrix.Data, matrix.Rows, matrix.Columns), Start(ref dither)) };
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "matrix")]
     private static extern ref readonly DenseMatrix<float> Matrix(ref ErrorDither dither);

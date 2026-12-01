@@ -10,6 +10,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.PerformanceShaders;
 using TinyEXR;
 
 namespace Rasm.Metal.Encoding;
@@ -33,6 +34,7 @@ public sealed partial class MetalReason : IFaultReason {
     public static readonly MetalReason Mismatch = new("mismatched extent");
     public static readonly MetalReason Oversize = new("past the device's texture limit");
     public static readonly MetalReason Failed = new("failed on the GPU");
+    public static readonly MetalReason Overflow = new("past the stack its kernel holds");
 
     public string Message { get; }
 }
@@ -73,7 +75,7 @@ public sealed class PassEncoder {
          from nodes in IO.lift(() => Plan.Of(graph, pass, buffer.Lease.Constant))
          from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
          let scope = new CommandScope(this, buffer, frame, recording, graph)
-         from root in scope.Encoded(nodes, output).MapFail(recording.Abandoned)
+         from root in scope.Encoded(nodes, output).Bracket().MapFail(recording.Abandoned)
          from joined in IO.lift(buffer.Joined().MapFail(recording.Abandoned))
          from _ in IO.lift(() => scope.Finished(nodes))
          select root).MapFail(buffer.Abandoned);
@@ -97,11 +99,12 @@ public sealed class PassEncoder {
         select value;
 
     public static IO<ColorTransform> Bake(LutSpace space, int size, Func<PixelPass, PixelPass> chain, Gamut working, ColorEncoding target, Reporting reporting) =>
-        from extent in IO.lift(PixelExtent.Validated(size, size * size))
+        from nodes in IO.lift(Fault.Unless(size >= 2, ImagingReason.Range, size).Map(_ => size * size * size))
+        from extent in IO.lift(Textures.Folded(nodes))
         let linear = new ColorEncoding(working, new Transfer.Linear())
-        let lattice = new PixelPass.Point(new PixelPass.Data(new ImageSource.Frame(Lattice(extent))), ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
+        let lattice = new PixelPass.Point(new PixelPass.Data(new ImageSource.Frame(Lattice(extent, size))), ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
         from read in ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)), reporting)
-        from table in IO.lift(Lut3D.From(size, Samples(read.Texels), Vector3.Zero, Vector3.One))
+        from table in IO.lift(Lut3D.From(size, Samples(read.Texels[..nodes]), Vector3.Zero, Vector3.One))
         from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : Shaper(space, reporting).Map(static curve => Seq(curve))
         select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
 
@@ -118,7 +121,7 @@ public sealed class PassEncoder {
         from encoder in For(device)
         from buffer in encoder.Opened()
         from read in (from root in encoder.Encoded(buffer, None, pass, new Output.ReadBack(), reporting)
-                      from extent in IO.lift(PixelExtent.Validated((int)root.Width, (int)root.Height))
+                      from extent in root.Colored
                       from shared in IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent)))
                       from texels in IO.lift(Committed(buffer, root, shared, extent))
                       select (Extent: extent, Texels: texels)).MapFail(buffer.Abandoned)
@@ -142,12 +145,12 @@ public sealed class PassEncoder {
                 texels[x] = Vector4.Lerp(low, high, (float)x / (texels.Length - 1));
         })));
 
-    private static PixelFrame Lattice(PixelExtent extent) =>
+    private static PixelFrame Lattice(PixelExtent extent, int size) =>
         new(default, extent, extent, block => {
-            Span2D<Vector4> nodes = MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(extent.Height, extent.Width);
-            for (int row = 0; row < extent.Height; row++)
-                for (int red = 0; red < extent.Width; red++)
-                    nodes[row, red] = new Vector4(red, row % extent.Width, row / extent.Width, extent.Width - 1) / (extent.Width - 1);
+            Span<Vector4> nodes = MemoryMarshal.Cast<float, Vector4>(block);
+            nodes.Clear();
+            for (int node = 0; node < size * size * size; node++)
+                nodes[node] = new Vector4(node % size, node / size % size, node / (size * size), size - 1) / (size - 1);
         });
 
     private static ReadOnlyMemory<float> Samples(ReadOnlyMemory<Vector4> texels) {
@@ -181,12 +184,14 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
 
     internal Error Abandoned(Error error) {
         ignore(Joined());
-        ignore(Lease.Dropped());
+        ignore(Lease.Dropped(joined: true));
         return error;
     }
 
     protected override void Dispose(bool disposing) {
-        ignore(Lease.Dropped());
+        if (disposing)
+            ignore(Joined());
+        ignore(Lease.Dropped(joined: disposing));
         base.Dispose(disposing);
     }
 
@@ -194,7 +199,7 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
         Fault.Of(MetalReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
 }
 
-public sealed class CommandScope {
+internal sealed class CommandScope {
     private const int Pinned = int.MaxValue;
 
     private readonly PassEncoder encoder;
@@ -215,7 +220,8 @@ public sealed class CommandScope {
 
     public IO<MPSImage> Image(PixelPass pass) => IO.lift(() => encoded.Find(graph.Digest(pass)).ToFin(Fault.Of(MetalReason.Missing, Calls.Named(pass))));
 
-    public IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers) => IO.lift(Textures.Bounded(extent)).Map(bounded => Textures.Temporary(Buffer, bounded, readers));
+    public IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels) =>
+        use(IO.lift(Textures.Bounded(extent)).Map(bounded => Textures.Temporary(Buffer, bounded, readers, channels)), static image => ignore(image.Free()));
 
     public IO<Unit> Dispatch(Call call, MPSImage destination, Seq<MPSImage> inputs) =>
         from pipeline in encoder.Programs.Kernel(typeof(Programs).Assembly, call.Function)
@@ -249,7 +255,7 @@ public sealed class CommandScope {
             frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
             guide: guide => Bound(frame.Bind(bound => bound.Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
             data: data => Uploaded(data.Source).Bind(texture => Placed(new MPSImage(texture, 4), output)),
-            cached: cached => Placed(new MPSImage(cached.Texture, 4), output),
+            cached: cached => Placed(new MPSImage(cached.Texture, 4 * cached.Texture.ArrayLength), output),
             program: program =>
                 from source in Image(program.Source)
                 from extent in Extent(source)
@@ -280,21 +286,21 @@ public sealed class CommandScope {
                 from _ in PerformanceShaders.Filters.Encode(this, filtered.Pass.Filter, source, destination)
                 select destination,
             measured: measured =>
-                from source in Image(measured.Pass.Input)
+                from source in Image(measured.Input)
                 from extent in Extent(source)
-                from destination in Destination(node, output, PerformanceShaders.Statistics.Extent(measured.Pass.Measurement, extent))
-                from _ in PerformanceShaders.Statistics.Encode(this, measured.Pass.Measurement, source, destination)
+                from destination in Destination(node, output, PerformanceShaders.Statistics.Extent(measured.Measurement, extent))
+                from _ in PerformanceShaders.Statistics.Encode(this, measured.Measurement, source, destination)
                 select destination,
             convolved: convolved =>
                 from source in Image(convolved.Pass.Input)
                 from spread in Image(convolved.Pass.Spread)
                 from extent in Extent(source)
                 from destination in Destination(node, output, extent)
-                from _ in Graph.Fourier.Convolved(this, source, spread, convolved.Pass.Border, destination)
+                from _ in Graph.Fourier.Convolved(this, source, spread, convolved.Pass, destination)
                 select destination,
             spectrum: spectrum =>
-                from destination in Destination(node, output, spectrum.Pass.Extent)
-                from _ in Graph.Fourier.Generated(this, spectrum.Pass.Field, destination)
+                from destination in Destination(node, output, Graph.Fourier.Layout(spectrum.Pass.Extent))
+                from _ in Graph.Fourier.Generated(this, spectrum.Pass, destination)
                 select destination,
             sorted: sorted =>
                 from source in Image(sorted.Pass.Input)
@@ -306,7 +312,7 @@ public sealed class CommandScope {
                 from source in Image(palettized.Input)
                 from extent in Extent(source)
                 from destination in Destination(node, output, extent)
-                from _ in CoreImage.Filters.Palettized(this, palettized.Palette, source, destination)
+                from _ in CoreImage.Filters.Palettized(this, palettized.Palette, palettized.Dither, source, destination)
                 select destination,
             glyphs: glyphs =>
                 from destination in Destination(node, output, glyphs.Extent)
@@ -347,29 +353,32 @@ public sealed class CommandScope {
 
     // --- [DESTINATIONS]
 
-    private IO<MPSImage> Destination(Node node, Option<Output> output, PixelExtent extent) =>
+    private IO<MPSImage> Destination(Node node, Option<Output> output, PixelExtent extent) => Destination(node, output, new Graph.TensorImage(extent, 4));
+
+    private IO<MPSImage> Destination(Node node, Option<Output> output, Graph.TensorImage shape) =>
         output.Match(
-            Some: root => root.Switch((Scope: this, Extent: extent),
-                frame: static (state, frame) => state.Scope.Matched(frame.Target, state.Extent),
-                readBack: static (state, _) => state.Scope.Persisted(state.Extent)),
-            None: () => Allocated(node, extent));
+            Some: root => root.Switch((Scope: this, Shape: shape),
+                frame: static (state, frame) => state.Scope.Matched(frame.Target, state.Shape.Extent),
+                readBack: static (state, _) => state.Scope.Persisted(state.Shape)),
+            None: () => Allocated(node, shape));
 
-    private IO<MPSImage> Allocated(Node node, PixelExtent extent) =>
+    private IO<MPSImage> Allocated(Node node, Graph.TensorImage shape) =>
         node.Constant
-            ? Persisted(extent).Bind(image => IO.lift(() => lease.Made(TextureKey.Pass(node.Digest), image.Texture)).Map(_ => image))
-            : Temporary(extent, node.Readers).Map(static image => (MPSImage)image);
+            ? Persisted(shape).Bind(image => IO.lift(() => lease.Made(TextureKey.Pass(node.Digest), image.Texture)).Map(_ => image))
+            : Temporary(shape.Extent, node.Readers, shape.Channels).Map(static image => (MPSImage)image);
 
-    private IO<MPSImage> Persisted(PixelExtent extent) => IO.lift(() => encoder.Textures.Persistent(extent).Map(static texture => new MPSImage(texture, 4)));
+    private IO<MPSImage> Persisted(Graph.TensorImage shape) =>
+        IO.lift(() => encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => new MPSImage(texture, (nuint)shape.Channels)));
 
-    private IO<MPSImage> Matched(MPSImage target, PixelExtent extent) =>
-        Extent(target).Bind(bound => IO.lift(Fault.Unless(bound == extent, MetalReason.Mismatch, (bound, extent)).Map(_ => target)));
+    private static IO<MPSImage> Matched(MPSImage target, PixelExtent extent) =>
+        target.Colored.Bind(bound => IO.lift(Fault.Unless(bound == extent, MetalReason.Mismatch, (bound, extent)).Map(_ => target)));
 
     private IO<MPSImage> Bound(Option<MPSImage> image, object subject, Option<Output> output) =>
         IO.lift(image.ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(found => Placed(found, output));
 
     private IO<MPSImage> Placed(MPSImage image, Option<Output> output) =>
         output.Bind(static root => root.Switch<Option<MPSImage>>(frame: static frame => frame.Target, readBack: static _ => None)).Match(
-            Some: target => Extent(image).Bind(extent => Matched(target, extent)).Bind(_ => IO.lift(() => Copied(image, target))),
+            Some: target => image.Colored.Bind(extent => Matched(target, extent)).Bind(_ => IO.lift(() => Copied(image, target))),
             None: () => IO.pure(image));
 
     private MPSImage Copied(MPSImage source, MPSImage target) {
@@ -395,8 +404,8 @@ public sealed class CommandScope {
                 select texture);
 
     private IO<PixelFrame> Decoded(ImageSource.File file) =>
-        ImageFile.Read(file.Path, file.Layer).Map(static read => read.Frame)
-        | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => ImageIO.Decoding.Decoded(this, file));
+        ImageFile.Read(file.Path, file.Layer)
+        | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => ImageIO.Decoding.Decoded(file));
 
     private IO<Seq<(int Offset, MPSImage Image)>> Handles(Seq<Binding> bindings) => bindings.TraverseM(binding => Handle(binding.Source).Map(image => (binding.Offset, image))).As();
 
@@ -415,7 +424,7 @@ public sealed class CommandScope {
         select unit;
 
     private unsafe Fin<IMTLBuffer> Arguments(byte[] terms, Seq<(int Offset, MPSImage Image)> handles) {
-        byte[] bytes = new byte[(int.Max(terms.Length, StepHeader.Span) + StepHeader.Span - 1) / StepHeader.Span * StepHeader.Span];
+        byte[] bytes = new byte[(int.Max(terms.Length, Terms.Span) + Terms.Span - 1) / Terms.Span * Terms.Span];
         terms.CopyTo(bytes, 0);
         foreach ((int offset, MPSImage image) in handles)
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(offset), image.Texture.GpuResourceId.Impl);

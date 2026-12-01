@@ -25,6 +25,15 @@ internal sealed class WpfPlatform : IHostPlatform {
                     static handler => SystemEvents.DisplaySettingsChanged += handler, static handler => SystemEvents.DisplaySettingsChanged -= handler, static handler => handler.Invoke)
                 .Choose(static _ => Some(unit)));
 
+    // --- [ACCESSIBILITY]
+
+    public IO<AccessibilityDisplay> Accessibility =>
+        IO.lift(static () => new AccessibilityDisplay(
+            IncreaseContrast: System.Windows.SystemParameters.HighContrast,
+            DifferentiateWithoutColor: System.Windows.SystemParameters.HighContrast,
+            ReduceTransparency: Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0,
+            ReduceMotion: !System.Windows.SystemParameters.ClientAreaAnimation));
+
     // --- [FONTS]
 
     public IO<Unit> Digits(Control control) =>

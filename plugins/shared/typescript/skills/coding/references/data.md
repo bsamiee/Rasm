@@ -35,7 +35,7 @@ const back = Workspace.$match({
 });
 ```
 
-`Workspace` is the portfolio editor's view, `Entry`, `Composition`, and `Assets` its records. `back` leaves an entry for the list with that entry marked last, and a file placement for its entry, each next state typed by `$match`:
+`Workspace` is a site editor's view, `Entry`, `Composition`, and `Assets` its records. `back` leaves an entry for the list with that entry marked last, and a file placement for its entry, each next state typed by `$match`:
 - Steps deciding a value beside the next state return `[value, next]` to `Ref.modify`, `Effect.flatten` running an effect value after the update
 - `SubscriptionRef.modify(links, (held) => [Record.get(held, name), Record.set(held, name, entry)])` swaps a peer and returns the replaced one
 - Loading states are `AsyncResult` from `effect/reactivity`, its `waiting` flag on every case keeping the last value shown while a refresh runs
@@ -72,10 +72,10 @@ Optics state a path once and serve every read and write through it, rebuilding e
 const loaded = Optic.id<Atom.Type<typeof draft>>()
     .refine(AsyncResult.isSuccess)
     .compose(Optic.makeLens((result: AsyncResult.Success<Atom.Success<typeof draft>, Atom.Failure<typeof draft>>) => result.value, AsyncResult.success));
-const hero = loaded.key('portfolio').optionalKey('hero');
+const hero = loaded.key('site').optionalKey('hero');
 ```
 
-`draft` is the editor's atom holding an `AsyncResult` of the loaded draft, and `Portfolio` an `Opaque` record with an optional `hero`. `Optic.replace(hero, placement)` sets the hero of a loaded draft, `Optic.replace(hero, undefined)` deletes the key, and a draft still loading passes unchanged:
+`draft` is the editor's atom holding an `AsyncResult` of the loaded draft, and `Site` an `Opaque` record with an optional `hero`. `Optic.replace(hero, placement)` sets the hero of a loaded draft, `Optic.replace(hero, undefined)` deletes the key, and a draft still loading passes unchanged:
 - `key` keeps a lens, `optionalKey` deletes a key written `undefined`, and `tag`, `refine`, and `check` focus a part that can be absent
 - `modify` and `replace` return a whole lacking the focus unchanged, `getResult` and `replaceResult` its `SchemaIssue`
 - `forEach((item) => item.tag('<Case>').key('<field>'))` focuses each element's field, `modifyAll` writing and `Optic.getAll` reading them

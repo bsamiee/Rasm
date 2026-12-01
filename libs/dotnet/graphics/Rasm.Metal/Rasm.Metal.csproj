@@ -13,19 +13,18 @@
 
     <PropertyGroup Label="Metal">
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
-        <SupportedOSPlatformVersion>$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Native Library">
+        <_NativeLibrary>rasm-oidn</_NativeLibrary>
+        <_NativeInstalled>vcpkg_installed/xcode/</_NativeInstalled>
+        <_NativeFace>$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeInstalled)include/OpenImageDenoise/</_NativeFace>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Platform">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(SupportedOSPlatformVersion)</_Parameter1></AssemblyAttribute>
-    </ItemGroup>
-
-    <ItemGroup Label="Apple Platforms">
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
+    <ItemGroup Label="Platform References">
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(TargetFramework)/Microsoft.macOS.dll" Private="false" />
     </ItemGroup>
 
@@ -34,12 +33,16 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="Riok.Mapperly" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory and Hashing">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    <ItemGroup Label="Identifiers and Hashing">
         <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">
@@ -51,21 +54,23 @@
     </ItemGroup>
 
     <ItemGroup Label="Imaging">
+        <PackageReference Include="SixLabors.ImageSharp" />
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
-        <Using Include="Rasm.Telemetry.Api" />
     </ItemGroup>
 
-    <ItemGroup Label="Metal">
-        <MetalCodes Include="Shaders/Codes.h" />
+    <ItemGroup Label="Native Library">
+        <_NativeModule Include="$(_NativeLibrary);$(_NativeLibrary)_core;$(_NativeLibrary)_device_metal" />
+        <NativeAsset Include="@(_NativeModule->'$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
+        <NativeAsset Include="@(_NativeModule->'$(RepositoryRoot).artifacts/cmake/xcode-asan/$(_NativeInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
+        <BindingHeader Include="$(_NativeFace)oidn.h;$(_NativeFace)config.h" Namespace="$(RootNamespace).Denoising" LibraryPath="$(_NativeLibrary)" NxImplicitDependency="$(_NativeLibrary)" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
-        <None Include="Shaders/*.h" Pack="true" PackagePath="Shaders/" />
+        <None Update="Shaders/*.h" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
 </Project>

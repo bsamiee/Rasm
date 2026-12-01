@@ -26,7 +26,7 @@ Mode is this session's call per run: `read` changes no file, `write` edits files
 
 Features to merge, large refactors, unattended runs of hours, security review, and prose for readers stay here or go to `delegate:antigravity`: Astra stops early, reports tersely, and refuses some vulnerability work.
 
-Host work (Blender, Rhino, Adobe applications) is briefed by application name alone, as Codex loads this repository's host plugins. One agent drives one running host, so a host this session uses stays here, and a headless Blender is free to hand over.
+Host work (Blender, Rhino, Adobe applications) is briefed by application name alone, as Codex loads the installed host plugins. One agent drives one running host, so a host this session uses stays here, and a headless Blender is free to hand over.
 
 ## [02]-[RUN]
 
@@ -75,7 +75,6 @@ Rules a review enforces sit under `## Code Review Rules` in the `AGENTS.md` near
 ## [04]-[RESULT]
 
 Reports and the files they name decide a run's result:
-
 - Good results have exit `0` and an `-o` file of some size, findings included, and `turn.failed` in the events marks a failed turn
 - Stderr holds connection errors of MCP servers whose application is closed, the `-o` file alone is the verdict
 - Blockers Astra met can be missing from its report: a task is judged by its diff and proving command rerun here

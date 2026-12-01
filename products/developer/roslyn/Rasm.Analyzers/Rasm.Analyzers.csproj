@@ -38,10 +38,6 @@
         <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)/blob/main/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(MSBuildProjectDirectory)/AnalyzerReleases.Unshipped.md').Replace('\', '/'))" />
     </ItemGroup>
 
-    <ItemGroup Label="Package Files">
-        <None Include="build/Rasm.Analyzers.props" Pack="true" PackagePath="build/" />
-    </ItemGroup>
-
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="PackAnalyzers" DependsOnTargets="GetTargetPath;ResolveProjectReferences">

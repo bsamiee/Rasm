@@ -4,7 +4,7 @@ import { batched, executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Console, DateTime, Effect, Equal, FileSystem, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { CommandLine } from 'effect/process';
-import { ANALYZER, ENVIRONMENT } from '#/targets';
+import { ANALYZER, dumping, ENVIRONMENT } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,6 +71,7 @@ const built = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyRe
     );
     const invoked = CommandLine.display(argv);
     const finished = yield* DateTime.now;
+    yield* dumping;
     const outcomes = yield* Effect.flatMap(spawned(['dotnet', ANALYZER, 'results', root, log], { cwd: root, env: ENVIRONMENT }), Schema.decodeEffect(Outcomes));
     return Array.zipWith(group, projects, ([task], project) => {
         const outcome = outcomes[project] ?? { succeeded: false, started, finished, lines: [] };

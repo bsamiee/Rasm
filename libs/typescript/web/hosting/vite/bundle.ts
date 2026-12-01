@@ -31,7 +31,7 @@ const nodeBundle = (entry: string): Plugin => ({
                         assetsDir: 'chunks',
                         emptyOutDir: true,
                         copyPublicDir: false,
-                        sourcemap: 'hidden',
+                        sourcemap: true,
                         minify: true,
                         target: 'esnext',
                         rolldownOptions: {

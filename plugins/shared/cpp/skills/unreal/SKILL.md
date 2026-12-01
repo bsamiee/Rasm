@@ -5,19 +5,19 @@ description: "Use when writing code an Unreal Engine module or the packages it l
 
 # [CPP_UNREAL]
 
-Covers agent routes into a running Unreal Engine on a Mac, with the editor left behind the owner's windows. Use `cpp:coding` for the C++ a session debugs.
+Covers agent routes into a running Unreal Engine on a Mac, with the editor left behind the user's windows. Use `cpp:coding` for the C++ a session debugs.
 
 ## [01]-[ENGINE]
 
 Engine facts every route reads:
-- `<engine>` is `/Users/Shared/Epic Games/UE_5.8/Engine`, and `.uproject` `EngineAssociation` names it through `LauncherInstalled.dat`
-- `RunUAT`, `RunUBT`, `UnrealEditor-Cmd`, `UnrealAtoS`, `UnrealPak`, and `zen` run the engine's scripts and binaries from `PATH`
+- `<engine>` is the engine folder `.uproject` `EngineAssociation` names through `LauncherInstalled.dat`, `/Users/Shared/Epic Games/UE_<version>/Engine` for a launcher install
+- `RunUAT.sh` and `RunUBT.sh` sit in `<engine>/Build/BatchFiles`, and `UnrealEditor-Cmd`, `UnrealAtoS`, `UnrealPak`, and `zen` in `<engine>/Binaries/Mac`
 - `UnrealEditor.app` carries `get-task-allow` and `UnrealEditor-Cmd` has no hardened runtime, so `lldb` attaches to both
 - `UnrealEditor-Cmd <args> -WaitForDebugger` waits in `GuardedMain` until a debugger attaches, then stops on `EXC_BREAKPOINT` in `GameThread`
 - `-WaitForDebuggerNoBreak` waits without the stop, and a commandlet run (`-run=pythonscript -script=<py> -unattended -nullrhi`) needs no project
 - Engine frames name functions and hold no locals until the editor symbols below install
 - Logs sit in `~/Library/Logs/Unreal Engine/<Project>Editor/`, and `GetLogEntries` on `unreal-mcp` reads the running editor's log
-- Crash reports sit in `~/Library/Application Support/Epic/UnrealEngine/5.8/Saved/Crashes` and `~/Library/Logs/DiagnosticReports`
+- Crash reports sit in `~/Library/Application Support/Epic/UnrealEngine/<version>/Saved/Crashes` and `~/Library/Logs/DiagnosticReports`
 - `UnrealAtoS <binary> <pc>` prints the symbol and line of one crash address, and UBT logs to `~/Library/Application Support/Epic/UnrealBuildTool/Log.txt`
 - `unreal-mcp` answers once a `.uproject` enables the experimental `ModelContextProtocol` and `AllToolsets` plug-ins and the editor starts its server, so a refused connection means no editor serves it
 - Editors start that server under `bAutoStartServer`, `-ModelContextProtocolStartServer`, or console `ModelContextProtocol.StartServer [<port>]`
@@ -53,7 +53,7 @@ Blueprint debugging reads the script stack from native stops:
 ## [03]-[RELOAD]
 
 C++ rebuilds reach a running editor through Hot Reload, as Live Coding sits under `Source/Developer/Windows` with no Mac module:
-- `RunUBT -TargetType=Editor Mac Development -Project=<uproject> -Module=<module>` builds while an editor runs
+- `RunUBT.sh -TargetType=Editor Mac Development -Project=<uproject> -Module=<module>` builds while an editor runs
 - UBT reads `<engine>/Intermediate/EditorRuns/<pid>`, writes `UnrealEditor-<module>-<n>.dylib`, and the editor's watcher loads it
 - Console `Module Recompile <module>` builds and reloads, and `Module List|Load|Unload|Reload <module>` act on loaded modules
 - Hot Reload stays off under `-unattended` and in commandlets, and a changed reflected header takes an editor restart
@@ -71,15 +71,15 @@ C++ rebuilds reach a running editor through Hot Reload, as Live Coding sits unde
 ## [05]-[SYMBOLS]
 
 Editor symbols give engine frames locals, and install once per engine:
-1. `jq .InstallTags` of the `.item` with `AppName` `UE_5.8` under `~/Library/Application Support/Epic/EpicGamesLauncher/Data/Manifests` lacks `editor_symbols`
+1. `jq .InstallTags` of the `.item` with `AppName` `UE_<version>` under `~/Library/Application Support/Epic/EpicGamesLauncher/Data/Manifests` lacks `editor_symbols`
 2. `<engine>/Binaries/Mac/libUnrealEditor-Core.dSYM` is absent while the tag is missing, as each dSYM sits beside its dylib
-3. `df -h /Users/Shared` shows room for 136.80 GiB installed, as the tag holds 3263 files and downloads at most 24.66 GiB of chunks
+3. `df -h <engine>` shows room for the tag's installed size
 4. Epic Games Launcher installs the tag under the engine's Options, "Editor symbols for debugging", read before each press
 5. `get_local_variables` at an engine stop after the install lists the frame's locals
 
 Symbol installs follow launcher rules:
 - Epic Games Launcher holds the Epic sign-in, and no CLI on disk adds an install tag
-- `legendary` adds tags through `--install-tag` and needs its own Epic sign-in, which the owner declined
+- `legendary` adds tags through `--install-tag` and needs its own Epic sign-in
 - Engine manifest `<engine>/../.egstore/<id>.manifest` lists each tag's files, and legendary's manifest reader sizes them offline
 
 ## [06]-[MODULES]

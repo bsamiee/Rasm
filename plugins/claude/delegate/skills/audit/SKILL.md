@@ -14,11 +14,11 @@ Audits split paths into shares, give each share to one fresh reader that reads i
 ## [01]-[SHARES]
 
 `rg --files <paths>` is the file list, and every file sits in exactly one share:
-- Workspace share: files at the checkout root, `.config/`, every project's manifests and build settings, and `docs/` without `docs/research`
+- Workspace share: files at the checkout root, tool configuration folders, every project's manifests and build settings, and tracked documentation
 - Project share: one project, the first folder holding a manifest, split by its category folders once it passes its size limit
 - Size: a share holds at most 1 MB of text for Neon and Sol and 500 KB for Astra, half of each window, measured by `xargs wc -c < <share>`
 - Count: the reader count is the number of shares, raised when a share would pass its size limit
-- Files: each share is a file of paths, one per line, at `.artifacts/audit/<run>/share-<n>.txt`
+- Files: each share is a file of paths, one per line, at `<run>/share-<n>.txt`, `<run>` a folder git ignores for this audit
 
 ## [02]-[READERS]
 
@@ -49,8 +49,8 @@ Change no file and start no agents. Put every listed file you did not read whole
 Each share runs through `mcp__delegate__run`, loaded once with `ToolSearch` `select:mcp__delegate__run`, Neon first and Sol or Astra second. Each run's report names the answer file's size and its `findings` and `unread` counts:
 
 ```json
-{ "command": "agy -p \"$(cat <brief>)\" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema <schema> --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}' > .artifacts/audit/<run>/answer-<n>-neon.json", "description": "audit <run> share <n> neon", "limit": "70 minutes" }
-{ "command": "codex exec --sandbox read-only -m <model> -c model_reasoning_effort='\"xhigh\"' -c service_tier='\"default\"' --output-schema <schema> -o .artifacts/audit/<run>/answer-<n>-<model>.json \"$(cat <brief>)\" </dev/null", "description": "audit <run> share <n> <model>", "limit": "90 minutes" }
+{ "command": "agy -p \"$(cat <brief>)\" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema <schema> --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}' > <run>/answer-<n>-neon.json", "description": "audit <run> share <n> neon", "limit": "70 minutes" }
+{ "command": "codex exec --sandbox read-only -m <model> -c model_reasoning_effort='\"xhigh\"' -c service_tier='\"default\"' --output-schema <schema> -o <run>/answer-<n>-<model>.json \"$(cat <brief>)\" </dev/null", "description": "audit <run> share <n> <model>", "limit": "90 minutes" }
 ```
 
 Runs and Claude subagents share the session's concurrent agent limit, which a refusal's `agents:` line states, so shares past it launch as reports land.
@@ -58,8 +58,8 @@ Runs and Claude subagents share the session's concurrent agent limit, which a re
 `agy` holds its answer in `.structured_output` and Codex writes the answer itself, so one read joins both with their reader:
 
 ```bash
-jq -n '[inputs | (.structured_output // .).findings[] + {reader: (input_filename | split("/") | last)}] | sort_by(.path, .line)' .artifacts/audit/<run>/answer-*.json
-jq -n '[inputs | (.structured_output // .).unread[]] | unique' .artifacts/audit/<run>/answer-*.json
+jq -n '[inputs | (.structured_output // .).findings[] + {reader: (input_filename | split("/") | last)}] | sort_by(.path, .line)' <run>/answer-*.json
+jq -n '[inputs | (.structured_output // .).unread[]] | unique' <run>/answer-*.json
 ```
 
 ## [04]-[TRIAGE]
@@ -67,7 +67,7 @@ jq -n '[inputs | (.structured_output // .).unread[]] | unique' .artifacts/audit/
 - Unread paths form the next share, and an audit with unread paths is unfinished
 - Findings sharing a path and line are one finding
 - Each finding is read against its file and its `verify` step run before any fix, and one failing either joins a pool file with its reader and doubt
-- Pool files sit at `.artifacts/audit/<run>/questionable.md`, each finding read and run again after the last report, then fixed or discarded with its evidence
+- Pool files sit at `<run>/questionable.md`, each finding read and run again after the last report, then fixed or discarded with its evidence
 - Fixes go by reach: one file here, one project to one fresh writer (a subagent, a `delegate:codex` Task, a `delegate:antigravity` Build) briefed with its confirmed findings
 - Writers run in place, each file assigned to one of them
 - Use `delegate:antigravity` and `delegate:codex` for each harness's run options and result checks

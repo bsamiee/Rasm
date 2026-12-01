@@ -41,7 +41,7 @@ Server `blender` reaches the GUI through extension `bl_ext.blender_lab.mcp` on p
 |  [19]   | `generate_3d` on `mcp-for-blender`          | "Generate a model from a prompt or image"                     |
 
 Pictures come from the source that draws current state:
-- `look` draws offscreen at call time with `target` naming objects, else startup file's 1828.8 m `Ground` fills the frame
+- `look` draws offscreen at call time with `target` naming objects, else frames every object, a ground plane included
 - `look` `mode` `frames` frames target at its current-frame position, and `view` `camera` on a camera covering the path reads motion
 - Window and area images show the last drawn frame, for popups and layout
 - State reads come from data or `look`
@@ -71,12 +71,11 @@ Script-driven task GUIs run a runner script:
 - `--enable-event-simulate` enables `window.event_simulate` and discards real keyboard and mouse input, the call otherwise raising `RuntimeError`
 - Runners end with `bpy.ops.wm.quit_blender()` under a `temp_override` naming the first window
 
-Configured startup files open with:
-- Data in meters under an imperial feet display
-- Unselectable `Ground` plane
-- Working directory `<repo>/.artifacts/blender/`
-- AgX exposure of -5.3, under which `render.opengl` and Workbench render near black and Cycles and EEVEE render daylight
-- Load UI off, under which `wm.read_homefile()` keeps session workspaces and screens and `wm.open_mainfile()` repeats the previous load's `load_ui`
+User startup files replace factory values, and sessions read each listed member before relying on one:
+- `scene.unit_settings` (`system`, `length_unit`, `scale_length`) sets the display unit over data in meters
+- Objects of the startup scene (a ground plane with `hide_select` on) join every new file
+- Exposure set for physical sun and sky (`view_settings.exposure` near -5) renders `render.opengl` and Workbench near black, Cycles and EEVEE daylight
+- Load UI off makes `wm.read_homefile()` keep session workspaces and screens and `wm.open_mainfile()` repeat the previous load's `load_ui`
 
 ## [03]-[CALLS]
 
@@ -143,7 +142,7 @@ Searches find code using a member:
 
 ## [07]-[EXTENSIONS]
 
-`nx build <project>` writes an extension project's archives under `.artifacts/distribution/<project>`, and `nx install <project>` installs the one for this platform through `install-file`.
+`blender --command extension build --source-dir <source> --output-dir <dir> --split-platforms` writes one archive per platform the manifest lists, and `blender --command extension install-file --repo user_default --enable <archive>` installs the one for this platform.
 
 Repository `user_default` holds extensions installed from a file, remote repositories the rest:
 - `install-file` over an installed extension replaces its folder and modules whatever the archive version
@@ -159,17 +158,16 @@ Repository `user_default` holds extensions installed from a file, remote reposit
 
 Each source writes its log to one place:
 
-| [INDEX] | [SOURCE]           | [OUTPUT]                                                                                               |
-| :-----: | :----------------- | :----------------------------------------------------------------------------------------------------- |
-|  [01]   | Background run     | Calling shell                                                                                          |
-|  [02]   | `build`, `install` | Nx task output, native install output forwarded from the GUI                                           |
-|  [03]   | Task GUI           | `execute_blender_code` answers, Info editor lines in `window_manager.reports`                          |
-|  [04]   | Crash, Blender     | `blender.crash.txt` in `filepaths.temporary_directory`, else process `TMPDIR`                          |
-|  [05]   | Extension logger   | `logs/<extension id>.log`, `logs/<command id>.log` per background command, under `extension_path_user` |
-|  [06]   | Queue run          | `runs/<key>.log` under `extension_path_user`, output of render and farm programs as JSON records       |
+| [INDEX] | [SOURCE]         | [OUTPUT]                                                                                               |
+| :-----: | :--------------- | :----------------------------------------------------------------------------------------------------- |
+|  [01]   | Background run   | Calling shell                                                                                          |
+|  [02]   | Task GUI         | `execute_blender_code` answers, Info editor lines in `window_manager.reports`                          |
+|  [03]   | Crash, Blender   | `blender.crash.txt` in `filepaths.temporary_directory`, else process `TMPDIR`                          |
+|  [04]   | Extension logger | `logs/<extension id>.log`, `logs/<command id>.log` per background command, under `extension_path_user` |
+|  [05]   | Queue run        | `runs/<key>.log` under `extension_path_user`, output of render and farm programs as JSON records       |
 
 Log reads follow host rules:
-- Blender Python reads Python variables (`PYTHONUNBUFFERED`, `PYTHONPYCACHEPREFIX`) under `--python-use-system-env` alone, prints reaching the log per line and bytecode `.cache/pycache`
+- Blender Python reads Python variables (`PYTHONUNBUFFERED`, `PYTHONPYCACHEPREFIX`) under `--python-use-system-env` alone, prints reaching the log per line and bytecode the `PYTHONPYCACHEPREFIX` folder
 - `--log "<categories>"` selects log categories, and `--log-level trace` prints every level
 - `--log-level trace --log "context"` prints each context member an operator read, tagged with the calling script line
 - `--log operator --log-level debug --log-file <file>` logs operator calls, `rg -o 'Finished (bpy\.ops\..*)' -r '$1' <file>` printing each runnable
@@ -181,23 +179,23 @@ Log reads follow host rules:
 Blender resolves user folders through `BLENDER_USER_CONFIG|SCRIPTS|EXTENSIONS|DATAFILES`, then `BLENDER_USER_RESOURCES` naming an existing base folder; unresolved lookups have no profile fallback. A fresh profile is an empty folder those variables name:
 - `folder=$(mktemp -d) && BLENDER_USER_RESOURCES=$folder TMPDIR=$folder blender --python-use-system-env <arguments>` runs Blender on an empty profile and prints its output
 - `--python-use-system-env` before other arguments reads `PYTHONPYCACHEPREFIX` and `PYTHONUSERBASE` from the process
-- Fresh profiles load Blender's bundled interpreter alone, and repository packages reach a run as an extension `nx install <project>` installed on the user's profile ([07])
+- Fresh profiles load Blender's bundled interpreter alone, and project packages reach a run as an extension installed on the user's profile ([07])
 - Crash reports sit in the folder's root
 
 ## [10]-[DEBUGGING]
 
 Server `debugger` attaches to debugpy inside a GUI, debugpy importing from `$BLENDER_SYSTEM_SCRIPTS/modules` on Blender's `sys.path`:
 1. `execute_blender_code` runs `import debugpy; result = {"endpoint": list(debugpy.listen(("127.0.0.1", 5678)))}`, starting the adapter on Blender's bundled `python3.13`
-2. `create_debug_session` with `language` `python`, then `set_breakpoint` with a repository source `file` and `line`
+2. `create_debug_session` with `language` `python`, then `set_breakpoint` with a source `file` and `line`
 3. `attach_to_process` with `host` `127.0.0.1`, `port` `5678`, `stopOnEntry` false, `justMyCode` false, and `adapterConfig` `{"redirectOutput": true, "pathMappings": [...]}`
 4. `execute_blender_code` registers the code under test through `bpy.app.timers.register(<function>, first_interval=<seconds>)` and returns at once
 5. `wait_for_stop` returns the stop with frames and locals, and `get_stack_trace`, `get_local_variables` with `names`, and `evaluate_expression` read the paused frame
 6. `continue_execution`, then `detach_from_process` with `terminateProcess` false, leaves Blender running and the endpoint open for the next attach
 
 `pathMappings` entries map each bundled package before the extension root, as installed extensions are copies whose imports resolve in the build alone:
-- `localRoot` `<repo>/libs/python/<group>/<package>/rasm/<package>` maps to `remoteRoot` `<extension folder>/rasm/<package>`
-- `localRoot` `<repo>/products/apps/blender/<project>` maps to `remoteRoot` `~/Library/Application Support/Blender/<version>/extensions/user_default/<id>`
-- Breakpoints bind by line, so repository lines match the installed build only after `nx install <project>`
+- `localRoot` `<package source>` maps to `remoteRoot` `<extension folder>/<package path>` for each package the extension bundles
+- `localRoot` `<extension source>` maps to `remoteRoot` `~/Library/Application Support/Blender/<version>/extensions/user_default/<id>`
+- Breakpoints bind by line, so source lines match the installed copy only after a reinstall
 
 Debug sessions follow host rules:
 - Breakpoints pause Blender's main thread, and both MCP servers answer nothing until `continue_execution`, so no MCP call runs code that hits a breakpoint
@@ -209,10 +207,10 @@ Debug sessions follow host rules:
 - `debugpy.listen` warns frozen modules can miss standard-library breakpoints, `PYTHON_FROZEN_MODULES=off` with `--python-use-system-env` clearing it
 - Python attach takes a `port` alone, as `attach_to_process` refuses a `processId` for Python
 
-Startup code (an extension's module top level and `register()`) stops under startup module `debugpy_listen.py`, which listens on `BLENDER_DEBUGPY_PORT` and waits for a client when the variable is set:
+Startup code (an extension's module top level and `register()`) stops under a module in a script path's `startup` folder that calls `debugpy.listen` and `debugpy.wait_for_client()` when its port variable is set:
 - Blender registers every script path's `startup` modules, then enables extensions, then runs `--python-expr` and `--python`, so only a startup module runs before an extension imports
-- `BLENDER_DEBUGPY_PORT=<port> blender --no-window-focus --python-use-system-env` run in the background holds a GUI unresponsive in the wait
-- `BLENDER_DEBUGPY_PORT=<port> blender --python-use-system-env --background --python-exit-code 1 --python <script.py>` holds a background run in the wait
+- `<variable>=<port> blender --no-window-focus --python-use-system-env` run in the background holds a GUI unresponsive in the wait
+- `<variable>=<port> blender --python-use-system-env --background --python-exit-code 1 --python <script.py>` holds a background run in the wait
 - `set_breakpoint` on the extension's `register()` and module lines, then `attach_to_process`, then `wait_for_stop` returns the stop under `addon_utils.enable`
 
 Background runs debug code a script runs through `debugpy.listen(("127.0.0.1", <port>))` and `debugpy.wait_for_client()` at the script's top:

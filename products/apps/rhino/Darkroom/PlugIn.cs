@@ -36,6 +36,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
                     ChainSnapshot, ArchivableDictionaries.Json(nameof(ChainState), 5, Some(new RecordUpgrade<ChainState>(ArchivableDictionaries.Json<ChainState>(nameof(ChainState), 4).Decode))), ChainState.Read,
                     static (doc, state) => state.Restored(doc).Map(static _ => unit))),
             }).Bind(static snapshots => snapshots.Register),
+            GuideRoles.Following,
             RenderHistory.Load,
             Dispatch.Load,
         ],

@@ -24,7 +24,19 @@ internal abstract record GraphOperation {
     internal abstract Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds);
 }
 
-internal sealed record Executable(MPSGraphExecutable Compiled, Seq<int> Feeds, Seq<int> Targets);
+internal sealed class Executable(MPSGraphExecutable compiled, Seq<int> feeds, Seq<int> targets) : NSObject {
+    internal MPSGraphExecutable Compiled { get; } = compiled;
+    internal Seq<int> Feeds { get; } = feeds;
+    internal Seq<int> Targets { get; } = targets;
+}
+
+internal sealed class OperationKey(GraphOperation operation) : NSObject {
+    private readonly GraphOperation operation = operation;
+
+    public override bool IsEqual(NSObject? anObject) => anObject is OperationKey other && other.operation == operation;
+
+    public override nuint GetNativeHash() => (nuint)(uint)operation.GetHashCode();
+}
 
 internal sealed record Margins(int Left, int Top, int Right, int Bottom);
 
@@ -38,17 +50,33 @@ internal sealed record Padding(PixelExtent Input, PixelExtent Padded, Margins Ma
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal static class Executables {
-    private static readonly AtomHashMap<(ulong Device, GraphOperation Operation), Fin<Executable>> Compiled = AtomHashMap<(ulong Device, GraphOperation Operation), Fin<Executable>>();
+    private static readonly AtomHashMap<ulong, NSCache> Caches = AtomHashMap<ulong, NSCache>();
+    private static readonly Lock Gate = new();
 
     // --- [ENCODING]
 
     extension(CommandScope scope) {
         internal IO<Unit> Execute(GraphOperation operation, Seq<MPSImage> feeds, Seq<MPSImage> targets) =>
+            from counted in IO.lift(Fault.Unless(
+                (operation.Feeds.Count, operation.Targets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch, (operation.Feeds.Count, feeds.Count, operation.Targets.Count, targets.Count)))
             from _ in IO.lift((operation.Feeds.Zip(feeds) + operation.Targets.Zip(targets))
                 .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
-            from executable in IO.lift(Compiled.FindOrAdd((scope.Device.RegistryId, operation), () => Compile(scope.Device, operation)))
+            from executable in IO.lift(() => Cached(scope.Device, operation))
             from encoded in IO.lift(() => Encode(scope.Buffer, executable, feeds, targets))
             select encoded;
+    }
+
+    private static Fin<Executable> Cached(IMTLDevice device, GraphOperation operation) {
+        NSCache cache = Caches.FindOrAdd(device.RegistryId, static () => new NSCache());
+        OperationKey key = new(operation);
+        lock (Gate) {
+            return cache.ObjectForKey(key) is Executable held
+                ? held
+                : Compile(device, operation).Map(made => {
+                    cache.SetObjectForKey(made, key);
+                    return made;
+                });
+        }
     }
 
     private static Unit Encode(MPSCommandBuffer buffer, Executable executable, Seq<MPSImage> feeds, Seq<MPSImage> targets) {
@@ -76,7 +104,13 @@ internal static class Executables {
     }
 
     private static Option<Seq<int>> Ordered(MPSGraphTensor[]? ordered, Seq<MPSGraphTensor> stated) =>
-        Optional(ordered).Map(tensors => toSeq(tensors).Bind(tensor => toSeq(stated.Index()).Filter(entry => entry.Item.Handle == tensor.Handle).Map(static entry => entry.Index)).Strict());
+        Optional(ordered)
+            .Filter(tensors => tensors.Length == stated.Count)
+            .Bind(tensors => toSeq(tensors).Traverse(tensor => toSeq(stated.Index()).Filter(entry => entry.Item.Handle == tensor.Handle) switch {
+                [var only] => Some(only.Index),
+                _ => Option<int>.None,
+            }).As())
+            .Map(static order => order.Strict());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -88,8 +122,12 @@ internal static class Tensors {
 
         internal MPSGraphTensor Scalar(double value) => graph.Constant(value, MPSDataType.Float32);
 
-        internal MPSGraphTensor Values<T>(ReadOnlySpan<T> values, MPSDataType type) where T : unmanaged =>
-            graph.Constant(NSData.FromArray(MemoryMarshal.AsBytes(values).ToArray()), [values.Length], type);
+        internal unsafe MPSGraphTensor Values<T>(ReadOnlySpan<T> values, MPSDataType type) where T : unmanaged {
+            fixed (T* start = values) {
+                using NSData data = NSData.FromBytes((nint)start, (nuint)(values.Length * sizeof(T)));
+                return graph.Constant(data, [values.Length], type);
+            }
+        }
 
         // --- [CHANNELS]
 
@@ -98,17 +136,6 @@ internal static class Tensors {
         internal MPSGraphTensor Colors(MPSGraphTensor image) => graph.Slice(image, 3, 0, 3, name: null);
 
         internal MPSGraphTensor Plane(MPSGraphTensor image, int channel, int count) => graph.Reshape(graph.Channel(image, channel), [count], name: null);
-
-        // --- [CONVOLUTION]
-
-        internal MPSGraphTensor Convolved(MPSGraphTensor planes, MPSGraphTensor weights, int across, int down) =>
-            graph.Convolution2D(
-                planes, weights,
-                new MPSGraphConvolution2DOpDescriptor {
-                    StrideInX = 1, StrideInY = 1, DilationRateInX = 1, DilationRateInY = 1, Groups = 1, PaddingLeft = (nuint)across, PaddingRight = (nuint)across, PaddingTop = (nuint)down, PaddingBottom = (nuint)down,
-                    PaddingStyle = MPSGraphPaddingStyle.Explicit, DataLayout = MPSGraphTensorNamedDataLayout.Nhwc, WeightsLayout = MPSGraphTensorNamedDataLayout.Hwio,
-                },
-                name: null);
 
         // --- [BORDERS]
 

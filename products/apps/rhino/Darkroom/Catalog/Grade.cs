@@ -47,8 +47,7 @@ internal sealed record SelectiveColor(HueRange Range, Angle Shift, float Saturat
     public static SelectiveColor Default { get; } = new(HueRange.Open, Angle.Zero, 1f, 0f);
 
     public static Fin<Option<PixelPass>> Pass(SelectiveColor state, PixelPass input, PassContext context) =>
-        state with { Range = Default.Range } == Default ? None
-            : Some<PixelPass>(new PixelPass.Point(input, state.Range.Graded(GradingStyle.Linear, context.Working, (float)state.Shift.Revolutions, state.Saturation, state.Exposure)));
+        state.Range.Graded(GradingStyle.Linear, context.Working, (float)state.Shift.Revolutions, state.Saturation, state.Exposure).Map(PixelPass (graded) => new PixelPass.Point(input, graded));
 }
 
 internal sealed record PointCurveGrade(GradingRgbCurve Curves, float PreserveHue) : IPixelStage<PointCurveGrade> {

@@ -9,6 +9,10 @@
         <PackageOutputPath>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'package', '$(MSBuildProjectName)', '$(Version)'))</PackageOutputPath>
     </PropertyGroup>
 
+    <PropertyGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
+        <DefaultItemExcludes>$(DefaultItemExcludes);build/**;buildTransitive/**</DefaultItemExcludes>
+    </PropertyGroup>
+
     <PropertyGroup Label="Compiler Report">
         <ErrorLog>$(IntermediateOutputPath)$(MSBuildProjectName).sarif,version=2.1</ErrorLog>
     </PropertyGroup>
@@ -17,8 +21,12 @@
         <_FetchedStore>$([MSBuild]::NormalizeDirectory('$(RepositoryRoot)', '.cache', 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' != ''">
+    <PropertyGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' == 'true'">
         <_RhinoReferenceFramework>net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_RhinoReferenceFramework>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
+        <SupportedOSPlatformVersion>$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
     </PropertyGroup>
 
     <PropertyGroup Label="Native Assets">
@@ -46,12 +54,16 @@
         <Using Include="Grasshopper2.Types.Numeric" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
     </ItemGroup>
 
+    <ItemGroup Label="Workspace Usings">
+        <Using Include="Rasm.Telemetry.Api" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Telemetry.Api'))" />
+    </ItemGroup>
+
     <ItemGroup Label="Analyzers" Condition="'$(IsRoslynComponent)' != 'true' and '$(RunAnalyzers)' != 'false'">
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Rasm.Analyzers/Rasm.Analyzers.csproj;$(RepositoryRoot)products/developer/roslyn/Rasm.Analyzers.CodeFixes/Rasm.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="Analyzer" PrivateAssets="all" />
     </ItemGroup>
 
-    <ItemGroup Label="Package Assets">
-        <PackageReference Update="HyperJet" PrivateAssets="contentfiles;analyzers;build;buildtransitive" /> <!-- HyperJet buildTransitive targets add global usings and DScalar aliases, which stay in the referencing project -->
+    <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
+        <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
 
     <ItemGroup Label="Fetched Files">
@@ -59,7 +71,7 @@
         <EmbeddedResource Include="@(FetchedResource->'$(_FetchedStore)%(Sha256)')" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' != ''">
+    <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' == 'true'">
         <PackageReference Update="Grasshopper2;Microsoft.Win32.SystemEvents;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
         <_NonRhinoPlatform Include="@(SupportedPlatform)" Exclude="macOS;Windows" />
         <SupportedPlatform Remove="@(_NonRhinoPlatform)" />
@@ -67,11 +79,16 @@
         <Using Include="Rhino.Geometry.Interval" Alias="Interval" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' != ''">
+    <ItemGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' == 'true'">
         <PackageReference Include="System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="all" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" />
         <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_RhinoReferenceFramework)/Microsoft.macOS.dll" Private="false" />
         <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/PresentationCore.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/PresentationFramework.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/WindowsBase.dll" Private="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Package Assets">
+        <PackageReference Update="HyperJet" PrivateAssets="contentfiles;analyzers;build;buildtransitive" /> <!-- HyperJet buildTransitive targets add global usings and DScalar aliases, which stay in the referencing project -->
+        <PackageReference Update="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" /> <!-- Reference packs restore as DotnetPlatform packages only with every asset excluded (NU1213), and their readers name assemblies under the package folder -->
     </ItemGroup>
 
     <ItemGroup Label="Native Assets">
@@ -88,8 +105,11 @@
 
     <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
 
-    <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration" Condition="'@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))' != ''">
-        <MSBuild Projects="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework" SkipNonexistentTargets="true">
+    <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration">
+        <ItemGroup>
+            <_BuildOnlyReference Include="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithoutMetadataValue('OutputItemType', 'Analyzer'))" />
+        </ItemGroup>
+        <MSBuild Projects="@(_BuildOnlyReference)" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework" SkipNonexistentTargets="true">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedPlatform" />
         </MSBuild>
         <ItemGroup>
@@ -135,5 +155,6 @@
 
     <Import Project="products/developer/roslyn/Rasm.Analyzers/build/Rasm.Analyzers.props" Condition="'$(IsRoslynComponent)' != 'true' and '$(RunAnalyzers)' != 'false'" />
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
-    <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.targets" Condition="'$(RhinoHost)' != ''" />
+    <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.targets" Condition="'$(RhinoHost)' == 'true'" />
+    <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Bindings.targets" Condition="'$(EmbedMetalLibrary)' != 'true'" />
 </Project>

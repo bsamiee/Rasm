@@ -20,10 +20,24 @@ internal sealed class AppKitPlatform : IHostPlatform {
     // --- [CHANGES]
 
     public HostEvent<Unit> Changed { get; } =
-        Subscriptions.Merged(Observed(NSColor.Notifications.ObserveSystemColorsChanged), Observed(NSApplication.Notifications.ObserveDidChangeScreenParameters));
+        Subscriptions.Merged(
+            Observed(static notify => NSColor.Notifications.ObserveSystemColorsChanged((_, _) => notify())),
+            Observed(static notify => NSApplication.Notifications.ObserveDidChangeScreenParameters((_, _) => notify())),
+            Observed(static notify => NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, _ => notify())));
 
-    private static HostEvent<Unit> Observed(Func<EventHandler<NSNotificationEventArgs>, NSObject> observe, [CallerArgumentExpression(nameof(observe))] string label = "") =>
-        new(label, deliver => use(() => observe((_, _) => Session.Start(deliver(unit), label))).Map(unit));
+    private static HostEvent<Unit> Observed(Func<Action, NSObject> observe, [CallerArgumentExpression(nameof(observe))] string label = "") =>
+        new(label, deliver => use(() => observe(() => Session.Start(deliver(unit), label))).Map(unit));
+
+    // --- [ACCESSIBILITY]
+
+    public IO<AccessibilityDisplay> Accessibility =>
+        IO.lift(static () => NSWorkspace.SharedWorkspace switch {
+            var workspace => new AccessibilityDisplay(
+                workspace.AccessibilityDisplayShouldIncreaseContrast,
+                workspace.AccessibilityDisplayShouldDifferentiateWithoutColor,
+                workspace.AccessibilityDisplayShouldReduceTransparency,
+                workspace.AccessibilityDisplayShouldReduceMotion),
+        });
 
     // --- [FONTS]
 

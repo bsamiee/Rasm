@@ -2678,6 +2678,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "derang"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "camino",
+ "clap",
+ "derive_more",
+ "fs-err",
+ "futures",
+ "itertools 0.15.0",
+ "memchr",
+ "nix 0.32.0",
+ "nonempty-collections",
+ "opentelemetry-semantic-conventions",
+ "process-wrap 11.0.0",
+ "rasm-cli",
+ "rasm-mcp",
+ "rasm-process",
+ "rasm-telemetry",
+ "rmcp",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "strum 0.28.0",
+ "sysexits",
+ "sysinfo",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "which",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

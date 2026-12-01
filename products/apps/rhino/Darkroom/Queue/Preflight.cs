@@ -25,14 +25,15 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
         from links in Links.Closure(new LinkedModel.Opened(doc.RuntimeSerialNumber))
         let prompts = doc.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt
         from named in NamedTable.Read(doc, [NamedViews.Table, Snapshots.Table])
-        from channels in RenderSettingsSources.Read(new RenderSettingsSource.Live(doc), static scope =>
+        from chain in ChainState.Read(doc)
+        from channels in RenderSettingsSources.Read(new RenderSettingsSource.Live(doc), scope =>
             (from held in use(() => scope.Settings.RenderChannels)
              select (held.Mode is RenderChannels.Modes.Custom ? toSeq(held.CustomList) : Seq<Guid>())
                  .Traverse(static K<Option, RenderWindow.StandardChannels> (id) => RenderWindow.StandardChannelForGuid(id) switch {
                      RenderWindow.StandardChannels.None => Option<RenderWindow.StandardChannels>.None,
                      var channel => Some(channel),
                  }).As()
-                 .Map(static custom => RenderWindow.StandardChannels.RGBA.Cons(custom).Bind(Channels.Components).Distinct().Strict())).Bracket())
+                 .Map(custom => RenderWindow.StandardChannels.RGBA.Cons(custom + chain.Needs.Map(static role => role.Channel)).Bind(Channels.Components).Distinct().Strict())).Bracket())
         from run in target.RendersHere ? QueueProgress.Observed(context).Map(static observed => Some(observed.State)) : IO.pure(Option<RunState>.None)
         from host in Host.Read
         from disk in Measured(doc, plan, target)

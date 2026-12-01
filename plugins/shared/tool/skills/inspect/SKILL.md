@@ -18,7 +18,7 @@ Investigations open with one written question before any command:
 - Declaration (file format, manifest key, type, enumeration) -> answer sits in a file the vendor ships or the host writes
 - Behavior (endpoint, return value, load order, error) -> answer comes from a running instance, after files name what to look for
 - Gate (feature flag, tier, check that refuses a caller) -> answer sits in code that reads the flag, strings name it and decompiling decides it
-- Memory files, `docs/research/` evidence, earlier sessions, and mazan-group `runbooks/tools/` precede every tier and hold most host facts
+- Memory files, earlier sessions, and the project's research notes and runbooks precede every tier and hold most host facts
 
 ## [02]-[ORDER]
 
@@ -66,7 +66,7 @@ Evidence counts for its own tier alone:
 - Description strings beside a flag -> read its tier or value from code, never from its description
 - Analogy across hosts, versions, or ports -> confirm each host and build on its own
 - Shell reproduction of an app failure -> run it from the failing process, as privacy grants charge a shell run to the terminal
-- Error swallowed by our code -> recover the raw OS code before forming a cause
+- Error swallowed by project code -> recover the raw OS code before forming a cause
 - Web, forum, and research-agent claims -> treat as leads until an installed file or live read agrees
 
 ## [04]-[HAZARDS]
@@ -86,4 +86,4 @@ Reads that change host state take their safe form:
 Investigations end on an answer or a change of tier:
 - Repeated attempt in one tier with no new evidence -> next tier
 - Answers state source (file and literal, or command), build, and the code decision they change
-- Facts found go to their owning memory file or mazan-group runbook with the command that reproduces them
+- Facts found go to their owning memory file or runbook with the command that reproduces them

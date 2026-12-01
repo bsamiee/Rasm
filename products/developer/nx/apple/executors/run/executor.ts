@@ -18,6 +18,11 @@ class Run extends Schema.Opaque<Run>()(
             description:
                 "Result bundle paths, each removed before the first invocation runs, as xcodebuild refuses a result bundle path that exists, the invocation at a path's index writing its bundle through -resultBundlePath into a temporary folder that every bundle leaves for its path once the last invocation ends, as xcodebuild resolves the package graph again at each write under the root of a package it tests and invalidates the test bundles it runs",
         }),
+        built: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array, Schema.optionalKey).annotate({
+            description:
+                "Invocations printing xcodebuild -showBuildSettings -json for the runs, whose rows of an application that installs name the bundle at TARGET_BUILD_DIR the swap takes in place of an archive, and its INSTALL_PATH, the runs taking no -archivePath, as an archive strips its products and leaves out the object files a Debug binary's debug map names",
+        }),
+        symbols: Schema.optionalKey(Schema.String).annotate({ description: "Folder each swapped application's dSYM is copied into from its archive's dSYMs folder, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it" }),
         dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each invocation and runs none' }),
         __unparsed__: Words,
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Files the configuration writes, which the target's outputs name through {options.outputs.<n>}" }),
@@ -28,14 +33,17 @@ class Run extends Schema.Opaque<Run>()(
 
 const configured = Config.map(Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0), (count) => ({ GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false' }));
 
-const commands = Effect.fnUntraced(function* ({ runs, applications = [], results = [], dryRun: dry = false, __unparsed__: words = [] }: Run, root: string) {
+const Products = Schema.Array(Schema.Struct({ buildSettings: Schema.Struct({ PRODUCT_TYPE: Schema.String, SKIP_INSTALL: Schema.optionalKey(Schema.String), TARGET_BUILD_DIR: Schema.String, FULL_PRODUCT_NAME: Schema.String, INSTALL_PATH: Schema.String }) })).pipe(Schema.fromJsonString);
+
+const commands = Effect.fnUntraced(function* ({ runs, applications = [], results = [], built, symbols, dryRun: dry = false, __unparsed__: words = [] }: Run, root: string) {
     const [fs, stated] = yield* Effect.all([FileSystem.FileSystem, configured]);
     const cleared = Record.map(
         Record.filter(env, (_, name) => name.startsWith('NX_') || name === 'LERNA_PACKAGE_NAME'),
         Function.constUndefined,
     );
-    const stage = yield* (applications.length === 0 && results.length === 0) || dry ? Effect.succeedNone : Effect.asSome(fs.makeTempDirectoryScoped());
-    const archives = Option.filter(stage, () => applications.length > 0);
+    const archiving = applications.length > 0 && built === undefined;
+    const stage = yield* (!archiving && results.length === 0) || dry ? Effect.succeedNone : Effect.asSome(fs.makeTempDirectoryScoped());
+    const archives = Option.filter(stage, () => archiving);
     const bundles = Option.match(stage, { onNone: () => [], onSome: (at) => results.map((kept, index) => ({ written: join(at, `${index}.xcresult`), kept: resolve(root, kept) })) });
     yield* Effect.forEach(dry ? [] : results, (at) => fs.remove(resolve(root, at), { recursive: true, force: true }), { discard: true });
     const success = yield* Effect.reduce(
@@ -57,12 +65,25 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
     );
     const ended = yield* Effect.filter(bundles, ({ written }) => fs.exists(written));
     yield* Effect.forEach(ended, ({ written, kept }) => Effect.andThen(fs.makeDirectory(dirname(kept), { recursive: true }), fs.rename(written, kept)), { discard: true });
-    const staged = yield* Effect.forEach(success ? Option.toArray(archives) : [], (at) =>
+    const archived = yield* Effect.forEach(success ? Option.toArray(archives) : [], (at) =>
         Effect.map(
             fs.readDirectory(at, { recursive: true }),
             Array.filterMap((entry) => (applications.includes(basename(entry)) ? Result.succeed([join(at, entry), join(sep, ...entry.split(sep).slice(2))] as const) : Result.failVoid)),
         ),
     );
+    const products = yield* Effect.forEach(success && !dry ? (built ?? []) : [], (invocation) =>
+        spawned([...invocation, ...words], { cwd: root, env: { ...cleared, ...stated } }).pipe(
+            Effect.flatMap(Schema.decodeEffect(Products)),
+            Effect.map(
+                Array.filterMap(({ buildSettings: { PRODUCT_TYPE, SKIP_INSTALL, TARGET_BUILD_DIR, FULL_PRODUCT_NAME, INSTALL_PATH } }) =>
+                    PRODUCT_TYPE === 'com.apple.product-type.application' && SKIP_INSTALL !== 'YES' ? Result.succeed([join(TARGET_BUILD_DIR, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const) : Result.failVoid,
+                ),
+            ),
+        ),
+    );
+    const staged = [...archived, ...products];
+    const kept = Option.match(Option.fromUndefinedOr(symbols), { onNone: () => [], onSome: (folder) => archived.flat().map(([from]) => [join(dirname(dirname(dirname(from))), 'dSYMs', `${basename(from)}.dSYM`), join(resolve(root, folder), `${basename(from)}.dSYM`)] as const) });
+    yield* Effect.forEach(kept, ([from, to]) => Effect.andThen(fs.remove(to, { recursive: true, force: true }), fs.copy(from, to)), { discard: true });
     const running = yield* installed(staged.flat());
     const registering = yield* Effect.filter(staged.flat(), ([, to]) => fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents')));
     yield* Effect.forEach(registering, ([, to]) => spawned(['open', '-n', '-g', '-j', '-W', to], { cwd: root }), { discard: true });

@@ -1,4 +1,5 @@
 using System.Numerics;
+using MathNet.Numerics.Integration;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 
@@ -9,6 +10,9 @@ namespace Rasm.Imaging.Filtering;
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Iris {
+    public static ImmutableArray<Vector2> Quadrature { get; } =
+        new GaussLegendreRule(-1d, 1d, 16) switch { var rule => [.. rule.Abscissas.Zip(rule.Weights, static (abscissa, weight) => new Vector2((float)abscissa, (float)weight))] };
+
     public int Blades { get; }
     public double Rotation { get; }
     public double Roundness { get; }
@@ -23,8 +27,10 @@ public sealed partial class Iris {
     public double Reach => Circumradius / double.Min(Squeeze, 1d);
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int blades, ref double rotation, ref double roundness, ref double obstruction, ref double squeeze) =>
-        validationError = blades >= 3 && double.IsFinite(rotation) && roundness is >= 0d and <= 1d && obstruction is >= 0d and <= 1d && squeeze is > 0d and < double.PositiveInfinity ? null
-            : Fault.Of(ImagingReason.Range, (blades, rotation, roundness, obstruction, squeeze));
+        validationError = blades >= 3 && double.IsFinite(rotation) && roundness is >= 0d and <= 1d && obstruction is >= 0d and <= 1d
+            && squeeze is >= 0.5d and <= 2d
+                ? null
+                : Fault.Of(ImagingReason.Range, (blades, rotation, roundness, obstruction, squeeze));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -32,7 +38,7 @@ public sealed partial class Iris {
 public static class Bokeh {
     public static Fin<Option<PixelPass>> Depth(PixelPass input, PixelPass depth, Iris iris, double fringe, Camera camera, double cap) =>
         (from focus in camera.Focus
-         from lens in camera.Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None
+         from lens in camera.Rectilinear
          select new PixelPass.Positional(depth, new PositionalOperation.BokehDepth(focus, lens, cap)))
         .Traverse(radius => Gathered(input, iris, fringe, radius, cap, cap / 3d)).As();
 

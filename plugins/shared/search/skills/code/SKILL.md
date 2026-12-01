@@ -11,12 +11,13 @@ Dependency declarations come from installed files, usage from Context7, DeepWiki
 - Path: package metadata names repository and commit, Context7 IDs are the repository's `/owner/repo` lowercased, a tag list spells each tag
 - Prose: Context7 descriptions and DeepWiki answers are generated, code quotes come from their Source URL, member names from their declaration
 - Ignore: an ignore file inside the searched tree (`.venv/.gitignore`) hides its files, `--no-ignore` reads them, a listed path needs no flag
-- NuGet: `<packages>` is the folder `dotnet nuget locals global-packages --list` prints, as `NuGet.config` replaces `~/.nuget/packages`
+- NuGet: `<packages>` is the folder `dotnet nuget locals global-packages --list` prints, `~/.nuget/packages` unless `NuGet.config` sets `globalPackagesFolder`
 - Size: `get_file_contents`, `get_package_context`, and DeepWiki `read_wiki_contents` return whole content, `rg` cites a line
 - Index: `search_code` reads default branches in files under 384 KB, `get_repository_tree` finds a path at a tag
 - Quota: `GH_TOKEN`, the GitHub MCP, and every other token of one GitHub account spend one pool, the next call past it answers HTTP 403
 - Context7: `ctx7` sends `CONTEXT7_API_KEY`, each command spends one call of its monthly quota, an ID from a repository URL skips `ctx7 library`
 - Wait: `ctx7` exits 75 while a tag or upgrade guide is indexed, the same command reruns after the wait it prints
+- Files: `<main>` is the checkout root, and downloads, wikis, guides, and decompiled files go under `<dir>`, a folder git ignores
 
 ## [01]-[DECLARATION]
 
@@ -64,22 +65,24 @@ ilspycmd -t '<Namespace.Type`N>' <dll> | rg -n '^\s*public '
 ilspycmd -t '<Namespace.Type`N>' <dll> | rg -nU '(^[ \t]*///.*\n)*([ \t]*\[.*\]\n)*[ \t]*public .*\b<Member>(<[^>]*>)?\(.*'
 ```
 
-.NET decompiled files under `<main>/.cache/ilspy`, `<main>` the repository root:
-1. Assembly name and version as `<Name>/<Version>`, an existing `<main>/.cache/ilspy/<Name>/<Version>` skips step 2
+.NET decompiled files under `<dir>/ilspy`:
+1. Assembly name and version as `<Name>/<Version>`, an existing `<dir>/ilspy/<Name>/<Version>` skips step 2
 2. Project with one file per type, without `-p` the whole assembly as one `<Name>.decompiled.cs`
 
 ```bash
 ilspycmd --dump-table Assembly --json <dll> | jq -r '.rows[0] | "\(.Name)/\(.Version)"'
-ilspycmd -p -o <main>/.cache/ilspy/<Name>/<Version> <dll>
+ilspycmd -p -o <dir>/ilspy/<Name>/<Version> <dll>
 ```
 
-TypeScript exports from the native compiler's export list, run from `<main>`, `<project>` the folder whose `package.json` declares the package:
-1. Index: groups with member counts and module summaries, a package name adding its other entry points (`effect/ai`), exit 1 when empty
-2. Group: `<folder>/<group>.tsv` read whole, a row per member with name, kind, `<file>:<start>-<end>` span, and first doc line
-3. Member: its row found by name across groups, then its doc comment, overloads, and declaration read at the span
+TypeScript exports from the native compiler's export list, run from `<main>`, `<skill>` this skill's folder, `<project>` the folder whose `package.json` declares the package:
+1. Install: the script's locked dependencies into `<skill>/scripts`, once per copy of the skill
+2. Index: groups with member counts and module summaries under the `folder` it prints, a package name adding its other entry points (`effect/ai`), exit 1 when empty
+3. Group: `<folder>/<group>.tsv` read whole, a row per member with name, kind, `<file>:<start>-<end>` span, and first doc line
+4. Member: its row found by name across groups, then its doc comment, overloads, and declaration read at the span
 
 ```bash
-node plugins/shared/search/skills/code/scripts/exports.ts <project> <specifier>
+npm ci --prefix <skill>/scripts
+node <skill>/scripts/exports.ts <project> <specifier>
 cat <folder>/<group>.tsv
 rg '^<member>\t' <folder>
 sed -n '<start>,<end>p' <file>
@@ -94,7 +97,7 @@ jq -c '(.["$defs"] // .definitions).<Def>' <main>/node_modules/<pkg>/<schema>.js
 TypeScript catalog package no project declares, its tarball at the catalog release laid out as a `<project>` the export listing reads:
 
 ```bash
-mkdir -p .artifacts/search/<pkg>@<version>/node_modules/<pkg> && xh -F "$(pnpm view <pkg>@<version> dist.tarball)" | tar -xz --strip-components 1 -C .artifacts/search/<pkg>@<version>/node_modules/<pkg> && echo '{"type": "module"}' > .artifacts/search/<pkg>@<version>/package.json
+mkdir -p <dir>/<pkg>@<version>/node_modules/<pkg> && xh -F "$(pnpm view <pkg>@<version> dist.tarball)" | tar -xz --strip-components 1 -C <dir>/<pkg>@<version>/node_modules/<pkg> && echo '{"type": "module"}' > <dir>/<pkg>@<version>/package.json
 ```
 
 Python package in `uv.lock`, `uv run --no-sync --with <pkg> python` resolves one outside the lock:
@@ -102,8 +105,8 @@ Python package in `uv.lock`, `uv run --no-sync --with <pkg> python` resolves one
 2. Module source with `<mod>`, member source with `<mod>:<qualname>`; `-d` replaces source with origin and cache details
 
 ```bash
-pixi run --locked python -m pydoc <mod>
-pixi run --locked python -m inspect <mod>:<qualname>
+uv run --frozen python -m pydoc <mod>
+uv run --frozen python -m inspect <mod>:<qualname>
 ```
 
 Python typed signature per overload from a package's `.pyi` or its `-stubs` package where the runtime declares no types:
@@ -119,11 +122,12 @@ rg -n -A8 '^\s*pub (\w+ )*(fn|struct|enum|trait|type|const|static|macro) <Symbol
     $CARGO_HOME/registry/src/index.crates.io-*/<crate>-<version> --glob '*.rs'
 ```
 
-Rust compiler, standard library, Cargo, Clippy, rustfmt, and rust-analyzer declaration at the pinned nightly's commit, from the source archive mise links at `.cargo/rustc-source`, `<folder>` being `compiler`, `library`, or `src/tools/<tool>`:
+Rust compiler and standard library declaration of the active toolchain from components `rustc-dev` and `rust-src`, and Cargo, Clippy, rustfmt, and rust-analyzer from `<rust-source>`, the toolchain's `rustc-<channel>-src.tar.xz` unpacked:
 
 ```bash
 rg -n -A8 '^\s*pub (\w+ )*(fn|struct|enum|trait|type|const|static|macro) <Symbol>\b' \
-    <main>/.cargo/rustc-source/<folder> --glob '*.rs'
+    "$(rustc --print sysroot)/lib/rustlib/rustc-src/rust/compiler" "$(rustc --print sysroot)/lib/rustlib/src/rust/library" --glob '*.rs'
+rg -n -A8 '^\s*pub (\w+ )*(fn|struct|enum|trait|type|const|static|macro) <Symbol>\b' <rust-source>/src/tools/<tool> --glob '*.rs'
 ```
 
 MSBuild target with `Condition`, `Inputs`, and `DependsOnTargets` across the SDK `global.json` resolves, package targets under `build/` or `buildTransitive/`:
@@ -180,13 +184,13 @@ ctx7 library '<repository name>' '<task sentence>' --json | jq -r '.[] | [.id, .
 DeepWiki reads one default-branch commit that can trail the branch by months, one stateless JSON-RPC call each to `https://mcp.deepwiki.com/mcp`:
 1. Page index per repository, what its parts are, `Repository not found` routes the repository to its tree and files
 2. Answer with quoted signatures and wiki page links over repositories step 1 indexed, one `repoName[]` per repository, up to 10 per call
-3. Whole wiki under `.artifacts/search/deepwiki`, a `# Page: <title>` heading per page and `**Sources:**` lines naming `path:start-end`
+3. Whole wiki under `<dir>/deepwiki`, a `# Page: <title>` heading per page and `**Sources:**` lines naming `path:start-end`
 
 ```bash
 xh -b POST https://mcp.deepwiki.com/mcp 'Accept:application/json, text/event-stream' jsonrpc=2.0 id:=1 method=tools/call 'params[name]=read_wiki_structure' 'params[arguments][repoName]=<owner>/<repo>' | rg -r '$1' '^data: (.*)' | jq -r '.result.content[0].text'
 xh -b POST https://mcp.deepwiki.com/mcp 'Accept:application/json, text/event-stream' jsonrpc=2.0 id:=1 method=tools/call 'params[name]=ask_wiki_question' 'params[arguments][repoName][]=<owner>/<repo>' 'params[arguments][repoName][]=<owner>/<repo>' 'params[arguments][question]=<question naming the members>' | rg -r '$1' '^data: (.*)' | jq -r '.result.content[0].text'
-mkdir -p .artifacts/search/deepwiki/<owner> && xh -b POST https://mcp.deepwiki.com/mcp 'Accept:application/json, text/event-stream' jsonrpc=2.0 id:=1 method=tools/call 'params[name]=read_wiki_contents' 'params[arguments][repoName]=<owner>/<repo>' | rg -r '$1' '^data: (.*)' | jq -r '.result.content[0].text' > .artifacts/search/deepwiki/<owner>/<repo>.md
-rg -n '^# Page: |<term>' .artifacts/search/deepwiki/<owner>/<repo>.md
+mkdir -p <dir>/deepwiki/<owner> && xh -b POST https://mcp.deepwiki.com/mcp 'Accept:application/json, text/event-stream' jsonrpc=2.0 id:=1 method=tools/call 'params[name]=read_wiki_contents' 'params[arguments][repoName]=<owner>/<repo>' | rg -r '$1' '^data: (.*)' | jq -r '.result.content[0].text' > <dir>/deepwiki/<owner>/<repo>.md
+rg -n '^# Page: |<term>' <dir>/deepwiki/<owner>/<repo>.md
 ```
 
 Public code composing members, repository and path per fragment:
@@ -259,7 +263,7 @@ GitHub reads at the tag:
 3. Commit, author, and date that last changed each line range
 
 ```text
-get_repository_tree {"owner": "<owner>", "repo": "<repo>", "tree_sha": "<tag>", "recursive": true, "path_filter": "<dir>/"}
+get_repository_tree {"owner": "<owner>", "repo": "<repo>", "tree_sha": "<tag>", "recursive": true, "path_filter": "<path>/"}
 get_file_contents {"owner": "<owner>", "repo": "<repo>", "path": "<file>", "ref": "refs/tags/<tag>"}
 get_file_blame {"owner": "<owner>", "repo": "<repo>", "path": "<file>", "ref": "<tag>", "start_line": <n>, "end_line": <n>}
 ```
@@ -267,7 +271,7 @@ get_file_blame {"owner": "<owner>", "repo": "<repo>", "path": "<file>", "ref": "
 GitHub paths and fragments in one repository:
 
 ```text
-search_code {"query": "\"<phrase>\" repo:<owner>/<repo> path:<dir>", "perPage": 5, "fields": ["path", "text_matches"]}
+search_code {"query": "\"<phrase>\" repo:<owner>/<repo> path:<path>", "perPage": 5, "fields": ["path", "text_matches"]}
 ```
 
 ## [04]-[RELEASE]
@@ -280,9 +284,9 @@ Context7 breaking changes, deprecations, codemods, and public API diff across a 
 3. One section by its title
 
 ```bash
-mkdir -p .artifacts/search && ctx7 get-upgrade-guide /<owner>/<repo> <installed version> <target version> --page <n> > .artifacts/search/<repo>@<installed>-<target>.<n>.md
-rg -n '^#{2,3} ' .artifacts/search/<repo>@<installed>-<target>.<n>.md
-mq -A 'import "section" | section::section(self, "<section title>", 2) | map(section::all_nodes) | flatten' .artifacts/search/<repo>@<installed>-<target>.<n>.md
+mkdir -p <dir> && ctx7 get-upgrade-guide /<owner>/<repo> <installed version> <target version> --page <n> > <dir>/<repo>@<installed>-<target>.<n>.md
+rg -n '^#{2,3} ' <dir>/<repo>@<installed>-<target>.<n>.md
+mq -A 'import "section" | section::section(self, "<section title>", 2) | map(section::all_nodes) | flatten' <dir>/<repo>@<installed>-<target>.<n>.md
 ```
 
 .NET newest NuGet version, prereleases included, with its publish date, `<id>` lowercase:
@@ -327,9 +331,9 @@ gh api "repos/<owner>/<repo>/releases/tags/<tag>" --jq '.body'
 
 ## [05]-[SURVEY]
 
-Reads across many repositories run under an installation token of the owner's research App, which holds a quota apart from the account's:
+Reads across many repositories run under a GitHub App's installation token, which holds a quota apart from the account's:
 - Token: `gh-token` issues one from `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY`, valid one hour
-- Reach: contents and metadata of public repositories and the owner's own, read-only
+- Reach: public repositories and the repositories the installation selects, within the App's permissions
 - Quota: 5,000 REST calls and 5,000 GraphQL points an hour, 30 searches and 10 code searches a minute, the sizes of the account pool
 - Batch: one GraphQL query aliases up to 100 `repository` fields for 1 point, where REST spends a call per repository and endpoint
 - Account: writes, projects, notifications, and the GitHub MCP stay on `GH_TOKEN`

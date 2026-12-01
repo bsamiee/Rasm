@@ -21,20 +21,14 @@
         },
         "targets": {
             "type": "array",
-            "minItems": 1,
-            "description": "Targets cmake --build builds",
-            "items": [
-                {
-                    "type": "string"
-                }
-            ],
-            "additionalItems": {
+            "description": "Targets cmake --build builds, none where the project imports the packages its configure installs and builds nothing",
+            "items": {
                 "type": "string"
             }
         },
         "outputs": {
             "type": "array",
-            "description": "Artifacts the targets write, which the target's outputs name through {options.outputs.<n>}",
+            "description": "Artifacts the targets write, or the configure installs for a project building nothing, which the target's outputs name through {options.outputs.<n>}",
             "items": {
                 "type": "string"
             }

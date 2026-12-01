@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Rhino;
 
 namespace Rasm.Rhino;
@@ -91,6 +92,8 @@ public static class Conversions {
 
     public static Fin<T> Cast<T>(object? value, object? subject = null) where T : notnull =>
         value is T typed ? typed : Fault.Of(RhinoReason.Mismatched, subject is null ? (value?.GetType(), typeof(T)) : (subject, value?.GetType(), typeof(T)));
+
+    public static Fin<Type> Identified(Type type) => Attribute.IsDefined(type, typeof(GuidAttribute)) ? type : Fault.Of(RhinoReason.Unqualified, type);
 
     // --- [VALUES]
 

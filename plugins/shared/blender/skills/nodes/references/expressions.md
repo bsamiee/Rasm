@@ -59,9 +59,10 @@ Lowering reuses the node each key marks, creates the rest, links what `tree.link
 
 ```python
 def lowered(tree: bpy.types.NodeTree, roots: Mapping[bpy.types.NodeSocket, Expr], /, *, mark: str = Expr.__name__) -> Outcome[tuple[bpy.types.Node, ...]]:
-    def stored(socket: bpy.types.NodeSocket, operand: Value) -> Outcome[object]:
+    def stored(socket: bpy.types.NodeSocket, operand: Value) -> Outcome[None]:
         shape = np.shape(np.array(socket.path_resolve("default_value"), dtype=object))
-        return written(socket, ("default_value",), np.broadcast_to(np.array(operand, dtype=object), shape).tolist())
+        value = np.broadcast_to(np.array(operand, dtype=object), shape).tolist()
+        return catch(setattr, exception=TypeError)(socket, "default_value", value).map_error(partial(Fault.of, Reason.INVALID, socket.path_from_id("default_value")))
 
     expressions: dict[int, Expr] = {}
     feeding: dict[int, tuple[int, ...]] = {}

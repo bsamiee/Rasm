@@ -14,23 +14,23 @@ namespace Rasm.Imaging.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum<string>]
-internal sealed partial class ClfLogStyle {
-    public static readonly ClfLogStyle Log10 = new("log10", Some(10f), camera: false, inverted: false);
-    public static readonly ClfLogStyle AntiLog10 = new("antiLog10", Some(10f), camera: false, inverted: true);
-    public static readonly ClfLogStyle Log2 = new("log2", Some(2f), camera: false, inverted: false);
-    public static readonly ClfLogStyle AntiLog2 = new("antiLog2", Some(2f), camera: false, inverted: true);
-    public static readonly ClfLogStyle LinToLog = new("linToLog", None, camera: false, inverted: false);
-    public static readonly ClfLogStyle LogToLin = new("logToLin", None, camera: false, inverted: true);
-    public static readonly ClfLogStyle CameraLinToLog = new("cameraLinToLog", None, camera: true, inverted: false);
-    public static readonly ClfLogStyle CameraLogToLin = new("cameraLogToLin", None, camera: true, inverted: true);
-
-    public Option<float> Base { get; }
-    public bool Camera { get; }
-    public bool Inverted { get; }
-}
-
 public sealed partial class LutFormat {
+    [SmartEnum<string>]
+    private sealed partial class ClfLogStyle {
+        public static readonly ClfLogStyle Log10 = new("log10", Some(10f), camera: false, inverted: false);
+        public static readonly ClfLogStyle AntiLog10 = new("antiLog10", Some(10f), camera: false, inverted: true);
+        public static readonly ClfLogStyle Log2 = new("log2", Some(2f), camera: false, inverted: false);
+        public static readonly ClfLogStyle AntiLog2 = new("antiLog2", Some(2f), camera: false, inverted: true);
+        public static readonly ClfLogStyle LinToLog = new("linToLog", None, camera: false, inverted: false);
+        public static readonly ClfLogStyle LogToLin = new("logToLin", None, camera: false, inverted: true);
+        public static readonly ClfLogStyle CameraLinToLog = new("cameraLinToLog", None, camera: true, inverted: false);
+        public static readonly ClfLogStyle CameraLogToLin = new("cameraLogToLin", None, camera: true, inverted: true);
+
+        public Option<float> Base { get; }
+        public bool Camera { get; }
+        public bool Inverted { get; }
+    }
+
     [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
     [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
     [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
@@ -48,6 +48,7 @@ public sealed partial class LutFormat {
         public static readonly ClfNode InputDescriptor = new("InputDescriptor", None, ctf: false);
         public static readonly ClfNode OutputDescriptor = new("OutputDescriptor", None, ctf: false);
         public static readonly ClfNode Info = new("Info", None, ctf: false);
+        public static readonly ClfNode Id = new("Id", None, ctf: false);
 
         public Option<Func<XElement, Fin<ColorTransform>>> Read { get; }
         public bool Ctf { get; }
@@ -86,6 +87,7 @@ public sealed partial class LutFormat {
     private const string LinSideOffset = "linSideOffset";
     private const string LinSideBreak = "linSideBreak";
     private const string LinearSlope = "linearSlope";
+    private static readonly Seq<string> Cineon = ["gamma", "refWhite", "refBlack", "highlight", "shadow"];
     private const string ExponentParams = "ExponentParams";
     private const string ExponentValue = "exponent";
     private const string OffsetValue = "offset";
@@ -96,8 +98,6 @@ public sealed partial class LutFormat {
     private const string SatNode = "SatNode";
     private static readonly XNamespace Asc = "urn:ASC:CDL:v1.01";
     private static readonly string Float = Token(OutputDepth.Float32);
-
-    public static Fin<Seq<(Option<string> Id, ColorTransform.Cdl Correction)>> Corrections(ReadOnlyMemory<byte> bytes) => Loaded(bytes).Bind(static document => Corrections(document));
 
     private static Fin<Seq<(Option<string> Id, ColorTransform.Cdl Correction)>> Corrections(XDocument document) =>
         from corrections in toSeq(document.Descendants()).Filter(static element => element.Name.LocalName is CorrectionNode)
@@ -119,7 +119,8 @@ public sealed partial class LutFormat {
                     .As()
                 select ColorTransform.Of(steps.Somes()),
             (table, name) => table.Steps.TraverseM(step => Nodes(step, ctf)).As().Map(nodes =>
-                new XElement(ProcessListNode, new XAttribute(Identifier, name), ctf ? new XAttribute("version", "2") : new XAttribute("compCLFversion", "3"), nodes.Flatten())));
+                new XElement(ProcessListNode, new XAttribute(Identifier, name), ctf ? new XAttribute("version", "2") : new XAttribute("compCLFversion", "3"),
+                    nodes.Flatten() switch { { IsEmpty: true } => Seq(Matrix(Matrix4x4.Identity)), var written => written })));
 
     private static LutFormat Correction(string key, Seq<string> ancestors) =>
         Xml(key,
@@ -156,9 +157,10 @@ public sealed partial class LutFormat {
             from array in modes.Raw ? Values<ushort>(node).Map(static array => (array.Dimensions, Values: Halves(array.Values))) : Values<float>(node)
             from width in (array.Dimensions is [var entries, 1 or 3] && array.Values.Length == entries * array.Dimensions[1] ? Some(array.Dimensions[1]) : None).ToFin(Malformed(node))
             from _ in Fault.Unless(Attribute(node, HueAdjust).ForAll(static held => held is HueRestore), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
+            from linear in Fault.Unless(Attribute(node, Interpolation).ForAll(static held => held is "linear"), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
             from curve in Curve(Divided(width is 3 ? array.Values : Interleaved(array.Values, array.Values, array.Values), inverted ? scales.In : scales.Out), UnitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
             from table in inverted ? curve.Inverse() : curve
-            from indexed in Indexed(node, scales.In, array.Values.Length / width, table)
+            from indexed in inverted ? table : Indexed(node, scales.In, array.Values.Length / width, table)
             select indexed;
 
         Fin<bool> Enabled(string name) => Attribute(node, name).Match(
@@ -175,7 +177,7 @@ public sealed partial class LutFormat {
                     None: static () => ClfInterpolation.Trilinear.Interpolation))
             .Apply(static (scales, array, interpolation) => (Scales: scales, Array: array, Interpolation: interpolation))
             .As()
-        from size in (read.Array.Dimensions is [var red, var green, var blue, 3] && red == green && green == blue && read.Array.Values.Length == 3 * red * red * red ? Some(red) : None).ToFin(Malformed(node))
+        from size in (read.Array.Dimensions is [var red, var green, var blue, 3] && red == green && green == blue && read.Array.Values.Length == 3 * Cubed(red) ? Some(red) : None).ToFin(Malformed(node))
         from cube in Lattice(size, Transposed(read.Array.Values, size, 1f / read.Scales.Out), UnitDomain, read.Interpolation)
         from table in Indexed(node, read.Scales.In, size, cube)
         select table;
@@ -184,10 +186,16 @@ public sealed partial class LutFormat {
         from scales in Depths(node)
         from stated in (Bound(node, MinIn, MinOut, scales), Bound(node, MaxIn, MaxOut, scales)).Apply(static (minimum, maximum) => (Minimum: minimum, Maximum: maximum)).As()
         let style = Attribute(node, Style)
-        let clamps = !style.Exists(static held => held is NoClamp)
-        let bounded = (from low in stated.Minimum from high in stated.Maximum select low.In != high.In).IfNone(clamps && stated.Minimum.IsSome != stated.Maximum.IsSome)
-        from _ in Fault.Unless(style.ForAll(static held => held is Clamp or NoClamp) && bounded, ImagingReason.Malformed, ClfNode.Range.Key, Line(node))
-        select (ColorTransform)new ColorTransform.Range(stated.Minimum, stated.Maximum, clamps);
+        let range = new ColorTransform.Range(stated.Minimum, stated.Maximum, !style.Exists(static held => held is NoClamp))
+        from _ in Fault.Unless(style.ForAll(static held => held is Clamp or NoClamp) && Bounded(range), ImagingReason.Malformed, ClfNode.Range.Key, Line(node))
+        select (ColorTransform)range;
+
+    private static bool Bounded(ColorTransform.Range range) =>
+        range.Minimum.Match(
+            Some: low => range.Maximum.Match(Some: high => high.In > low.In && high.Out >= low.Out, None: () => range.Clamps && Close(low.In, low.Out)),
+            None: () => range.Maximum.Match(Some: high => range.Clamps && Close(high.In, high.Out), None: static () => false));
+
+    private static bool Close(float left, float right) => float.Abs(left - right) <= 1e-6f * float.Max(1f, float.Max(float.Abs(left), float.Abs(right)));
 
     private static Fin<ColorTransform> ReadLog(XElement node) =>
         from style in Attribute(node, Style).Bind(static token => ClfLogStyle.TryGet(token, out ClfLogStyle? style) ? Some(style) : None).ToFin(Malformed(node))
@@ -200,12 +208,15 @@ public sealed partial class LutFormat {
         from channels in ChannelParameters(node, parameters)
         from _ in Fault.Unless(
             channels.ForAll(held => held.IsEmpty || (held.Find(exponent).Case, held.Find(OffsetValue).Case) switch {
-                (float power, float offset) => monCurve && power is >= 1f and <= 10f && offset is >= 0f and <= 0.9f && (offset is 0f || power > 1f),
+                (float power, float offset) => monCurve && power is >= 1f and <= 10f && offset is >= 0f and <= 0.9f,
                 (float power, null) => !monCurve && power > 0f,
                 _ => false,
             }),
             ImagingReason.Range, parameters, Line(node))
-        select (ColorTransform)new ColorTransform.Exponent(style, Across(channels, held => held.Find(exponent).IfNone(1f)), Across(channels, static held => held.Find(OffsetValue).IfNone(0f)));
+        select (ColorTransform)new ColorTransform.Exponent(
+            style,
+            Across(channels, held => held.Find(exponent).Map(power => monCurve ? float.Max(power, 1f + 1e-6f) : power).IfNone(monCurve ? 1f + 1e-6f : 1f)),
+            Across(channels, held => held.Find(OffsetValue).Map(offset => monCurve ? float.Max(offset, 1e-6f) : offset).IfNone(monCurve ? 1e-6f : 0f)));
 
     private static Fin<ColorTransform> ReadCdl(XElement node) =>
         from read in (
@@ -238,14 +249,9 @@ public sealed partial class LutFormat {
     private static Fin<ColorTransform> Indexed(XElement node, float scale, int length, ColorTransform table) =>
         Child(node, "IndexMap").Match(
             Some: map =>
-                from entries in (map.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) is [var first, var second]
-                    ? from low in IndexEntry(first) from high in IndexEntry(second) select (Low: low, High: high)
-                    : None).ToFin(Malformed(map))
-                select ColorTransform.Of([new ColorTransform.Range((entries.Low.Input / scale, entries.Low.Index / (length - 1)), (entries.High.Input / scale, entries.High.Index / (length - 1))), table]),
+                from entries in Numbers<float>(map.Value.Replace('@', ' ')).Bind(static values => values is [var low, var lowAt, var high, var highAt] ? Some((Low: low, LowAt: lowAt, High: high, HighAt: highAt)) : None).ToFin(Malformed(map))
+                select ColorTransform.Of([new ColorTransform.Range((entries.Low / scale, entries.LowAt / (length - 1)), (entries.High / scale, entries.HighAt / (length - 1))), table]),
             None: () => table);
-
-    private static Option<(float Input, float Index)> IndexEntry(string entry) =>
-        entry.Split('@') is [var input, var index] ? from value in Single<float>(input) from at in Single<float>(index) select (value, at) : None;
 
     private static Fin<Option<(float In, float Out)>> Bound(XElement node, string input, string output, (float In, float Out) scales) =>
         (Child(node, input), Child(node, output)) switch {
@@ -255,7 +261,24 @@ public sealed partial class LutFormat {
         };
 
     private static Fin<LogCurve> Logarithm(XElement node, bool camera) =>
-        from channels in ChannelParameters(node, LogParams)
+        ChannelParameters(node, LogParams).Bind(channels => !camera && channels.Exists(static held => Cineon.Exists(held.ContainsKey)) ? Converted(node, channels) : Parametric(node, channels, camera));
+
+    private static Fin<LogCurve> Converted(XElement node, Seq<HashMap<string, float>> channels) =>
+        from stated in channels.Traverse(held => Cineon.Traverse(key => held.Find(key).ToFin(Malformed(node))).As()
+                .Bind(values => values is [var gamma, var white, var black, var highlight, var shadow] && gamma > 0.01f && white > black && highlight > shadow
+                    ? Fin.Succ((Gamma: (double)gamma, White: white / 1023d, Black: black / 1023d, Highlight: (double)highlight, Shadow: (double)shadow))
+                    : Fault.Of(ImagingReason.Range, LogParams, Line(node))))
+            .As()
+        let terms = stated.Map(static held => (0.002d * 1023d / held.Gamma) switch {
+            var factor => ((held.Highlight - held.Shadow) / (1d - double.Pow(10d, double.Min((held.Black - held.White) * factor, -0.0001d)))) switch {
+                var gain => (LogSlope: 1d / factor, LogOffset: held.White, LinSlope: 1d / gain, LinOffset: (gain - (held.Highlight - held.Shadow) - held.Shadow) / gain),
+            },
+        })
+        select new LogCurve(
+            10f, Across(terms, static held => (float)held.LogSlope), Across(terms, static held => (float)held.LogOffset),
+            Across(terms, static held => (float)held.LinSlope), Across(terms, static held => (float)held.LinOffset));
+
+    private static Fin<LogCurve> Parametric(XElement node, Seq<HashMap<string, float>> channels, bool camera) =>
         from logBase in channels.Map(static held => held.Find(LogBase)).Somes().Distinct() switch {
             [] => Fin.Succ(2f),
             [> 0f and not 1f and var stated] => stated,
@@ -290,9 +313,9 @@ public sealed partial class LutFormat {
         (Depth(node, InBitDepth), Depth(node, OutBitDepth)).Apply(static (input, output) => (In: input, Out: output)).As();
 
     private static Fin<float> Depth(XElement node, string name) =>
-        Attribute(node, name).Match(
-                Some: token => toSeq(OutputDepth.Items).Find(depth => string.Equals(Token(depth), token, StringComparison.Ordinal)).ToFin(Malformed(node)),
-                None: static () => OutputDepth.Float32)
+        Attribute(node, name)
+            .Bind(token => toSeq(OutputDepth.Items).Filter(static depth => depth.Bits is not 14).Find(depth => string.Equals(Token(depth), token, StringComparison.Ordinal)))
+            .ToFin(Malformed(node))
             .Map(static depth => depth.Levels.Match(Some: static levels => levels.MaxCode, None: 1f));
 
     private static Fin<(int[] Dimensions, T[] Values)> Values<T>(XElement node) where T : struct, INumberBase<T> =>
@@ -322,12 +345,13 @@ public sealed partial class LutFormat {
                 new XAttribute(Interpolation, ClfInterpolation.Items.First(item => item.Interpolation == cube.Interpolation).Key),
                 Grid([cube.Lattice.Size, cube.Lattice.Size, cube.Lattice.Size, 3], Transposed(cube.Lattice.Data, cube.Lattice.Size, 1f))))),
             channelCurve: static (ctf, curve) => (curve.Inversion.IsSome, ctf) switch {
+                (false, _) when curve.HueAdjust && !Uniform(curve.Table.DomainMinimum, curve.Table.DomainMaximum) => None,
                 (false, _) => Some((curve.Table.HalfDomain ? [] : Normalized(curve.Table.DomainMinimum, curve.Table.DomainMaximum)).Add(Curved(ClfNode.Lut1D.Key, curve))),
                 (true, true) => Some(Seq(Curved(ClfNode.InverseLut1D.Key, curve)) + (curve.Table.HalfDomain ? [] : Restored(curve.Table.DomainMinimum, curve.Table.DomainMaximum))),
                 _ => None,
             },
             affine: static (_, affine) => Some(Seq(Matrix(affine.Matrix))),
-            range: static (_, range) => Some(Seq(Node(
+            range: static (_, range) => !Bounded(range) ? None : Some(Seq(Node(
                 ClfNode.Range.Key,
                 new XAttribute(Style, range.Clamps ? Clamp : NoClamp),
                 range.Minimum.ToSeq().Bind(static bound => Seq(new XElement(MinIn, Invariant(bound.In)), new XElement(MinOut, Invariant(bound.Out)))),
@@ -404,7 +428,7 @@ public sealed partial class LutFormat {
 
     private static Option<XElement> Child(XElement node, string name) => Children(node, name).Head;
 
-    private static Seq<XElement> Children(XElement node, string name) => toSeq(node.Elements()).Filter(element => string.Equals(element.Name.LocalName, name, StringComparison.Ordinal));
+    private static Seq<XElement> Children(XElement node, string name) => toSeq(node.Elements()).Filter(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
 
     private static Option<string> Attribute(XElement node, string name) => Optional(node.Attribute(name)?.Value);
 

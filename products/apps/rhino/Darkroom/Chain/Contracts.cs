@@ -1,11 +1,11 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Encoding;
+using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Render.Settings;
 using Rhino;
 using Rhino.Render;
@@ -28,10 +28,6 @@ internal interface IPixelStage<TSelf> where TSelf : IPixelStage<TSelf> {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct DepthMeters(float Meters);
-
-[StructLayout(LayoutKind.Sequential)]
 internal readonly record struct UnitNormals;
 
 internal sealed record SceneLights(Option<Vector3> Sun, HashMap<Guid, Vector3> Points, HashMap<Guid, Vector3> Directions);
@@ -95,7 +91,7 @@ internal static class GuideRoles {
         public PixelPass Measured(PixelPass plane, PixelExtent extent, Option<float> meters) =>
             role.Switch(
                 (Plane: plane, Extent: extent, Meters: meters),
-                depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Kernel(new PixelKernel<DepthMeters>(new DepthMeters(scale)), [held.Plane], held.Extent)).IfNone(held.Plane),
+                depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Kernel(new PixelKernel<DepthMeters>(new DepthMeters { Meters = scale }), [held.Plane], held.Extent)).IfNone(held.Plane),
                 normal: static held => new PixelPass.Kernel(new PixelKernel<UnitNormals>(default), [held.Plane], held.Extent),
                 albedo: static held => held.Plane,
                 objectId: static held => held.Plane,
@@ -105,6 +101,9 @@ internal static class GuideRoles {
     }
 
     // --- [REQUESTS]
+
+    public static IO<Unit> Following =>
+        Documents.PropertiesChanged.Attach(static args => ChainState.Read(args.Document).Bind(chain => Requested(args.Document, chain.Needs)));
 
     public static IO<Seq<GuideRole>> Filled(RhinoDoc doc, Seq<GuideRole> roles) =>
         Listed(doc).Map(listed => roles.Filter(role => !role.OnRequest || listed.Contains(RenderWindow.ChannelId(role.Channel))));

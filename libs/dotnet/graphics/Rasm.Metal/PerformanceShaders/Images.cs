@@ -56,11 +56,13 @@ internal static class Images {
                 return unit;
             });
 
-        internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) =>
+        internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) => scope.Copy(source, destination, region, place, 0);
+
+        internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place, int slice) =>
             IO.lift(() => {
                 IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
                 blit.CopyFromTexture(
-                    source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, 0, 0, new MTLOrigin(place.X, place.Y, 0));
+                    source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, (nuint)slice, 0, new MTLOrigin(place.X, place.Y, 0));
                 blit.EndEncoding();
                 return unit;
             });

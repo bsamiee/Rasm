@@ -5,7 +5,7 @@ description: "Use when writing, running, or debugging TypeScript tests, covering
 
 # [TYPESCRIPT_TESTING]
 
-Covers suites under `tests/` that Vitest runs through root `vitest.config.ts` and Playwright through each suite's `playwright.config.ts`. Use `code:test` for test design: oracles, cases, structure, independence, doubles, generated-input kinds, and grading.
+Covers suites Vitest runs through a `vitest.config.ts` and Playwright through a `playwright.config.ts`. Use `code:test` for test design: oracles, cases, structure, independence, doubles, generated-input kinds, and grading.
 
 Tests use each module below before a hand form:
 
@@ -22,7 +22,6 @@ Tests use each module below before a hand form:
 |  [09]   | Chromium                    | `@vitest/browser-playwright`, `vitest-browser-react`, `@playwright/test`, `@axe-core/playwright`       |
 |  [10]   | Firefox                     | `selenium-webdriver`                                                                                   |
 |  [11]   | Workers runtime             | `@cloudflare/vitest-plugin` (`cloudflare:test`, `cloudflare:workers`)                                  |
-|  [12]   | Shared harnesses            | `@rasm/testing`                                                                                        |
 
 [REFERENCES]:
 - [01]-[CLIENTS](references/clients.md): In-memory contract clients, servers on an ephemeral port, routed `fetch`, and what each client encodes
@@ -34,18 +33,14 @@ Tests use each module below before a hand form:
 
 ## [01]-[RUNNING]
 
-`nx test <project>` runs the `test--vitest` or `test--playwright` target `@rasm/nx-vitest` and `@rasm/nx-playwright` infer for each suite:
-- Root `vitest.config.ts` builds a Vitest project from each workspace manifest naming `vitest`, its dev dependencies choosing the environment
-- Node suites sharing a configuration and options run in one `vitest run` batch, and a browser suite runs alone
-- Words after `--` join `vitest run` (`nx test <project> -- -t '<title>'`)
-- Suites run with `CI=false`, and suites depending on Nx with `NX_DAEMON=false`
-- `test--vitest` sets `allowOnly: false` and `update: 'none'` unless words after `--` set them, so a `.only` test or a missing snapshot fails
-- `testTimeout` and `hookTimeout` hold 15 minutes as a hang bound alone, so each wait a test makes states its own deadline
-- `vitest run <file> --inspect-brk --no-file-parallelism` at the root waits for a debugger on port 9229, and its workers start without `--process-timeout`
+`vitest run` runs each project of a `vitest.config.ts`, and `playwright test` each project of a `playwright.config.ts`:
+- `vitest run <file> -t '<title>'` runs the tests of one file a title matches
+- `allowOnly: false` and `update: 'none'` fail a run holding a `.only` test or a missing snapshot
+- `testTimeout` and `hookTimeout` bound hangs alone, so each wait a test makes states its own deadline
 - `silent: 'passed-only'` prints the console of failing tests, and `truncateThreshold: 0` prints each compared value whole
 - `flakyTest` of `@effect/vitest` and the Vitest `retry` option turn a flaky failure green and stay out of every suite
 
-Dev dependencies select a suite's environment, first row winning:
+Workspace roots build one Vitest project per manifest naming `vitest`, its dev dependencies selecting the environment, first row winning:
 
 | [INDEX] | [DEPENDENCY]                | [ENVIRONMENT]                                       |
 | :-----: | :-------------------------- | :-------------------------------------------------- |
@@ -53,8 +48,6 @@ Dev dependencies select a suite's environment, first row winning:
 |  [02]   | `vitest-browser-react`      | Components in headless Chromium through Playwright  |
 |  [03]   | `@cloudflare/vitest-plugin` | `*.workers.test.ts` in workerd, other files in Node |
 |  [04]   | `vitest`                    | Node                                                |
-
-Vitest suites with a browser provider and Playwright suites take tag `host:browser`, and `@rasm/nx-docker` tags `host:docker` each project with a manifest naming `testcontainers` or `@pulumi/docker`. Use [ENVIRONMENTS](references/environments.md) for containers and the engine they run on.
 
 ## [02]-[EFFECT_TESTS]
 
@@ -88,8 +81,8 @@ Assertions compare observed facts against values written in the test:
 
 `TestClock` starts at epoch 0 and moves through `TestClock.adjust(duration)` and `TestClock.setTime(millis)` alone, each running every sleep due by the new time in order:
 - Effects that sleep fork first (`Effect.forkChild`), the test moves the clock, then joins the fiber and asserts
-- Absence holds exactly once the clock passes every deadline: `reads a failing peer identity once and dials no more` adjusts 1,000 redial intervals and asserts one dial
-- Instants a check compares set through `setTime` (`acceptance.test.ts` signs at `signedAt` and verifies at each tolerance offset)
+- Absence holds exactly once the clock passes every deadline: a redial test adjusts past every redial interval and asserts one dial
+- Instants a check compares set through `setTime` (a signature made at one instant, verified at each tolerance offset)
 - `TestClock.withLive(effect)` runs one effect on the live clock inside `it.effect`
 - Sleeps never advanced log `A test is using time, but is not advancing the test clock` after one second, naming the hang
 - `TestConsole.logLines` and `errorLines` return what `Console` wrote, for code whose output is its behavior
@@ -113,20 +106,10 @@ Tests own what they create under a name no other test uses, released when their 
 - `test.extend('<name>', { scope }, fn)` declares a fixture returning its value with `onCleanup` releasing it, scope `'test'`, `'file'`, or `'worker'`
 - Fixtures and tests reading fixtures destructure their first parameter, `({}, use)` reading none, as Vitest and Playwright refuse other forms
 
-`@rasm/testing` holds harnesses more than one suite reads:
-
-| [INDEX] | [EXPORT]                   | [HOLDS]                                                                                           |
-| :-----: | :------------------------- | :------------------------------------------------------------------------------------------------ |
-|  [01]   | `@rasm/testing/nx`         | `Workspace`, `Workspace.scoped`, `bounded`, `it` with `workspace`, `fileWorkspace`, and `scratch` |
-|  [02]   | `@rasm/testing/http`       | `transport(app)`, an `HttpClient` layer whose `fetch` runs an app in process                      |
-|  [03]   | `@rasm/testing/playwright` | `config`, `it` with `axe`, `loaded` with an unpacked extension, `media`, `resource`               |
-|  [04]   | `@rasm/testing/errors`     | `refused(pattern)`, a match on an Nx plugin error's nested messages                               |
-|  [05]   | `@rasm/testing/path`       | `windows(actual)`, `node:path` with Windows separators for `vi.mock`                              |
-
 ## [06]-[SUITES]
 
-Suites are private packages `@rasm/test-<name>`, one per tested project:
+Suites are private packages, one per tested project:
 - Manifests name in `devDependencies` every package a suite imports, its product through `workspace:*`
 - `"imports": { "#/*": "./*.ts" }` reaches a suite's own helpers as `#/<file>`, and products import by package name
-- Rows and fixtures one suite shares across its files sit beside them (`fixtures.ts`, `rows.ts`), and a harness a second suite needs moves to `@rasm/testing`
+- Rows and fixtures one suite shares across its files sit beside them (`fixtures.ts`, `rows.ts`), and a harness a second suite needs moves to a shared test package
 - Files end `.test.ts` or `.test.tsx` for Vitest, `.workers.test.ts` for workerd, `.spec.ts` for Playwright, and `.media.ts` for store media

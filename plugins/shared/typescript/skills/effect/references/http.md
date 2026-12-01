@@ -6,12 +6,12 @@ One `HttpApi` of groups and endpoints derives server routes, OpenAPI document, t
 
 ```ts
 const draftEtag = { 'draft-etag': Revision };
-const Api = HttpApi.make('portfolio')
+const Api = HttpApi.make('site')
     .add(
         HttpApiGroup.make('documents')
             .add(
-                HttpApiEndpoint.get('draft', '/draft', { success: HttpApiSchema.WithHeaders(PortfolioData, draftEtag) }),
-                HttpApiEndpoint.put('save', '/draft', { payload: StoredPortfolio, headers: { 'if-match': Revision }, success: HttpApiSchema.WithHeaders(HttpApiSchema.NoContent, draftEtag), error: [PreconditionFailed, PlacementConflict] }),
+                HttpApiEndpoint.get('draft', '/draft', { success: HttpApiSchema.WithHeaders(SiteData, draftEtag) }),
+                HttpApiEndpoint.put('save', '/draft', { payload: StoredSite, headers: { 'if-match': Revision }, success: HttpApiSchema.WithHeaders(HttpApiSchema.NoContent, draftEtag), error: [PreconditionFailed, PlacementConflict] }),
             )
             .middleware(Owner),
         HttpApiGroup.make('assets')
@@ -25,7 +25,7 @@ const Api = HttpApi.make('portfolio')
     .prefix('/api');
 ```
 
-`PortfolioData`, `StoredPortfolio`, `AssetId`, `Presignable`, and `Presigned` are domain schemas, `Revision` decodes a quoted ETag to its revision number, `PreconditionFailed` and `PlacementConflict` are `Schema.TaggedError` classes annotated with `httpApiStatus`, and `Owner` is an `HttpApiMiddleware.Service`. `read` joins `assets` after `.middleware(Owner)`, so published files serve without the owner check. Endpoint slots take domain schemas, and each endpoint derives its wire codecs:
+`SiteData`, `StoredSite`, `AssetId`, `Presignable`, and `Presigned` are domain schemas, `Revision` decodes a quoted ETag to its revision number, `PreconditionFailed` and `PlacementConflict` are `Schema.TaggedError` classes annotated with `httpApiStatus`, and `Owner` is an `HttpApiMiddleware.Service`. `read` joins `assets` after `.middleware(Owner)`, so published files serve without the owner check. Endpoint slots take domain schemas, and each endpoint derives its wire codecs:
 - String slots (params, query, headers, forms) take `Schema.toCodecStringTree`, JSON bodies `toCodecJson`, `disableCodecs: true` neither
 - Query, form, and bodiless payload fields encode flat, an object field dropping, so a structured value takes `Schema.fromJsonString(S)`
 - Payloads on `GET`, `HEAD`, `OPTIONS`, and `TRACE` decode from the query string, a fields object on a body method as a form, a schema as JSON

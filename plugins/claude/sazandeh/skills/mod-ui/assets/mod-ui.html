@@ -310,7 +310,7 @@ th .chip { margin-left: 0.4em; vertical-align: 1px; }
 .mk-box b { font-family: var(--font-label); letter-spacing: 0.06em; font-size: 11px; }
 .mk-cap { font-family: var(--font-label); font-size: 11px; letter-spacing: 0.06em; color: var(--muted); text-transform: uppercase; }
 figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 2px; }
-/* the owner's terminal: WezTerm with no title bar (window_decorations RESIZE), Zellij inside it with a status bar at top and bottom, dracula colors */
+/* terminal chrome: WezTerm with no title bar (window_decorations RESIZE), Zellij inside it with a status bar at top and bottom, dracula colors */
 .mk-win.wz { --term-bg: #15131f; --term-fg: #f8f8f2; --zj-surface: #1f1d2e; --zj-sel: #45425e; --zj-subtle: #9ea0bc; --zj-muted: #857db6; --zj-cyan: #80ffea; --zj-magenta: #ff79c6; --zj-purple: #9580ff; --zj-green: #8aff80; --zj-normal: #50fa7b; --zj-blue: #5ab4ff; --zj-orange: #ff9e4a; display: flex; flex-direction: column; padding: 5px 10px 10px; border-color: #2a2839; }
 .zj-bar { display: flex; align-items: center; gap: 0 2ch; min-height: 20px; white-space: pre; font-size: 11.5px; line-height: 1.5; color: var(--zj-subtle); }
 .zj-bar .mid { margin-inline: auto; display: flex; align-items: center; gap: 0 1ch; }
@@ -442,7 +442,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="dot" cx="38" cy="31" r="5" />
             <circle class="dot" cx="56" cy="31" r="5" />
             <circle class="dot" cx="74" cy="31" r="5" />
-            <text class="t-dim" x="550" y="35" text-anchor="middle">claude · ~/Developer/Rasm · fullscreen · 156 columns</text>
+            <text class="t-dim" x="550" y="35" text-anchor="middle">claude · ~/Developer/project · fullscreen · 156 columns</text>
             <text class="zone-label" x="36" y="66">TRANSCRIPT</text>
             <text class="zone-label" x="506" y="66">WHAT EACH ROW IS</text>
             <rect class="e" x="36" y="76" width="300" height="54" rx="4" />
@@ -480,7 +480,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="t-e" x="506" y="290">ToolGroup · folded</text>
             <rect class="tick" x="27" y="305" width="3" height="14" />
             <text x="36" y="316">●</text>
-            <text x="52" y="316">Bash(nx test @rasm/shell)</text>
+            <text x="52" y="316">Bash(nx test @acme/shell)</text>
             <circle class="badge" cx="490" cy="312" r="9" /><text class="badge-t" x="490" y="316" text-anchor="middle">7</text>
             <text class="t-e" x="506" y="316">ToolUse</text>
             <rect class="e" x="52" y="324" width="418" height="32" rx="3" />
@@ -526,11 +526,11 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="490" cy="598" r="9" /><text class="badge-t" x="490" y="602" text-anchor="middle">14</text>
             <text class="t-p" x="506" y="602">$.ui.place → Placed</text>
             <rect class="ptick" x="27" y="627" width="3" height="14" />
-            <text class="t-dim" x="36" y="638">risman: watching InDesign 2026</text>
+            <text class="t-dim" x="36" y="638">apps: watching InDesign 2026</text>
             <circle class="badge" cx="490" cy="634" r="9" /><text class="badge-t" x="490" y="638" text-anchor="middle">15</text>
             <text class="t-p" x="506" y="638">$.ui.log · dim row of its own</text>
             <rect class="ptick" x="27" y="651" width="3" height="14" />
-            <text class="t-dim" x="36" y="662">dreamweave: memory index has 26 entries</text>
+            <text class="t-dim" x="36" y="662">recall: memory index has 26 entries</text>
             <circle class="badge" cx="490" cy="658" r="9" /><text class="badge-t" x="490" y="662" text-anchor="middle">16</text>
             <text class="t-p" x="506" y="662">$.session.append system</text>
             <rect class="m ghost" x="36" y="672" width="434" height="22" rx="3" />
@@ -558,7 +558,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="802" cy="821" r="9" /><text class="badge-t" x="802" y="825" text-anchor="middle">23</text>
             <text class="zone-label" x="1064" y="66" text-anchor="end">PLUGIN TOASTS · TOP RIGHT</text>
             <rect class="p" x="800" y="76" width="264" height="48" rx="5" />
-            <text class="t-p" x="812" y="94">function-hooks</text>
+            <text class="t-p" x="812" y="94">guard</text>
             <rect class="bar p-bar" x="812" y="106" width="220" height="6" />
             <text class="t-p" x="1034" y="144" text-anchor="end">default timeoutMs 4000</text>
             <circle class="badge" cx="1050" cy="140" r="9" /><text class="badge-t" x="1050" y="144" text-anchor="middle">20</text>
@@ -567,7 +567,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="t-p" x="1034" y="228" text-anchor="end">click removes</text>
             <circle class="badge" cx="1050" cy="224" r="9" /><text class="badge-t" x="1050" y="228" text-anchor="middle">21</text>
             <rect class="p" x="800" y="244" width="264" height="48" rx="5" />
-            <text class="t-p" x="812" y="262">risman</text>
+            <text class="t-p" x="812" y="262">apps</text>
             <rect class="bar p-bar" x="812" y="274" width="180" height="6" />
             <path class="cursor" d="M1024 264 l0 20 l5 -5 l4 9 l3 -1.5 l-4 -9 l7 0 z" />
             <text class="t-p" x="1034" y="312" text-anchor="end">pointer over holds · timeoutMs 10000</text>
@@ -707,7 +707,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="zone-label" x="28" y="1396">ToolUse · isRunning</text><circle class="badge" cx="244" cy="1392" r="9" /><text class="badge-t" x="244" y="1396" text-anchor="middle">24</text><circle class="badge" cx="220" cy="1392" r="9" /><text class="badge-t" x="220" y="1396" text-anchor="middle">7</text>
             <text x="28" y="1420">●</text>
             <rect class="tick" x="21" y="1408" width="3" height="14" />
-            <text x="44" y="1420">Bash(nx build @rasm/web)</text>
+            <text x="44" y="1420">Bash(nx build @acme/web)</text>
             <text class="t-dim" x="28" y="1438">(ctrl+b to run in background)</text>
             <rect class="tick" x="21" y="1427" width="3" height="14" />
             <text class="lbl-e" x="28" y="1460">ToolProgress · hint, the pill above</text>
@@ -729,7 +729,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="t-p" x="588" y="1419">nx test · 41 files passed</text>
             <text x="576" y="1444">●</text>
             <rect class="tick" x="569" y="1433" width="3" height="14" />
-            <text x="592" y="1444">Bash(nx test @rasm/shell)</text>
+            <text x="592" y="1444">Bash(nx test @acme/shell)</text>
             <text class="t-dim" x="592" y="1462">⎿</text>
             <rect class="tick" x="569" y="1451" width="3" height="14" />
             <rect class="bar" x="610" y="1456" width="150" height="6" />
@@ -818,7 +818,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <path class="fb" d="M796 1808 L832 1786" marker-end="url(#wf1-head)" />
             <rect class="e" x="838" y="1764" width="234" height="32" rx="3" />
             <text x="848" y="1784">●</text>
-            <text x="864" y="1784">Bash(nx test @rasm/shell)</text>
+            <text x="864" y="1784">Bash(nx test @acme/shell)</text>
             <line class="hair" x1="576" y1="1864" x2="1072" y2="1864" />
             <text class="note" x="576" y="1880">an invalid tree, or a throw while drawn, draws the engine's own drawing; --plugin-dir is told</text>
             <text class="note" x="576" y="1894">a hook whose $ calls hold it past 30 seconds in all is skipped</text>
@@ -827,7 +827,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="zone-label" x="28" y="1952">toast · outside fullscreen</text><circle class="badge" cx="244" cy="1948" r="9" /><text class="badge-t" x="244" y="1952" text-anchor="middle">20</text>
             <rect class="input" x="28" y="1964" width="222" height="24" rx="4" />
             <text x="38" y="1981">&gt;</text>
-            <text class="t-p" x="28" y="2012">risman</text>
+            <text class="t-p" x="28" y="2012">apps</text>
             <rect class="bar p-bar" x="80" y="2006" width="150" height="6" />
             <line class="hair" x1="28" y1="2028" x2="250" y2="2028" />
             <text class="note" x="28" y="2044">one line on the notification bar</text>
@@ -842,7 +842,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="zone-label" x="576" y="1952">$.ui.log · to: 'debug'</text><circle class="badge" cx="792" cy="1948" r="9" /><text class="badge-t" x="792" y="1952" text-anchor="middle">25</text>
             <rect class="el" x="576" y="1960" width="222" height="40" rx="3" />
             <text class="t-dim" x="586" y="1976">claude --debug log</text>
-            <text class="t-p" x="586" y="1993">risman: cache miss</text>
+            <text class="t-p" x="586" y="1993">apps: cache miss</text>
             <line class="hair" x1="576" y1="2028" x2="798" y2="2028" />
             <text class="note" x="576" y="2044">the debug log alone, led by the</text>
             <text class="note" x="576" y="2058">plugin's name; nothing on screen</text>
@@ -932,7 +932,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="dot" cx="38" cy="31" r="5" />
             <circle class="dot" cx="56" cy="31" r="5" />
             <circle class="dot" cx="74" cy="31" r="5" />
-            <text class="t-dim" x="550" y="35" text-anchor="middle">claude · ~/Developer/Rasm · fullscreen layout · 148 columns</text>
+            <text class="t-dim" x="550" y="35" text-anchor="middle">claude · ~/Developer/project · fullscreen layout · 148 columns</text>
             <text class="zone-label" x="36" y="68">TRANSCRIPT · DRAWN IN OTHER FIGURES</text>
             <text x="36" y="92">&gt;</text>
             <rect class="bar" x="52" y="86" width="300" height="6" rx="1" />
@@ -943,7 +943,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="zone-label" x="36" y="168">ABOVEPROMPT BAND · IN THE BOTTOM SLOT, CAPPED AT HALF THE ROWS</text>
             <circle class="badge" cx="454.323" cy="164" r="9" /><text class="badge-t" x="454.323" y="167.5" text-anchor="middle">1</text>
             <line class="rule dash" x1="1022" y1="178" x2="1022" y2="338" />
-            <text class="zone-label" x="46" y="188">ROW OF PLUGIN risman</text>
+            <text class="zone-label" x="46" y="188">ROW OF PLUGIN apps</text>
             <rect class="p" x="40" y="194" width="940" height="98" rx="4" />
             <text x="52" y="212">Photoshop 2026 asks: Save changes to Hero.psd?</text>
             <text class="t-dim" x="1030" y="212">[-]</text>
@@ -959,7 +959,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="input" x="123.803" y="267" width="150" height="18" rx="2" />
             <text class="t-dim" x="129.803" y="280">file name</text>
             <circle class="badge" cx="1001" cy="276" r="9" /><text class="badge-t" x="1001" y="279.5" text-anchor="middle">6</text>
-            <text class="zone-label" x="46" y="312">ROW OF PLUGIN dreamweave</text>
+            <text class="zone-label" x="46" y="312">ROW OF PLUGIN recall</text>
             <circle class="badge" cx="1001" cy="331" r="9" /><text class="badge-t" x="1001" y="334.5" text-anchor="middle">7</text>
             <rect class="p" x="40" y="318" width="940" height="24" rx="4" />
             <text x="52" y="335">memory index: 2 rows changed since the last index  [ Review ]</text>
@@ -1070,15 +1070,15 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="note" x="390" y="800">rows, chain order</text>
             <text class="note" x="572" y="800">next(e) gets</text>
             <rect class="p" x="390" y="810" width="130" height="20" rx="3" />
-            <text class="t-p" x="398" y="824">risman</text>
+            <text class="t-p" x="398" y="824">apps</text>
             <rect class="p" x="572" y="810" width="130" height="20" rx="3" />
-            <text class="t-p" x="580" y="824">dreamweave</text>
+            <text class="t-p" x="580" y="824">recall</text>
             <rect class="p" x="390" y="836" width="130" height="20" rx="3" />
-            <text class="t-p" x="398" y="850">dreamweave</text>
+            <text class="t-p" x="398" y="850">recall</text>
             <rect class="p" x="572" y="836" width="130" height="20" rx="3" />
-            <text class="t-p" x="580" y="850">risman</text>
+            <text class="t-p" x="580" y="850">apps</text>
             <rect class="p" x="390" y="862" width="130" height="20" rx="3" />
-            <text class="t-p" x="398" y="876">function-hooks</text>
+            <text class="t-p" x="398" y="876">guard</text>
             <rect class="p ghost" x="572" y="862" width="130" height="20" rx="3" />
             <text class="note" x="580" y="876">left out</text>
             <line class="wf2-arrow" x1="528" y1="846" x2="564" y2="846" marker-end="url(#wf2-ah)" />
@@ -1098,7 +1098,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="t-p" x="967.6" y="830">mem 2</text>
             <rect class="p" x="1016.8" y="817" width="55.2" height="18" rx="2" />
             <text class="t-p" x="1022.8" y="830">2 apps</text>
-            <text class="note" x="752" y="858">risman left out</text>
+            <text class="note" x="752" y="858">apps left out</text>
             <rect class="p" x="1024" y="845" width="48" height="18" rx="2" />
             <text class="t-p" x="1030" y="858">mem 2</text>
             <text class="note" x="752" y="886">a tree: passed over</text>
@@ -1159,7 +1159,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="tk" x="749" y="1009" width="3" height="14" />
             <text class="t-e" x="758" y="1020">✻ Sauteing… (12s, 300 tokens)</text>
             <rect class="p" x="752" y="1030" width="250" height="22" rx="3" />
-            <text x="762" y="1045">dreamweave · indexing 4 files</text>
+            <text x="762" y="1045">recall · indexing 4 files</text>
             <text class="note" x="1072" y="1045" text-anchor="end">isWorking</text>
             <line class="wf2-rule" x1="752" y1="1060" x2="1002" y2="1060" />
             <text x="756" y="1078">&gt;</text>
@@ -1179,7 +1179,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <line class="wf2-rule" x1="28" y1="1262" x2="348" y2="1262" />
             <text x="32" y="1282">org · managed command output</text>
             <rect class="p" x="28" y="1292" width="260" height="18" rx="3" />
-            <text class="t-p" x="36" y="1305">risman · Ps up · Id up</text>
+            <text class="t-p" x="36" y="1305">apps · Ps up · Id up</text>
             <rect class="p" x="28" y="1314" width="260" height="18" rx="3" />
             <text class="t-p" x="36" y="1327">nx · 3 affected</text>
             <rect class="zone solid" x="378" y="1198" width="344" height="206" rx="6" />
@@ -1193,7 +1193,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <line class="wf2-rule" x1="390" y1="1262" x2="710" y2="1262" />
             <rect class="bar" x="394" y="1282" width="110" height="6" rx="1" />
             <rect class="p" x="518" y="1274" width="168" height="20" rx="3" />
-            <text class="t-p" x="526" y="1288">risman · 2 apps up</text>
+            <text class="t-p" x="526" y="1288">apps · 2 apps up</text>
             <rect class="zone solid" x="740" y="1198" width="344" height="206" rx="6" />
             <text class="zone-label" x="752" y="1218">PromptHint · states · tail</text>
             <circle class="badge" cx="1064" cy="1214" r="9" /><text class="badge-t" x="1064" y="1217.5" text-anchor="middle">23</text>
@@ -1274,9 +1274,9 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="tk" x="747" y="1473" width="3" height="14" />
             <text x="756" y="1484"><tspan class="t-e">Tip: </tspan><tspan></tspan></text>
             <rect class="bar" x="792" y="1478" width="180" height="6" rx="1" />
-            <text class="note" x="752" y="1512">a hook adds its own, label Rasm</text>
+            <text class="note" x="752" y="1512">a hook adds its own, label project</text>
             <rect class="tk" x="747" y="1521" width="3" height="14" />
-            <text x="756" y="1532"><tspan class="t-e">Rasm: </tspan><tspan class="t-p">run nx affected first</tspan></text>
+            <text x="756" y="1532"><tspan class="t-e">project: </tspan><tspan class="t-p">run nx affected first</tspan></text>
             <text class="note" x="752" y="1560">a hook answers { id: null }</text>
             <rect class="p ghost" x="752" y="1570" width="320" height="22" rx="3" />
             <text class="note" x="762" y="1585">no tip</text>
@@ -1321,7 +1321,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="zone-label" x="752" y="1730">/config · config.describe</text>
             <circle class="badge" cx="1064" cy="1726" r="9" /><text class="badge-t" x="1064" y="1729.5" text-anchor="middle">29</text>
             <line class="hair" x1="752" y1="1901" x2="1072" y2="1901" />
-            <text class="note" x="752" y="1916">risman.app relabelled and described by a hook</text>
+            <text class="note" x="752" y="1916">apps.app relabelled and described by a hook</text>
             <text class="note" x="752" y="1932">label, help text and isHidden; key and provider pinned</text>
             <text class="note" x="752" y="1948">hidden still answers $.config.set, /config key=value</text>
             <text class="note" x="752" y="1754">the menu's rows after every hook</text>
@@ -1330,7 +1330,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="t-dim" x="1064" y="1782" text-anchor="end">dark</text>
             <text x="760" y="1804"><tspan class="t-p">Adobe app</tspan></text>
             <text class="t-dim" x="1064" y="1804" text-anchor="end">Photoshop 2026</text>
-            <text class="t-p" x="760" y="1822">  the app risman drives first</text>
+            <text class="t-p" x="760" y="1822">  the app the apps plugin drives first</text>
             <text x="760" y="1838">Auto-compact</text>
             <text class="t-dim" x="1064" y="1838" text-anchor="end">on</text>
             <rect class="p ghost" x="752" y="1854" width="320" height="22" rx="3" />
@@ -1344,7 +1344,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="note" x="28" y="2284">no BesidePrompt cell while the dialog asks</text>
             <rect class="bar" x="28" y="2012" width="300" height="6" rx="1" />
             <rect class="p" x="28" y="2028" width="380.025" height="22" rx="3" />
-            <text class="t-p" x="38" y="2043">function-hooks: -x became -X, one du for 212 files</text>
+            <text class="t-p" x="38" y="2043">guard: -x became -X, one du for 212 files</text>
             <circle class="badge" cx="423.025" cy="2039" r="9" /><text class="badge-t" x="423.025" y="2042.5" text-anchor="middle">31</text>
             <rect class="dialog" x="28" y="2058" width="500" height="156" rx="5" />
             <text x="42" y="2078">Bash command</text>
@@ -1367,13 +1367,13 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="note" x="571" y="2268">a tool.call of AskUserQuestion through its hooks</text>
             <text class="note" x="571" y="2284">rejects when dismissed and in a -p run</text>
             <rect class="p" x="571" y="2008" width="468" height="48" rx="4" />
-            <text class="t-p" x="581" y="2027">risman · Hero.psd opens in either app</text>
+            <text class="t-p" x="581" y="2027">apps · Hero.psd opens in either app</text>
             <text x="581" y="2047">InDesign 2026 ● running · Photoshop 2026 ● running</text>
             <circle class="badge" cx="1054" cy="2023" r="9" /><text class="badge-t" x="1054" y="2026.5" text-anchor="middle">33</text>
             <rect class="wf2-eline" x="571" y="2064" width="468" height="102" rx="5" />
             <rect class="e" x="583" y="2074" width="35.6" height="18" rx="9" />
             <text class="t-e" x="590" y="2087">App</text>
-            <text x="628.6" y="2087">Which app should risman drive?</text>
+            <text x="628.6" y="2087">Which app should the plugin drive?</text>
             <circle class="badge" cx="1054" cy="2083" r="9" /><text class="badge-t" x="1054" y="2086.5" text-anchor="middle">34</text>
             <text x="583" y="2114">  1. InDesign 2026</text>
             <text x="583" y="2134">  2. Photoshop 2026</text>
@@ -1389,7 +1389,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="note" x="28" y="2530">the dialog draws the questions the last hook passed</text>
             <text class="note" x="28" y="2332">e.props.questions of the model's call</text>
             <rect class="e" x="28" y="2338" width="500" height="44" rx="3" />
-            <text x="36" y="2355"><tspan class="t-dim">[0]  </tspan><tspan>Which app should risman drive?</tspan></text>
+            <text x="36" y="2355"><tspan class="t-dim">[0]  </tspan><tspan>Which app should the plugin drive?</tspan></text>
             <text x="36" y="2375"><tspan class="t-dim">[1]  </tspan><tspan>Which format should the export take?</tspan></text>
             <text class="zone-label" x="28" y="2406">A rewrite of questions</text>
             <circle class="badge" cx="168" cy="2402" r="9" /><text class="badge-t" x="168" y="2405.5" text-anchor="middle">37</text>
@@ -1425,14 +1425,14 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="340" cy="2574" r="9" /><text class="badge-t" x="340" y="2577.5" text-anchor="middle">39</text>
             <text class="note" x="28" y="2600">painted: the runs stand over the draft</text>
             <line class="wf2-rule" x1="28" y1="2608" x2="348" y2="2608" />
-            <text x="32" y="2628">&gt; fix <tspan class="t-p">@rasm/nx</tspan><tspan class="t-dim"> 3 targets</tspan> docker</text>
+            <text x="32" y="2628">&gt; fix <tspan class="t-p">@acme/nx</tspan><tspan class="t-dim"> 3 targets</tspan> docker</text>
             <line class="wf2-ul" x1="75.2" y1="2632" x2="132.8" y2="2632" />
             <rect class="caret" x="256" y="2616" width="8" height="15" rx="0" />
             <text class="note" x="344" y="2628" text-anchor="end">isPainted true</text>
             <line class="wf2-rule" x1="28" y1="2640" x2="348" y2="2640" />
             <text class="note" x="28" y="2662">the person types: the draft changes</text>
             <line class="wf2-rule" x1="28" y1="2670" x2="348" y2="2670" />
-            <text x="32" y="2690">&gt; fix @rasm/nx docker image</text>
+            <text x="32" y="2690">&gt; fix @acme/nx docker image</text>
             <rect class="caret" x="227.6" y="2678" width="8" height="15" rx="0" />
             <text class="note" x="344" y="2690" text-anchor="end">runs dropped</text>
             <line class="wf2-rule" x1="28" y1="2702" x2="348" y2="2702" />
@@ -1451,7 +1451,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="note" x="710" y="2606" text-anchor="end">engine's guess</text>
             <text x="394" y="2632">&gt;</text>
             <rect class="caret" x="408" y="2620" width="8" height="15" rx="0" />
-            <text class="t-p" x="432" y="2632">commit as fix(@rasm/nx)</text>
+            <text class="t-p" x="432" y="2632">commit as fix(@acme/nx)</text>
             <text class="note" x="710" y="2632" text-anchor="end">a hook's rewrite</text>
             <text x="394" y="2658">&gt;</text>
             <rect class="caret" x="408" y="2646" width="8" height="15" rx="0" />
@@ -1569,7 +1569,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
 </style>
 <figure class="figure" id="wf3">
     <div class="scroller">
-        <svg class="wf" viewBox="0 0 1100 2674" width="1100" role="img" aria-label="Wireframe 3: fullscreen terminal with a docked Atelier pane whose body holds every terminal element, a mouse selection in the transcript, and an underlay layer in the blank cells; below, state insets for focus, covered prompt, dialog and persistent panes, an unplaced pane, close origins, scrolling, image swaps, Client messages and faults, underlay order and isWorking, redraws, view switching, copying, hover before and after, ui.resolve restyling and a key left out, the Button, Input and Progress props, another plugin's ui.press, ui.input and ui.select hooks, and Link without OSC 8">
+        <svg class="wf" viewBox="0 0 1100 2674" width="1100" role="img" aria-label="Wireframe 3: fullscreen terminal with a docked Layout pane whose body holds every terminal element, a mouse selection in the transcript, and an underlay layer in the blank cells; below, state insets for focus, covered prompt, dialog and persistent panes, an unplaced pane, close origins, scrolling, image swaps, Client messages and faults, underlay order and isWorking, redraws, view switching, copying, hover before and after, ui.resolve restyling and a key left out, the Button, Input and Progress props, another plugin's ui.press, ui.input and ui.select hooks, and Link without OSC 8">
             <defs>
                 <pattern id="wf3-under" width="16" height="16" patternUnits="userSpaceOnUse">
                     <circle cx="4" cy="4" r="1.1" class="ul-dot" />
@@ -1584,7 +1584,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect x="17" y="47" width="1066" height="758" fill="url(#wf3-under)" />
             <line class="rule" x1="16" y1="46" x2="1084" y2="46" />
             <circle class="dot" cx="38" cy="31" r="5" /><circle class="dot" cx="56" cy="31" r="5" /><circle class="dot" cx="74" cy="31" r="5" />
-            <text class="t-dim" x="550" y="35" text-anchor="middle">claude · ~/Developer/Rasm · fullscreen · 180 columns</text>
+            <text class="t-dim" x="550" y="35" text-anchor="middle">claude · ~/Developer/project · fullscreen · 180 columns</text>
 
             <!-- 1 dock width -->
             <line class="arr" x1="598" y1="61" x2="1034" y2="61" marker-start="url(#wf3-ah)" marker-end="url(#wf3-ah)" />
@@ -1643,7 +1643,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="1060" cy="88" r="9" /><text class="badge-t" x="1060" y="92" text-anchor="middle">4</text>
             <line class="rule" x1="596" y1="100" x2="1036" y2="100" />
             <!-- 5 tab row -->
-            <rect class="tab on" x="604" y="104" width="88" height="19" rx="3" /><text x="648" y="118" text-anchor="middle">Atelier</text>
+            <rect class="tab on" x="604" y="104" width="88" height="19" rx="3" /><text x="648" y="118" text-anchor="middle">Layout</text>
             <rect class="tab" x="696" y="104" width="56" height="19" rx="3" /><text class="t-dim" x="724" y="118" text-anchor="middle">nx</text>
             <text class="lbl" x="766" y="118">TAB ROW · 2+ PANES OPEN · ENGINE</text>
             <circle class="badge" cx="1060" cy="114" r="9" /><text class="badge-t" x="1060" y="118" text-anchor="middle">5</text>
@@ -1783,7 +1783,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <rect class="bar" x="20" y="42" width="110" height="6" /><rect class="bar" x="20" y="54" width="90" height="6" /><rect class="tick-e" x="15" y="41" width="3" height="8" /><rect class="tick-e" x="15" y="53" width="3" height="8" />
                 <rect class="dialog" x="18" y="66" width="124" height="82" rx="3" />
                 <text class="sm b6" x="26" y="84">Allow Bash?</text>
-                <text class="t-dim sm" x="26" y="100">nx run atelier</text>
+                <text class="t-dim sm" x="26" y="100">nx run layout</text>
                 <text class="sm" x="26" y="118">1. Yes</text>
                 <text class="sm" x="26" y="136">2. No</text>
                 <rect class="pane" x="150" y="38" width="90" height="112" rx="3" />
@@ -1899,7 +1899,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <text class="note" x="120" y="48">offset 3</text>
                 <text class="note" x="120" y="64">bodyRows 7</text>
                 <text class="t-p sm" x="120" y="100">$.ui.scroll({</text>
-                <text class="t-p sm" x="120" y="116"> in: 'atelier',</text>
+                <text class="t-p sm" x="120" y="116"> in: 'layout',</text>
                 <text class="t-p sm" x="120" y="132"> to: { key } })</text>
                 <line class="hair" x1="12" y1="184" x2="246" y2="184" />
                 <text class="note" x="12" y="200">brings key export into view, block nearest;</text>
@@ -1921,7 +1921,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <text class="lbl" x="12" y="86">Before</text>
                 <text class="lbl" x="93" y="86">After</text>
                 <text class="lbl" x="174" y="86">After · alt</text>
-                <text class="t-p sm" x="12" y="102">$.ui.blit({ requestId: 'atelier',</text>
+                <text class="t-p sm" x="12" y="102">$.ui.blit({ requestId: 'layout',</text>
                 <text class="t-p sm" x="12" y="116"> key: 'spread', source })</text>
                 <text class="sm b6" x="12" y="134">kitty·Ghostty</text><text class="note" x="114" y="134">pixels, any source</text>
                 <text class="sm b6" x="12" y="148">iTerm2 3.5+</text><text class="note" x="114" y="148">bytes, fullscreen only</text>
@@ -1984,12 +1984,12 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <text class="lbl" x="12" y="20">UnderlayList · first on top</text>
                 <circle class="badge" cx="240" cy="16" r="9" /><text class="badge-t" x="240" y="20" text-anchor="middle">30</text>
                 <rect class="lower" x="44" y="60" width="96" height="60" rx="3" />
-                <text class="sm" x="58" y="114">risman</text>
+                <text class="sm" x="58" y="114">apps</text>
                 <rect class="p" x="20" y="38" width="96" height="60" rx="3" />
-                <text class="sm" x="28" y="56">atelier</text>
+                <text class="sm" x="28" y="56">layout</text>
                 <text class="t-p sm" x="156" y="56">plugins:</text>
-                <text class="sm" x="156" y="72">['atelier',</text>
-                <text class="sm" x="156" y="88"> 'risman']</text>
+                <text class="sm" x="156" y="72">['layout',</text>
+                <text class="sm" x="156" y="88"> 'apps']</text>
                 <text class="note" x="12" y="150">Raster requestId 'site:underlay'</text>
                 <line class="hair" x1="12" y1="184" x2="246" y2="184" />
                 <text class="note" x="12" y="200">a cell is the first layer's that painted it;</text>
@@ -2134,15 +2134,15 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <text class="lbl" x="12" y="20">ui.resolve · restyled for others</text>
                 <circle class="badge" cx="240" cy="16" r="9" /><text class="badge-t" x="240" y="20" text-anchor="middle">37</text>
                 <rect class="btn" x="12" y="32" width="234" height="40" rx="3" />
-                <text class="t-p sm" x="20" y="48">risman: on('ui.resolve', …)</text>
+                <text class="t-p sm" x="20" y="48">apps: on('ui.resolve', …)</text>
                 <text class="note" x="20" y="64">answers next(e), Button bold</text>
                 <line class="arr" x1="67" y1="74" x2="67" y2="92" marker-end="url(#wf3-ah)" />
                 <rect class="pane" x="12" y="96" width="110" height="50" rx="3" />
                 <text class="sm b6" x="20" y="126">[ Export ]</text>
                 <rect class="pane" x="132" y="96" width="114" height="50" rx="3" />
                 <text class="sm" x="140" y="126">[ Overwrite ]</text>
-                <text class="lbl" x="12" y="162">atelier</text>
-                <text class="lbl" x="132" y="162">risman · unrestyled</text>
+                <text class="lbl" x="12" y="162">layout</text>
+                <text class="lbl" x="132" y="162">apps · unrestyled</text>
                 <line class="hair" x1="12" y1="184" x2="252" y2="184" />
                 <text class="note" x="12" y="200">fires at load, per surface, component, plugin;</text>
                 <text class="note" x="12" y="215">every other plugin's Buttons draw bold; the</text>
@@ -2249,7 +2249,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <text class="note" x="12" y="215">draws a band then, dots alone at rest; text</text>
                 <text class="note" x="12" y="230">and borders still win their cells</text>
             </g>
-            <!-- 46 ui.press, 47 ui.input, 48 ui.select: another plugin's hooks on atelier's elements -->
+            <!-- 46 ui.press, 47 ui.input, 48 ui.select: another plugin's hooks on layout's elements -->
             <g transform="translate(16 2372)">
                 <rect class="zone solid" width="798" height="242" rx="6" />
                 <line class="rule dash" x1="270" y1="10" x2="270" y2="176" />
@@ -2259,13 +2259,13 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <circle class="badge" cx="240" cy="16" r="9" /><text class="badge-t" x="240" y="20" text-anchor="middle">46</text>
                 <rect class="pane" x="12" y="32" width="120" height="40" rx="3" />
                 <rect class="inv" x="19" y="43" width="72" height="17" rx="2" /><text class="inv-t sm" x="22" y="55">[ Export ]</text>
-                <text class="lbl" x="144" y="48">atelier pane</text>
+                <text class="lbl" x="144" y="48">layout pane</text>
                 <text class="note" x="144" y="64">Enter on export</text>
                 <line class="arr" x1="56" y1="74" x2="56" y2="90" marker-end="url(#wf3-ah)" />
-                <text class="note" x="66" y="87">risman's hook</text>
+                <text class="note" x="66" y="87">apps' hook</text>
                 <rect class="btn" x="12" y="94" width="234" height="40" rx="3" />
                 <text class="t-p sm" x="20" y="110">on('ui.press', { plugin:</text>
-                <text class="t-p sm" x="20" y="126">  'atelier', element: 'export' })</text>
+                <text class="t-p sm" x="20" y="126">  'layout', element: 'export' })</text>
                 <text class="sm" x="12" y="152">→ { element: 'export' }</text>
                 <text class="note" x="12" y="170">no next(e): onPress never runs</text>
                 <line class="hair" x1="12" y1="184" x2="252" y2="184" />
@@ -2280,10 +2280,10 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <text class="sm" x="321" y="56">catalog print</text><rect class="caret" x="409" y="46" width="6" height="12" />
                 <text class="note" x="472" y="56">Enter</text>
                 <line class="arr" x1="326" y1="74" x2="326" y2="90" marker-end="url(#wf3-ah)" />
-                <text class="note" x="336" y="87">risman's hook</text>
+                <text class="note" x="336" y="87">apps' hook</text>
                 <rect class="btn" x="282" y="94" width="234" height="40" rx="3" />
                 <text class="t-p sm" x="290" y="110">on('ui.input', { plugin:</text>
-                <text class="t-p sm" x="290" y="126">  'atelier', element: 'file' })</text>
+                <text class="t-p sm" x="290" y="126">  'layout', element: 'file' })</text>
                 <text class="sm" x="282" y="152">next({ ...e, value:</text>
                 <text class="sm" x="282" y="170">  'catalog-print.pdf' }) → onSubmit</text>
                 <line class="hair" x1="282" y1="184" x2="522" y2="184" />
@@ -2297,14 +2297,14 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <rect class="btn" x="600" y="41" width="150" height="22" rx="3" />
                 <text class="sm" x="608" y="56">PDF/X-1a</text>
                 <line class="arr" x1="596" y1="74" x2="596" y2="90" marker-end="url(#wf3-ah)" />
-                <text class="note" x="606" y="87">risman's hook</text>
+                <text class="note" x="606" y="87">apps' hook</text>
                 <rect class="btn" x="552" y="94" width="234" height="40" rx="3" />
                 <text class="t-p sm" x="560" y="110">on('ui.select', { plugin:</text>
-                <text class="t-p sm" x="560" y="126">  'atelier', element: 'preset' })</text>
+                <text class="t-p sm" x="560" y="126">  'layout', element: 'preset' })</text>
                 <text class="sm" x="552" y="152">next({ ...e, value: 'PDF/X-4' })</text>
                 <text class="sm" x="552" y="170">→ onSelect('PDF/X-4')</text>
                 <line class="hair" x1="552" y1="184" x2="786" y2="184" />
-                <text class="note" x="552" y="200">the person picked PDF/X-1a; atelier's</text>
+                <text class="note" x="552" y="200">the person picked PDF/X-1a; layout's</text>
                 <text class="note" x="552" y="215">onSelect gets the value as the chain left it;</text>
                 <text class="note" x="552" y="230">the chain resolves { element, value }</text>
             </g>
@@ -2358,7 +2358,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
         <li><span class="n">24</span><span><b>Unplaced pane</b> <code>$.ui.panes()</code> an unasked open below 144 columns (110 once asked) waits, <code>isPlaced: false</code> <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
         <li><span class="n">25</span><span><b>Close origins</b> <code>ui.close e.origin.kind</code> plugin, person or unload; a hook without <code>next</code> keeps the pane on the first two, never on unload <span class="chips"><span class="chip engine">engine</span></span></span></li>
         <li><span class="n">26</span><span><b>Scroll call</b> <code>$.ui.scroll({ in, to, block })</code> moves the pane's window under <code>ui.scroll</code>, origin plugin <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
-        <li><span class="n">27</span><span><b>Image swap</b> <code>$.ui.blit({ requestId, key, source })</code> pixels in kitty and Ghostty from any source; iTerm2 3.5+ only for <code>png</code> or <code>rgba</code> bytes under fullscreen; tmux 3.3+ bytes only, with <code>allow-passthrough</code> and <code>focus-events</code> on, else a deny with fix <code>tmux-passthrough</code>; WezTerm and other terminals draw the <code>alt</code>; Zellij drops image sequences, so no pixels reach the screen through it, the owner's WezTerm included <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
+        <li><span class="n">27</span><span><b>Image swap</b> <code>$.ui.blit({ requestId, key, source })</code> pixels in kitty and Ghostty from any source; iTerm2 3.5+ only for <code>png</code> or <code>rgba</code> bytes under fullscreen; tmux 3.3+ bytes only, with <code>allow-passthrough</code> and <code>focus-events</code> on, else a deny with fix <code>tmux-passthrough</code>; WezTerm and other terminals draw the <code>alt</code>; Zellij drops image sequences, so no pixels reach the screen through it, WezTerm included <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
         <li><span class="n">28</span><span><b>Client message</b> <code>ui.message</code> from <code>surface.post(data)</code>; a <code>{ props }</code> answer skips the redraw <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
         <li><span class="n">29</span><span><b>Client fault</b> <code>ui.fault { phase, reason }</code> observe only; the engine draws the site again unasked <span class="chips"><span class="chip engine">engine</span></span></span></li>
         <li><span class="n">30</span><span><b>UnderlayList</b> <code>ui.render { component: 'UnderlayList' }</code> layer order, first on top; a hook hides or reorders them <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
@@ -2442,7 +2442,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
 </style>
 <figure class="figure" id="wf4">
     <div class="scroller">
-        <svg class="wf" viewBox="0 0 1100 3584" width="1100" role="img" aria-label="Wireframe 4: five panels outside the fullscreen terminal. A, the main screen with a scrollback Placed row, an inline pane, a toast as a notification line, a notice under a permission dialog, an unasked pane waiting, compaction and held toasts. B, the desktop app Code tab with a scene backdrop, styled rows, toasts, band, gutter cell, widgets and session rail, then states for the pane and its widget, ask, still ground, clear, context menus, theme attributes, the shader and its pointer loop, glass and a slow context menu. C, VS Code with its panel rows named in place, beside it the draws fallback and Svg outside a backdrop on each remote surface. D, the mobile app and its tasks sheet. E, the notify flow down to the OS notification channels, results, a cancelled host notification, and which terminal the auto channel finds, the owner's WezTerm inside Zellij included.">
+        <svg class="wf" viewBox="0 0 1100 3584" width="1100" role="img" aria-label="Wireframe 4: five panels outside the fullscreen terminal. A, the main screen with a scrollback Placed row, an inline pane, a toast as a notification line, a notice under a permission dialog, an unasked pane waiting, compaction and held toasts. B, the desktop app Code tab with a scene backdrop, styled rows, toasts, band, gutter cell, widgets and session rail, then states for the pane and its widget, ask, still ground, clear, context menus, theme attributes, the shader and its pointer loop, glass and a slow context menu. C, VS Code with its panel rows named in place, beside it the draws fallback and Svg outside a backdrop on each remote surface. D, the mobile app and its tasks sheet. E, the notify flow down to the OS notification channels, results, a cancelled host notification, and which terminal the auto channel finds, WezTerm inside Zellij included.">
             <defs>
                 <marker id="wf4-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                     <path d="M0 0 L10 5 L0 10 z" class="arrowhead" />
@@ -2464,12 +2464,12 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="dot" cx="34" cy="47" r="5" />
             <circle class="dot" cx="50" cy="47" r="5" />
             <circle class="dot" cx="66" cy="47" r="5" />
-            <text class="t-dim" x="396" y="51" text-anchor="middle">tmux · claude · ~/Developer/Rasm · 132 columns</text>
+            <text class="t-dim" x="396" y="51" text-anchor="middle">tmux · claude · ~/Developer/project · 132 columns</text>
             <text class="t-dim" x="34" y="84">… earlier turns printed into scrollback</text>
             <rect class="etick" x="26" y="95" width="3" height="14" />
             <text x="34" y="106">&gt; rebuild the claude-code hooks module</text>
             <rect class="etick" x="26" y="119" width="3" height="14" />
-            <text x="34" y="130">● Bash(nx build @rasm/claude-code)</text>
+            <text x="34" y="130">● Bash(nx build @acme/claude-code)</text>
             <rect class="etick" x="26" y="137" width="3" height="14" />
             <text class="t-dim" x="34" y="148">  ⎿  Successfully ran target build for 5 projects</text>
             <rect class="p" x="34" y="160" width="420" height="40" rx="4" />
@@ -2483,7 +2483,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="p" x="34" y="236" width="420" height="96" rx="4" />
             <rect class="bk" x="428" y="229" width="24" height="14" />
             <text class="t-dim" x="440" y="240" text-anchor="middle">✕</text>
-            <text class="t-p" x="46" y="262">risman</text>
+            <text class="t-p" x="46" y="262">apps</text>
             <text x="104" y="262">InDesign 2026 · Catalog.indd · 2 overset</text>
             <rect class="bar p-bar" x="46" y="274" width="300" height="6" rx="1" />
             <rect class="bar p-bar" x="46" y="288" width="240" height="6" rx="1" />
@@ -2505,7 +2505,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="etick" x="26" y="387" width="3" height="14" />
             <text class="t-dim" x="34" y="398">? for shortcuts</text>
             <rect class="p" x="248" y="385" width="206" height="18" rx="3" />
-            <text class="t-p" x="256" y="398">function-hooks: fd -x → -X</text>
+            <text class="t-p" x="256" y="398">guard: fd -x → -X</text>
             <text class="t-p" x="468" y="398">$.ui.toast → notification line</text>
             <circle class="badge" cx="700.6" cy="394" r="9" />
             <text class="badge-t" x="700.6" y="398" text-anchor="middle">3</text>
@@ -2513,11 +2513,11 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="inset" x="792" y="34" width="292" height="186" rx="8" />
             <rect class="dialog" x="804" y="46" width="268" height="108" rx="4" />
             <text x="816" y="66">Bash command</text>
-            <text x="816" y="86">fd -e ts -X wc -l libs</text>
+            <text x="816" y="86">fd -e ts -X wc -l src</text>
             <text class="t-dim" x="816" y="106">Do you want to proceed?</text>
             <text x="816" y="126">❯ 1. Yes</text>
             <text class="t-dim" x="816" y="144">  2. No</text>
-            <text class="t-p" x="804" y="176">function-hooks: rewrote -x as -X</text>
+            <text class="t-p" x="804" y="176">guard: rewrote -x as -X</text>
             <circle class="badge" cx="1051.04" cy="172" r="9" />
             <text class="badge-t" x="1051.04" y="176" text-anchor="middle">4</text>
             <line class="hair" x1="804" y1="190" x2="1072" y2="190" />
@@ -2557,7 +2557,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="zone-label" x="552" y="454">Dialog pane opened holdToasts · the line waits</text>
             <rect class="inset" x="552" y="464" width="532" height="110" rx="8" />
             <rect class="p" x="564" y="476" width="232" height="34" rx="4" />
-            <text class="t-p" x="576" y="497">risman · Save Catalog.indd?</text>
+            <text class="t-p" x="576" y="497">apps · Save Catalog.indd?</text>
             <rect class="input" x="564" y="516" width="232" height="22" rx="3" />
             <text x="574" y="531">&gt;</text>
             <rect class="etick" x="557" y="551" width="3" height="14" />
@@ -2570,7 +2570,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="etick" x="813" y="551" width="3" height="14" />
             <text class="t-dim" x="820" y="562">? for shortcuts</text>
             <rect class="p" x="936" y="549" width="136" height="18" rx="3" />
-            <text class="t-p" x="944" y="562">hk: 0 findings</text>
+            <text class="t-p" x="944" y="562">lint: 0 findings</text>
             <text class="zone-label" x="16" y="606">B · DESKTOP APP · CODE TAB · $.theme.set SCENE UNDER FROSTED PANELS</text>
             <rect class="frame" x="16" y="616" width="1068" height="460" rx="10" />
             <rect class="backdrop" x="177" y="649" width="730" height="426" rx="0" />
@@ -2610,13 +2610,13 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="547.52" cy="719" r="9" />
             <text class="badge-t" x="547.52" y="723" text-anchor="middle">6</text>
             <rect class="p" x="566" y="668" width="142" height="38" rx="5" />
-            <text class="t-p" x="576" y="683">function-hooks</text>
+            <text class="t-p" x="576" y="683">guard</text>
             <text x="576" y="699">fd -x → -X</text>
             <rect class="p" x="566" y="712" width="142" height="38" rx="5" />
-            <text class="t-p" x="576" y="727">dreamweave</text>
+            <text class="t-p" x="576" y="727">recall</text>
             <text x="576" y="743">index saved</text>
             <rect class="p" x="212" y="752" width="252" height="26" rx="4" />
-            <text x="222" y="770">Bash(nx build @rasm/claude-code)</text>
+            <text x="222" y="770">Bash(nx build @acme/claude-code)</text>
             <text class="t-p" x="476" y="770">ToolUse</text>
             <circle class="badge" cx="542.54" cy="766" r="9" />
             <text class="badge-t" x="542.54" y="770" text-anchor="middle">7</text>
@@ -2646,7 +2646,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="badge-t" x="824.2" y="788" text-anchor="middle">11</text>
             <text class="note" x="736" y="806">click · x, y in 1/64</text>
             <rect class="p" x="196" y="884" width="420" height="32" rx="4" />
-            <text class="t-p" x="208" y="905">risman</text>
+            <text class="t-p" x="208" y="905">apps</text>
             <text x="264" y="905">Photoshop: flatten 14 layers?</text>
             <rect class="btn" x="482" y="890" width="56" height="20" rx="4" />
             <text x="510" y="904" text-anchor="middle">Flatten</text>
@@ -2656,7 +2656,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="723.42" cy="901" r="9" />
             <text class="badge-t" x="723.42" y="905" text-anchor="middle">12</text>
             <rect class="p" x="748" y="902" width="118" height="70" rx="8" />
-            <text class="t-p" x="760" y="924">Atelier</text>
+            <text class="t-p" x="760" y="924">Layout</text>
             <text x="760" y="942">2 overset</text>
             <text class="note" x="760" y="960">right</text>
             <circle class="bk" cx="887" cy="920" r="11" />
@@ -2677,7 +2677,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="728.64" cy="998" r="9" />
             <text class="badge-t" x="728.64" y="1002" text-anchor="middle">15</text>
             <rect class="p" x="748" y="982" width="118" height="82" rx="8" />
-            <text class="t-p" x="760" y="1004">hk check</text>
+            <text class="t-p" x="760" y="1004">lint</text>
             <text x="760" y="1022">0 findings</text>
             <text class="note" x="760" y="1040">bottom, right</text>
             <circle class="bk" cx="887" cy="1000" r="11" />
@@ -2685,7 +2685,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="badge-t" x="887" y="1004" text-anchor="middle">16</text>
             <text class="t-dim" x="920" y="672">Background tasks</text>
             <rect class="etick" x="913" y="685" width="3" height="14" />
-            <text x="920" y="696">● Explore · libs/ai</text>
+            <text x="920" y="696">● Explore · src/ai</text>
             <rect class="etick" x="913" y="705" width="3" height="14" />
             <text x="920" y="716">● Plan · hook split</text>
             <text class="t-e" x="920" y="740">AgentRow</text>
@@ -2696,7 +2696,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="1051.52" cy="896" r="9" />
             <text class="badge-t" x="1051.52" y="900" text-anchor="middle">18</text>
             <rect class="p" x="920" y="912" width="152" height="72" rx="8" />
-            <text class="t-p" x="932" y="934">risman</text>
+            <text class="t-p" x="932" y="934">apps</text>
             <text x="932" y="954">InDesign: idle</text>
             <text class="note" x="932" y="972">glance drawing</text>
             <text class="zone-label" x="16" y="1098">B · DESKTOP STATES</text>
@@ -2711,7 +2711,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="p" x="140" y="1140" width="110" height="96" rx="4" />
             <line class="rule" x1="140" y1="1158" x2="250" y2="1158" />
             <text class="t-dim" x="240" y="1153" text-anchor="end">✕</text>
-            <text class="t-p" x="150" y="1178">Atelier</text>
+            <text class="t-p" x="150" y="1178">Layout</text>
             <rect class="bar p-bar" x="150" y="1188" width="80" height="6" rx="1" />
             <rect class="bar p-bar" x="150" y="1200" width="60" height="6" rx="1" />
             <text class="note" x="150" y="1226">expanded</text>
@@ -2768,9 +2768,9 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="bar" x="108" y="1404" width="70" height="6" rx="1" />
             <line class="rule" x1="100" y1="1416" x2="242" y2="1416" />
             <text class="t-p" x="108" y="1430">Save to memory</text>
-            <text class="t-dim" x="108" y="1445">dreamweave index</text>
-            <text class="t-p" x="108" y="1464">Open in Atelier</text>
-            <text class="t-dim" x="108" y="1479">risman</text>
+            <text class="t-dim" x="108" y="1445">recall index</text>
+            <text class="t-p" x="108" y="1464">Open in Layout</text>
+            <text class="t-dim" x="108" y="1479">apps</text>
             <line class="hair" x1="28" y1="1498" x2="250" y2="1498" />
             <text class="note" x="28" y="1511">props.row</text>
             <rect class="inset" x="290" y="1316" width="246" height="200" rx="8" />
@@ -2808,7 +2808,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="bar" x="930" y="1390" width="90" height="6" rx="1" />
             <rect class="bar" x="930" y="1404" width="70" height="6" rx="1" />
             <line class="rule" x1="922" y1="1416" x2="1064" y2="1416" />
-            <text class="t-p" x="930" y="1430">Run as hk step</text>
+            <text class="t-p" x="930" y="1430">Run as lint step</text>
             <text class="t-dim" x="930" y="1445">code.isBlock true</text>
             <text class="t-p" x="930" y="1464">Save snippet</text>
             <line class="hair" x1="850" y1="1498" x2="1072" y2="1498" />
@@ -2832,7 +2832,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="zone-label" x="302" y="1552">colors · ThemeColors</text>
             <circle class="badge" cx="518" cy="1548" r="9" />
             <text class="badge-t" x="518" y="1552" text-anchor="middle">25</text>
-            <text x="302" y="1574">label: Rasm Dusk</text>
+            <text x="302" y="1574">label: Dusk</text>
             <text class="t-dim" x="302" y="1597">inputs.light</text>
             <text class="t-dim" x="302" y="1621">inputs.dark</text>
             <rect class="sw1" x="400" y="1586" width="18" height="14" rx="3" />
@@ -2966,7 +2966,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="dot" cx="34" cy="1780" r="5" />
             <circle class="dot" cx="50" cy="1780" r="5" />
             <circle class="dot" cx="66" cy="1780" r="5" />
-            <text class="t-dim" x="360" y="1785" text-anchor="middle">platform.ts — Rasm — Visual Studio Code</text>
+            <text class="t-dim" x="360" y="1785" text-anchor="middle">platform.ts — project — Visual Studio Code</text>
             <line class="rule" x1="52" y1="1794" x2="52" y2="2218" />
             <rect class="tab" x="26" y="1808" width="16" height="16" rx="3" />
             <rect class="tab" x="26" y="1836" width="16" height="16" rx="3" />
@@ -3024,7 +3024,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="t-dim" x="304" y="1868">● Read 4 files, searched 2 patterns</text>
             <text class="t-e" x="690" y="1868" text-anchor="end">ToolGroup</text>
             <rect class="etick" x="297" y="1881" width="3" height="14" />
-            <text x="304" y="1892">● Bash(nx check @rasm/claude-code)</text>
+            <text x="304" y="1892">● Bash(nx check @acme/claude-code)</text>
             <text class="t-e" x="690" y="1892" text-anchor="end">ToolUse</text>
             <rect class="etick" x="297" y="1899" width="3" height="14" />
             <text class="t-dim" x="304" y="1910">  ⎿  0 errors, 0 warnings</text>
@@ -3044,15 +3044,15 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="t-e" x="690" y="2038" text-anchor="end">Spinner</text>
             <text class="t-dim" x="304" y="2062">running subagents</text>
             <rect class="etick" x="297" y="2069" width="3" height="14" />
-            <text x="304" y="2080">● Explore · libs/typescript/ai</text>
+            <text x="304" y="2080">● Explore · src/ai</text>
             <text class="t-e" x="690" y="2080" text-anchor="end">AgentRow</text>
             <rect class="p" x="304" y="2092" width="268" height="48" rx="4" />
-            <text class="t-p" x="316" y="2110">Atelier</text>
+            <text class="t-p" x="316" y="2110">Layout</text>
             <text x="380" y="2110">Catalog.indd · 2 overset</text>
             <rect class="bar p-bar" x="316" y="2122" width="200" height="6" rx="1" />
             <text class="t-p" x="690" y="2110" text-anchor="end">Pane</text>
             <rect class="p" x="304" y="2148" width="282" height="26" rx="4" />
-            <text class="t-p" x="316" y="2166">risman</text>
+            <text class="t-p" x="316" y="2166">apps</text>
             <text x="370" y="2166">InDesign: save Catalog.indd?</text>
             <text class="t-p" x="690" y="2166" text-anchor="end">AbovePrompt</text>
             <rect class="input" x="304" y="2182" width="380" height="28" rx="4" />
@@ -3075,7 +3075,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="etick" x="29" y="2379" width="3" height="14" />
             <text x="36" y="2390">● Bash nx build</text>
             <rect class="p" x="48" y="2398" width="172" height="30" rx="6" />
-            <text class="t-p" x="58" y="2417">risman · 41 s</text>
+            <text class="t-p" x="58" y="2417">apps · 41 s</text>
             <text class="t-p" x="268" y="2417">ToolUse card</text>
             <circle class="badge" cx="370.6" cy="2413" r="9" />
             <text class="badge-t" x="370.6" y="2417" text-anchor="middle">34</text>
@@ -3085,14 +3085,14 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="327.4" cy="2454" r="9" />
             <text class="badge-t" x="327.4" y="2458" text-anchor="middle">1</text>
             <rect class="p" x="36" y="2480" width="184" height="70" rx="6" />
-            <text class="t-p" x="48" y="2500">Atelier</text>
+            <text class="t-p" x="48" y="2500">Layout</text>
             <text x="48" y="2518">2 overset frames</text>
             <rect class="bar p-bar" x="48" y="2530" width="120" height="6" rx="1" />
             <text class="t-p" x="268" y="2500">Pane</text>
             <circle class="badge" cx="313.0" cy="2496" r="9" />
             <text class="badge-t" x="313.0" y="2500" text-anchor="middle">2</text>
             <rect class="p" x="36" y="2560" width="184" height="28" rx="4" />
-            <text class="t-p" x="48" y="2578">risman</text>
+            <text class="t-p" x="48" y="2578">apps</text>
             <text x="102" y="2578">InDesign: save?</text>
             <text class="t-p" x="268" y="2578">AbovePrompt</text>
             <circle class="badge" cx="363.4" cy="2574" r="9" />
@@ -3152,7 +3152,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="scroll-track" x="804" y="1879" width="128" height="6" rx="3" />
             <rect class="scroll-thumb" x="804" y="1879" width="58" height="6" rx="3" />
             <rect class="out" x="944" y="1872" width="128" height="20" rx="3" />
-            <text x="952" y="1887">hk 31/50</text>
+            <text x="952" y="1887">lint 31/50</text>
             <line class="hair" x1="732" y1="1906" x2="1072" y2="1906" />
             <text class="note" x="732" y="1922">left out: Input, Select an empty Box; Progress its Box, Text</text>
             <text class="note" x="732" y="1939">a hook cannot tell which the app got</text>
@@ -3239,7 +3239,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <rect class="banner" x="176" y="2750" width="232" height="66" rx="12" />
             <rect class="icon" x="188" y="2762" width="28" height="28" rx="6" />
             <text class="on-dark" x="202" y="2781" text-anchor="middle">&gt;_</text>
-            <text class="t-b" x="226" y="2768">risman</text>
+            <text class="t-b" x="226" y="2768">apps</text>
             <text class="t-dim" x="398" y="2768" text-anchor="end">now</text>
             <text x="226" y="2786">InDesign asks: save</text>
             <text x="226" y="2804">Catalog.indd?</text>
@@ -3271,14 +3271,14 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <circle class="badge" cx="1050" cy="3014" r="9" />
             <text class="badge-t" x="1050" y="3018" text-anchor="middle">42</text>
             <rect class="banner" x="44" y="3030" width="220" height="56" rx="10" />
-            <text class="t-b" x="58" y="3051">risman</text>
+            <text class="t-b" x="58" y="3051">apps</text>
             <text class="t-dim" x="252" y="3051" text-anchor="end">now</text>
             <text x="58" y="3071">Catalog.pdf exported</text>
             <path class="flow e-flow" d="M272 3058 H316" marker-end="url(#wf4-arrow)" />
             <rect class="zone" x="324" y="3030" width="220" height="56" rx="10" />
             <text class="note" x="434" y="3062" text-anchor="middle">shown: removed from the host</text>
             <rect class="p ghost" x="576" y="3030" width="220" height="56" rx="10" />
-            <text class="t-b" x="590" y="3051">risman</text>
+            <text class="t-b" x="590" y="3051">apps</text>
             <text class="note" x="784" y="3051" text-anchor="end">booked</text>
             <text x="590" y="3071">tests passed · delayMs</text>
             <path class="flow e-flow" d="M804 3058 H848" marker-end="url(#wf4-arrow)" />
@@ -3287,7 +3287,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <line class="hair" x1="44" y1="3096" x2="1056" y2="3096" />
             <text class="note" x="44" y="3111">await $.ui.notify first: a cancel sent before it is out takes back nothing · { isSent }: a host was handed it</text>
             <rect class="inset" x="32" y="3136" width="1036" height="174" rx="8" />
-            <text class="zone-label" x="44" y="3158">auto · by TERM_PROGRAM or the XTVERSION reply · rows 3, 4: the owner's WezTerm nightly, Zellij 0.46 inside it</text>
+            <text class="zone-label" x="44" y="3158">auto · by TERM_PROGRAM or the XTVERSION reply · rows 3, 4: WezTerm with Zellij inside it</text>
             <circle class="badge" cx="1050" cy="3154" r="9" />
             <text class="badge-t" x="1050" y="3158" text-anchor="middle">43</text>
             <text class="note" x="44" y="3182">where Claude Code runs</text>
@@ -3309,7 +3309,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             <text class="t-p" x="744" y="3252">{ isSent: false, reason: 'no-channel' }</text>
             <text x="44" y="3274">WezTerm in Zellij</text>
             <text x="300" y="3274">"iterm2"</text>
-            <text class="note" x="456" y="3274">OSC 9: WezTerm; Zellij attention → events.lua toast</text>
+            <text class="note" x="456" y="3274">OSC 9: WezTerm; Zellij attention → WezTerm toast</text>
             <text class="t-p" x="744" y="3274">{ isSent: true, channel: 'iterm2' }</text>
             <line class="hair" x1="44" y1="3286" x2="1056" y2="3286" />
             <text class="note" x="44" y="3301">a channel the setting names is written as set, with no lookup · on isSent false the declared example shows $.ui.toast instead</text>
@@ -3404,9 +3404,9 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
         <li><span class="n">40</span><span><b>Host notification</b> <code>channel client</code> a host that raises notifications is handed it; key replaces, delayMs and at book it, untilBack drops it <span class="chips"><span class="chip engine">engine</span></span></span></li>
         <li><span class="n">41</span><span><b>Notify result</b> <code>UiNotifyResult</code> isSent true with the channel, or false with disabled, no-channel, no-surface or refused <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
         <li><span class="n">42</span><span><b>Cancel</b> <code>$.ui.cancelNotify(key)</code> a host that raises notifications removes one shown, or one booked before it is raised; await the notify first; isSent false where no such host was handed the cancel <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
-        <li><span class="n">43</span><span><b>auto by terminal</b> <code>preferredNotifChannel: auto</code> finds iTerm2, kitty or Ghostty by <code>TERM_PROGRAM</code> or the XTVERSION reply, answers <code>terminal_bell</code> in Apple Terminal when the front window's profile sets its bell, and sends nothing elsewhere: Zellij answers XTVERSION as <code>Zellij(4600)</code>, so the owner's WezTerm nightly with Zellij 0.46 resolves <code>no-channel</code>; set to <code>"iterm2"</code>, its OSC 9 sequence reaches WezTerm and, through Zellij's attention, the owner's <code>events.lua</code> toast <span class="chips"><span class="chip engine">engine</span></span></span></li>
+        <li><span class="n">43</span><span><b>auto by terminal</b> <code>preferredNotifChannel: auto</code> finds iTerm2, kitty or Ghostty by <code>TERM_PROGRAM</code> or the XTVERSION reply, answers <code>terminal_bell</code> in Apple Terminal when the front window's profile sets its bell, and sends nothing elsewhere: Zellij answers XTVERSION as <code>Zellij(4600)</code>, so WezTerm with Zellij inside it resolves <code>no-channel</code>; set to <code>"iterm2"</code>, its OSC 9 sequence reaches WezTerm and, through Zellij's attention, a toast its configuration raises <span class="chips"><span class="chip engine">engine</span></span></span></li>
     </ol>
-    <figcaption>Wireframe 4 · every surface but the fullscreen terminal: the main screen (no BesidePrompt, no Underlay), the desktop app with its theme, widgets and context menus, VS Code with its rows named in place, the mobile app with its draws fallback and an Svg on each remote surface, and OS notifications, each with its states, down to the terminals the <code>auto</code> channel finds and the owner's WezTerm inside Zellij. The key under frame A reads the colors, the matrix under the drawing marks which of the 27 components VS Code and the mobile app raise, and the <a href="#readers">readers table</a> lists the channels that reach the model.</figcaption>
+    <figcaption>Wireframe 4 · every surface but the fullscreen terminal: the main screen (no BesidePrompt, no Underlay), the desktop app with its theme, widgets and context menus, VS Code with its rows named in place, the mobile app with its draws fallback and an Svg on each remote surface, and OS notifications, each with its states, down to the terminals the <code>auto</code> channel finds and WezTerm inside Zellij. The key under frame A reads the colors, the matrix under the drawing marks which of the 27 components VS Code and the mobile app raise, and the <a href="#readers">readers table</a> lists the channels that reach the model.</figcaption>
 </figure>
 
 </section>
@@ -3414,7 +3414,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
     <header>
         <span class="eyebrow">Mockups · 4</span>
         <h2>Other moments, rendered</h2>
-        <p class="lede">Realistic renderings of the same four areas at different moments than their wireframes, so each pair covers more states, with real content from this repository's plugins and a tag on every mod element.</p>
+        <p class="lede">Realistic renderings of the same four areas at different moments than their wireframes, so each pair covers more states, with plugin content and a tag on every mod element.</p>
     </header>
 <figure class="figure" id="mk1">
     <style>
@@ -3443,33 +3443,33 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
         <span><span class="tag n">dashed</span><span>no plugin's output: the engine's or host's own state or drawing, as a wireframe's dashed box marks a spot where nothing is drawn</span></span>
     </div>
     <div class="scroller">
-        <div class="mock" role="img" aria-label="Mockup 1: a fullscreen Claude Code turn in the Rasm repository while it streams, in a Zellij pane inside WezTerm with Zellij's status bars at top and bottom, an earlier reply partly scrolled out of view at the top: a plugin's submitted prompt, a Bash result a hook answered, a folded group of calls only, a function-hooks deny drawn as the tool's error, a summary block, a background task notification and a message from another agent arriving, a dim system notice, a code block still streaming, and two plugin toasts with the pointer holding one">
+        <div class="mock" role="img" aria-label="Mockup 1: a fullscreen Claude Code turn in a repository while it streams, in a Zellij pane inside WezTerm with Zellij's status bars at top and bottom, an earlier reply partly scrolled out of view at the top: a plugin's submitted prompt, a Bash result a hook answered, a folded group of calls only, a guard deny drawn as the tool's error, a summary block, a background task notification and a message from another agent arriving, a dim system notice, a code block still streaming, and two plugin toasts with the pointer holding one">
             <div class="mk-win wz">
                 <div class="zj-bar"><span class="zj-chip">TAB [1] <i>2</i></span><span class="mid"><span class="tag n">WezTerm · Zellij · illustrative</span></span><span class="right"><span class="zj-run">● 4</span><span class="zj-cmd">› 1</span><span class="zj-chip session">MAIN</span></span></div>
                 <div class="zj-pane"><span class="zj-title">Affected tests and slowest suite</span>
                 <div class="mk-toasts">
                     <div class="mk-toast"><div class="hd"><span>delegate</span><span class="tag p">$.ui.toast · 4000 ms</span></div><div>codex review: 3 findings</div></div>
-                    <div class="mk-toast"><div class="hd"><span>risman</span><span class="tag p">pointer over holds it</span></div><div>InDesign opened Catalog.indd</div><svg class="cursor" viewBox="0 0 13 20" aria-hidden="true"><path d="M1 1 L1 16 L5 12.5 L8 19 L10.5 18 L7.5 11.5 L12 11.5 Z" /></svg></div>
+                    <div class="mk-toast"><div class="hd"><span>apps</span><span class="tag p">pointer over holds it</span></div><div>InDesign opened Catalog.indd</div><svg class="cursor" viewBox="0 0 13 20" aria-hidden="true"><path d="M1 1 L1 16 L5 12.5 L8 19 L10.5 18 L7.5 11.5 L12 11.5 Z" /></svg></div>
                 </div>
                 <div class="mk-body">
                     <div class="ln"><span>  the InDesign fixture now loads once per worker,</span></div>
-                    <div class="ln"><span>  so @rasm/risman stays under 40 s.</span><span class="tag e">AssistantMessage · onScreen { first: 3, last: 4, of: 5 }</span></div>
+                    <div class="ln"><span>  so @acme/apps stays under 40 s.</span><span class="tag e">AssistantMessage · onScreen { first: 3, last: 4, of: 5 }</span></div>
                     <div class="ln gap"><span class="d">&gt;</span><span>Run the affected tests and name the slowest suite.</span><span class="tag e">UserMessage</span><span class="tag m">$.prompt.submit · origin plugin</span></div>
                     <div class="ln gap"><span class="c">●</span><span>Listing the affected projects first.</span><span class="tag e">AssistantMessage</span></div>
                     <div class="ln gap"><span class="g">●</span><span>Bash(nx show projects --affected)</span></div>
-                    <div class="mk-result">⎿  @rasm/shell  @rasm/claude-code  @rasm/risman <span class="tag m">tool.call { result }</span> <span class="tag m">tool.call { context } · unseen</span></div>
+                    <div class="mk-result">⎿  @acme/shell  @acme/claude-code  @acme/apps <span class="tag m">tool.call { result }</span> <span class="tag m">tool.call { context } · unseen</span></div>
                     <div class="ln gap"><span class="g">●</span><span>Read 3 files, searched for 1 pattern</span><span class="tag e">ToolGroup · isCallsOnly true</span></div>
                     <div class="ln gap"><span class="c">●</span><span>Counting test files per project.</span><span class="d">· summary</span><span class="tag e">AssistantMessage · isSummary</span></div>
                     <div class="ln gap"><span class="r">●</span><span>Bash(fd -e test.ts -x wc -l)</span><span class="tag e">ToolUse · isErrored</span></div>
                     <div class="mk-result err">⎿  fd -x wc starts one process per search result, and this search finds more than 1000,
-   a spawn rate that exhausts the kernel's task table. <span class="tag e">ToolResult · isErrored</span> <span class="tag p">function-hooks deny</span> <span class="tag m">model reads the deny</span></div>
+   a spawn rate that exhausts the kernel's task table. <span class="tag e">ToolResult · isErrored</span> <span class="tag p">guard deny</span> <span class="tag m">model reads the deny</span></div>
                     <div class="ln gap"><span class="g">●</span><span>Bash(fd -e test.ts -X wc -l)</span></div>
                     <div class="mk-result">⎿  75066 total <span class="tag e">ToolResult</span></div>
-                    <div class="ln gap d"><span>Background command "nx test @rasm/claude-code" completed</span><span>2m 2s</span><span class="tag e">UserMessage · task</span></div>
+                    <div class="ln gap d"><span>Background command "nx test @acme/claude-code" completed</span><span>2m 2s</span><span class="tag e">UserMessage · task</span></div>
                     <div class="ln gap d"><span>Explore</span><span class="tag e">UserMessage · from · isExpanded false</span></div>
-                    <div class="ln gap d"><span>dreamweave: memory index rewritten, 26 entries</span><span class="tag p">$.session.append system</span></div>
+                    <div class="ln gap d"><span>recall: memory index rewritten, 26 entries</span><span class="tag p">$.session.append system</span></div>
                     <div class="void"><span class="tag m">$.session.append user · not shown as typed</span></div>
-                    <div class="ln gap"><span class="c">●</span><span>@rasm/shell is the slowest suite: its pool forks one worker per test file. Cap the threads in vitest.config.ts:</span></div>
+                    <div class="ln gap"><span class="c">●</span><span>@acme/shell is the slowest suite: its pool forks one worker per test file. Cap the threads in vitest.config.ts:</span></div>
                     <div class="mk-code"><span class="kw">export default</span> defineConfig({
     test: { pool: <span class="st">'threads'</span>, poolOptions: { threads: { maxThreads: <span class="nu">4</span>  <span class="tag e">CodeBlock · isClosed false</span></div>
                     <div class="ln gap"><span class="d">✻ Sauteing… (72s, 3100 tokens)</span><span class="tag e">Spinner</span></div>
@@ -3480,7 +3480,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             </div>
         </div>
     </div>
-    <figcaption>Mockup 1 · a later moment of the same session, mid-turn, an earlier reply's top rows scrolled away (<code>onScreen</code>): a function-hooks <code>deny</code> drawn as the Bash call's <code>ToolResult</code> error, a hook's <code>{ result }</code> recorded as Bash's own, a task notification and another agent's message arriving, and a fence still streaming. Indigo tags mark what the model reads, two of them over spots where nothing is drawn; coral tags mark what a plugin sent, and grey tags the engine rows a <code>ui.render</code> hook could rewrite, as the tag key above says for all four mockups. The terminal chrome is the owner's, drawn for illustration from their configuration: WezTerm with no title bar (its window title, <code>main — 1/1</code>, reaches only macOS), Zellij in it with dracula colors, a status bar at top (tabs, agent and command counts, the session) and at bottom (mode and key hints), and a frame round the pane carrying the title Claude Code sets for it.</figcaption>
+    <figcaption>Mockup 1 · a later moment of the same session, mid-turn, an earlier reply's top rows scrolled away (<code>onScreen</code>): a guard <code>deny</code> drawn as the Bash call's <code>ToolResult</code> error, a hook's <code>{ result }</code> recorded as Bash's own, a task notification and another agent's message arriving, and a fence still streaming. Indigo tags mark what the model reads, two of them over spots where nothing is drawn; coral tags mark what a plugin sent, and grey tags the engine rows a <code>ui.render</code> hook could rewrite, as the tag key above says for all four mockups. The terminal chrome is drawn for illustration: WezTerm with no title bar (its window title, <code>main — 1/1</code>, reaches only macOS), Zellij in it with dracula colors, a status bar at top (tabs, agent and command counts, the session) and at bottom (mode and key hints), and a frame round the pane carrying the title Claude Code sets for it.</figcaption>
 </figure>
 
 <figure class="figure" id="mk2">
@@ -3508,28 +3508,28 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
     #mk2 .mk-dialog > div, #mk2 .tree > div, #mk2 .pa > div { white-space: pre-wrap; }
 </style>
     <div class="scroller">
-        <div class="mock" role="img" aria-label="Mockup 2: five moments of the fullscreen prompt area, each in a Zellij pane inside WezTerm with Zellij's status bars at top and bottom and its moment named above it. Between turns, a focused band stacking rows from risman, dreamweave and function-hooks, taller than its rows and scrolled, with its n more row, a tip, status rows and a beside-prompt cell. Mid-turn, a hook's tree in place of the spinner line, a draft that keeps a suggestion out, an agent row whose body a hook wrote, and a managed status line with a hook's row under it. After a turn, a plugin's dim suggestion in the empty box beside a draft risman filled at the cursor with a painted run. A dreamweave multi-select ask with its render hook tree above the dialog, Zellij's top bar showing the pane's question and leaving it out of the counts.">
+        <div class="mock" role="img" aria-label="Mockup 2: five moments of the fullscreen prompt area, each in a Zellij pane inside WezTerm with Zellij's status bars at top and bottom and its moment named above it. Between turns, a focused band stacking rows from apps, recall and guard, taller than its rows and scrolled, with its n more row, a tip, status rows and a beside-prompt cell. Mid-turn, a hook's tree in place of the spinner line, a draft that keeps a suggestion out, an agent row whose body a hook wrote, and a managed status line with a hook's row under it. After a turn, a plugin's dim suggestion in the empty box beside a draft apps filled at the cursor with a painted run. A recall multi-select ask with its render hook tree above the dialog, Zellij's top bar showing the pane's question and leaving it out of the counts.">
             <div class="mk-cap">Between turns · a focused band of three plugins' rows, scrolled, with a tip, status rows and a beside-prompt cell</div>
             <div class="mk-win wz">
                 <div class="zj-bar"><span class="zj-chip">TAB [1] <i>2</i></span><span class="mid"><span class="tag n">WezTerm · Zellij · illustrative</span></span><span class="right"><span class="zj-run">● 3</span><span class="zj-idle">○ 1</span><span class="zj-cmd">› 1</span><span class="zj-chip session">MAIN</span></span></div>
                 <div class="zj-pane"><span class="zj-title">Hero artboard export</span>
                 <div class="mk-body">
                     <div class="ln"><span class="d">&gt;</span><span>export the hero artboard from Photoshop as a PNG</span></div>
-                    <div class="ln gap"><span class="c">●</span><span>risman holds the export until you name the file and pick a format in the band.</span></div>
+                    <div class="ln gap"><span class="c">●</span><span>apps holds the export until you name the file and pick a format in the band.</span></div>
                     <div class="ln gap d">✻ Baked for 41s</div>
-                    <div class="ln d"><span>Rasm: run nx affected -t check before you push</span><span class="tag p">ui.tip · own tip, label Rasm</span></div>
+                    <div class="ln d"><span>project: run nx affected -t check before you push</span><span class="tag p">ui.tip · own tip, label project</span></div>
                     <div class="band">
                         <div class="row">
-                            <div class="ln"><span>Hero.psd · 14 layers · 2400×1350</span><span class="tag p">AbovePrompt · risman row, its first line scrolled above</span><span class="tag n">focused · ctrl+x tab or a click</span><span class="tag n">[-] · ctrl+x ctrl+a collapse</span></div>
+                            <div class="ln"><span>Hero.psd · 14 layers · 2400×1350</span><span class="tag p">AbovePrompt · apps row, its first line scrolled above</span><span class="tag n">focused · ctrl+x tab or a click</span><span class="tag n">[-] · ctrl+x ctrl+a collapse</span></div>
                             <div class="ln"><span>Format</span><span class="fld">PNG</span><span class="tag p">Select</span><span>Name</span><span class="fld on">hero-v3<i class="cur"></i></span><span class="d">send</span><span class="tag p">Input focused · submitLabel</span></div>
                             <div class="ln"><span class="c">[ Export ]</span><span>[ Cancel ]</span><span class="tag p">Button · primary in accent</span></div>
                         </div>
                         <div class="mark">[-]</div>
                         <div class="row" style="margin-top: 4px">
-                            <div class="ln"><span>dreamweave · 2 memory rows changed</span><span><span class="c">1</span>: Review</span><span><span class="c">2</span>: Later</span><span class="tag p">plain Buttons · 1: label</span></div>
+                            <div class="ln"><span>recall · 2 memory rows changed</span><span><span class="c">1</span>: Review</span><span><span class="c">2</span>: Later</span><span class="tag p">plain Buttons · 1: label</span></div>
                         </div>
                         <div class="row" style="margin-top: 4px">
-                            <div class="ln"><span>function-hooks · 3 refusals this session</span><span class="tag p">AbovePromptList · third row</span></div>
+                            <div class="ln"><span>guard · 3 refusals this session</span><span class="tag p">AbovePromptList · third row</span></div>
                         </div>
                         <div class="more ln d"><span>2 more</span><span class="tag n">n more · offset 1, bodyRows 5 of maxRows 6</span></div>
                     </div>
@@ -3557,9 +3557,9 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                         <div class="mk-prompt" style="grid-row: 1"><span class="d">&gt;</span><span>also run the swift tests</span><i class="cur"></i><span class="tag n">$.prompt.suggest · isShown false, the box holds text</span></div>
                         <div class="d" style="grid-row: 2">  ● main</div>
                         <div class="ln" style="grid-row: 3"><span><span class="d">❯ ├ ●</span> Explore  <span class="d">reading claude-code/hooks.ts</span></span><span class="tag e">AgentRow · engine columns</span></div>
-                        <div class="ln" style="grid-row: 4"><span><span class="d">  └ ●</span> <span class="c">review · nx check 4/6 · Rasm-Package, @rasm/nx failed</span></span><span class="tag e">AgentRow · body in place of the columns</span></div>
-                        <div class="ln d" style="grid-row: 5"><span>rasm org · managed status · Opus 5.5 · ctx 52% · $2.40</span><span class="tag e">StatusLine · isManaged · the engine draws the command above</span></div>
-                        <div class="ln" style="grid-row: 6"><span class="c">risman · Photoshop 2026 ● · InDesign 2026 ●</span><span class="tag p">StatusLine hook row under it · text null</span></div>
+                        <div class="ln" style="grid-row: 4"><span><span class="d">  └ ●</span> <span class="c">review · nx check 4/6 · app, @acme/nx failed</span></span><span class="tag e">AgentRow · body in place of the columns</span></div>
+                        <div class="ln d" style="grid-row: 5"><span>acme org · managed status · Opus 5.5 · ctx 52% · $2.40</span><span class="tag e">StatusLine · isManaged · the engine draws the command above</span></div>
+                        <div class="ln" style="grid-row: 6"><span class="c">apps · Photoshop 2026 ● · InDesign 2026 ●</span><span class="tag p">StatusLine hook row under it · text null</span></div>
                         <div class="foot" style="grid-row: 7"><span class="d">esc to interrupt <span class="tag e">PromptHint · isWorking, isDraft</span></span><span class="d">focus <span class="tag e">SessionMode</span></span></div>
                     </div>
                 </div>
@@ -3567,13 +3567,13 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                 <div class="zj-bar low"><span class="zj-chip mode">NORMAL</span><span class="zj-band"><span class="hy">R⌘</span><span><b>p</b> pane</span><span><b>t</b> tab</span><span><b>r</b> resize</span><span><b>m</b> move</span><span><b>s</b> scroll</span><span><b>o</b> session</span><span><b>g</b> lock</span><span><b>/</b> sheet</span><span class="su">R⌥</span><span><b>n</b> pane</span><span><b>f</b> float</span><span><b>[ ]</b> tab ±</span><span class="end"><span class="hy">R⌘</span> hyper · <span class="su">R⌥</span> super</span></span></div>
             </div>
             <div class="mk-split" style="grid-template-columns: 1fr 1fr; grid-template-rows: auto auto; grid-auto-flow: column">
-                <div class="mk-cap">After a turn · dreamweave's suggestion in the empty prompt</div>
+                <div class="mk-cap">After a turn · recall's suggestion in the empty prompt</div>
                 <div class="mk-win wz">
                     <div class="zj-bar"><span class="zj-chip">TAB [1] <i>2</i></span><span class="right"><span class="zj-run">● 3</span><span class="zj-idle">○ 1</span><span class="zj-cmd">› 1</span><span class="zj-chip session">MAIN</span></span></div>
                     <div class="zj-pane"><span class="zj-title">Docker targets from compose</span>
                     <div class="mk-body">
                         <div class="ln"><span class="d">&gt;</span><span>infer the docker targets from the compose file</span></div>
-                        <div class="ln gap"><span class="c">●</span><span>products/developer/nx/docker/plugin.ts now infers 4 targets.</span></div>
+                        <div class="ln gap"><span class="c">●</span><span>src/plugin.ts now infers 4 targets.</span></div>
                         <div class="ln gap d">✻ Baked for 1m 12s</div>
                         <div class="pa">
                             <div class="mk-prompt" style="grid-row: 1"><span class="d">&gt;</span><i class="cur"></i><span class="d">save a memory for the docker fix</span><span class="tag p">$.prompt.suggest · Tab or → takes it</span></div>
@@ -3584,7 +3584,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                     </div>
                     <div class="zj-bar low"><span class="zj-chip mode">NORMAL</span><span class="zj-band"><span class="hy">R⌘</span><b>p</b><b>t</b><b>r</b><b>m</b><b>s</b><b>o</b><b>g</b><span><b>/</b> sheet</span><span class="su">R⌥</span><b>n</b><b>f</b><b>[ ]</b></span></div>
                 </div>
-                <div class="mk-cap">After a turn · a draft risman filled and painted</div>
+                <div class="mk-cap">After a turn · a draft apps filled and painted</div>
                 <div class="mk-win wz">
                     <div class="zj-bar"><span class="zj-chip">TAB [1] <i>2</i></span><span class="right"><span class="zj-run">● 3</span><span class="zj-idle">○ 1</span><span class="zj-cmd">› 1</span><span class="zj-chip session">MAIN</span></span></div>
                     <div class="zj-pane"><span class="zj-title">Hero artboard export</span>
@@ -3602,24 +3602,24 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                     <div class="zj-bar low"><span class="zj-chip mode">NORMAL</span><span class="zj-band"><span class="hy">R⌘</span><b>p</b><b>t</b><b>r</b><b>m</b><b>s</b><b>o</b><b>g</b><span><b>/</b> sheet</span><span class="su">R⌥</span><b>n</b><b>f</b><b>[ ]</b></span></div>
                 </div>
             </div>
-            <div class="mk-cap">dreamweave asks · a multi-select with its render hook's tree above the dialog</div>
+            <div class="mk-cap">recall asks · a multi-select with its render hook's tree above the dialog</div>
             <div class="mk-win wz">
                 <div class="zj-bar"><span class="zj-chip">TAB [1] <i>2</i></span><span class="mid"><span class="need">! question</span><span class="tag n">Zellij attention · out of the counts</span></span><span class="right"><span class="zj-run">● 3</span><span class="zj-cmd">› 1</span><span class="zj-chip session">MAIN</span></span></div>
                 <div class="zj-pane"><span class="zj-title">Memory index tidy</span>
                 <div class="mk-body">
                     <div class="ln"><span class="d">&gt;</span><span>tidy the memory index</span></div>
-                    <div class="ln gap"><span class="c">●</span><span>dreamweave found 3 memory files that changed since the last index.</span></div>
+                    <div class="ln gap"><span class="c">●</span><span>recall found 3 memory files that changed since the last index.</span></div>
                     <div class="tree">
-                        <div class="ln"><span class="c">dreamweave · memory index</span><span class="tag p">AskUserQuestion render hook · above the dialog</span></div>
-                        <div class="d">  macos-spawn-storms.md      tried     changed 2 days ago</div>
-                        <div class="d">  nx-plugin-cache-keys.md    sourced   changed 5 days ago</div>
-                        <div class="d">  icon-glyph-sources.md      stated    changed today</div>
+                        <div class="ln"><span class="c">recall · memory index</span><span class="tag p">AskUserQuestion render hook · above the dialog</span></div>
+                        <div class="d">  release-steps.md           tried     changed 2 days ago</div>
+                        <div class="d">  cache-keys.md              sourced   changed 5 days ago</div>
+                        <div class="d">  icon-sources.md            stated    changed today</div>
                     </div>
                     <div class="mk-dialog">
-                        <div class="ln"><span class="chip-h">Memory</span><span>Which rows should dreamweave save?</span><span class="tag p">$.ui.ask · header chip · multiSelect, answer comma-joined</span></div>
-                        <div class="opt b ln gap"><span>❯ 1. macos-spawn-storms</span><span class="tag n">row under the cursor</span></div>
-                        <div>  2. nx-plugin-cache-keys</div>
-                        <div>  3. icon-glyph-sources</div>
+                        <div class="ln"><span class="chip-h">Memory</span><span>Which rows should recall save?</span><span class="tag p">$.ui.ask · header chip · multiSelect, answer comma-joined</span></div>
+                        <div class="opt b ln gap"><span>❯ 1. release-steps</span><span class="tag n">row under the cursor</span></div>
+                        <div>  2. cache-keys</div>
+                        <div>  3. icon-sources</div>
                         <div class="ln"><span>  4. Other</span><span class="tag n">Other · free text</span></div>
                     </div>
                 </div>
@@ -3628,7 +3628,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
             </div>
         </div>
     </div>
-    <figcaption>Mockup 2 · five moments of the prompt area. Between turns the person focused a band that stacks three plugins' rows past its height, scrolled one row down with the engine's <code>n more</code> row under it; mid-turn a hook's tree stands in for the spinner line, an agent row shows the <code>body</code> a hook wrote and the managed status line keeps a hook's row under the command's output. After a turn dreamweave's suggestion waits dim in the empty box, risman's <code>$.prompt.fill</code> lands at the cursor under a painted run, and a dreamweave multi-select ask draws its memory rows above the engine's dialog. The WezTerm and Zellij chrome is the owner's, drawn for illustration as in Mockup 1; the top bar counts this pane as idle between turns and working mid-turn, and while the ask waits names it <code>! question</code> and leaves it out of the counts. Tag colours follow the key above Mockup 1: coral a plugin's call or drawing, grey an engine row a hook rewrites, dashed the engine's own state.</figcaption>
+    <figcaption>Mockup 2 · five moments of the prompt area. Between turns the person focused a band that stacks three plugins' rows past its height, scrolled one row down with the engine's <code>n more</code> row under it; mid-turn a hook's tree stands in for the spinner line, an agent row shows the <code>body</code> a hook wrote and the managed status line keeps a hook's row under the command's output. After a turn recall's suggestion waits dim in the empty box, apps' <code>$.prompt.fill</code> lands at the cursor under a painted run, and a recall multi-select ask draws its memory rows above the engine's dialog. The WezTerm and Zellij chrome is drawn for illustration as in Mockup 1; the top bar counts this pane as idle between turns and working mid-turn, and while the ask waits names it <code>! question</code> and leaves it out of the counts. Tag colours follow the key above Mockup 1: coral a plugin's call or drawing, grey an engine row a hook rewrites, dashed the engine's own state.</figcaption>
 </figure>
 
 <style>
@@ -3678,18 +3678,18 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
 </style>
 <figure class="figure" id="mk3">
     <div class="scroller">
-        <div class="mock" role="img" aria-label="Mockup 3: five fullscreen moments in a Zellij pane inside WezTerm, Zellij's status bars at top and bottom. An Atelier export pane docked and focused beside the transcript with a two-row Input, a Select, a success-colored Progress, Markdown links and buttons, a toast showing and an underlay in blank cells; two panes open with the nx pane shown and unfocused while the prompt holds the keys, the underlay in blank cells; risman's ui.press hook holding Atelier's Export press while it asks in the engine's question dialog; risman's holdToasts pane shown in front of Atelier's, Atelier's toast waiting undrawn over revealed underlay cells; and once risman closed its pane, Atelier's pane alone with no tab row and the held toast drawn at the transcript's top right, the underlay's Raster still in its blank cells, drawn as glyph cells">
+        <div class="mock" role="img" aria-label="Mockup 3: five fullscreen moments in a Zellij pane inside WezTerm, Zellij's status bars at top and bottom. A Layout export pane docked and focused beside the transcript with a two-row Input, a Select, a success-colored Progress, Markdown links and buttons, a toast showing and an underlay in blank cells; two panes open with the nx pane shown and unfocused while the prompt holds the keys, the underlay in blank cells; apps' ui.press hook holding Layout's Export press while it asks in the engine's question dialog; apps' holdToasts pane shown in front of Layout's, Layout's toast waiting undrawn over revealed underlay cells; and once apps closed its pane, Layout's pane alone with no tab row and the held toast drawn at the transcript's top right, the underlay's Raster still in its blank cells, drawn as glyph cells">
             <div class="mk-win wz w1">
                 <div class="zj-bar"><span class="zj-chip">TAB [1] <i>2</i></span><span class="mid"><span class="tag n">WezTerm · Zellij · illustrative</span></span><span class="right"><span class="zj-run">● 4</span><span class="zj-cmd">› 1</span><span class="zj-chip session">MAIN</span></span></div>
                 <div class="zj-pane"><span class="zj-title">Catalog export for print</span>
                 <div class="mk-toasts">
-                    <div class="mk-toast"><div class="hd"><span>atelier</span><span class="tag p">shows · no holdToasts</span></div><span>export started · Catalog.indd</span></div>
+                    <div class="mk-toast"><div class="hd"><span>layout</span><span class="tag p">shows · no holdToasts</span></div><span>export started · Catalog.indd</span></div>
                 </div>
                 <div class="mk-dock">
                     <div class="mk-body">
                         <div class="ln"><span class="d">&gt;</span><span>export Catalog.indd for print</span></div>
-                        <div class="ln gap"><span class="c">●</span><span>Opened the Atelier pane.</span></div>
-                        <div class="ln gap"><span class="g">●</span><span>atelier · export_document(Catalog.indd)</span></div>
+                        <div class="ln gap"><span class="c">●</span><span>Opened the Layout pane.</span></div>
+                        <div class="ln gap"><span class="g">●</span><span>layout · export_document(Catalog.indd)</span></div>
                         <div class="mk-result">⎿  job 7f3a queued · InDesign 2026 Beta</div>
                         <div class="ln gap"><span class="c">●</span><span>Set the preset and file name in the pane.</span></div>
                         <div class="spacer"><pre class="ul-art" aria-hidden="true">█▀▀▀▀█ █▀▀▀▀█
@@ -3701,7 +3701,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
                     </div>
                     <div class="mk-pane">
                         <div class="close-row">✕</div>
-                        <div class="mk-tabs"><span class="mk-tab on">Atelier</span><span class="mk-tab">nx</span><span class="tag p">focus: true · isFocused</span></div>
+                        <div class="mk-tabs"><span class="mk-tab on">Layout</span><span class="mk-tab">nx</span><span class="tag p">focus: true · isFocused</span></div>
                         <div class="mk-pane-body">
                             <div class="ln"><b>Catalog.indd</b><span class="d">12 pages · InDesign 2026 Beta</span></div>
                             <div class="ln gap"><span class="d">Preset</span><span class="field">PDF/X-4 (print)</span><span class="tag p">Select</span></div>
@@ -3738,12 +3738,12 @@ first</span><span class="tag p">Input · rows 2</span></div>
                         </div>
                         <div class="mk-pane">
                             <div class="close-row">✕</div>
-                            <div class="mk-tabs"><span class="mk-tab">Atelier</span><span class="mk-tab on">nx</span><span class="tag n">tab row</span></div>
+                            <div class="mk-tabs"><span class="mk-tab">Layout</span><span class="mk-tab on">nx</span><span class="tag n">tab row</span></div>
                             <div class="mk-pane-body">
                                 <div class="ln"><b>nx affected</b><span class="d">check</span></div>
-                                <div class="ln"><span class="ok">✓</span><span>atelier:check</span><span class="d">41s</span></div>
-                                <div class="ln"><span class="c">●</span><span>risman:check</span><span class="d">running</span></div>
-                                <div class="ln"><span class="d">○</span><span>rasm:check</span><span class="d">queued</span></div>
+                                <div class="ln"><span class="ok">✓</span><span>layout:check</span><span class="d">41s</span></div>
+                                <div class="ln"><span class="c">●</span><span>apps:check</span><span class="d">running</span></div>
+                                <div class="ln"><span class="d">○</span><span>web:check</span><span class="d">queued</span></div>
                                 <div class="ln gap"><span class="bt">[ Rerun ]</span><span class="tag n">isFocused false</span></div>
                                 <div class="ln"><span class="bt">[ Open log ]</span></div>
                             </div>
@@ -3762,7 +3762,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                             <div class="ln gap"><span class="c">●</span><span>Press Export in the pane.</span></div>
                             <div class="spacer"><span class="tag n">Underlay hidden · question open</span></div>
                             <div class="mk-dialog ask">
-                                <div class="ln"><span class="b">Overwrite</span><span class="tag p">risman · $.ui.ask</span></div>
+                                <div class="ln"><span class="b">Overwrite</span><span class="tag p">apps · $.ui.ask</span></div>
                                 <div class="ln">Replace Catalog-print.pdf?</div>
                                 <div class="ln"><span class="sel">❯ 1. Replace</span><span class="tag e">AskUserQuestion</span></div>
                                 <div class="ln d">  2. Keep both</div>
@@ -3775,7 +3775,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                                 <div class="ln"><b>Catalog.indd</b><span class="d">12 pages</span></div>
                                 <div class="ln gap"><span class="d">Preset</span><span class="field">PDF/X-4 (print)</span></div>
                                 <div class="ln"><span class="d">File  </span><span class="field">Catalog-print.pdf</span></div>
-                                <div class="ln gap"><span class="bt primary">[ Export ]</span><span class="tag p">risman's ui.press</span></div>
+                                <div class="ln gap"><span class="bt primary">[ Export ]</span><span class="tag p">apps' ui.press</span></div>
                                 <div class="ln"><span class="bt d">[ Cancel ]</span></div>
                             </div>
                         </div>
@@ -3793,7 +3793,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                             <div class="ln"><span class="d">&gt;</span><span>export again</span></div>
                             <div class="ln gap"><span class="g">●</span><span>export_pdf</span></div>
                             <div class="mk-result">⎿  12 pages</div>
-                            <div class="ln gap"><span class="c">●</span><span>risman asks before it saves.</span></div>
+                            <div class="ln gap"><span class="c">●</span><span>apps asks before it saves.</span></div>
                             <div class="spacer"><pre class="ul-art" aria-hidden="true">█▀▀▀▀█ █▀▀▀▀█
 █ ▄▄ █ █ ▄▄ █
 █ ▀▀ █ █ ▀▀ █
@@ -3803,11 +3803,11 @@ first</span><span class="tag p">Input · rows 2</span></div>
                         </div>
                         <div class="mk-pane">
                             <div class="close-row">✕</div>
-                            <div class="mk-tabs"><span class="mk-tab">Atelier</span><span class="mk-tab on">risman</span></div>
+                            <div class="mk-tabs"><span class="mk-tab">Layout</span><span class="mk-tab on">apps</span></div>
                             <div class="mk-pane-body">
                                 <div class="ln"><b>Save Catalog.indd?</b></div>
                                 <div class="ln d">unsaved edits · InDesign 2026 Beta</div>
-                                <div class="ln gap"><span class="bt primary">[ Save ]</span><span class="tag p">risman · holdToasts</span></div>
+                                <div class="ln gap"><span class="bt primary">[ Save ]</span><span class="tag p">apps · holdToasts</span></div>
                                 <div class="ln"><span class="bt">[ Don't Save ]</span></div>
                             </div>
                         </div>
@@ -3821,7 +3821,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                     <div class="zj-pane"><span class="zj-title">Catalog export for print</span>
                     <div class="mk-dock">
                         <div class="mk-body stage r7">
-                            <div class="mk-toast pin"><div class="hd"><span>atelier</span><span class="tag p">drawn now</span></div><span>export saved</span></div>
+                            <div class="mk-toast pin"><div class="hd"><span>layout</span><span class="tag p">drawn now</span></div><span>export saved</span></div>
                             <div class="ln"><span class="d">&gt;</span><span>export again</span></div>
                             <div class="ln gap"><span class="g">●</span><span>export_pdf</span></div>
                             <div class="mk-result">⎿  12 pages</div>
@@ -3835,7 +3835,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                         </div>
                         <div class="mk-pane">
                             <div class="close-row">✕</div>
-                            <div class="was-tabs"><span class="tag p">risman's $.ui.close · origin plugin</span><span class="tag n">no tab row · one pane</span></div>
+                            <div class="was-tabs"><span class="tag p">apps' $.ui.close · origin plugin</span><span class="tag n">no tab row · one pane</span></div>
                             <div class="mk-pane-body">
                                 <div class="ln"><b>Catalog.indd</b></div>
                                 <div class="ln d">Catalog-print.pdf</div>
@@ -3851,7 +3851,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
             </div>
         </div>
     </div>
-    <figcaption>Mockup 3 · five moments in the fullscreen layout: the Atelier export form docked and focused with a two-row Input and a Progress colored <code>'success'</code> while a toast still shows; two panes open, the nx pane shown with Atelier a tab behind it, unfocused while the prompt holds the keys; risman's <code>ui.press</code> hook holding Atelier's Export press while it asks in the engine's question dialog, the underlay hidden; risman's dialog pane, opened <code>holdToasts</code>, shown in front of Atelier's, so Atelier's export toast waits undrawn with its timer not started and the underlay's cells show; and once risman's own <code>$.ui.close</code> (<code>ui.close</code>, origin plugin) took that pane away, Atelier's pane alone with no tab row and the held toast drawn at the transcript's top right, the underlay's Raster still in its blank cells, lower left in every window that shows it. A Raster is glyph cells with colors, not an image, so Zellij draws it as any text. Tags name the element, prop or call behind what they sit beside, coloured by the key above Mockup 1: coral a plugin's call or drawing, grey an engine row a hook rewrites, dashed the engine's or host's own state. The WezTerm and Zellij chrome is the owner's, drawn for illustration as in Mockup 1.</figcaption>
+    <figcaption>Mockup 3 · five moments in the fullscreen layout: the Layout export form docked and focused with a two-row Input and a Progress colored <code>'success'</code> while a toast still shows; two panes open, the nx pane shown with Layout a tab behind it, unfocused while the prompt holds the keys; apps' <code>ui.press</code> hook holding Layout's Export press while it asks in the engine's question dialog, the underlay hidden; apps' dialog pane, opened <code>holdToasts</code>, shown in front of Layout's, so Layout's export toast waits undrawn with its timer not started and the underlay's cells show; and once apps' own <code>$.ui.close</code> (<code>ui.close</code>, origin plugin) took that pane away, Layout's pane alone with no tab row and the held toast drawn at the transcript's top right, the underlay's Raster still in its blank cells, lower left in every window that shows it. A Raster is glyph cells with colors, not an image, so Zellij draws it as any text. Tags name the element, prop or call behind what they sit beside, coloured by the key above Mockup 1: coral a plugin's call or drawing, grey an engine row a hook rewrites, dashed the engine's or host's own state. The WezTerm and Zellij chrome is drawn for illustration as in Mockup 1.</figcaption>
 </figure>
 
 <style>
@@ -3988,14 +3988,14 @@ first</span><span class="tag p">Input · rows 2</span></div>
 </style>
 <figure class="figure" id="mk4">
     <div class="scroller">
-        <div class="mock" role="img" aria-label="Mockup 4: the desktop app Code tab mid-turn under a still gradient ground with styled rows, toasts, a context menu opened on a code block, a band, a coral gutter cell and an expanded pane whose interactive Svg shows a tooltip; VS Code's Claude Code panel with an AskUserQuestion dialog and a plugin tree above it holding an Svg; a phone with a pane above the prompt because the mobile app reports isFullscreen false; a phone with a tool row's quiet line, a Placed row and a band Progress the app named in draws; a Zellij pane in WezTerm where $.ui.notify under the auto channel finds no channel and risman toasts instead; macOS with WezTerm unfocused behind Xcode after a notify through the iterm2 channel: Zellij marks the pane's attention in its top bar and the owner's events.lua raises a WezTerm toast titled notice and the pane's title; and the main screen in Zellij with CLAUDE_CODE_NO_FLICKER=0, two inline panes as tabs, a log row, the status line and the hint line">
+        <div class="mock" role="img" aria-label="Mockup 4: the desktop app Code tab mid-turn under a still gradient ground with styled rows, toasts, a context menu opened on a code block, a band, a coral gutter cell and an expanded pane whose interactive Svg shows a tooltip; VS Code's Claude Code panel with an AskUserQuestion dialog and a plugin tree above it holding an Svg; a phone with a pane above the prompt because the mobile app reports isFullscreen false; a phone with a tool row's quiet line, a Placed row and a band Progress the app named in draws; a Zellij pane in WezTerm where $.ui.notify under the auto channel finds no channel and apps toasts instead; macOS with WezTerm unfocused behind Xcode after a notify through the iterm2 channel: Zellij marks the pane's attention in its top bar and a WezTerm event handler raises a toast titled notice and the pane's title; and the main screen in Zellij with CLAUDE_CODE_NO_FLICKER=0, two inline panes as tabs, a log row, the status line and the hint line">
             <div class="mk-cap">Desktop app · Code tab · still gradient ground, style rules, menu on a code block, expanded pane with an interactive Svg</div>
             <div class="mk-win">
                 <div class="mk4-title"><i></i><i></i><i></i><div class="mk4-seg"><span>Chat</span><span>Cowork</span><span class="on">Code</span></div></div>
                 <div class="mk4-desk-body">
                     <div class="mk4-side">
                         <span class="on">hooks rebuild</span>
-                        <span>Atelier export tools</span>
+                        <span>Layout export tools</span>
                         <span>nx cache misses</span>
                         <span>memory index audit</span>
                         <span>infra dry-run</span>
@@ -4003,26 +4003,26 @@ first</span><span class="tag p">Input · rows 2</span></div>
                     <div class="mk4-ground">
                         <div class="mk4-feed">
                             <div class="mk4-toasts">
-                                <div class="mk4-toast"><div class="hd"><span>dreamweave</span><span class="tag p">$.ui.toast</span></div><div>index: 26 topics, 0 stale</div></div>
-                                <div class="mk4-toast"><div class="hd"><span>function-hooks</span></div><div>rewrote fd -x as -X</div></div>
+                                <div class="mk4-toast"><div class="hd"><span>recall</span><span class="tag p">$.ui.toast</span></div><div>index: 26 topics, 0 stale</div></div>
+                                <div class="mk4-toast"><div class="hd"><span>guard</span></div><div>rewrote fd -x as -X</div></div>
                             </div>
                             <div class="mk4-tags mk4-narrow"><div class="mk4-user">rebuild hooks, then test</div><span class="tag p">UserMessage · style</span></div>
                             <div class="mk4-tags mk4-narrow"><div class="mk4-asst">Rebuilt hooks.ts; testing.</div><span class="tag p">AssistantMessage · style</span></div>
                             <div class="mk4-tags mk4-narrow"><div class="mk4-tool"><span>Bash(nx affected -t test)</span><span class="d">⎿ 212 tests passed</span></div><span class="tag p">ToolUse · style</span></div>
-                            <div class="mk4-tags mk4-narrow"><div class="mk4-placed"><span class="c">risman</span> cover.png, 2.1 MB</div><span class="tag p">$.ui.place → Placed</span></div>
+                            <div class="mk4-tags mk4-narrow"><div class="mk4-placed"><span class="c">apps</span> cover.png, 2.1 MB</div><span class="tag p">$.ui.place → Placed</span></div>
                             <div class="mk4-tags mk4-anchor"><pre class="mk4-codeblock"><span class="b">nx</span> affected -t test --base=main</pre><span class="tag n">code block · app look</span>
                                 <div class="mk4-ctx">
                                     <div class="own">Copy<kbd>⌘C</kbd></div>
                                     <div class="own">Select all<kbd>⌘A</kbd></div>
                                     <hr>
-                                    <div class="pl hl"><b>Run as hk step <span class="tag p">ContextMenu</span></b><small>function-hooks</small></div>
-                                    <div class="pl"><b>Save to memory index</b><small>dreamweave</small></div>
+                                    <div class="pl hl"><b>Run as lint step <span class="tag p">ContextMenu</span></b><small>guard</small></div>
+                                    <div class="pl"><b>Save to memory index</b><small>recall</small></div>
                                     <div class="pl ln"><b>nx affected docs ↗</b></div>
                                 </div>
                             </div>
                             <div class="mk4-tags mk4-narrow"><span class="c">✻</span><span>Running nx affected…</span><span class="tag e">Spinner</span></div>
                         </div>
-                        <div class="mk4-band"><span class="c">risman</span><span>Photoshop: flatten 14 layers?</span><span class="nbtn pri">Flatten</span><span class="nbtn">Keep</span><span class="tag p">AbovePrompt</span></div>
+                        <div class="mk4-band"><span class="c">apps</span><span>Photoshop: flatten 14 layers?</span><span class="nbtn pri">Flatten</span><span class="nbtn">Keep</span><span class="tag p">AbovePrompt</span></div>
                         <div class="mk4-compose">
                             <div class="mk4-box"><span>Reply to Claude…</span><div class="foot"><span>focus &amp; memory paused</span><span class="tag e">SessionMode</span></div></div>
                             <div class="mk4-cell">nx<br>▂▄▆</div>
@@ -4033,7 +4033,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                     <div class="mk4-dock">
                         <div class="xrow"><span class="tag p">Pane · expanded</span>✕</div>
                         <div class="body">
-                            <div class="ln"><span class="c">Atelier</span><span>InDesign 2026 · Catalog.indd</span></div>
+                            <div class="ln"><span class="c">Layout</span><span>InDesign 2026 · Catalog.indd</span></div>
                             <div class="mk4-pages">
                                 <div><div class="mk-page"><i class="h"></i><i></i><i></i><i></i><i></i></div><div class="lbl">p. 2</div></div>
                                 <div><div class="mk-page"><i class="h"></i><i></i><i class="o"></i><i></i><i></i></div><div class="lbl">p. 3</div></div>
@@ -4048,16 +4048,16 @@ first</span><span class="tag p">Input · rows 2</span></div>
                 </div>
             </div>
 
-            <div class="mk-cap">VS Code · Claude Code panel · an AskUserQuestion dialog with risman's tree above it, an Svg drawn as an image</div>
+            <div class="mk-cap">VS Code · Claude Code panel · an AskUserQuestion dialog with apps' tree above it, an Svg drawn as an image</div>
             <div class="mk-win">
-                <div class="mk4-title"><i></i><i></i><i></i><span class="mid">hooks.ts — Rasm — Visual Studio Code</span></div>
+                <div class="mk4-title"><i></i><i></i><i></i><span class="mid">hooks.ts — project — Visual Studio Code</span></div>
                 <div class="mk4-vsc-body">
                     <div class="mk4-act"><svg class="on" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h6.5l3.5 3.5v11.5h-10z M11.5 2.5v3.5h3.5" /></svg><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5" /><path d="M12.2 12.2 17 17" /></svg><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="4.5" r="2" /><circle cx="6" cy="15.5" r="2" /><circle cx="14" cy="8" r="2" /><path d="M6 6.5v7 M14 10c0 3-8 2-8 3.5" /></svg><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9h7v8H3z M10 9h7v8h-7z M3 2h7v7H3z M12.5 2.5h5v5h-5z" /></svg><svg class="claude" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.5l1.6 6.1 5.9-2.1-4.3 4.5 4.3 4.5-5.9-2.1L10 18.5l-1.6-6.1-5.9 2.1 4.3-4.5-4.3-4.5 5.9 2.1z" /></svg></div>
                     <div class="mk4-ed">
                         <div class="mk4-tabs"><span class="on">hooks.ts</span><span>platform.ts</span></div>
                         <div class="mk4-code">
                             <div data-n="41"><span><span class="v">export const</span> notify = (text: <span class="g">string</span>) =&gt;</span></div>
-                            <div data-n="42"><span>    Effect.promise(() =&gt; $.ui.notify(text, { title: <span class="y">"risman"</span> }))</span></div>
+                            <div data-n="42"><span>    Effect.promise(() =&gt; $.ui.notify(text, { title: <span class="y">"apps"</span> }))</span></div>
                             <div data-n="43"><span>        .pipe(Effect.flatMap(sent =&gt;</span></div>
                             <div data-n="44"><span>            sent.isSent ? Effect.void : Effect.sync(() =&gt; $.ui.toast(text))))</span></div>
                             <div data-n="45"><span></span></div>
@@ -4081,7 +4081,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                             <div class="mk4-sub"><span class="g">●</span><span style="color: var(--term-fg)">running subagents</span></div>
                             <div class="mk4-sub" style="padding-left: 14px"><span>Explore · preflight rules</span><span class="tag e">AgentRow</span></div>
                             <div class="mk4-tree">
-                                <div class="mk4-tags"><span><b class="c">risman</b> · <b>Catalog.indd</b> has 2 overset frames</span><span class="tag p">tree above the dialog</span></div>
+                                <div class="mk4-tags"><span><b class="c">apps</b> · <b>Catalog.indd</b> has 2 overset frames</span><span class="tag p">tree above the dialog</span></div>
                                 <div class="mk4-tags"><svg class="mk4-spread" viewBox="0 0 112 52" aria-hidden="true"><rect class="pg" x="1" y="1" width="54" height="50" rx="1" /><rect class="pg" x="57" y="1" width="54" height="50" rx="1" /><rect class="hd" x="6" y="6" width="30" height="5" /><rect class="tx" x="6" y="15" width="44" height="3" /><rect class="ov" x="6" y="22" width="44" height="3" /><rect class="tx" x="6" y="29" width="38" height="3" /><rect class="hd" x="62" y="6" width="26" height="5" /><rect class="tx" x="62" y="15" width="44" height="3" /><rect class="tx" x="62" y="22" width="40" height="3" /><rect class="ov" x="62" y="29" width="44" height="3" /></svg><span class="d">pp. 3, 7</span><span class="tag p">Svg</span><span class="tag n">drawn as an image</span></div>
                                 <div class="mk4-tags"><span class="d"><b>12 pages</b> · 4.1 MB at press quality</span><span class="tag p">Markdown</span></div>
                             </div>
@@ -4097,7 +4097,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                 </div>
             </div>
 
-            <div class="mk-cap">Mobile app · a pane above the prompt · a quiet tool line and a band Progress · WezTerm and Zellij under auto: no channel, so risman toasts</div>
+            <div class="mk-cap">Mobile app · a pane above the prompt · a quiet tool line and a band Progress · WezTerm and Zellij under auto: no channel, so apps toasts</div>
             <div class="mk4-row r3">
                 <div class="mk4-phone">
                     <div class="notch"></div>
@@ -4105,13 +4105,13 @@ first</span><span class="tag p">Input · rows 2</span></div>
                         <div class="top">catalog export <span class="tag n">isFullscreen false</span></div>
                         <div class="mk4-pfeed">
                             <div class="mk4-bub">export the catalog</div>
-                            <div>● Bash nx run atelier:export</div>
+                            <div>● Bash nx run layout:export</div>
                             <div class="d">● Waiting on InDesign 2026</div>
                         </div>
                         <div class="mk4-ppane">
                             <div class="xr"><span class="mk4-tags"><span class="tag p">Pane</span><span class="tag n">above the prompt</span></span><span>✕</span></div>
                             <div class="bd">
-                                <div><span class="c">Atelier</span> Catalog.indd</div>
+                                <div><span class="c">Layout</span> Catalog.indd</div>
                                 <svg class="mk4-spread" viewBox="0 0 112 52" aria-hidden="true"><rect class="pg" x="1" y="1" width="54" height="50" rx="1" /><rect class="pg" x="57" y="1" width="54" height="50" rx="1" /><rect class="hd" x="6" y="6" width="30" height="5" /><rect class="tx" x="6" y="15" width="44" height="3" /><rect class="ov" x="6" y="22" width="44" height="3" /><rect class="tx" x="6" y="29" width="38" height="3" /><rect class="hd" x="62" y="6" width="26" height="5" /><rect class="tx" x="62" y="15" width="44" height="3" /><rect class="tx" x="62" y="22" width="40" height="3" /><rect class="ov" x="62" y="29" width="44" height="3" /></svg>
                                 <div class="mk4-tags"><span class="d">pp. 3, 7</span><span class="tag p">Svg</span><span class="tag n">web view</span></div>
                                 <div class="ln"><span class="nbtn pri">Fix overset</span><span class="nbtn">Later</span></div>
@@ -4133,9 +4133,9 @@ first</span><span class="tag p">Input · rows 2</span></div>
                             <div>● All five projects pass.</div>
                         </div>
                         <div class="mk4-pband">
-                            <div class="mk4-tags"><span class="c">function-hooks</span><span class="tag p">AbovePrompt</span></div>
+                            <div class="mk4-tags"><span class="c">guard</span><span class="tag p">AbovePrompt</span></div>
                             <div class="mk4-prog"></div>
-                            <div class="mk4-tags"><span class="d">hk 31/50</span><span class="tag p">Progress</span><span class="tag n">in draws</span></div>
+                            <div class="mk4-tags"><span class="d">lint 31/50</span><span class="tag p">Progress</span><span class="tag n">in draws</span></div>
                         </div>
                         <div class="mk4-pin">Reply…</div>
                     </div>
@@ -4144,13 +4144,13 @@ first</span><span class="tag p">Input · rows 2</span></div>
                 <div class="mk-win wz mk4-auto">
                     <div class="zj-bar"><span class="zj-chip">TAB [1] <i>2</i></span><span class="right"><span class="zj-run">● 3</span><span class="zj-idle">○ 1</span><span class="zj-cmd">› 1</span><span class="zj-chip session">MAIN</span></span></div>
                     <div class="zj-pane"><span class="zj-title">Catalog export for print</span>
-                        <div class="mk4-toasts"><div class="mk4-toast"><div class="hd"><span>risman</span><span class="tag p">$.ui.toast · fallback</span></div><div>Catalog.pdf exported</div></div></div>
+                        <div class="mk4-toasts"><div class="mk4-toast"><div class="hd"><span>apps</span><span class="tag p">$.ui.toast · fallback</span></div><div>Catalog.pdf exported</div></div></div>
                         <div class="mk-body">
                             <div class="ln"><span class="d">&gt;</span><span>export, then notify me</span></div>
-                            <div class="ln gap"><span class="c">●</span><span>risman(export)</span></div>
+                            <div class="ln gap"><span class="c">●</span><span>apps(export)</span></div>
                             <div class="mk-result">⎿  Catalog.pdf · 12 pages · 4.1 MB</div>
                             <div class="ln gap"><span class="c">●</span><span>Exported Catalog.pdf.</span></div>
-                            <div class="void mk4-tags"><span class="tag p">$.ui.notify · title risman</span><span class="tag n">preferredNotifChannel auto</span><span class="tag n">XTVERSION Zellij(4600) · no channel</span><span class="tag n">{ isSent: false, reason: 'no-channel' }</span></div>
+                            <div class="void mk4-tags"><span class="tag p">$.ui.notify · title apps</span><span class="tag n">preferredNotifChannel auto</span><span class="tag n">XTVERSION Zellij(4600) · no channel</span><span class="tag n">{ isSent: false, reason: 'no-channel' }</span></div>
                             <div></div>
                             <div class="mk-prompt"><span class="d">&gt;</span><span class="caret"></span></div>
                             <div class="mk-foot"><span class="d">? for shortcuts</span></div>
@@ -4160,7 +4160,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                 </div>
             </div>
 
-            <div class="mk-cap">macOS · preferredNotifChannel "iterm2" · OSC 9 raises Zellij attention, and events.lua turns it into a toast while WezTerm is unfocused</div>
+            <div class="mk-cap">macOS · preferredNotifChannel "iterm2" · OSC 9 raises Zellij attention, and a WezTerm event handler turns it into a toast while WezTerm is unfocused</div>
             <div class="mk4-mac">
                 <div class="mk4-mbar"><div><b>Xcode</b><span>File</span><span>Edit</span><span>View</span><span>Window</span></div><span>Fri 27 Nov 14:05</span></div>
                 <div class="mk-win wz mk4-bg">
@@ -4168,10 +4168,10 @@ first</span><span class="tag p">Input · rows 2</span></div>
                     <div class="zj-pane"><span class="zj-title">Catalog export for print</span>
                         <div class="mk-body">
                             <div class="ln d">&gt; export, then notify me</div>
-                            <div class="ln gap"><span class="c">●</span><span>risman(export)</span></div>
+                            <div class="ln gap"><span class="c">●</span><span>apps(export)</span></div>
                             <div class="mk-result">⎿  Catalog.pdf · 12 pages · 4.1 MB</div>
                             <div class="ln gap"><span class="c">●</span><span>Exported Catalog.pdf.</span></div>
-                            <div class="void mk4-tags"><span class="tag p">$.ui.notify · title risman</span><span class="tag n">OSC 9 written · nothing drawn here</span><span class="tag n">{ isSent: true, channel: 'iterm2' }</span></div>
+                            <div class="void mk4-tags"><span class="tag p">$.ui.notify · title apps</span><span class="tag n">OSC 9 written · nothing drawn here</span><span class="tag n">{ isSent: true, channel: 'iterm2' }</span></div>
                             <div></div>
                             <div class="mk-prompt"><span class="d">&gt;</span><span class="caret"></span></div>
                             <div class="mk-foot"><span class="d">? for shortcuts</span></div>
@@ -4181,7 +4181,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                 </div>
                 <div class="mk4-xwin"><div class="mk4-title"><i></i><i></i><i></i><span class="mid">Package.swift</span></div><div class="mk4-xlines"><i style="width: 62%"></i><i style="width: 80%"></i><i style="width: 44%"></i><i style="width: 70%"></i><i style="width: 56%"></i><i style="width: 76%"></i><i style="width: 48%"></i><i style="width: 66%"></i></div></div>
                 <div class="mk-banner"><span class="ic">W</span><div class="t">WezTerm<span>now</span></div><div class="ti">notice · Catalog export for print</div><div>tab 1 · Catalog.pdf exported</div></div>
-                <span class="tag n mk4-bantag">events.lua toast · WezTerm unfocused</span>
+                <span class="tag n mk4-bantag">toast · WezTerm unfocused</span>
             </div>
 
             <div class="mk-cap">Main screen in Zellij · CLAUDE_CODE_NO_FLICKER=0 · two inline panes as tabs above the prompt, a log row, the status and hint lines</div>
@@ -4191,12 +4191,12 @@ first</span><span class="tag p">Input · rows 2</span></div>
                 <div class="mk-body">
                     <div class="ln d">… earlier turns in scrollback</div>
                     <div class="ln"><span class="d">&gt;</span><span>export the catalog, then check the cover</span></div>
-                    <div class="ln gap"><span class="c">●</span><span>risman(export)</span></div>
+                    <div class="ln gap"><span class="c">●</span><span>apps(export)</span></div>
                     <div class="ln d">  ⎿ Catalog.pdf · 12 pages · 4.1 MB</div>
-                    <div class="ln d">risman: Photoshop 2026 opened cover.psd<span class="tag p">$.ui.log</span><span class="tag n">dim, not sent</span></div>
+                    <div class="ln d">apps: Photoshop 2026 opened cover.psd<span class="tag p">$.ui.log</span><span class="tag n">dim, not sent</span></div>
                     <div class="mk4-ipane">
                         <span class="xb">✕</span>
-                        <div class="mk-tabs"><span class="mk-tab on">Atelier</span><span class="mk-tab">risman</span><span class="tag p">Pane · inline</span><span class="tag n">tab row · 2 open</span><span class="tag n">close mark on the border</span></div>
+                        <div class="mk-tabs"><span class="mk-tab on">Layout</span><span class="mk-tab">apps</span><span class="tag p">Pane · inline</span><span class="tag n">tab row · 2 open</span><span class="tag n">close mark on the border</span></div>
                         <div class="bd">
                             <div class="ln"><span class="c">InDesign 2026</span><span>Catalog.indd · 12 pages · 2 overset</span></div>
                             <div class="ln d">p. 3 body text · p. 7 caption</div>
@@ -4204,7 +4204,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
                         </div>
                     </div>
                     <div class="mk-prompt"><span>&gt;</span><span class="caret"></span></div>
-                    <div class="ln d">Opus · ~/Developer/Rasm · main<span class="tag e">StatusLine</span></div>
+                    <div class="ln d">Opus · ~/Developer/project · main<span class="tag e">StatusLine</span></div>
                     <div class="ln d">? for shortcuts<span class="tag e">PromptHint</span></div>
                 </div>
                 </div>
@@ -4212,7 +4212,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
             </div>
         </div>
     </div>
-    <figcaption>Mockup 4 · other moments on the same surfaces: the desktop app mid-turn under a still ground with style rules, toasts, a menu on a code block and an interactive Svg's tooltip in its pane; VS Code drawing an Svg as an image in risman's ask tree; the mobile app with a pane above the prompt, a quiet tool line and a Progress it named in draws; risman's <code>$.ui.notify</code> twice in the owner's WezTerm and Zellij: under <code>auto</code> it answers <code>{ isSent: false, reason: 'no-channel' }</code>, since <code>auto</code> finds no terminal that notifies behind Zellij, which answers <code>XTVERSION</code> as <code>Zellij(4600)</code>, and risman's own code (the VS Code frame's lines 42 to 44) toasts instead; with <code>preferredNotifChannel</code> set to <code>iterm2</code> it writes OSC 9, Zellij marks the pane's attention (<code>! notice</code>, <code>R⌘ n</code> next), and while WezTerm is unfocused the owner's <code>events.lua</code> raises a Mac toast <code>notice · &lt;pane title&gt;</code>; and Zellij's main screen, under <code>CLAUDE_CODE_NO_FLICKER=0</code>, with two inline panes as tabs. The terminal chrome is the owner's, drawn for illustration as in Mockup 1. Coral tags mark what a plugin draws or calls, grey the engine rows a hook rewrites, dashed the engine's or host's own facts; the <a href="#readers">readers table</a> says who reads each.</figcaption>
+    <figcaption>Mockup 4 · other moments on the same surfaces: the desktop app mid-turn under a still ground with style rules, toasts, a menu on a code block and an interactive Svg's tooltip in its pane; VS Code drawing an Svg as an image in apps' ask tree; the mobile app with a pane above the prompt, a quiet tool line and a Progress it named in draws; apps' <code>$.ui.notify</code> twice in WezTerm and Zellij: under <code>auto</code> it answers <code>{ isSent: false, reason: 'no-channel' }</code>, since <code>auto</code> finds no terminal that notifies behind Zellij, which answers <code>XTVERSION</code> as <code>Zellij(4600)</code>, and apps' own code (the VS Code frame's lines 42 to 44) toasts instead; with <code>preferredNotifChannel</code> set to <code>iterm2</code> it writes OSC 9, Zellij marks the pane's attention (<code>! notice</code>, <code>R⌘ n</code> next), and while WezTerm is unfocused its event handler raises a Mac toast <code>notice · &lt;pane title&gt;</code>; and Zellij's main screen, under <code>CLAUDE_CODE_NO_FLICKER=0</code>, with two inline panes as tabs. The terminal chrome is drawn for illustration as in Mockup 1. Coral tags mark what a plugin draws or calls, grey the engine rows a hook rewrites, dashed the engine's or host's own facts; the <a href="#readers">readers table</a> says who reads each.</figcaption>
 </figure>
 
 </section>
@@ -4228,10 +4228,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
 #ideas-calls .idea dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 0.6rem; margin: 0; font-size: var(--step--1); }
 #ideas-calls .idea dt { font-family: var(--font-label); color: var(--muted); letter-spacing: 0.03em; }
 #ideas-calls .idea dd { margin: 0; min-width: 0; }
-#ideas-calls .plugins { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1rem; }
-#ideas-calls .plugins article { display: grid; gap: 0.5rem; align-content: start; padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
-#ideas-calls .plugins ul, #ideas-calls .rules { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; font-size: var(--step--1); }
-#ideas-calls .plugins h3 code { font-size: 0.95em; }
+#ideas-calls .rules { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; font-size: var(--step--1); }
 #ideas-calls td code { white-space: nowrap; }
 #ideas-calls .check { color: var(--muted); font-style: italic; }
 </style>
@@ -4282,7 +4279,7 @@ first</span><span class="tag p">Input · rows 2</span></div>
             <dt>When</dt><dd>Rewrites and refusals the person would otherwise miss</dd>
             <dt>Not when</dt><dd>Model must act on it, or it must outlast 4 s</dd>
         </dl>
-        <div class="term"><span class="toast"><span class="coral">function-hooks</span>
+        <div class="term"><span class="toast"><span class="coral">guard</span>
 fd -x over 75,066 results refused</span><span class="row dim">  Bash(fd . docs -t f -x wc -c {})</span><span class="row red">  ⎿ refused: more than 1000 results</span></div>
     </article>
 
@@ -4295,7 +4292,7 @@ fd -x over 75,066 results refused</span><span class="row dim">  Bash(fd . docs -
             <dt>When</dt><dd>App waits on a person: save dialog, hang, crash</dd>
             <dt>Not when</dt><dd>Person is mid-turn at the prompt; <code>isSent: false</code> (<code>disabled</code>, <code>no-channel</code>) falls back to toast</dd>
         </dl>
-        <div class="term"><span class="row dim">macOS banner, top right of screen</span><span class="pane"><b>Atelier · InDesign</b>
+        <div class="term"><span class="row dim">macOS banner, top right of screen</span><span class="pane"><b>Layout · InDesign</b>
 Save changes to brochure.indd?</span><span class="row dim">isSent false → toast in transcript corner</span></div>
     </article>
 
@@ -4305,7 +4302,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
         <dl>
             <dt>Purpose</dt><dd>One live notification per open ask, retracted when answered</dd>
             <dt>Content</dt><dd><code>key</code> unique in plugin; resend under same key replaces it on a client</dd>
-            <dt>When</dt><dd>Risman rows appear and disappear with app state</dd>
+            <dt>When</dt><dd>Apps rows appear and disappear with app state</dd>
             <dt>Not when</dt><dd>Terminal channel alone: terminals ignore <code>key</code> and raise each send</dd>
         </dl>
         <div class="term"><span class="row">notify("Photoshop stopped answering", <span class="yellow">{ key: "ps:hang" }</span>)</span><span class="row dim">… app recovers …</span><span class="row">cancelNotify(<span class="yellow">"ps:hang"</span>)</span></div>
@@ -4332,7 +4329,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>When</dt><dd>Watching 2 background tasks, linked to 3 apps</dd>
             <dt>Not when</dt><dd>Faults or outages: a line that waits for a later success to clear reads as noise</dd>
         </dl>
-        <div class="term"><span class="prompt">&gt; <span class="dim">▌</span></span><span class="row yellow">risman: 3 apps linked · 1 ask open</span><span class="row dim">? for shortcuts</span></div>
+        <div class="term"><span class="prompt">&gt; <span class="dim">▌</span></span><span class="row yellow">apps: 3 apps linked · 1 ask open</span><span class="row dim">? for shortcuts</span></div>
     </article>
 
     <article class="idea">
@@ -4356,7 +4353,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>When</dt><dd>Person scrolls back to see what a mod did</dd>
             <dt>Not when</dt><dd>Row must sit at a fixed point or carry controls: use <code>$.ui.place</code></dd>
         </dl>
-        <div class="term"><span class="row">⏺ Edit(memory/claude-code-mods-ui.md)</span><span class="row dim">  dreamweave: MEMORY.md regenerated, 1 line added</span></div>
+        <div class="term"><span class="row">⏺ Edit(memory/release-steps.md)</span><span class="row dim">  recall: MEMORY.md regenerated, 1 line added</span></div>
     </article>
 
     <article class="idea">
@@ -4365,10 +4362,10 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
         <dl>
             <dt>Purpose</dt><dd>Explains a mod's change while the person approves the call</dd>
             <dt>Content</dt><dd>One line keyed by <code>tool_use_id</code>, removed when the call resolves</dd>
-            <dt>When</dt><dd>function-hooks rewrote the command now asking permission</dd>
+            <dt>When</dt><dd>guard rewrote the command now asking permission</dd>
             <dt>Not when</dt><dd>No dialog is open: the call is refused</dd>
         </dl>
-        <div class="term"><span class="pane"><span class="row">Bash command</span><span class="row">  fd -X wc -c</span><span class="row coral">function-hooks: -x became -X, one wc for all paths</span><span class="row">❯ 1. Yes   2. No</span></span></div>
+        <div class="term"><span class="pane"><span class="row">Bash command</span><span class="row">  fd -X wc -c</span><span class="row coral">guard: -x became -X, one wc for all paths</span><span class="row">❯ 1. Yes   2. No</span></span></div>
     </article>
 
     <article class="idea">
@@ -4392,7 +4389,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>When</dt><dd>Person asked for it, or the terminal is 144 columns wide unasked (110 once asked)</dd>
             <dt>Not when</dt><dd>A single fact: a toast or band row costs less space</dd>
         </dl>
-        <div class="term"><span class="pane"><span class="row coral">risman · apps</span><span class="row">InDesign   <span class="yellow">ask open</span></span><span class="row">Photoshop  <span class="red">not answering 42 s</span></span><span class="row">Illustrator <span class="green">idle</span></span></span></div>
+        <div class="term"><span class="pane"><span class="row coral">apps · apps</span><span class="row">InDesign   <span class="yellow">ask open</span></span><span class="row">Photoshop  <span class="red">not answering 42 s</span></span><span class="row">Illustrator <span class="green">idle</span></span></span></div>
     </article>
 
     <article class="idea">
@@ -4416,7 +4413,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>When</dt><dd>Build or index result belongs where it happened</dd>
             <dt>Not when</dt><dd>It must survive <code>--resume</code> or reach the model: neither holds it</dd>
         </dl>
-        <div class="term"><span class="row">⏺ dreamweave</span><span class="pane"><span class="row green">memory index · 42 files · 0 refused</span><span class="row dim">macos-spawn-storms added</span></span></div>
+        <div class="term"><span class="row">⏺ recall</span><span class="pane"><span class="row green">memory index · 42 files · 0 refused</span><span class="row dim">release-steps added</span></span></div>
     </article>
 
     <article class="idea">
@@ -4426,9 +4423,9 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>Purpose</dt><dd>Repaints a mounted <code>Raster</code>'s cells or swaps a keyed <code>Image</code>'s source; the terminal alone has both</dd>
             <dt>Content</dt><dd>Cells at the mounted size, each a glyph and two colors, or a new source; up to 120 a second taken</dd>
             <dt>When</dt><dd>Window capture of the app an agent drives: <code>Raster</code> cells on the terminal; <code>Image</code> pixels in kitty or Ghostty outside Zellij, or iTerm2 3.5+ for bytes in fullscreen, tmux 3.3+ for bytes with <code>allow-passthrough</code> and <code>focus-events</code> on</dd>
-            <dt>Not when</dt><dd>Size changes, a redraw; desktop, VS Code or mobile, none of which has <code>Raster</code> or <code>Image</code>; pixels inside Zellij, which drops image sequences, so the owner's WezTerm shows none, and WezTerm draws the <code>alt</code> outside it too</dd>
+            <dt>Not when</dt><dd>Size changes, a redraw; desktop, VS Code or mobile, none of which has <code>Raster</code> or <code>Image</code>; pixels inside Zellij, which drops image sequences, so WezTerm running it shows none, and WezTerm draws the <code>alt</code> outside it too</dd>
         </dl>
-        <div class="term"><span class="pane"><span class="row dim">Rasad · Finder window · Raster cells</span><span class="row">▓▓▓▓▒▒░░░░▒▒▓▓</span><span class="row">▓▒░  capture  ░▒▓</span></span></div>
+        <div class="term"><span class="pane"><span class="row dim">Desktop · Finder window · Raster cells</span><span class="row">▓▓▓▓▒▒░░░░▒▒▓▓</span><span class="row">▓▒░  capture  ░▒▓</span></span></div>
     </article>
 
     <article class="idea">
@@ -4488,7 +4485,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>When</dt><dd><code>session.start</code>, since <code>--resume</code> keeps none</dd>
             <dt>Not when</dt><dd><code>clear</code> on start or reload: it wipes another plugin's theme</dd>
         </dl>
-        <div class="term"><span class="row dim">desktop app</span><span class="pane"><span class="row violet">backdrop: Rasm ink grid</span></span></div>
+        <div class="term"><span class="row dim">desktop app</span><span class="pane"><span class="row violet">backdrop: ink grid</span></span></div>
     </article>
 
     <article class="idea">
@@ -4500,7 +4497,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>When</dt><dd>App event while the agent is mid-turn</dd>
             <dt>Not when</dt><dd>Agent is idle: nothing reads it until a turn starts</dd>
         </dl>
-        <div class="term"><span class="row">⏺ Bash(nx build Atelier)</span><span class="row dim">  ⎿ running…</span><span class="row violet">  ↳ risman: InDesign asks "Save changes?"</span></div>
+        <div class="term"><span class="row">⏺ Bash(nx build layout)</span><span class="row dim">  ⎿ running…</span><span class="row violet">  ↳ apps: InDesign asks "Save changes?"</span></div>
     </article>
 
     <article class="idea">
@@ -4512,7 +4509,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>When</dt><dd>Record must persist in the transcript file</dd>
             <dt>Not when</dt><dd>Model must know it: use a user row</dd>
         </dl>
-        <div class="term"><span class="row dim">※ dreamweave: index regenerated after turn</span><span class="prompt">&gt; ▌</span></div>
+        <div class="term"><span class="row dim">※ recall: index regenerated after turn</span><span class="prompt">&gt; ▌</span></div>
     </article>
 
     <article class="idea">
@@ -4524,7 +4521,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
             <dt>When</dt><dd>App ask, hang, crash, or exit while nobody types</dd>
             <dt>Not when</dt><dd>Status updates: each one costs a model turn</dd>
         </dl>
-        <div class="term"><span class="row violet">&gt; The risman plugin sent a message</span><span class="row">  Photoshop stopped answering for 42 s</span><span class="row dim">✻ Sauteing… (2s)</span></div>
+        <div class="term"><span class="row violet">&gt; The apps plugin sent a message</span><span class="row">  Photoshop stopped answering for 42 s</span><span class="row dim">✻ Sauteing… (2s)</span></div>
     </article>
 
     <article class="idea">
@@ -4539,48 +4536,6 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
         <div class="term"><span class="row dim">→ agent rebuild-fork</span><span class="row">  Task b839 ended: exit 0, peak 1296 processes</span></div>
     </article>
 
-</div>
-
-<h3>For our plugins</h3>
-<div class="plugins">
-    <article>
-        <h3><code>function-hooks</code></h3>
-        <ul>
-            <li>Keep refusals in <code>deny</code>: the agent must change the command</li>
-            <li>Add <code>$.ui.toast</code> for spawn-storm refusals and rewrites, so the person sees what changed</li>
-            <li>Add <code>$.ui.notice</code> when a rewritten call opens a permission dialog</li>
-            <li>Keep policy faults in <code>$.ui.log</code> with <code>{ to: 'debug' }</code>, no pinned line</li>
-            <li>Send task watcher facts by <code>$.session.append</code> while the agent is busy, <code>$.prompt.submit</code> or <code>$.session.send</code> only when idle</li>
-        </ul>
-    </article>
-    <article>
-        <h3><code>risman</code></h3>
-        <ul>
-            <li>Keep one keyed <code>$.ui.notify</code> per open ask, <code>$.ui.cancelNotify</code> on close</li>
-            <li>Fall back to <code>$.ui.toast</code> when notify resolves <code>isSent: false</code></li>
-            <li>Keep band buttons; add <code>Copy</code> and <code>Show</code> actions through <code>$.ui.copy</code> and <code>$.ui.view</code></li>
-            <li>Offer an apps pane through <code>$.ui.open</code> on the person's band press, never unasked below 144 columns</li>
-            <li>Wake by <code>$.prompt.submit</code> for asks, hangs, crashes, exits alone</li>
-        </ul>
-    </article>
-    <article>
-        <h3><code>dreamweave</code></h3>
-        <ul>
-            <li>Index failures stay model-facing: the agent fixes the memory file</li>
-            <li>Index successes move to <code>$.ui.log</code> or a system row: the model gains nothing from them</li>
-            <li>Keep <code>$.ui.invalidate('prompt.context')</code> after each regeneration</li>
-            <li>Place one <code>$.ui.place</code> card per turn instead of repeated reports</li>
-        </ul>
-    </article>
-    <article>
-        <h3><code>terminal</code></h3>
-        <ul>
-            <li>Atuin and zellij failures show today as the engine's red hook line</li>
-            <li>Module hooks sit above settings hooks on <code>classic.PreToolUse</code>, so a module hook can watch the chain beneath it</li>
-            <li>Proposal: report a failed atuin or zellij hook through <code>$.ui.toast</code> and <code>$.ui.log</code></li>
-            <li class="check">Open check: how a failing settings command hook reaches a module hook's <code>next(e)</code></li>
-        </ul>
-    </article>
 </div>
 
 <h3>Model channels done right</h3>
@@ -4626,10 +4581,8 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
 #ideas-surfaces .sk-btn { border: 1px solid var(--term-line); padding-inline: 0.6ch; white-space: pre; }
 #ideas-surfaces .sk-pane { border: 1px solid var(--term-line); padding: 2px 4px; display: grid; gap: 1px; }
 #ideas-surfaces .sk-menu { justify-self: start; border: 1px solid var(--term-line); background: var(--term-panel); padding: 2px 6px; display: grid; gap: 1px; }
-#ideas-surfaces .plugins { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 1rem; }
-#ideas-surfaces .plugin { display: grid; gap: 0.5rem; align-content: start; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; }
-#ideas-surfaces .plugin ul, #ideas-surfaces .rules { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; font-size: var(--step--1); }
-#ideas-surfaces .plugin li, #ideas-surfaces .rules li { min-width: 0; }
+#ideas-surfaces .rules { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; font-size: var(--step--1); }
+#ideas-surfaces .rules li { min-width: 0; }
 #ideas-surfaces h3.sub { font-size: var(--step-1); margin-top: 0.5rem; }
 </style>
 
@@ -4692,10 +4645,10 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <dl class="lines">
         <div><dt>Purpose</dt><dd>Answer a blocking app dialog without leaving the terminal</dd></div>
         <div><dt>Content</dt><dd>One row per waiting dialog: app, question, one <code>Button</code> per answer with a hotkey</dd></div>
-        <div><dt>When</dt><dd>risman reports a modal ask (InDesign save prompt); not for progress or finished events, which belong to a meter or log</dd></div>
+        <div><dt>When</dt><dd>apps reports a modal ask (InDesign save prompt); not for progress or finished events, which belong to a meter or log</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
-        <div class="sk-line dim">● risman delivered InDesign event</div>
+        <div class="sk-line dim">● apps delivered InDesign event</div>
         <div class="sk-row sk-hit"><span><span class="coral">InDesign</span> Save changes to Brochure.indd?</span><span class="dim">[-]</span></div>
         <div class="sk-row sk-hit"><span><span class="sk-btn">1 Save</span> <span class="sk-btn">2 Don't Save</span> <span class="sk-btn">3 Cancel</span></span><span></span></div>
         <div class="sk-line sk-prompt">&gt; </div>
@@ -4745,7 +4698,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     </dl>
     <div class="term" aria-hidden="true">
         <div class="sk-line sk-prompt">&gt; </div>
-        <div class="sk-line sk-hit dim">Rasm · main · <span class="blue">2 tasks watched</span> · <span class="coral">InDesign linked</span></div>
+        <div class="sk-line sk-hit dim">project · main · <span class="blue">2 tasks watched</span> · <span class="coral">InDesign linked</span></div>
         <div class="sk-line dim">? for shortcuts</div>
     </div>
 </article>
@@ -4756,7 +4709,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <dl class="lines">
         <div><dt>Purpose</dt><dd>Teach the band keys exactly while a row waits</dd></div>
         <div><dt>Content</dt><dd><code>tail</code> drawn dim after the engine's line; terminal alone draws it</dd></div>
-        <div><dt>When</dt><dd>A risman ask sits in the band; not as a second status line, as a rewritten <code>hint</code> drops the engine's pills</dd></div>
+        <div><dt>When</dt><dd>An apps ask sits in the band; not as a second status line, as a rewritten <code>hint</code> drops the engine's pills</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
         <div class="sk-line"><span class="coral">InDesign</span> Save changes?  <span class="sk-btn">1 Save</span></div>
@@ -4785,7 +4738,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <dl class="lines">
         <div><dt>Purpose</dt><dd>Explain a pause a hook causes before the tool starts</dd></div>
         <div><dt>Content</dt><dd><code>message</code> for the step, engine keeps time and tokens</dd></div>
-        <div><dt>When</dt><dd>function-hooks counts <code>fd -x</code> results or reads the Nx graph; not every call, as the engine's word already animates</dd></div>
+        <div><dt>When</dt><dd>guard counts <code>fd -x</code> results or reads the Nx graph; not every call, as the engine's word already animates</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
         <div class="sk-line">● Bash(fd . docs -x wc -c {})</div>
@@ -4795,7 +4748,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
 </article>
 
 <article class="idea">
-    <h3>Spinner tips from our rules</h3>
+    <h3>Spinner tips from fired rules</h3>
     <div class="meta"><code>on('ui.tip', () =&gt; ({ id, text }))</code><span class="chip person">person</span></div>
     <dl class="lines">
         <div><dt>Purpose</dt><dd>Teach the person a rule between turns</dd></div>
@@ -4829,7 +4782,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <h3>Rewrite shown on the call row</h3>
     <div class="meta"><code>on('ui.render', { component: 'ToolUse' }, …)</code><span class="chip person">person</span></div>
     <dl class="lines">
-        <div><dt>Purpose</dt><dd>Let the person see what function-hooks changed in a command</dd></div>
+        <div><dt>Purpose</dt><dd>Let the person see what guard changed in a command</dd></div>
         <div><dt>Content</dt><dd>One dim line under the engine's row: rule name and the edit</dd></div>
         <div><dt>When</dt><dd>Any rewrite or batching; the model already reads the rule's note through <code>context</code>, and this row changes the drawing alone</dd></div>
     </dl>
@@ -4844,7 +4797,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <h3>Report-line fences as tables</h3>
     <div class="meta"><code>on('ui.render', { component: 'CodeBlock', props: { language: 'report' } }, …)</code><span class="chip person">person</span></div>
     <dl class="lines">
-        <div><dt>Purpose</dt><dd>Draw our <code>label: value</code> reports aligned</dd></div>
+        <div><dt>Purpose</dt><dd>Draw <code>label: value</code> reports aligned</dd></div>
         <div><dt>Content</dt><dd>Own tree from <code>source</code> once <code>isClosed</code>; stored message and <code>/copy</code> keep the source</dd></div>
         <div><dt>When</dt><dd>Fences tagged for the format; terminal alone; sources past 20000 characters fall back to text</dd></div>
     </dl>
@@ -4860,7 +4813,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <h3>Delivered events look delivered</h3>
     <div class="meta"><code>on('ui.render', { component: 'UserMessage' }, …)</code><span class="chip person">person</span></div>
     <dl class="lines">
-        <div><dt>Purpose</dt><dd>Tell risman and task-watcher messages apart from the person's typing</dd></div>
+        <div><dt>Purpose</dt><dd>Tell apps and task-watcher messages apart from the person's typing</dd></div>
         <div><dt>Content</dt><dd>Row drawn by <code>origin</code>, <code>task</code>, or <code>from</code>; the stored message and the model's framing stay as they were</dd></div>
         <div><dt>When</dt><dd>Rows a plugin submitted or appended; not the person's own prompts</dd></div>
     </dl>
@@ -4907,11 +4860,11 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <dl class="lines">
         <div><dt>Purpose</dt><dd>Show the person which <code>MEMORY.md</code> lines a write changed</dd></div>
         <div><dt>Content</dt><dd>Body for a row <code>$.ui.place</code> put at transcript end; read <code>plugin</code> beside <code>id</code></dd></div>
-        <div><dt>When</dt><dd>dreamweave regenerates the index; display only, outside fullscreen a compaction ends the row</dd></div>
+        <div><dt>When</dt><dd>recall regenerates the index; display only, outside fullscreen a compaction ends the row</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
-        <div class="sk-line">● Write(memory/claude-code-mods-ui.md)</div>
-        <div class="sk-line sk-hit"><span class="green">+ claude-code-mods-ui</span> <span class="dim">Drawing or messaging from…</span></div>
+        <div class="sk-line">● Write(memory/release-steps.md)</div>
+        <div class="sk-line sk-hit"><span class="green">+ release-steps</span> <span class="dim">Cutting a release…</span></div>
         <div class="sk-line sk-hit dim">  index 72 lines · commit 856a257</div>
     </div>
 </article>
@@ -4926,7 +4879,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     </dl>
     <div class="term" aria-hidden="true">
         <div class="sk-pane sk-hit">
-            <div class="sk-line dim">risman · apps</div>
+            <div class="sk-line dim">apps · apps</div>
             <div class="sk-line"><span class="coral">InDesign </span> ask   Save changes?</div>
             <div class="sk-line"><span class="blue">Premiere </span> export 62%</div>
             <div class="sk-line"><span class="red">Photoshop</span> hang  40 s</div>
@@ -4944,9 +4897,9 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
         <div><dt>When</dt><dd>Memory approval with the index line preview; not for long bodies, which the reply holds</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
-        <div class="sk-line sk-hit dim">index line · Drawing or messaging from a Claude Code mod…</div>
+        <div class="sk-line sk-hit dim">index line · Cutting a release from main…</div>
         <div class="sk-line">Save this memory?</div>
-        <div class="sk-line">❯ <span class="coral">claude-code-mods-ui</span></div>
+        <div class="sk-line">❯ <span class="coral">release-steps</span></div>
         <div class="sk-line">  None</div>
     </div>
 </article>
@@ -4960,7 +4913,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
         <div><dt>When</dt><dd>Right-click on a command (search atuin for it) or a path (open in its app); desktop alone</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
-        <div class="sk-line">● Bash(nx run @rasm/react-controls:test--vitest)</div>
+        <div class="sk-line">● Bash(nx run @acme/controls:test)</div>
         <div class="sk-menu sk-hit">
             <div class="sk-line">Search atuin for this command</div>
             <div class="sk-line dim">last run 13:50, exit 0</div>
@@ -4978,7 +4931,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
         <div><dt>When</dt><dd>Terminal sessions where rows are scarce; props are read-only and the logo shows until the first answer</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
-        <div class="sk-line sk-hit"><span class="coral">✻</span> Claude Code 2.1.332 · Opus 5.5 · ~/Developer/Rasm</div>
+        <div class="sk-line sk-hit"><span class="coral">✻</span> Claude Code 2.1.332 · Opus 5.5 · ~/Developer/project</div>
         <div class="sk-line dim">  ⎿ /model to change</div>
         <div class="sk-line sk-prompt">&gt; </div>
     </div>
@@ -4988,13 +4941,13 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <h3>Quiet engine upsells</h3>
     <div class="meta"><code>on('ui.offer', { kind: 'upsell' }, () =&gt; ({ isShown: false }))</code><span class="chip engine">engine</span></div>
     <dl class="lines">
-        <div><dt>Purpose</dt><dd>Keep the toast stack for our own facts</dd></div>
+        <div><dt>Purpose</dt><dd>Keep the toast stack for plugin facts</dd></div>
         <div><dt>Content</dt><dd><code>{ isShown: false }</code> per offer kind; answer kept until plugins change</dd></div>
         <div><dt>When</dt><dd>Upsell and hint toasts; warnings, results, and pinned notices never raise it</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
         <div class="sk-row"><span class="dim">● Read(plan.md)</span><span class="sk-hit dim"><s>Try the desktop app</s></span></div>
-        <div class="sk-row"><span></span><span class="coral">risman · InDesign saved</span></div>
+        <div class="sk-row"><span></span><span class="coral">apps · InDesign saved</span></div>
         <div class="sk-line sk-prompt">&gt; </div>
     </div>
 </article>
@@ -5044,48 +4997,6 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     </div>
 </article>
 
-</div>
-
-<h3 class="sub">For our plugins</h3>
-<div class="plugins">
-    <div class="plugin">
-        <h3>function-hooks</h3>
-        <ul>
-            <li><code>ToolUse</code> line naming each rewrite, as the person sees no rewrite today and the model already reads the note</li>
-            <li><code>Spinner</code> <code>message</code> while a rule spawns a counter or reads the Nx graph, as those waits look like hangs</li>
-            <li><code>ui.tip</code> for rules that fired this session, so the person learns batching without reading notes</li>
-            <li><code>TurnDuration</code> count of rewrites and refusals per turn, terminal alone</li>
-            <li>No <code>StatusLine</code> or <code>$.ui.status</code>: faults go to the debug log, as nobody acts on them</li>
-        </ul>
-    </div>
-    <div class="plugin">
-        <h3>risman</h3>
-        <ul>
-            <li>Band rows (<code>AbovePrompt</code>) for asks and hangs alone, progress moved out</li>
-            <li><code>AbovePromptList</code> puts hangs, then asks, then the rest</li>
-            <li><code>BesidePrompt</code> meter for exports and renders, terminal fullscreen and desktop</li>
-            <li><code>PromptHint</code> <code>tail</code> naming ctrl+x tab while a row waits</li>
-            <li><code>UserMessage</code> drawing for delivered events, so appended rows read as app events</li>
-            <li><code>Pane</code> app console on request, <code>widget</code> glance on desktop</li>
-        </ul>
-    </div>
-    <div class="plugin">
-        <h3>dreamweave</h3>
-        <ul>
-            <li><code>Placed</code> row with changed index lines after each regeneration, person-only</li>
-            <li><code>AskUserQuestion</code> wrapper with the index line preview at approval time</li>
-            <li><code>prompt.context</code> block on failure alone, as now, invalidated once fixed</li>
-            <li><code>session.append</code> at turn end only when the index changed, as now</li>
-        </ul>
-    </div>
-    <div class="plugin">
-        <h3>terminal</h3>
-        <ul>
-            <li><code>ContextMenu</code> row searching atuin for a command, desktop alone</li>
-            <li>Command hook failures stay engine lines until a mod hook carries them; toast work belongs to the follow-up agent</li>
-            <li><code>StatusLine</code> segment only if the person wants zellij session facts beside their own command output</li>
-        </ul>
-    </div>
 </div>
 
 <h3 class="sub">Model-facing answers done right</h3>

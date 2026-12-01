@@ -12,7 +12,6 @@ argument-hint: "[query or channel]"
 - Paging: `--per` accepts 1–100, `meta.has_more_pages` and `meta.next_page` decide the next `--page`
 - Identity: channels, users, and groups take a slug or ID, blocks, connections, and comments take a numeric ID
 - Failure: `--json` writes `{"error","code","type"}` to stderr, exit `2` unauthorized, `3` not found, `4` invalid, `5` rate limited, `6` forbidden
-- Version: Forge installs the newest release machine-wide at each switch, `arena update` changes nothing it runs
 
 | [INDEX] | [TASK]                                  | [OPERATION]                                                 |
 | :-----: | :-------------------------------------- | :---------------------------------------------------------- |
@@ -65,7 +64,7 @@ arena channel contents <slug> --sort position_asc --per 100 --page <n> --json \
     | jq -r '.data[] | [.id, .type, .title, .connection.id] | @tsv'
 
 # Block image at a viewable size
-curl -fsSL --create-dirs -o '.artifacts/search/arena/<id>.jpg' \
+curl -fsSL --create-dirs -o '<dir>/<id>.jpg' \
     "$(arena block <id> --json | jq -r '.image.medium.src')"
 
 # Channels holding a block, own channels excluded
@@ -80,7 +79,7 @@ arena group contents <slug> --json | jq -r '.data[] | [.id, .type, .title] | @ts
 
 ```bash
 # Channel images on disk, run summary
-arena download <slug> '.artifacts/search/arena/<slug>' --type Image --size medium --json \
+arena download <slug> '<dir>/<slug>' --type Image --size medium --json \
     | jq -c 'select(.type == "completed") | .summary'
 ```
 

@@ -38,7 +38,9 @@ function(add_fuzz_test name)
         target_link_options(${name} PRIVATE -fsanitize=fuzzer)
         add_test(
             NAME ${name}
-            COMMAND ${name} -runs=${fuzz_RUNS} -create_missing_dirs=1 "${CMAKE_CURRENT_BINARY_DIR}/${name}-corpus" "${CMAKE_CURRENT_SOURCE_DIR}/${fuzz_CORPUS}"
+            COMMAND
+                ${name} -runs=${fuzz_RUNS} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${name}-" "${CMAKE_CURRENT_BINARY_DIR}/${name}-corpus"
+                "${CMAKE_CURRENT_SOURCE_DIR}/${fuzz_CORPUS}"
         )
         set_tests_properties(${name} PROPERTIES LABELS fuzz)
     else()

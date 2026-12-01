@@ -4,9 +4,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
-using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Quantization;
 
@@ -17,15 +15,12 @@ public sealed record Quantizer {
 
     public float MaxCode { get; }
 
-    public LevelRange Clipping => new(0.5f / MaxCode, (MaxCode - 0.5f) / MaxCode);
-
     public static Fin<Quantizer> Validated(int levels) => Fault.Unless(levels >= 2, ImagingReason.Range, levels).Map(_ => new Quantizer(levels));
 
     internal void Coded(ReadOnlySpan<float> values, Span<float> codes) {
-        TensorPrimitives.Multiply(values, MaxCode, codes);
-        TensorPrimitives.Add(codes, 0.5f, codes);
-        TensorPrimitives.Clamp(codes, 0f, MaxCode, codes);
-        TensorPrimitives.Truncate(codes, codes);
+        TensorPrimitives.Clamp(values, 0f, 1f, codes);
+        TensorPrimitives.Multiply(codes, MaxCode, codes);
+        TensorPrimitives.Round(codes, MidpointRounding.AwayFromZero, codes);
     }
 }
 
@@ -39,46 +34,40 @@ public sealed partial class OutputDepth {
     public static readonly OutputDepth Float16 = Floating<Half>();
     public static readonly OutputDepth Float32 = Floating<float>();
 
-    public int Bits { get; }
-
-    public int SampleBytes { get; }
+    internal int Bits { get; }
 
     public Option<Quantizer> Levels { get; }
 
     private readonly Action<ReadOnlySpan<float>, Span<byte>> store;
 
-    public long RowBytes(int width, bool alpha) => (((long)width * (alpha ? 4 : 3) * Bits) + 7) / 8;
+    internal int SampleBytes => (Bits + 7) / 8;
 
-    internal Fin<Unit> Buffered(int width, bool alpha) => Fault.Unless(RowBytes(width, alpha) <= System.Array.MaxLength, ImagingReason.Oversize, (width, alpha));
-
-    public void Encode(ReadOnlySpan<Vector4> row, bool alpha, Span<byte> destination) {
-        int channels = alpha ? 4 : 3;
-        using SpanOwner<float> samples = SpanOwner<float>.Allocate(channels * row.Length);
-        MemoryMarshal.Cast<Vector4, float>(row).AsSpan2D(row.Length, 4)[.., ..channels].CopyTo(samples.Span.AsSpan2D(row.Length, channels));
+    internal void Encode(ReadOnlySpan<float> samples, Span<byte> destination) {
+        using SpanOwner<float> codes = SpanOwner<float>.Allocate(Levels.IsSome ? samples.Length : 0);
         foreach (Quantizer levels in Levels.ToSpan())
-            levels.Coded(samples.Span, samples.Span);
-        store(samples.Span, destination);
+            levels.Coded(samples, codes.Span);
+        store(Levels.IsSome ? codes.Span : samples, destination);
     }
 
-    public void ToBigEndian(Span<byte> words) {
-        if (Bits == 8 * SampleBytes && SampleBytes is 2)
+    internal void ToBigEndian(Span<byte> words) {
+        if (Bits is 16)
             BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, ushort>(words), MemoryMarshal.Cast<byte, ushort>(words));
-        else if (Bits == 8 * SampleBytes && SampleBytes is 4)
+        else if (Bits is 32)
             BinaryPrimitives.ReverseEndianness(MemoryMarshal.Cast<byte, uint>(words), MemoryMarshal.Cast<byte, uint>(words));
     }
 
     private static OutputDepth Integer<T>(int bits) where T : unmanaged, IBinaryInteger<T>, IUnsignedNumber<T> =>
-        new(string.Create(CultureInfo.InvariantCulture, $"uint{bits}"), bits, Unsafe.SizeOf<T>(), Quantizer.Validated(1 << bits).ToOption(),
+        new(string.Create(CultureInfo.InvariantCulture, $"uint{bits}"), bits, Quantizer.Validated(1 << bits).ThrowIfFail(),
             bits == 8 * Unsafe.SizeOf<T>() ? static (codes, destination) => TensorPrimitives.ConvertSaturating(codes, MemoryMarshal.Cast<byte, T>(destination)) : (codes, destination) => Packed(codes, destination, bits));
 
     private static OutputDepth Floating<T>() where T : unmanaged, IFloatingPointIeee754<T> =>
-        new(string.Create(CultureInfo.InvariantCulture, $"float{8 * Unsafe.SizeOf<T>()}"), 8 * Unsafe.SizeOf<T>(), Unsafe.SizeOf<T>(), None,
+        new(string.Create(CultureInfo.InvariantCulture, $"float{8 * Unsafe.SizeOf<T>()}"), 8 * Unsafe.SizeOf<T>(), None,
             static (samples, destination) => TensorPrimitives.ConvertSaturating(samples, MemoryMarshal.Cast<byte, T>(destination)));
 
     private static void Packed(ReadOnlySpan<float> codes, Span<byte> destination, int bits) {
         (ulong held, int filled, int at) = (0UL, 0, 0);
         foreach (float code in codes) {
-            held = (held << bits) | (ulong)code;
+            held = (held << bits) | ulong.CreateSaturating(code);
             filled += bits;
             BinaryPrimitives.WriteUInt16BigEndian(destination[at..], (ushort)(((held << 16) >> filled) & ushort.MaxValue));
             (at, filled) = (at + (filled >> 3), filled & 7);

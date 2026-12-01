@@ -365,7 +365,7 @@ Classes hold their data with operations reading one instance as methods and gett
 - Libraries return a layer or effect their entry point runs, require platform services, and leave the platform layer and runtime to that entry point
 - Package types pass whole, and consumers read returned host handles and the context a host passes its callback, a re-read from source restating them
 - Built-ins of the pinned Node (`findPackageJSON`, `crypto.hash`, `node:net` `BoundSocket`) replace a package, a shell-out, or a parse of tool output
-- Darwin system calls without a `node:` module go through service `Darwin` of `@rasm/darwin`, one `node:ffi` symbol image, in place of a spawned tool
+- Darwin system calls without a `node:` module go through one service over a `node:ffi` symbol image, in place of a spawned tool
 - Tool facts come from the tool's own resolution decoded through a schema (`calculateConfigForFile`, `rustc --print`, `jscpd --debug`)
 - Models of a tool's config search, regexes over its human output, and tests of its error wording restate that resolution
 - Host process-global defaults (`GlobalWorkerOptions.workerSrc`) stay unset, each instance taking the value through its constructor option

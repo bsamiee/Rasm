@@ -1,11 +1,12 @@
 #!/usr/bin/env dotnet
-#:package Grasshopper
-#:package Grasshopper2
-#:package LanguageExt.Core
-#:package ModelContextProtocol.Core
-#:package RhinoCommon
+#:package Grasshopper@9.0.26300.9401
+#:package Grasshopper2@9.0.26300.9401
+#:package LanguageExt.Core@5.0.0-beta-78
+#:package ModelContextProtocol.Core@2.4.0
+#:package RhinoCommon@9.0.26300.9401
+#:property ManagePackageVersionsCentrally=false
 #:property PublishAot=false
-#:property TargetFramework=$(RepoTargetFramework)
+#:property TargetFramework=net10.0
 
 using System.Collections;
 using System.Collections.Generic;
@@ -17,12 +18,15 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Grasshopper;
 using Grasshopper2.UI;
+using LanguageExt;
+using LanguageExt.Common;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Rhino;
 using Rhino.PlugIns;
+using static LanguageExt.Prelude;
 
-namespace Rasm.Skills.UseRhino;
+namespace RhinoInstances;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

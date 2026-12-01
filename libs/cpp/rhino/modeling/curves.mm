@@ -30,16 +30,9 @@ auto make_radius_spline(const ON_Interval& domain, std::span<const RasmRhinoRadi
         RhinoMakeRadiusSpline(domain, simple_array_of(data, [](const RasmRhinoRadiusSplineData& entry) { return MakeRadiusSplineData{.m_t = entry.t, .m_distance = entry.distance}; }), closed)});
 }
 
-auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, const ON_NurbsCurve& heights, std::span<const double> parameters) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
-    const ON_Interval domain = curve.Domain();
-    if (curve.Dimension() != 3 || heights.Dimension() != 1 || heights.Domain() != domain || (!parameters.empty() && std::cmp_not_equal(parameters.size(), curve.CVCount()))) {
-        return std::unexpected{Refusal::Mismatched};
-    }
-    if (!std::ranges::all_of(parameters, [&domain](double parameter) { return domain.Includes(parameter); })) {
-        return std::unexpected{Refusal::Outside};
-    }
-    return adopt(
-        std::unique_ptr<ON_Geometry>{parameters.empty() ? RhinoOffsetCurveNormal(&surface, &curve, &heights) : RhinoOffsetCurveNormal(&surface, &curve, simple_array_of(parameters), &heights)});
+auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, const ON_NurbsCurve& heights) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+    return curve.Dimension() != 3 || heights.Dimension() != 1 || heights.Domain() != curve.Domain() ? std::unexpected{Refusal::Mismatched}
+                                                                                                    : adopt(std::unique_ptr<ON_Geometry>{RhinoOffsetCurveNormal(&surface, &curve, &heights)});
 }
 
 }
@@ -47,19 +40,17 @@ auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, const 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_modeling_radius_spline_make(RasmRhinoInterval domain, const RasmRhinoRadiusSplineData* _Nullable data, size_t count, RasmRhinoCurveForm form, void* _Nullable* _Nonnull spline) noexcept {
-    return status_of(build_from(std::bind_front(make_radius_spline, std::bit_cast<ON_Interval>(domain)), elements_of(data, count), boolean_of<RasmRhinoCurveFormOpen, RasmRhinoCurveFormClosed>(form))
-                         .and_then(std::identity{}),
-                     *spline);
+rasm_rhino_modeling_radius_spline_make(RasmRhinoInterval domain, const RasmRhinoRadiusSplineData* _Nullable data, size_t count, uint8_t closed, void* _Nullable* _Nonnull spline) noexcept {
+    return status_of(
+        elements_of(data, count).and_then([&domain, closed](std::span<const RasmRhinoRadiusSplineData> rows) { return make_radius_spline(std::bit_cast<ON_Interval>(domain), rows, closed != 0U); }),
+        *spline);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(
-    const void* _Nonnull surface, const void* _Nonnull curve, const void* _Nonnull heights, const double* _Nullable parameters, size_t count, void* _Nullable* _Nonnull offset) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(const void* _Nonnull surface, const void* _Nonnull curve, const void* _Nonnull heights, void* _Nullable* _Nonnull offset) noexcept {
     return status_of(build_from(offset_normal,
                                 cast<ON_Surface>(*static_cast<const ON_Geometry*>(surface)),
                                 cast<ON_NurbsCurve>(*static_cast<const ON_Geometry*>(curve)),
-                                cast<ON_NurbsCurve>(*static_cast<const ON_Geometry*>(heights)),
-                                elements_of(parameters, count))
+                                cast<ON_NurbsCurve>(*static_cast<const ON_Geometry*>(heights)))
                          .and_then(std::identity{}),
                      *offset);
 }

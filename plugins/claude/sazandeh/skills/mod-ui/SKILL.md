@@ -7,7 +7,7 @@ description: "Use when building, changing, or reviewing a Claude Code mod's inte
 
 Mods are hooks modules the engine loads from a plugin, written as Effect programs on `@rasm/claude-code`: `host(on, mod, ...mods)` takes data and Effects, and the library lowers them through the engine's `$`, which a mod never sees. The engine's own `plugin-authoring` skill holds the raw `$` API, its JSX examples, and colors; translate its examples to `Element` values and library services before using one.
 
-Owner rules bind every mod this skill builds:
+Rules binding every mod this skill builds:
 - Every engine call goes through `@rasm/claude-code`, and a mod holds no `$`
 - Faults go to the debug log through `Effect.logWarning`, never a toast, status line, or transcript row
 - No plugin status line: no `StatusLine` row of the mod's facts and no `$.ui.status`
@@ -131,7 +131,7 @@ host(on, {
 [TYPES]:
 - Tree helpers state their return type (`(call: Call): Element<Calls> =>`), or `_tag` widens to `string` and the tree fails to compile
 - Branches of `next()` and an own tree inside `Service.use` or `Effect.flatMap` state the union (`Effect.Effect<Element | RenderElement, F>`) or move into `Effect.gen`
-- Service keys follow the deterministic form `@rasm/<package>/<path>/<Name>`, which the Effect language service checks
+- Service keys follow the deterministic form `<package>/<path>/<Name>`, `<package>` the mod's `package.json` `name`, which the Effect language service checks
 - Nested calls take the pipe form the language service asks for: `held.pipe(SubscriptionRef.changes)`, `held.pipe(form, Effect.succeed)`
 - Log lines are a fixed subject and `Effect.annotateLogs` values (`Effect.logWarning('ask failed', cause).pipe(Effect.annotateLogs({ url }))`), never an interpolated subject
 
@@ -139,17 +139,17 @@ host(on, {
 
 Build from the smallest site that carries the fact, and add a site only when the fact outgrows it:
 1. Pick the reader and lifetime of each fact in `references/model.md`: a person's glance, a person's decision, a lasting view, or a model's fact
-2. Start the plugin from `plugins/claude/risman` (`package.json`, `vite.config.ts`, `hooks/hooks.json`, tsconfigs), keeping `@rasm/claude-code`, `@rasm/vite`, `effect`, `vite`, tag `host:claude-code`, and `nx.sync.ignoredDependencies: ["@rasm/vite"]`, with `vite.config.ts` exporting `defineConfig(claudeCodePlugin(import.meta.dirname))` of `@rasm/vite/claude-code-plugin`; `hooks/register.ts` declares `function register(on: On)` calling `host` and ends with `export { register }`
+2. Lay out the plugin as the kit of `references/preview.md`, `hooks/register.ts` declaring `function register(on: On)` that calls `host` and ending with `export { register }`
 3. Write the state owner: one service with a `SubscriptionRef` in `layer`, written by the hooks that observe the facts
 4. Draw one row: a decoration of an engine row (`references/transcript.md`, `templates/transcript.ts`) or a band row (`references/prompt.md`, `templates/above-prompt.ts`)
 5. Move a list that outgrows one row into a pane opened by a band press (`references/panes.md`, `templates/pane.ts`)
 6. Ask a decision only the person holds with `ask`, and send the answer on through the hook's own answer (`references/model.md`, `templates/ask.ts`)
 7. Declare model-callable tools and agent types the mod serves (`references/events.md`, `templates/runner-tool.ts`)
 8. Set a theme only on the person's ask, previewed before it stays (`references/themes.md`)
-9. Check: `nx run @rasm/<project>:check--tsc`, then `nx build @rasm/<project>`, then `scripts/preview.py` on the build with steps reaching every state the mod draws (`references/preview.md`)
+9. Check: `tsc --noEmit -p <tsconfig>`, then the bundle build, then `scripts/preview.py` on the bundle with steps reaching every state the mod draws (`references/preview.md`)
 10. Read each surface's trees and the `model` line before claiming a site works there, as the preview paints the terminal alone
 
-Templates compile against the library on every change through `nx run @rasm/sazandeh:check--tsc`; a template that fails is a library change to answer, never a template to delete.
+Templates compile against the library; a template that fails is a library change to answer, never a template to delete.
 
 ## [05]-[ASSETS]
 
@@ -162,8 +162,8 @@ Templates compile against the library on every change through `nx run @rasm/saza
 |  [03]   | `wf2`            | Prompt area: band, cell, footer rows, spinner, asks, composer calls           |
 |  [04]   | `wf3`            | Docked and inline panes: elements, focus, close origins, scroll, underlay     |
 |  [05]   | `wf4`            | Main screen, desktop, VS Code, mobile, OS notifications, the raised matrix    |
-|  [06]   | `mk1` to `mk4`   | Whole moments of real sessions with every mod element tagged                  |
-|  [07]   | `ideas-calls`    | Which call for which message, and our plugins' channel rules                  |
-|  [08]   | `ideas-surfaces` | Placement map, model-facing answers, and site ideas for our plugins           |
+|  [06]   | `mk1` to `mk4`   | Whole session moments with every mod element tagged                           |
+|  [07]   | `ideas-calls`    | Which call for which message, idea cards per call, and model channel rules    |
+|  [08]   | `ideas-surfaces` | Placement map, idea cards per component, and model-facing answers             |
 
 Figures show the engine's `$` calls by name, as the artifact maps the engine; a mod reaches each through the library service its reference names.

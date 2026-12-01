@@ -84,7 +84,7 @@ class Shrink(bpy.types.Operator):
         return {"FINISHED"}
 
 
-shrink = type(Shrink.__name__, (Shrink,), {"bl_options": {"REGISTER", "UNDO", "BLOCKING"}})
+shrink = type(Shrink.__name__, (Shrink,), {"__annotations__": annotated(Shrink), "bl_options": {"REGISTER", "UNDO", "BLOCKING"}})
 ```
 
 Buttons passing `factor` skip the gesture, and Redo after a drag reruns `execute` at the dragged `factor`:
@@ -96,7 +96,7 @@ Buttons passing `factor` skip the gesture, and Redo after a drag reruns `execute
 - `event_timer_add(<seconds>, window=context.window)` timers release through `event_timer_remove`
 - Steps returning `PASS_THROUGH` let undo and other operators run between steps, and state held across them keys by `session_uid`
 
-Context-free scopes release cursor, timer, progress, and workspace status at finish, native cancellation, and unregistration. Registration holds their `close` methods after acquisition so releases precede class removal. Rollback uses native callback context; saved Contexts and manual calls from unregistration cannot supply it.
+Context-free scopes release cursor, timer, progress, and workspace status at finish, native cancellation, and unregistration. Registration stacks push their `close` methods after the class acquisitions, so releases precede class removal. Rollback uses native callback context; saved Contexts and manual calls from unregistration cannot supply it.
 
 ## [04]-[CALL_SITES]
 

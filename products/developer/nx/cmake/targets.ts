@@ -53,10 +53,10 @@ const varied = <R extends Row, A>(rows: readonly R[], each: (row: R) => A) => Op
 const memberProject = ({ tree, presets, configurations }: Entry, rows: Array.NonEmptyReadonlyArray<Row>, { outputPath }: Options, declared: Stated, versioned: boolean, context: CreateNodesContext, anchor: Anchor): Option.Option<ProjectConfiguration> => {
     const { name, root } = Array.headNonEmpty(rows).member;
     const contained = rows.filter(({ configuration }) => inside('.')(configuration.folder));
-    const building = preferred(contained.filter(({ member }) => Array.isReadonlyArrayNonEmpty(member.targets)));
+    const building = preferred(contained.filter(({ member }) => Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts)));
     const built = (row: Row) => ({ tree, configure: row.configuration.configure, ...(row.configuration.build !== undefined && { build: row.configuration.build }), folder: row.configuration.folder, targets: row.member.targets });
     const run = (argv: readonly string[]) => ({ cwd: tree, command: line(argv) });
-    const linted = building.filter(({ configuration }) => Array.isReadonlyArrayNonEmpty(configuration.tidy));
+    const linted = building.filter(({ member, configuration }) => Array.isReadonlyArrayNonEmpty(member.targets) && Array.isReadonlyArrayNonEmpty(configuration.tidy));
     const roots = Array.dedupe(configurations.flatMap(({ members }) => members.map(Struct.get('root')))).filter((other) => other !== root && other !== tree);
     const owners = (manifest: string) =>
         Option.contains(

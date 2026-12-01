@@ -162,6 +162,11 @@ const scoped = (workspaceRoot: string, { codemodel, targets }: Reading) => {
         first,
         others,
         read,
+        installed: (held: typeof Listed.Type) =>
+            Option.fromUndefinedOr(targets.get(held.jsonFile)).pipe(
+                Option.filter(({ imported }) => imported === true),
+                Option.map(({ artifacts = [] }) => artifacts.map(({ path }) => built(path)).filter(inside(folder))),
+            ),
         owned: (at: string) => inside('.')(at) && !inside(folder)(at),
         ids: new Map([...first.targets, ...(first.abstractTargets ?? [])].map((held) => [held.id, held] as const)),
         closures: new Map(first.targets.map((held) => [held.id, new Set(Option.toArray(read(held)).flatMap(({ dependencies = [] }) => dependencies.flatMap(({ id }) => Array.fromNullishOr(id))))] as const)),
@@ -205,8 +210,14 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
         Option.filter(({ root }) => scope.owned(root)),
         Option.map(({ root, directory }) => {
             const own = (project.targetIndexes ?? []).flatMap((at) => Array.fromNullishOr(scope.first.targets[at]));
-            const made = [...own, ...(project.abstractTargetIndexes ?? []).flatMap((at) => Array.fromNullishOr(scope.first.abstractTargets?.[at]))].flatMap((held) => Option.toArray(scope.read(held)).map((target) => ({ held, target })));
+            const abstract = (project.abstractTargetIndexes ?? []).flatMap((at) => Array.fromNullishOr(scope.first.abstractTargets?.[at]));
+            const made = [...own, ...abstract].flatMap((held) => Option.toArray(scope.read(held)).map((target) => ({ held, target })));
             const buildable = new Set(made.filter(({ held }) => own.includes(held)).map(({ held }) => held.id));
+            const installed = Option.all(abstract.map(scope.installed)).pipe(
+                Option.filter(() => Array.isReadonlyArrayEmpty(own)),
+                Option.map(Array.flatten),
+                Option.getOrElse(Array.empty<string>),
+            );
             const linked = made.flatMap(({ target }) => referenced(scope, index)(target));
             const routes = linked.flatMap(({ other, file }) =>
                 Array.get(scope.tops, other.projectIndex).pipe(
@@ -221,7 +232,7 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
                 directory,
                 top: index === 0,
                 targets: Array.dedupe(own.filter(({ id }) => buildable.has(id)).map(Struct.get('name'))),
-                artifacts: Array.dedupe(produced(scope, buildable)),
+                artifacts: Array.dedupe([...produced(scope, buildable), ...installed]),
                 install: project.directoryIndexes.some((at) => scope.first.directories[at]?.hasInstallRule === true),
                 tested: project.directoryIndexes.some((at) => Option.exists(Array.get(scope.first.directories, at), (held) => tested.has(scope.source(held.source)) || tested.has(scope.built(held.build)))),
                 inputs: Array.dedupe([...made.flatMap(({ target }) => [...sourced(scope, target.sources), ...sourced(scope, target.interfaceSources), ...target.backtraceGraph.files.map(scope.source)]), ...linked.flatMap(({ found }) => sourced(scope, found.interfaceSources))]).filter(

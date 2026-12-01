@@ -58,11 +58,10 @@ internal static class Kinds {
         Name = nameof(HueCurveGrade), StatePath = ["Curves"],
     };
 
-    private static EffectRow<HueRange> HueIsolation { get; } = HueRange.Open switch {
-        var open => new(open, (state, input, context) => state == open ? None : Some<PixelPass>(new PixelPass.Point(input, state.Isolated(GradingStyle.Linear, context.Working)))) {
+    private static EffectRow<HueRange> HueIsolation { get; } =
+        new(HueRange.Open, static (state, input, context) => state.Isolated(GradingStyle.Linear, context.Working).Map(PixelPass (isolated) => new PixelPass.Point(input, isolated))) {
             Name = nameof(HueIsolation), StatePath = ["Range"],
-        },
-    };
+        };
 
     private static EffectRow<Seq<RampStop>> GradientMapping { get; } = new(
         [new(new Unicolour(ColourSpace.RgbLinear, 0d, 0d, 0d), 0f), new(new Unicolour(ColourSpace.RgbLinear, 1d, 1d, 1d), 1f)],
@@ -80,6 +79,9 @@ internal static class Kinds {
     // --- [REGISTRATION]
 
     internal static readonly EffectKind Lens = EffectKind.Of(new Guid(0x944522ca, 0xdde2, 0x4e3e, 0x81, 0xb0, 0x82, 0x56, 0x57, 0x28, 0x95, 0x1b), PostEffectType.Early, EffectRow.Of<LensProfile>());
+
+    internal static readonly EffectKind ImageFormation =
+        EffectKind.Of(new Guid(0x72433230, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2), PostEffectType.ToneMapping, EffectRow.Of<Darkroom.Catalog.ImageFormation>() with { Mix = None, Listed = true });
 
     public static Seq<EffectKind> Ordered { get; } = [
         EffectKind.Of(new Guid(0x7465f313, 0x020e, 0x49ce, 0xac, 0xd3, 0x58, 0xad, 0xe3, 0x4c, 0x75, 0x0a), PostEffectType.Early, EffectRow.Of<Denoise>() with { Mix = None }),
@@ -132,7 +134,7 @@ internal static class Kinds {
         EffectKind.Of(new Guid(0xa9cab48c, 0x9612, 0x4712, 0x85, 0xf5, 0xea, 0xfd, 0x71, 0xbe, 0x51, 0xb6), PostEffectType.Early, EffectRow.Of<SensorNoise>()),
         EffectKind.Of(new Guid(0x49dd6485, 0x0396, 0x4b83, 0x87, 0x44, 0x51, 0x6a, 0xec, 0xbf, 0xfe, 0x53), PostEffectType.Early, EffectRow.Of<Clarity>()),
         EffectKind.Of(new Guid(0x72443a3b, 0xa5f1, 0x4018, 0x83, 0x68, 0x7a, 0xd5, 0x5d, 0x5f, 0x61, 0x27), PostEffectType.Early, EffectRow.Of<FilmFlicker>()),
-        EffectKind.Of(new Guid(0x72433230, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2), PostEffectType.ToneMapping, EffectRow.Of<ImageFormation>() with { Mix = None, Listed = true }),
+        ImageFormation,
         EffectKind.Of(new Guid(0xd8948345, 0xe067, 0x46c3, 0x9e, 0x56, 0x52, 0x22, 0x9c, 0x54, 0x0f, 0x9c), PostEffectType.Late, LutLook.Row()),
         EffectKind.Of(new Guid(0x3f5e6947, 0xcf6e, 0x4623, 0xa6, 0x07, 0x5d, 0xdd, 0xa6, 0xe0, 0x54, 0x86), PostEffectType.Late, EffectRow.Of<Mosaic>()),
         EffectKind.Of(new Guid(0x6666a316, 0x3ff8, 0x49ce, 0xa5, 0x66, 0x34, 0xd9, 0x53, 0x13, 0x72, 0xea), PostEffectType.Late, EffectRow.Of<Posterize>()),

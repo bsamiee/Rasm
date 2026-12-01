@@ -12,7 +12,7 @@ using System.Text.RegularExpressions;
 
 namespace MsbuildAnalyzer;
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Reference(string Root, string Declared, bool Linked);
 
@@ -55,7 +55,7 @@ internal sealed record Failure(string File, string Message);
 
 internal sealed record Report(ImmutableArray<Node> Nodes, ImmutableArray<Failure> Failures, ImmutableArray<string> Evaluated, ImmutableArray<string> Probed, ImmutableArray<string> Variables);
 
-// --- [SERVICES] -------------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Probing : MSBuildFileSystemBase {
     private readonly ConcurrentDictionary<string, Unit> probed = new(StringComparer.Ordinal);
@@ -93,7 +93,7 @@ internal sealed class Reads : ILogger {
     public void Shutdown() { }
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class Workspace {
     public static readonly ImmutableDictionary<string, string> Defaults = Seq("EnableDefaultEmbeddedResourceItems", "EnableDefaultNoneItems", "EnableDefaultContentItems")

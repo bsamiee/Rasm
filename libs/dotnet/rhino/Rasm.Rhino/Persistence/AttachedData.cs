@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Rhino.Collections;
 using Rhino.DocObjects.Custom;
 using Rhino.FileIO;
@@ -92,7 +91,7 @@ public static class AttachedData {
     public static IO<Unit> Set<TData, TState>(CommonObject target, TState state)
         where TData : DefinedUserData<TState>, new()
         where TState : notnull =>
-        from identified in IO.lift(Fault.Unless(Attribute.IsDefined(typeof(TData), typeof(GuidAttribute)), RhinoReason.Unqualified, typeof(TData)))
+        from identified in IO.lift(Conversions.Identified(typeof(TData)))
         from found in Find<TData>(target)
         from stored in found.Match(
             Some: held => held.Assign(state),

@@ -1,0 +1,40 @@
+#include <Maps.h>
+#include <Projections.h>
+#include <Sampling.h>
+#include <ShaderTypes.h>
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[kernel]] void warped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+                       metal::texture2d<float, metal::access::read> input [[texture(1)]],
+                       const device WarpedTerms& terms [[buffer(0)]],
+                       const uint2 position [[thread_position_in_grid]]) {
+    const float2 size = float2(input.get_width(), input.get_height());
+    float4 sum = float4(0.0f);
+    float4 total = float4(0.0f);
+    const device uchar* record = records_after(terms);
+    for (uint index = 0; index < terms.Samples; ++index, record = next_record(record)) {
+        const device WarpSampleTerms& sample = terms_of<WarpSampleTerms>(record);
+        const Traced at = mapped(records_after(sample), next_record(record), float2(position) + 0.5f, size, size);
+        sum += at.Coverage > 0.0f ? float4(sample.Gains) * at.Coverage * sampled(input, at.Point, at.Map.Sampling, at.Map.Reach, at.Map.Across, at.Map.Down) : float4(0.0f);
+        total += float4(sample.Gains);
+    }
+    output.write(sum / total, position);
+}
+
+[[kernel]] void st_map(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device STMapTerms& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    const float2 source = float2(terms.Width, terms.Height);
+    const device uchar* const maps = records_after(terms);
+    const Traced at = mapped(maps + sizeof(StepHeader), next_record(maps), float2(position) + 0.5f, float2(output.get_width(), output.get_height()), source);
+    output.write(float4(at.Point.x / source.x, 1.0f - at.Point.y / source.y, at.Coverage, at.Coverage), position);
+}
+
+[[kernel]] void fitted_edges(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant FittedEdges& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    const ProjectionTerms lens = terms.Lens;
+    const float2 extent = extent_of(lens);
+    const float along = float(position.x);
+    const float2 pixel = position.y == 0 ? float2(0.0f, along) : position.y == 1 ? float2(extent.x, along) : position.y == 2 ? float2(along, 0.0f) : float2(along, extent.y);
+    const float2 normalized = to_window(lens, window_of(lens), pixel) * float2(1.0f, -1.0f);
+    const Optional<float2> point = lens.HasDistortion != 0 ? ideal(lens.Distortion, normalized) : Optional<float2>{normalized, true};
+    output.write(along <= (position.y < 2 ? extent.y : extent.x) && point.HasValue ? float4(point.Value, -point.Value) : float4(INFINITY), position);
+}

@@ -1,6 +1,6 @@
 # [CHECKS]
 
-Covers the warning, clang-tidy check, query check, sanitizer, or review enforcing each rule of this skill. Each rule has one owner, and a published check restating another owner stays off.
+Covers the warning, clang-tidy check, query check, hardening trap, or review enforcing each rule of this skill. Each rule has one owner, and a published check restating another owner stays off.
 
 ## [01]-[WARNINGS]
 
@@ -155,27 +155,11 @@ Forms the matchers cannot tell from permitted ones stay with review:
 - `std::ignore = f()`, which `bugprone-unused-return-value` reads as a use of its result
 - `const_cast` in a system header function's argument over an object the project itself holds `const`
 
-## [05]-[SANITIZERS]
+## [05]-[HARDENING]
 
-Sanitizer builds compile optimized with debug libc++ hardening, one sanitizer set per build:
-
-| [INDEX] | [SANITIZERS]                                  | [REPORTS]                                                                    |
-| :-----: | :-------------------------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | `address`, `undefined`                        | Out of bounds, use after free, return, or scope, leak, initialization order  |
-|  [02]   | `implicit-conversion`, `float-divide-by-zero` | Value changed by a conversion, division by zero                              |
-|  [03]   | `nullability`, `local-bounds`                 | Null reaching `_Nonnull`, out of bounds in a local array                     |
-|  [04]   | `thread`                                      | Data race, lock order inversion                                              |
-|  [05]   | `realtime`                                    | Lock, allocation, or system call inside a `nonblocking` function at run time |
-|  [06]   | `fuzzer-no-link`, `address`, `undefined`      | Crash or `address` report on an input libFuzzer generates                    |
-
-- `undefined` reports signed overflow, a misaligned load, and a load of an invalid `bool` or enumerator, and leaves rows [02] and [03] to their own names
-- `realtime` runs under LLVM's clang alone, with `[[clang::nonblocking]]` functions as its roots and `halt_on_error=1`
-- `thread` shares no build with `address`, and `fuzzer-no-link` builds link `-fsanitize=fuzzer` in their harness alone
-- Each sanitizer ends its process at the first report under `-fno-sanitize-recover=all` and `halt_on_error=1`
-- `LSAN_OPTIONS=detect_leaks=1` enables leak detection, as `detect_leaks=1` in `ASAN_OPTIONS` ends every process on Windows
-- Fuzz harnesses compile as an object library outside a fuzz build, so lint reads them
-- Hardened libc++ traps a subscript past a container's bound in every hardened build, sanitized or not
-- Release builds trap `std::unreachable` and a missing return through `-fsanitize=unreachable,return -fsanitize-trap=unreachable,return`, with no runtime library
+Traps end the process at run time with no sanitizer runtime:
+- Hardened libc++ traps a subscript past a container's bound in every hardened build
+- Release builds trap `std::unreachable` and a missing return through `-fsanitize=unreachable,return -fsanitize-trap=unreachable,return`
 
 ## [06]-[AUTHORING]
 

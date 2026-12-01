@@ -18,6 +18,7 @@ dotnet_diagnostic.CA1715.severity = none # LanguageExt names type parameters `A`
 dotnet_diagnostic.CA1716.severity = none # Cross-language keyword checks target consumers outside the C# solution
 dotnet_diagnostic.CA1720.severity = none # `Int` and `Object` name host value kinds
 dotnet_diagnostic.CA1724.severity = none # Keep domain type names that coincide with dependency namespaces
+dotnet_diagnostic.CA2225.severity = none # Operators of expression records state their operation, a named alternate restates it
 
 # --- [OPTIONS]
 

@@ -53,14 +53,14 @@ class Import(bpy.types.Operator, ImportHelper):
     @override
     def execute(self, context: bpy.types.Context) -> Returns:
         paths = tuple(Path(self.directory, file.name) for file in self.files) or (Path(self.filepath),)
-        created = tuple(data.objects.new(path.stem, None) for data in root_in(bpy.types.BlendData, context).to_list() for path in paths)
+        created = tuple(data.objects.new(path.stem, None) for data in option.of_optional(context.blend_data).to_list() for path in paths)
         if context.scene and (collection := context.collection):
             for obj in created:
                 collection.objects.link(obj)
         return {"FINISHED"}
 
 
-importer = type(Import.__name__, (Import,), {"bl_options": {"REGISTER", "UNDO"}})
+importer = type(Import.__name__, (Import,), {"__annotations__": annotated(Import), "bl_options": {"REGISTER", "UNDO"}})
 
 
 class Handler(bpy.types.FileHandler):

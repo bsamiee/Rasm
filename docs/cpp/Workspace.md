@@ -13,8 +13,11 @@ Root `CMakeLists.txt` adds every package and suite to one tree:
 - Include folder `libs/cpp` also serves packages a target links no library of, which the link refuses
 - `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
 - Preset `tree` makes each CMake diagnostic category a configure error but `uninitialized` and `unusedCli`, as `Catch2Targets.cmake` and the empty `default` tree raise them
-- `tests` joins `VCPKG_MANIFEST_FEATURES` before `project()` wherever `Catch2` stays enabled
+- Root reads each `find_package` call under `libs/cpp` and `tests/libs/cpp` before `project()` and selects the `vcpkg.json` feature of its package
+- List files naming a disabled package in a `REQUIRED` call select no feature, as their member returns before `project()`
 - Root configure depends on `.config/cmake/triplets/llvm.cmake`, which the `xcode` and `unreal` triplets include
+- Triplet `xcode` holds a block per port that departs from it: `oidn` builds dynamic, with its CPU device off, its Metal device on, and library name `rasm-oidn` unversioned, so `librasm-oidn.dylib`, `librasm-oidn_core.dylib`, and `librasm-oidn_device_metal.dylib` take install names no Rhino image holds
+- `OIDN_API_NAMESPACE` stays unset, as ClangSharp writes a namespaced function's Mach-O symbol (`__ZN...`) as its entry point and .NET resolves it through `dlsym`, which takes the name without that leading underscore, and Rhino's own OIDN images define no weak symbol, so each image binds its `oidn` symbols by install name
 - Rules reach C++ through compiler warnings and clang-tidy alone, as ast-grep fails on C++26 forms and on Objective-C++
 
 Packages sit in one folder per vendor or field:
@@ -29,13 +32,19 @@ tests/libs/cpp/
 ```
 
 - Vendor packages are their vendor folder, as one SDK states every concept they hold, and `libs/cpp/rhino` is `rasm-rhino`
+- `libs/cpp/oidn` is `rasm-oidn`, a member holding one `find_package(OpenImageDenoise CONFIG REQUIRED)` and no target, so it selects feature `openimagedenoise` and gives Nx the project whose build installs the port, which `Rasm.Metal` names as its native assets' implicit dependency
 - Packages hold no template folder, `PLACEMENT.txt`, or `.gitkeep`, and a vendor folder keeps `.gitkeep` until its first file
 - Vendor packages link field packages, and no field package links a vendor's
 
 `vcpkg.json` is the one manifest of every package:
 - `builtin-baseline` pins each port's version, and target `upgrade--vcpkg` moves it with `vcpkg x-update-baseline`
-- Ports a package calls join `dependencies`, and a feature holds ports some presets leave out, as `tests` holds `catch2`
-- `vcpkg-configuration` names `.config/cmake/triplets` as the overlay triplets, and hk step `vcpkg` formats the file through `vcpkg format-manifest`
+- Features are catalog rows named by a `find_package` call's lowercased package (`hwy`), holding its port (`highway`) and a description of its role
+- Features install their port once a configure selects them, so a row costs no build in a family where no member calls its package
+- Presets refuse a row for their family through `CMAKE_DISABLE_FIND_PACKAGE_<Package>`, as `xcode` and `unreal` refuse `Catch2`
+- `dependencies` stays empty, as vcpkg builds a port there on every configure of every family
+- `HWY_DYNAMIC_DISPATCH` indexes its target table in the calling unit, so a dispatch call sits inside its package's `unsafe_buffer_usage` region
+- `vcpkg-configuration` names `.config/cmake/triplets` as the overlay triplets and `.config/cmake/ports` as the overlay ports, and hk step `vcpkg` formats the file through `vcpkg format-manifest`
+- Overlay port `oidn` builds Open Image Denoise from its release source archive, which holds the trained weights its tag archive leaves out, as vcpkg's registry holds no `oidn` port
 - Preset `tree` stages ports under `.cache/vcpkg/<preset>`, as graph creation configures every available preset at once
 
 ## [02]-[FAMILIES]
@@ -61,12 +70,14 @@ Each family builds what its toolchain serves:
 - `unreal` builds the portable packages an Unreal plug-in names in its `.uplugin` `nx.packages`
 - Portable packages build in every family, so they hold members each family's library and standard has, and import no named module
 - Graphs configure each available workflow preset, and a project takes as Nx configuration each workflow holding its `project()` with a target or test (`@rasm/nx-cmake`)
+- Projects holding imported targets alone (`rasm-oidn`) take a `build--cmake` that configures the tree and outputs the libraries vcpkg installed
 - Each target defaults to its first workflow holding the project's tests, else its first, and `typegen--cmake` alone takes a workflow building outside the workspace
 - Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their calls and linked members require, as configure refuses either
 - Suites return before `project()` when the member they link is no target, as the root adds them after every member
 - Suites requiring Catch2 return before `project()` where `CMAKE_DISABLE_FIND_PACKAGE_Catch2` is set, so a preset disabling `Catch2` holds no suite
 - Targets linking, compiling against, or depending on another project's target draw an Nx edge, static from the list file opening the call (`@rasm/nx-cmake`)
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone and enters macOS graphs alone
+- `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise` and `xcode` clears it, as for `rhino_sdk_cpp`, so the `oidn` port, which needs ISPC and the Metal toolchain, builds in `xcode` alone
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
 - `xcode` disables Catch2 until Xcode's libc++ accepts a Catch2 comparison of two non-void `std::expected` values, where its `operator==` constraint recurses
 - `xcode-asan` builds `librasm-rhino.dylib` for Rhino's own .NET host and takes no test step, as no suite of `xcode` runs package code
@@ -113,14 +124,14 @@ mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at
 ## [05]-[RASM_RHINO]
 
 Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, and covers what RhinoCommon cannot reach, a capability C# reaches staying in C#:
-- Concept folders are `runtime`, `input`, `ui`, `display`, `document`, `events`, `modeling`, `render`, and `widgets`, each holding its face `<concept>/<concept>.h` and its `.mm` units
+- Concept folders are `runtime`, `input`, `ui`, `display`, `document`, `events`, `modeling`, and `widgets`, each holding its face `<concept>/<concept>.h` and its `.mm` units
 - `input`, `ui`, `display`, `events`, and `widgets` hold what lives between calls in a `state.hpp`, and `runtime/library.mm` constructs each state
 - `runtime/session.hpp` forward-declares those states, so a state edit recompiles its own concept alone
 - `runtime/runtime.h` is the shared face header, with the status, session, and value aggregates every concept reads
 - `runtime/status.hpp`, `handles.hpp`, `callbacks.hpp`, and `decoding.hpp` name no SDK type, so suites compile them in the `llvm` family
 - `runtime/status.hpp` holds `Refusal` and the `status_of` overloads an entry answers through
 - `runtime/handles.hpp` holds `Pool`
-- `runtime/callbacks.hpp` holds `Registration`, `ask`, and `notify`, which call through the copy `registration_of` takes from a pool
+- `runtime/callbacks.hpp` holds `Registration` and `ask`, which calls through the copy `registration_of` takes from a pool, so a removal during a call leaves the context it reads
 - `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, flag sets, and scalars, `build_from` refusing with the first refused part
 - `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the geometry decoders
 - `runtime/retirement.hpp` holds `ProtectedRegion`, and an object retired through it ends on the main queue once no region is in progress
@@ -148,6 +159,7 @@ Faces of the package take one form per decision:
 |  [11]   | Callbacks                   | `on(context, event)` beside `released(context)`, ended by `rasm_rhino_release`        |
 |  [12]   | Threads                     | Rhino's main thread, where C# runs each call and `rasm_rhino_open` alone succeeds     |
 |  [13]   | Version                     | Digest of every face header, compared by `rasm_rhino_open`                            |
+|  [14]   | SDK booleans                | `uint8_t`, nonzero for true, as C states no `bool` width a binding reads              |
 
 - `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `Outside`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
@@ -160,33 +172,46 @@ Faces of the package take one form per decision:
 - `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing, at once on the main thread outside every `ProtectedRegion` and on the next main queue turn elsewhere
 - `Pool` stamps each handle with a serial it takes from one process-wide count, so a handle of another pool or another session answers `Mismatched`
 - `rasm_rhino_release` asks each concept's ending in `runtime/library.mm` in turn, and the first answer other than `Mismatched` is its own
-- `Subscriptions` of `events/state.hpp` is the one pool another thread reaches, and it holds its mutex
+- Every pool is read and written on the main thread, and a watcher Rhino calls on another thread posts its event to the main run loop through `CFRunLoopPerformBlock` in the common modes, where the subscription is looked up again
 - `elements_of` of `runtime/decoding.hpp` holds the package's `unsafe_buffer_usage` region, and `runtime/interop.hpp` the layout asserts against SDK types
 
 ## [06]-[BINDINGS]
 
-Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj` states the options ClangSharpPInvokeGenerator runs with over every face header, and writes one `NativeMethods.g.cs`:
+Target `GenerateBindings` of `libs/dotnet/graphics/Rasm.Metal/buildTransitive/Bindings.targets` runs ClangSharpPInvokeGenerator over a project's `BindingHeader` items into one `<MethodClassName>.g.cs` per method class, and `Rasm.Rhino.csproj` binds every face header into one `NativeMethods.g.cs`:
+- Root `Directory.Build.targets` imports `Bindings.targets`, and `Rasm.Metal.targets` imports it for Metal projects and package consumers
+- NuGet imports `buildTransitive/<package_id>.targets` of a package alone, and nothing of a project reference
+- `BindingHeader` metadata states a set's namespace, method class, library path, access, include directory, and using
+- Sets with a library path generate `[assembly: DisableRuntimeMarshalling]`
 - Generator releases follow the `latest` mise row, and resource directories come from `clang++` on `PATH`, so generation, clang-tidy, and clang-format read one LLVM major
 - On macOS hosts alone the Exec sets `DYLD_FALLBACK_LIBRARY_PATH` to the `lib/` folder of that LLVM
-- `ListNativeMethodsInputs` writes constant `NativeMethods.FaceDigest`, and generates again once the digest or a release (generator, `clang++`) changes
+- `ListBindingInputs` writes each set's arguments and releases (generator, `clang++`) to `<MethodClassName>.inputs`
+- Sets generate again once their `.inputs` file, a header, or a header of an include directory changes
+- `ReadFaceHeaders` of `Rasm.Rhino.csproj` writes constant `NativeMethods.FaceDigest` from the face headers
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
-- `_FaceType` rows bind each aggregate to its RhinoCommon or `System.Drawing` value type, and `_FaceFlags` stems bind each flag mask to its `FlagBits` enumeration, which `--with-attribute` marks `[System.Flags]`
+- `BindingRemap` rows bind each aggregate or scalar to the RhinoCommon or `System.Drawing` value type of its layout
+- `ReadFaceHeaders` adds a `BindingRemap` row binding each `<Kind>Flags` mask of a face header to its `FlagBits` enumeration, `Attribute` `System.Flags`
+- Rows name a RhinoCommon type as its namespace's members do (`PickStyle`, `DimensionStyle.ArrowType`), and their `Namespace` metadata reaches `--with-using`, which imports it at the generated file's top level, where `Rhino` names RhinoCommon's namespace and not `Rasm.Rhino`
+- Rows naming a type a global using already imports (`Rhino.Geometry`, `System`) state no namespace, and `System.Drawing` types keep their namespace, as importing it would make `Point` meet `Rhino.Geometry.Point` and `Font` meet `Rhino.DocObjects.Font`, which the font rows name simply
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
 - `NativeAsset` rows name their C++ project in `NxImplicitDependency`, and `build--dotnet` builds those of the host's runtime identifier first
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
+- `Rasm.Metal.csproj` binds `oidn.h` and `config.h` of the `xcode` tree's installed `oidn` port into `Rasm.Metal.Denoising.NativeMethods`, refusing a build where `nx build--cmake rasm-oidn` wrote no header
+- The three `librasm-oidn` libraries are `NativeAsset` rows of the `xcode` and `xcode-asan` trees with implicit dependency `rasm-oidn`, copied beside `Rasm.Metal.dll`, where the core loads the Metal device module from its own folder
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
 - `NativeSession.Open` passes the product's plug-in id and `NativeMethods.FaceDigest` to `rasm_rhino_open`
 - `NativeSession` is the `SafeHandle` that `Session` disposes on Rhino's UI thread
 - `NativeSession.Call` holds its session through `DangerousAddRef`, which alone tells a closed session, and answers `Missing` for one
 - `ToFin` maps each status onto the `RhinoReason` of the same name, beside the subject its caller passes
-- `Native.Call`, `Native.Find`, and `Native.Acquire` run each native call on Rhino's UI thread through `.OnUiThread()`
+- `Native.Call`, `Native.Find`, `Native.Made`, and `Native.Acquire` run each native call on Rhino's UI thread through `.OnUiThread()`
+- `Native.Made` adopts the geometry an entry writes inside its call's answer, so no pointer leaves that call unowned
 - `Native.Acquire` holds each engine as a scoped resource whose release calls `rasm_rhino_release` on its issuing session, taking `Missing` as an engine Rhino destroyed
 - `Native.Register` passes its context to a registering entry and holds the engine through `Native.Acquire`
 - `Native.Dispatch` and `Native.Released` each run in one `Session.Run`, and `Dispatch` answers `Declined` where its handler fails
+- Registration contexts end through one rule, disposing an `IDisposable` target and then freeing the handle: in `Native.Released` after the last call, and in `Native.Register` where the registering entry answers other than `Done`
 - Analyzer RASM2204 requires one `Session.Run` per `[UnmanagedCallersOnly]` body
 
 ## [07]-[CHECKS]

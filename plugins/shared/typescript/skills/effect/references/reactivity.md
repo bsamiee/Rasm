@@ -5,10 +5,10 @@
 Atoms hold derived state in a registry that `@effect/atom-react` hooks read, and `Reactivity` keys connect each write to the reads it invalidates. Client services over a contract derive one atom per call:
 
 ```ts
-class PortfolioClient extends AtomHttpApi.Service<PortfolioClient>()('@rasm/portfolio/editor/state/PortfolioClient', { api: Api, httpClient: FetchHttpClient.layer }) {}
+class SiteClient extends AtomHttpApi.Service<SiteClient>()('@app/editor/state/SiteClient', { api: Api, httpClient: FetchHttpClient.layer }) {}
 
-const recoveryRequest = PortfolioClient.query('assets', 'recovery', { reactivityKeys: ['recovery'] });
-const discardRequest = PortfolioClient.runtime.fn((id: string) => PortfolioClient.use((api) => api.assets.discard({ params: { id } })), { reactivityKeys: ['recovery'] });
+const recoveryRequest = SiteClient.query('assets', 'recovery', { reactivityKeys: ['recovery'] });
+const discardRequest = SiteClient.runtime.fn((id: string) => SiteClient.use((api) => api.assets.discard({ params: { id } })), { reactivityKeys: ['recovery'] });
 ```
 
 `Api` is an `HttpApi` holding an `assets` group, and writing an id to `discardRequest` reruns `recoveryRequest` once the discard succeeds:

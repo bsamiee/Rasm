@@ -2,7 +2,7 @@
 
 ## [01]-[ACCUMULATION]
 
-Independent steps all run, and the caller receives every rejection at once. Module `Encoding` declares the accumulating forms once:
+Independent steps all run, and the caller receives every rejection at once. One shared module declares the accumulating forms for every module:
 
 | [INDEX] | [MEMBER]                        | [STATES]                                                            |
 | :-----: | :------------------------------ | :------------------------------------------------------------------ |
@@ -13,18 +13,18 @@ Independent steps all run, and the caller receives every rejection at once. Modu
 |  [05]   | `AggregateError.combine(_:)`    | Pack of aggregate results to a tuple of successes, or every failure |
 |  [06]   | `AggregateError.traverse(_:_:)` | One pass over a sequence to an array of successes, or every failure |
 
-`Program.require()` requests each missing privacy grant, then reports every grant still missing beside a failed read of the app's designated requirement:
+Launch checks request each missing privacy grant, then report every grant still missing beside a failed read of the app's designated requirement:
 
 ```swift
 let missing = Grant.allCases.filter { grant in !grant.isHeld }
 _ = try AggregateError.combine(identified, AggregateError.traverse(missing) { grant in Result(catching: grant.check).aggregated(\.self) }).get()
 ```
 
-`identified` is a `Result<Data, AggregateError<LaunchdFailure>>`, and `check()` throws `PrivacyFailure`, which `aggregated` wraps in `LaunchdFailure`. A loop throwing at the first missing grant left every later grant unrequested:
+`identified` is a `Result<Data, AggregateError<LaunchFailure>>`, and `check()` throws `GrantFailure`, which `aggregated` wraps in `LaunchFailure`. A loop throwing at the first missing grant leaves every later grant unrequested:
 - `Result(catching:)` takes a typed throwing method by reference, synchronous or async, and keeps its error type
 - `aggregated` takes `\.self` to keep the module error, a case constructor to wrap it (`Reason.die`), or a closure filing a package refusal
 - Dependent steps of one element run in one closure returning an aggregate, and `traverse` still reports every element
-- Listings of independent items return successes beside failures (`Installation.Listing`), as one unreadable bundle failed a whole aggregate
+- Listings of independent items return successes beside failures, as one unreadable bundle fails a whole aggregate
 - Aggregates of errors are `LocalizedError` with one line per failure and `CustomNSError` holding every failure under `NSMultipleUnderlyingErrorsKey`
 - CasePaths makes `Result` case-pathable, `[case: \.success]` and `[case: \.failure]` read one outcome with no `switch`
 - `[case:]` over a `Result` with a tuple `Success` crashes IR generation with no `error:` line, and such a success takes a record type
@@ -50,8 +50,8 @@ init(accountID: String?, organizationID: String?, email: String?, plan: String?)
 }
 ```
 
-`AccountIdentity.init(from:)` decodes through this initializer, so a decoded identity meets the same rules. `AccountFailure.Reason` declares `indirect case invalid(AggregateError<AccountFailure>)`, as an error holding its own aggregate inline has no finite size:
-- Field rules a type holds (`LongestSide(rawValue:)` refusing a non-positive side) lift its failable init in place of a local rule
+`init(from:)` decodes through this initializer, so a decoded identity meets the same rules. `AccountFailure.Reason` declares `indirect case invalid(AggregateError<AccountFailure>)`, as an error holding its own aggregate inline has no finite size:
+- Field rules a type holds (a `RawRepresentable` length refusing a non-positive value) lift its failable init in place of a local rule
 - Callers acting on each failure receive `AggregateError<E>`, callers treating the rejection as one failure an `invalid` reason holding it
 - Cross-field rules run on the values `combine` returns
 - Rules checked in one pass are rows `[(kept: Bool, rule: Reason)]`, and the initializer throws once holding every failed row's reason
@@ -61,29 +61,29 @@ init(accountID: String?, organizationID: String?, email: String?, plan: String?)
 Dependent steps bind with `try`, and the first failure ends them. Behind a step that throws an aggregate, a later step's single failure lifts into a one-element aggregate:
 
 ```swift
-public func send(_ query: String?, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor) async throws(AggregateError<AppleEventFailure>) -> AppleEventValue {
+public func send(_ query: String?, arguments: [String: ScriptValue], target: sending NSAppleEventDescriptor) async throws(AggregateError<ScriptFailure>) -> ScriptValue {
     let command = try Result { () throws(Unmatched) in try command(query, taking: Set(arguments.keys)) }
-        .aggregated { miss in AppleEventFailure(subject: query ?? miss.subject, reason: .unmatched(miss)) }.get()
+        .aggregated { miss in ScriptFailure(subject: query ?? miss.subject, reason: .unmatched(miss)) }.get()
     let event = try event(command, arguments: arguments, target: target)
-    do { return try await NSAppleEventDescriptor.send(event) { reply in AppleEventValue(reply, in: self) } } catch { throw AggregateError(first: error) }
+    do { return try await NSAppleEventDescriptor.send(event) { reply in ScriptValue(reply, in: self) } } catch { throw AggregateError(first: error) }
 }
 ```
 
-`command(_:taking:)` throws `Unmatched`, `event(_:arguments:target:)` encodes every argument through `traverse`, and `NSAppleEventDescriptor.send` throws `AppleEventFailure`:
+`command(_:taking:)` throws `Unmatched`, `event(_:arguments:target:)` encodes every argument through `traverse`, and the `NSAppleEventDescriptor.send` extension throws `ScriptFailure`:
 - Lifts in an expression (a `combine` argument, a closure) go through `aggregated`, lifts in a statement through its `catch`
 - `do` bodies infer their error type from their `try` sites, a `throw` statement inside widens it to `any Error`, and `do throws(E)` states it
 - `Unmatched.single(_:subject:query:candidates:named:)` returns one match, else an `Unmatched` naming the candidates or every match found
 - Module reasons hold an `Unmatched` whole (`.unmatched(Unmatched)`), its candidates reaching the caller
 - Cleanup failing after a failed step throws both as `AggregateError(first: error, remaining: [cleanup]) as NSError` in an `NSError` reason
-- Retries answer one reason another process ends (`failure.reason.is(\.held)` on a lock), each wait the next of `Backoff.delays(using:)`
+- Retries answer one reason another process ends (`failure.reason.is(\.held)` on a lock), each wait the next delay of a backoff schedule
 
 ## [04]-[TASK_RESULTS]
 
 `Task` declares its throwing initializers for `Failure == any Error` alone, throwing groups fix their failure to `any Error`, and `async let` has no typed form. Children return a typed `Result` through the async `Result(catching:)`, and the parent decides once:
 
 ```swift
-func register(_ agents: [LaunchAgent]) async throws(AggregateError<LaunchdFailure>) {
-    let registered: [Result<Void, LaunchdFailure>] = await withTaskGroup { group in
+func register(_ agents: [LaunchAgent]) async throws(AggregateError<LaunchFailure>) {
+    let registered: [Result<Void, LaunchFailure>] = await withTaskGroup { group in
         for agent in agents { group.addTask { await Result(catching: agent.register) } }
         return await Array(group)
     }
@@ -91,9 +91,9 @@ func register(_ agents: [LaunchAgent]) async throws(AggregateError<LaunchdFailur
 }
 ```
 
-`register()` is a `@concurrent` method throwing `LaunchdFailure`. AsyncAlgorithms builds the `Array` from the group in completion order, every registration runs, and `traverse` reports each failed one:
+`register()` is a `@concurrent` method throwing `LaunchFailure`. AsyncAlgorithms builds the `Array` from the group in completion order, every registration runs, and `traverse` reports each failed one:
 - Fixed counts bind each `async let` to a `Result` and read every binding in one `AggregateError.combine`
-- `Task.race(_:against:)` and `Task.withTimeout(_:expired:clock:_:)` from `Concurrency` keep the failure typed through their task group
+- Task-group races (`Task.race(_:against:)`, `Task.withTimeout(_:expired:clock:_:)`) keep the failure typed through their task group
 
 ## [05]-[ENTRY_POINTS]
 
@@ -107,4 +107,4 @@ extension AggregateError where Element == Reason {
 }
 ```
 
-`Reason` is the JSON-RPC exit reason, `fail` an expected failure and `die` a defect, as Effect's `Cause` tags them for the TypeScript client. An aggregate of any module's error arrives as one `fail` per element, and one `Cause` encodes every element with the first one's message.
+`Reason` is the JSON-RPC exit reason, `fail` an expected failure and `die` a defect, the tags a client's failure model reads (Effect's `Cause`). An aggregate of any module's error arrives as one `fail` per element, and one `Cause` holds every element with the first one's message.

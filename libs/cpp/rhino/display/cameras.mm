@@ -1,7 +1,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <span>
 #include <vector>
 
@@ -16,26 +15,26 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto match_perspective(std::uint32_t serial, std::span<const RasmRhinoPointPair> pairs) -> std::expected<ON_Viewport, Refusal> {
-    return decode_each(pairs, [](const RasmRhinoPointPair& pair) { return point_of(pair.world); })
-        .and_then([serial, pairs](const std::vector<ON_3dPoint>& world) -> std::expected<ON_Viewport, Refusal> {
-            CRhinoView* const view = CRhinoView::FromRuntimeSerialNumber(serial);
-            if (view == nullptr) {
-                return std::unexpected{Refusal::Missing};
-            }
-            const auto screen = simple_array_of(pairs, [](const RasmRhinoPointPair& pair) { return POINT{.x = pair.screen.x, .y = pair.screen.y}; });
-            ON_3dmView matched;
-            return RhinoPerspectiveMatch(view, screen, simple_array_of(world), matched) ? std::expected<ON_Viewport, Refusal>{matched.m_vp} : std::unexpected{Refusal::Declined};
-        });
+auto match_perspective(std::uint32_t serial, const std::vector<ON_3dPoint>& world, std::span<const RasmRhinoScreenPoint> screen) -> std::expected<ON_Viewport, Refusal> {
+    return present(CRhinoView::FromRuntimeSerialNumber(serial), Refusal::Missing).and_then([&world, screen](CRhinoView& view) -> std::expected<ON_Viewport, Refusal> {
+        ON_3dmView matched;
+        const auto pixels = simple_array_of(screen, [](const RasmRhinoScreenPoint& point) { return POINT{.x = point.x, .y = point.y}; });
+        return RhinoPerspectiveMatch(&view, pixels, simple_array_of(world), matched) ? std::expected<ON_Viewport, Refusal>{matched.m_vp} : std::unexpected{Refusal::Declined};
+    });
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPointPair* _Nullable pairs, size_t count, void* _Nonnull viewport) noexcept {
-    return status_of(
-        elements_of(pairs, count).and_then(std::bind_front(match_perspective, view)).transform([viewport](const ON_Viewport& matched) { *static_cast<ON_Viewport*>(viewport) = matched; }));
+extern "C" RasmRhinoStatus
+rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPoint* _Nullable world, const RasmRhinoScreenPoint* _Nullable screen, size_t count, void* _Nonnull viewport) noexcept {
+    return status_of(elements_of(world, count)
+                         .and_then(points_of)
+                         .and_then([view, screen, count](const std::vector<ON_3dPoint>& points) {
+                             return elements_of(screen, count).and_then([view, &points](std::span<const RasmRhinoScreenPoint> pixels) { return match_perspective(view, points, pixels); });
+                         })
+                         .transform([viewport](const ON_Viewport& matched) { *static_cast<ON_Viewport*>(viewport) = matched; }));
 }
 
 }

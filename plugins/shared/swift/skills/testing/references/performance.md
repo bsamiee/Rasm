@@ -1,31 +1,32 @@
 # [PERFORMANCE]
 
-Performance cases measure on the owner's Mac through XCTest metrics, and hosted runs check cost through counts that hold on every machine.
+Performance cases measure on one Mac through XCTest metrics, and hosted runs check cost through counts that hold on every machine.
 
 ## [01]-[CASES]
 
 Swift Testing declares no measuring member, and `.timeLimit` ends a hung test without judging its cost. Measurement runs in an `XCTestCase` subclass through `measure(metrics:options:block:)`:
-- Root `Package.swift` test targets link XCTest with no dependency row, so `import XCTest` sits beside `import Testing` in any test target
+- Package test targets link XCTest with no dependency row, so `import XCTest` sits beside `import Testing` in any test target
 - Performance classes sit alone in target `<Module>PerformanceTests`, which a test plan selects whole, and no Swift Testing test shares their process
 - Blocks are synchronous and non-escaping, so they hold a parse, fold, walk, or encode, and setup runs before `measure`
 
 ```swift
-final class LogLinePerformanceTests: XCTestCase {
-    func testNewestReadsTheLastLinesOfALargeLog() throws {
+final class TailPerformanceTests: XCTestCase {
+    func testTailReadsTheLastLinesOfALargeLog() throws {
         let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try FileManager.default.removeItem(at: folder) }
-        try Data((0..<1_000_000).map { index in "line \(index)\n" }.joined().utf8).write(to: folder.appending(component: "server.log"))
+        let log = folder.appending(component: "server.log")
+        try Data((0..<1_000_000).map { index in "line \(index)\n" }.joined().utf8).write(to: log)
         let options = XCTMeasureOptions.default
         options.iterationCount = 10
         measure(metrics: [XCTClockMetric(), XCTCPUMetric(limitingToCurrentThread: true), XCTMemoryMetric()], options: options) {
-            _ = LogLine.newest(in: [LogFolder(url: folder)], since: nil, limit: 10_000, where: { _ in true })
+            _ = Tail.lines(of: log, limit: 10_000, where: { _ in true })
         }
     }
 }
 ```
 
-`LogLine.newest` from `Files` reads a log backward from its end, and the file is written once, outside every iteration.
+`Tail.lines` reads a log backward from its end, and the file is written once, outside every iteration.
 
 ## [02]-[METRICS]
 
@@ -43,8 +44,8 @@ Each metric reports values named as the test report shows them:
 - Metric arrays are non-empty, and XCTest copies each metric for every iteration through `NSCopying`
 - `limitingToCurrentThread: true` counts the thread running the block alone, with lower variance than the process form for single-threaded work
 - Instructions retired vary least between runs of one Mac and differ between CPU designs, so reports compare on one Mac alone
-- `XCTOSSignpostMetric` strings come from the emitter's `OSSignposter` (Relay's `AccountStore` takes `Program.current.identity.identifier` and `String(reflecting: AccountStore.self)`, with `AccountOperation.name` per interval)
-- `XCTApplicationLaunchMetric`, `XCTHitchMetric`, and each `init(application:)` form read an `XCUIApplication`, which only a UI testing bundle drives, and root `Package.swift` declares none
+- `XCTOSSignpostMetric` strings match the subsystem and category of the emitter's `OSSignposter` and the name of its interval
+- `XCTApplicationLaunchMetric`, `XCTHitchMetric`, and each `init(application:)` form read an `XCUIApplication`, which only a UI testing bundle drives, and a Swift package declares none
 
 ## [03]-[OPTIONS]
 
@@ -70,17 +71,17 @@ Baselines record one Mac's accepted averages, and Xcode writes them from a test 
 ## [05]-[HOSTED_RUNS]
 
 Hosted runners measure other machines, so performance targets stay out of every hosted run and its cached result:
-- Scheme `Rasm-Package` references `.config/Performance.xctestplan`, holding each `<Module>PerformanceTests` target, beside default plan `.config/Rasm-Package.xctestplan`
-- `test--xcodebuild` runs the default plan and caches its result, and `test--xcodebuild-plans` runs each other plan under the Nx configuration of its name with no cache, so `nx test Rasm-Package -c performance` measures on the owner's Mac on every run and CI's `nx affected -t test` runs no other plan
+- Schemes reference a performance plan, holding each `<Module>PerformanceTests` target, beside the default plan
+- CI runs the default plan alone, and `xcodebuild test -testPlan <plan>` measures the performance plan on a local Mac, outside any task cache
 - Test targets join a plan by name, so a target absent from both plans never runs
 
 Other forms of leaving cases out fail one of those conditions:
 
 | [INDEX] | [FORM]                                        | [OUTCOME]                                                                        |
 | :-----: | :-------------------------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `-skip-testing:<target>` in the CI step       | Flag reaching every affected project's test task                                 |
+|  [01]   | `-skip-testing:<target>` in the CI step       | Flag reaching every test run of that step                                        |
 |  [02]   | Testable marked `skipped="YES"` in scheme     | Target unreachable by `-only-testing` on every machine                           |
-|  [03]   | `XCTSkip` under a CI variable                 | Skip reported, Nx caching the run as green                                       |
+|  [03]   | `XCTSkip` under a CI variable                 | Skip reported, a task cache storing the run as green                             |
 |  [04]   | Performance class in a functional test target | Swift Testing tests in the measured process, plan split by a hand-kept test list |
 |  [05]   | Performance target in the default plan        | Hosted run passing with no baseline                                              |
 
@@ -94,16 +95,17 @@ Hosted runs check cost through a count that is the same on every machine, with a
 
 ```swift
 @Test
-func newestFiltersOnlyTheLinesItKeepsWhateverTheFileLength() throws {
+func tailFiltersOnlyTheLinesItKeepsWhateverTheFileLength() throws {
     let calls: [Int] = try [100, 10_000].map { length in
         let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         defer {
             do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) }
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data((0..<length).map { index in "line \(index)\n" }.joined().utf8).write(to: folder.appending(component: "server.log"))
+        let log = folder.appending(component: "server.log")
+        try Data((0..<length).map { index in "line \(index)\n" }.joined().utf8).write(to: log)
         var count = 0
-        _ = LogLine.newest(in: [LogFolder(url: folder)], since: nil, limit: 10) { _ in
+        _ = Tail.lines(of: log, limit: 10) { _ in
             count += 1
             return true
         }
@@ -113,4 +115,4 @@ func newestFiltersOnlyTheLinesItKeepsWhateverTheFileLength() throws {
 }
 ```
 
-`newest` stops at its limit while reading backward, so a file a hundred times longer calls `where:` as often, and a rewrite reading every line first turns the second count red.
+`Tail.lines` stops at its limit while reading backward, so a file a hundred times longer calls `where:` as often, and a rewrite reading every line first turns the second count red.

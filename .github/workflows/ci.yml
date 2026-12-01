@@ -231,6 +231,10 @@ jobs:
               with:
                   path: *graph
                   key: nx-${{ runner.os }}-${{ matrix.name }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
+            - if: ${{ failure() && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
+              run: find .artifacts/dotnet -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
+            - if: ${{ always() && runner.os == 'macOS' }}
+              run: mkdir -p .artifacts/crashes && find ~/Library/Logs/DiagnosticReports -name '*.ips' -exec cp {} .artifacts/crashes/ \;
             - if: ${{ always() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
@@ -241,9 +245,12 @@ jobs:
                       .artifacts/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
                       .artifacts/cmake/**/Testing/Temporary/LastTest.log
                       .artifacts/dotnet/test
+                      .artifacts/dotnet/*.dmp
+                      .artifacts/dotnet/*.dmp.txt
                       .artifacts/playwright
                       .artifacts/vitest
                       .artifacts/apple/**/*.xcresult
+                      .artifacts/crashes
                       .cache/nx/workspace-data/project-graph.json
                       .cache/nx/workspace-data/*.db*
 

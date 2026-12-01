@@ -9,7 +9,7 @@ import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Functi
 import { CommandLine } from 'effect/process';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
-import { ANALYZER, ENVIRONMENT, Node, publishing, targets } from '#/targets';
+import { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -75,6 +75,7 @@ const ready = Effect.fnUntraced(function* (workspaceRoot: string, matched: reado
 const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
     const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
     const seconds = yield* Timeout;
+    yield* dumping;
     const report = yield* spawned(argv, { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(matched.join('\n'))), within: Duration.seconds(seconds) }).pipe(
         Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${error.message}, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds`)),
         Effect.flatMap(Schema.decodeEffect(Reported)),

@@ -86,17 +86,28 @@ Shader and batch calls refuse or crash by input:
 Handlers draw the batch their `args` hold and read theme color and line scale at each draw:
 
 ```python
+type Blend = Literal["NONE", "ALPHA", "ALPHA_PREMULT", "ADDITIVE", "ADDITIVE_PREMULT", "MULTIPLY", "SUBTRACT", "INVERT"]
+
+
+@contextmanager
+def blended(mode: Blend, /) -> Iterator[None]:
+    with ExitStack() as scope:
+        scope.callback(gpu.state.blend_set, msgspec.convert(gpu.state.blend_get(), Blend))
+        gpu.state.blend_set(mode)
+        yield
+
+
 def stroked(batch: gpu.types.GPUBatch, /, *, width: float, alpha: float = 1.0, color: Callable[[bpy.types.ThemeUserInterface], Color]) -> None:
     shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-    for preferences in root_in(bpy.types.Preferences, bpy.context).to_list():
-        with Canvas.blended("ALPHA"):
+    for preferences in option.of_optional(bpy.context.preferences).to_list():
+        with blended("ALPHA"):
             shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
             shader.uniform_float("lineWidth", width * preferences.system.pixel_size)
             shader.uniform_float("color", (*np.asarray(color(preferences.themes[0].user_interface)), alpha))
             batch.draw(shader)
 ```
 
-`SpaceView3D.draw_handler_add(partial(stroked, width=<pixels>, color=lambda ui: ui.<member>), (batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINE_STRIP", {"pos": points}),), "WINDOW", "POST_VIEW")` draws a world-space line at a caller's interface-pixel width in a theme color. `Canvas.blended` restores the entry blend mode after a raise.
+`SpaceView3D.draw_handler_add(partial(stroked, width=<pixels>, color=lambda ui: ui.<member>), (batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINE_STRIP", {"pos": points}),), "WINDOW", "POST_VIEW")` draws a world-space line at a caller's interface-pixel width in a theme color. `blended` restores the entry blend mode after a raise.
 
 ## [05]-[CUSTOM_SHADERS]
 
@@ -155,7 +166,7 @@ def framed(rows: NDArray[np.void], /) -> gpu.types.GPUBatch:
     return batch_for_shader(boxed(), "TRIS", {"corner": corners} | {name: np.repeat(rows[name], 6, axis=0) for name in WIDTHS})
 ```
 
-`framed(np.array(<rows>, BOX))` takes one row per frame: `rect` as pixel origin and size, `fill` and `edge` as sRGB colors, `shape` as corner radius and line width. Fragments write premultiplied color, and `framed(rows).draw(boxed())` runs under `Canvas.blended("ALPHA_PREMULT")` like `stroked`. `fwidth` of the signed distance keeps edges one pixel soft at any scale. `boxed` compiles at first call inside a GPU context, and a raise caches nothing.
+`framed(np.array(<rows>, BOX))` takes one row per frame: `rect` as pixel origin and size, `fill` and `edge` as sRGB colors, `shape` as corner radius and line width. Fragments write premultiplied color, and `framed(rows).draw(boxed())` runs under `blended("ALPHA_PREMULT")` like `stroked`. `fwidth` of the signed distance keeps edges one pixel soft at any scale. `boxed` compiles at first call inside a GPU context, and a raise caches nothing.
 
 ## [06]-[OFFSCREEN]
 

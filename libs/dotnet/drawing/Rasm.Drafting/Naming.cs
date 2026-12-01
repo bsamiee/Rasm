@@ -35,7 +35,7 @@ public sealed partial class Discipline {
 public sealed partial class FieldRole {
     public static readonly FieldRole Code = new(static _ => Some(0));
     public static readonly FieldRole Designator = new(static designator =>
-        Some(toSeq(Discipline.Items).TakeWhile(item => !designator.StartsWith(item.Key, StringComparison.Ordinal)).Count).Filter(static rank => rank < Discipline.Items.Count));
+        Some(Discipline.Items.TakeWhile(item => !designator.StartsWith(item.Key, StringComparison.Ordinal)).Count()).Filter(static rank => rank < Discipline.Items.Count));
     public static readonly FieldRole Sequence = new(static value => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int sequence) ? Some(sequence) : None);
 
     [UseDelegateFromConstructor]
@@ -67,13 +67,13 @@ public abstract partial record NameLayout {
                 .AsEnumerable().Reverse().SkipWhile(static slot => slot.Entry.IsNone).Reverse()
                 .Select(slot => slot.Entry.Match(Some: entry => entry.PadRight(slot.Width, Pad), None: () => new string(Pad, slot.Width))));
         internal override Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text) =>
-            from sliced in fields.Init.Fold(
-                    Some((Remaining: text, Slices: Seq<(NameField Field, string Value)>())),
-                    (progress, field) => progress.Bind(state => (state.Remaining, field.MaxWidth.IfNone(state.Remaining.Length)) switch {
+            from sliced in fields.Init.FoldM(
+                    (Remaining: text, Slices: Seq<(NameField Field, string Value)>()),
+                    (state, field) => (state.Remaining, field.MaxWidth.IfNone(state.Remaining.Length)) switch {
                         ("", _) => Some(state),
                         var (rest, width) when rest.Length < width => None,
                         var (rest, width) => Some((rest[width..], state.Slices.Add((field, rest[..width].TrimEnd(Pad))))),
-                    }))
+                    }).As()
             from last in fields.Last
             select toHashMap(sliced.Slices.Add((last, sliced.Remaining)).Filter(static slice => slice.Value.Length > 0));
     }
@@ -159,10 +159,14 @@ public sealed partial class StandardName : IComparable<StandardName> {
         Standard.Fields.Filter(static nameField => !nameField.Required)
             .Map(nameField => Fields.Find(nameField).Map(value => (Field: nameField, Value: value))).Somes()
             .Scan(Fields.Filter(static (nameField, _) => nameField.Required), static (prefix, entry) => prefix.Add(entry.Field, entry.Value))
-            .Map(fields => new StandardName(Standard, fields));
+            .Map(fields => Validated(Standard, fields).ToOption()).Somes();
 
     public static Fin<StandardName> Validated(NamingStandard standard, HashMap<NameField, string> fields) =>
-        Fault.Unless(Accepts(standard, fields), DraftingReason.NameBroken, fields).Map(_ => new StandardName(standard, fields));
+        Fault.Unless(
+                standard.Fields.ForAll(field => fields.Find(field).Match(Some: field.Allows, None: () => !field.Required))
+                    && standard.Layout.Split(standard.Fields, standard.Layout.Compose(standard.Fields, fields)) == Some(fields),
+                DraftingReason.NameBroken, fields)
+            .Map(_ => new StandardName(standard, fields));
 
     public static Fin<StandardName> From(NamingStandard standard, string text) =>
         standard.Layout.Split(standard.Fields, text).ToFin(Fault.Of(DraftingReason.NameBroken, text)).Bind(fields => Validated(standard, fields));
@@ -173,10 +177,12 @@ public sealed partial class StandardName : IComparable<StandardName> {
         Dictionary<(NamingStandard Standard, HashMap<NameField, string> Fields), HashMap<int, int>> series = rows.Map(static row => row.Sequence.Map(sequence => (row.Series, sequence.Value))).Somes().Distinct()
             .GroupBy(static entry => entry.Series)
             .ToDictionary(static group => group.Key, static group => group.Min(static entry => entry.Value) switch { var minimum => toHashMap(group.Select((entry, index) => (entry.Value, minimum + index))) });
-        Seq<(TSheet Sheet, StandardName Number)> renumbered = rows.Map(row => (row.Sheet, Number: row.Sequence.Map(sequence => new StandardName(row.Number.Standard, row.Number.Fields.SetItem(sequence.Field,
-            series[row.Series][sequence.Value].ToString(CultureInfo.InvariantCulture).PadLeft(sequence.Text.Length, '0')))).IfNone(row.Number))).Strict();
-        Dictionary<StandardName, int> taken = renumbered.Map(static entry => entry.Number).Concat(in others).CountBy(static number => number).ToDictionary();
-        return renumbered.Map((entry, index) => taken[entry.Number] > 1 ? Fault.Of(DraftingReason.NumberTaken, entry.Number.Text, index) : Fin.Succ(entry)).Traverse(static held => held).As();
+        return from renumbered in rows.Map(row => row.Sequence.Map(sequence => Validated(row.Number.Standard, row.Number.Fields.SetItem(sequence.Field,
+                       series[row.Series][sequence.Value].ToString(CultureInfo.InvariantCulture).PadLeft(sequence.Text.Length, '0')))).IfNone(row.Number).Map(number => (row.Sheet, Number: number)))
+                   .Traverse(static held => held).As()
+               let taken = renumbered.Map(static entry => entry.Number).Concat(in others).CountBy(static number => number).ToDictionary()
+               from _ in renumbered.Map((entry, index) => Fault.Unless(taken[entry.Number] is 1, DraftingReason.NumberTaken, entry.Number.Text, index)).Traverse(static held => held).As()
+               select renumbered;
     }
 
     public static Seq<(TSheet Sheet, int Ordinal, int Count)> Positions<TSheet>(Seq<(TSheet Sheet, StandardName Number)> sheets) =>
@@ -206,12 +212,4 @@ public sealed partial class StandardName : IComparable<StandardName> {
         from text in Fields.Find(nameField)
         from value in nameField.Role.Rank(text)
         select (nameField, text, value);
-
-    private static bool Accepts(NamingStandard standard, HashMap<NameField, string> fields) =>
-        standard.Fields.Map(field => (Field: field, Value: fields.Find(field))).Strict() switch {
-            var slots => slots.Filter(static slot => slot.Value.IsSome).Count == fields.Count
-                && slots.ForAll(static slot => slot.Value.Match(Some: slot.Field.Allows, None: () => !slot.Field.Required))
-                && (standard.Layout is not NameLayout.Delimited || slots.FoldBack((Next: Option<string>.None, Valid: true), static (state, slot) =>
-                    (slot.Value || state.Next, state.Valid && (slot.Value.IsSome || state.Next.ForAll(next => !slot.Field.Fits(next.Length))))).Valid),
-        };
 }

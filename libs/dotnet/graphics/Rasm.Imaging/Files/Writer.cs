@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using BitMiracle.LibTiff.Classic;
+using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -21,6 +22,7 @@ namespace Rasm.Imaging.Files;
 
 public sealed record FileMetadata(string Software, DateTimeOffset Created, double Density, Map<string, string> Fields) {
     internal const string InteropId = "colorInteropID";
+    internal const string InteropData = "data";
 
     internal string Stamp => Created.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture);
 }
@@ -44,15 +46,22 @@ public sealed partial class JpegColor {
 public abstract partial record RasterCodec {
     public sealed record Png(bool Wide) : RasterCodec;
 
-    public sealed record Jpeg(int Quality, JpegColor Color) : RasterCodec;
+    public sealed record Jpeg : RasterCodec {
+        private Jpeg(int quality, JpegColor color) => (Quality, Color) = (quality, color);
+
+        public int Quality { get; }
+        public JpegColor Color { get; }
+
+        public static Fin<Jpeg> Validated(int quality, JpegColor color) => Fault.Unless(quality is >= 1 and <= 100, ImagingReason.Range, quality).Map(_ => new Jpeg(quality, color));
+    }
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ImageFile {
-    public abstract IO<Unit> Write(FileMetadata metadata, Stream stream, Option<SixLabors.ImageSharp.Configuration> configuration = default);
+    public abstract IO<Unit> Write(FileMetadata metadata, Stream stream);
 
     public sealed record Raster(PixelFrame Frame, Option<ColorEncoding> Encoding, bool Alpha, RasterCodec Codec) : ImageFile {
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream, Option<SixLabors.ImageSharp.Configuration> configuration = default) =>
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
             IO.liftAsync(async environment => {
                 (IImageEncoder encoder, bool alpha, Option<ColorEncoding> profile) = Codec.Switch<Raster, (IImageEncoder, bool, Option<ColorEncoding>)>(
                     this,
@@ -72,7 +81,7 @@ public abstract partial record ImageFile {
                 exif.SetValue(ExifTag.YResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
                 exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
                 exif.SetValue(ExifTag.ColorSpace, Encoding.Exists(static held => held.Gamut == Gamut.StandardRgb && held.Transfer == Transfer.Gamma.Srgb) ? (ushort)1 : ushort.MaxValue);
-                using SixLabors.ImageSharp.Image<RgbaVector> image = new(configuration.IfNone(SixLabors.ImageSharp.Configuration.Default), Frame.Extent.Width, Frame.Extent.Height);
+                using SixLabors.ImageSharp.Image<RgbaVector> image = new(Frame.Extent.Width, Frame.Extent.Height);
                 image.Metadata.HorizontalResolution = metadata.Density;
                 image.Metadata.VerticalResolution = metadata.Density;
                 image.Metadata.ExifProfile = exif;
@@ -89,7 +98,7 @@ public abstract partial record ImageFile {
     }
 
     public sealed record Tiff(PixelFrame Frame, OutputDepth Depth, Option<ColorEncoding> Encoding, bool Alpha) : ImageFile {
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream, Option<SixLabors.ImageSharp.Configuration> configuration = default) =>
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
             Scanlines(stream, Frame, Depth, Alpha, metadata, Rgb(Depth, Encoding, metadata), []);
     }
 
@@ -101,7 +110,7 @@ public abstract partial record ImageFile {
             new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FocalLength"),
         ];
 
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream, Option<SixLabors.ImageSharp.Configuration> configuration = default) =>
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
             from accepted in IO.lift(Fault.Unless(
                 Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue) && FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue) && Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
                 ImagingReason.Range, (Exposure, FocalLength, Aperture)))
@@ -166,20 +175,23 @@ public abstract partial record ImageFile {
             (TiffTag.RESOLUTIONUNIT, [ResUnit.INCH]),
             .. fields,
         ];
-        return (from buffered in IO.lift(depth.Buffered(frame.Extent.Width, alpha))
-                from tiff in use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(nameof(Tiff), "w", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, frame.Extent))))
+        return (from tiff in use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(nameof(Tiff), "w", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, frame.Extent))))
                 from merged in IO.lift(() => tiff.MergeFieldInfo([.. custom], custom.Count))
                 from described in IO.lift(directory.TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As())
                 from stripped in IO.lift(Fault.Unless(tiff.SetField(TiffTag.ROWSPERSTRIP, tiff.DefaultStripSize(0)), ImagingReason.Refused, TiffTag.ROWSPERSTRIP))
+                from sized in IO.lift(Fault.Unless(tiff.ScanlineSize() > 0, ImagingReason.Oversize, (frame.Extent, depth, alpha)))
                 from written in IO.lift(Fin<Unit> (environment) => {
+                    int channels = alpha ? 4 : 3;
                     using MemoryOwner<byte> line = MemoryOwner<byte>.Allocate(tiff.ScanlineSize());
                     using SpanOwner<Vector4> pixels = SpanOwner<Vector4>.Allocate(frame.Extent.Width);
+                    using SpanOwner<float> samples = SpanOwner<float>.Allocate(channels * frame.Extent.Width);
                     ArraySegment<byte> segment = line.DangerousGetArray();
                     for (int y = 0; y < frame.Extent.Height; y++) {
                         if (environment.Token.IsCancellationRequested)
                             return Errors.Cancelled;
                         CopyRow(frame, alpha, y, pixels.Span);
-                        depth.Encode(pixels.Span, alpha, line.Span);
+                        MemoryMarshal.Cast<Vector4, float>(pixels.Span).AsSpan2D(frame.Extent.Width, 4)[.., ..channels].CopyTo(samples.Span.AsSpan2D(frame.Extent.Width, channels));
+                        depth.Encode(samples.Span, line.Span);
                         if (!tiff.WriteScanline(segment.Array, segment.Offset, y, 0))
                             return Fault.Of(ImagingReason.Refused, frame.Extent, y);
                     }
@@ -191,6 +203,6 @@ public abstract partial record ImageFile {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class BorrowedTiffStream : TiffStream {
+internal sealed class BorrowedTiffStream : TiffStream {
     public override void Close(object clientData) { }
 }

@@ -1,23 +1,23 @@
 # [LANGUAGE]
 
-<Language> targets hold `<extensions>` files of projects `<workspace file>` lists. Placeholders: `<project>` names project folder holding `<manifest>`, `<paths>` files each pass touches, `<dir>` session scratch folder, and `<roots>` folders holding <Language> code.
+<Language> targets hold `<extensions>` files of projects `<workspace file>` lists. Placeholders: `<project>` names project folder holding `<manifest>`, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding <Language> code, and `<config>` the folder holding the repository's checker configuration.
 
 ## [01]-[SKILLS]
 
 Coding and core package skills load for every target, whatever it imports, and other package skills load for each job the target does by hand:
 
-| [INDEX] | [TARGET]       | [SKILLS]                                    | [CONDITION]                                |
-| :-----: | :------------- | :------------------------------------------ | :----------------------------------------- |
-|  [01]   | Any <Language> | `<language>:coding`, `<language>:<package>` | Every target, whatever it imports          |
-|  [02]   | <Job>          | `<language>:<package>`                      | <Job> written by hand                      |
-|  [03]   | <Host>         | `<host>:coding`                             | Imports `<host module>`                    |
-|  [04]   | Tests          | `<language>:testing`, `code:test`           | Suite under `tests/`, or pass changing one |
+| [INDEX] | [TARGET]       | [SKILLS]                                    | [CONDITION]                       |
+| :-----: | :------------- | :------------------------------------------ | :-------------------------------- |
+|  [01]   | Any <Language> | `<language>:coding`, `<language>:<package>` | Every target, whatever it imports |
+|  [02]   | <Job>          | `<language>:<package>`                      | <Job> written by hand             |
+|  [03]   | <Host>         | `<host>:coding`                             | Imports `<host module>`           |
+|  [04]   | Tests          | `<language>:testing`, `code:test`           | Test suite, or pass changing one  |
 
 `<language>:coding` states core package forms across its references, each read whole with it.
 
 ## [02]-[SOURCES]
 
-<Language> targets read core packages, standard library, and host SDK every session at the release their project resolves, whatever they import, as most hand-rolled code in this repository restates one of them. Package reads, one command per step:
+<Language> targets read core packages, standard library, and host SDK every session at the release their project resolves, whatever they import. Package reads, one command per step:
 1. Version: release `<lock>` resolves for each core package, never a cache folder holding more than one
 2. Guide: each core package's agent guide, else its entry-point index, read whole
 3. `<package>`: inventory of every public module, for <jobs targets do by hand>
@@ -49,7 +49,7 @@ Maps list what each file of the target declares and exports and who reads it, on
 ```bash
 <command per step>
 rg -nw '<name>' .
-jscpd --config .config/jscpd.json --similarity 0.6 --min-nodes 60 --format <format> --reporters json --output <dir>/jscpd <roots>;
+jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format <format> --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 <nesting command>
@@ -92,15 +92,15 @@ Rows hold under conditions below:
 
 ## [06]-[CHECK]
 
-Checks run per pass, each command in its own background call, with `--files` taking `<paths>` joined by commas:
+Checks run per pass, each command in its own background call, `<fix>` and `<check>` naming the repository's own fix and check commands:
 
 ```bash
-hk fix <paths>
-nx affected -t check --files=<paths> --exclude=rasm
+<fix> <paths>
+<check> <paths>
 <host validator over a fresh build>
 ```
 
-- Scope: passes exclude root project `rasm`, as its repository-wide checks report findings outside pass paths
-- Build: `check` runs <targets> of each project a change reaches, dependents included
-- Manifest: `<paths>` holding `<manifest>` or `<lock>` -> same `nx affected` line without `--exclude=rasm`
+- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they report findings outside pass paths
+- Build: `<check>` runs <checkers> over each project a change reaches, dependents included
+- Manifest: `<paths>` holding `<manifest>` or `<lock>` -> repository-wide checks run too
 - Host: `<host>` code in `<paths>` -> validator over its fresh build

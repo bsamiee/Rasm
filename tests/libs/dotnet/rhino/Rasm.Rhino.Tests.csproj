@@ -42,7 +42,7 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
-    <ItemGroup Label="Property Testing">
+    <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
         <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" /> <!-- RhinoCommon and its documents run on one thread, so samples run one at a time -->
     </ItemGroup>
@@ -53,7 +53,6 @@
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <Using Include="Rasm.Telemetry.Api" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Plug-Ins">
@@ -69,7 +68,7 @@
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.Rhino.Tests.Host" />
         <NxRuntimeInput Include="xcrun clang --version" /> <!-- Release whose sanitizer runtime and Main Thread Checker the host inserts -->
-        <NxTag Include="host:rhino" /> <!-- Runs where a licensed Rhino is installed, which CI provides on Windows runners alone -->
+        <NxTag Include="host:rhino" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == ''">
@@ -90,7 +89,7 @@
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
         <Compile Remove="Host/Darwin.cs" />
-        <NxEnvironmentInput Include="RHINO_INSTALLER" /> <!-- Installer URL naming the Rhino build CI installs, known before any install -->
+        <NxEnvironmentInput Include="RHINO_INSTALLER" />
         <PackageReference Include="Rhino.Inside" />
     </ItemGroup>
 

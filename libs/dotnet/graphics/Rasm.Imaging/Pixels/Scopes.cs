@@ -13,16 +13,24 @@ namespace Rasm.Imaging.Pixels;
 
 public sealed record LevelRange(float Low, float High);
 
-public sealed record FrameComparison(double Psnr, Option<double> Nrmse, PixelFrame Difference);
-
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Scope {
     private Scope(int planes) => Planes = planes;
 
     public int Planes { get; }
 
-    public sealed record Histogram(int BinsPerStop, int TopStop, Gamut Working) : Scope(planes: 4) {
+    public sealed record Histogram : Scope {
+        private Histogram(int binsPerStop, int topStop, Gamut working) : base(planes: 4) => (BinsPerStop, TopStop, Working) = (binsPerStop, topStop, working);
+
+        public int BinsPerStop { get; }
+        public int TopStop { get; }
+        public Gamut Working { get; }
+
         public int Bins => (BinsPerStop * (TopStop + 1)) + 1;
+
+        public static Fin<Histogram> Validated(int binsPerStop, int topStop, Gamut working) =>
+            Fault.Unless(binsPerStop >= 1 && topStop >= 0 && ((long)binsPerStop * ((long)topStop + 1)) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
+                .Map(_ => new Histogram(binsPerStop, topStop, working));
 
         public Seq<float> Ticks => toSeq(Range(1, 4)).Map(static quarter => quarter / 4f) + toSeq(Range(1, TopStop)).Map(static stop => float.Exp2(stop));
 
@@ -34,10 +42,19 @@ public abstract partial record Scope {
 
     public sealed record Waveform(PixelExtent Plot, Gamut Working) : Scope(planes: 4);
 
-    public sealed record Vectorscope(PixelExtent Plot, YbrConfiguration Ybr, float Magnification) : Scope(planes: 1) {
+    public sealed record Vectorscope : Scope {
+        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(planes: 1) => (Plot, Ybr, Magnification) = (plot, ybr, magnification);
+
+        public PixelExtent Plot { get; }
+        public YbrConfiguration Ybr { get; }
+        public float Magnification { get; }
+
         public Matrix4x4 ToYpbpr => new Configuration(ybrConfig: Ybr) switch { var signal => Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr) };
 
         public float Reach => 0.5f / Magnification;
+
+        public static Fin<Vectorscope> Validated(PixelExtent plot, YbrConfiguration ybr, float magnification) =>
+            Fault.Unless(magnification is > 0f and <= float.MaxValue, ImagingReason.Range, magnification).Map(_ => new Vectorscope(plot, ybr, magnification));
     }
 
     public sealed record Chromaticity(PixelExtent Plot, ColorEncoding Signal) : Scope(planes: 1);
@@ -50,7 +67,7 @@ public abstract partial record Measurement {
     public sealed record Metering(Tone.Metering Meter, Gamut Working) : Measurement;
     public sealed record Scope(Pixels.Scope Kind) : Measurement;
     public sealed record Clipping(LevelRange Levels) : Measurement;
-    public sealed record Palette(int Size, Option<Rectangle> Region) : Measurement;
+    public sealed record Palette(int Size, Option<Rectangle> Region, Gamut Working) : Measurement;
     public sealed record Lighting(Gamut Working, PixelExtent Analysis, int PaletteSize) : Measurement;
     public sealed record Patches(ChartPlacement Placement, Gamut Working) : Measurement;
     public sealed record Comparison(PixelPass Reference) : Measurement;
@@ -71,6 +88,6 @@ public abstract partial record MeasuredValue {
         Vector2 Direction, float Hardness, float Split, bool Backlit, Seq<PaletteEntry> Clusters) : MeasuredValue;
 
     public sealed record Patches(ChartSamples Samples) : MeasuredValue;
-    public sealed record Comparison(FrameComparison Result) : MeasuredValue;
+    public sealed record Comparison(double Psnr, Option<double> Nrmse, PixelFrame Difference) : MeasuredValue;
     public sealed record Cct(Temperature Value) : MeasuredValue;
 }

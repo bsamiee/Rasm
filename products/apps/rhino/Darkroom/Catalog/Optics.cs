@@ -14,7 +14,6 @@ namespace Darkroom.Catalog;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-[JsonPolymorphic]
 [JsonDerivedType(typeof(Specks), nameof(Specks))]
 internal abstract partial record LensDirt {
     public abstract PixelPass Soil(PixelExtent extent);
@@ -101,10 +100,11 @@ internal sealed record Defocus(
         state.Field.Pass(state, input, context, (float)state.Radius.Pixels(context.Extent));
 
     public Fin<Option<PixelPass>> Focal(PixelPass input, PixelExtent extent, float aspect, int power, float cap) =>
-        Bokeh.Focal(input, Aperture, Fringe, extent,
-            aspect > 0f ? new DistanceField.Ellipse(new Vector2(Extent / aspect, Extent), 2f) : new DistanceField.Box(new Vector2(float.PositiveInfinity, Extent), 0f),
-            DistanceField.Frame(extent, extent.Point(Placement.Center) + new Vector2(0.5f), Placement.Rotation), Feather, power, cap)
-            .Map(static pass => Some(pass));
+        from region in aspect > 0f
+            ? DistanceField.Ellipse.Validated(new Vector2(Extent / aspect, Extent), 2f).Map(static DistanceField (ellipse) => ellipse)
+            : new DistanceField.Box(new Vector2(float.PositiveInfinity, Extent), 0f)
+        from focal in Bokeh.Focal(input, Aperture, Fringe, extent, region, DistanceField.Frame(extent, extent.Point(Placement.Center) + new Vector2(0.5f), Placement.Rotation), Feather, power, cap)
+        select Some(focal);
 }
 
 [SmartEnum<string>]
@@ -117,15 +117,18 @@ internal sealed partial class LensDirection {
 }
 
 internal sealed record LensProfile(LensDistortion Lens, double Dispersion, LensDirection Direction, float Fit, Resampling Resampling) : IPixelStage<LensProfile> {
-    public static LensProfile Default { get; } = new(new LensDistortion(-0.05d, 0d, 0d, 0d, 0d), 0.05d, LensDirection.Distort, 0f, Resampling.Default with { Wrap = WrapMode.Clamp });
+    public static LensProfile Default { get; } = new(LensDistortion.Create(-0.05d, 0d, 0d, 0d, 0d), 0.05d, LensDirection.Distort, 0f, Resampling.Default with { Wrap = WrapMode.Clamp });
 
     public static Fin<Option<PixelPass>> Pass(LensProfile state, PixelPass input, PassContext context) =>
-        from camera in context.Camera
-        from rendering in camera.Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None
-        where state is not { Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d }, Dispersion: 0d }
-        select (PixelPass)new PixelPass.Warped(input, state.Dispersion is 0d
-            ? [new WarpSample(state.Map(rendering), Vector4.One)]
-            : CoordinateMap.Dispersed(context.Integration, state.Lens, state.Dispersion, lens => state.Varied(rendering, lens)));
+        (from camera in context.Camera
+         from rendering in camera.Rectilinear
+         where state is not { Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d }, Dispersion: 0d }
+         select rendering)
+        .Traverse(rendering => (state.Dispersion is 0d
+                ? Fin.Succ(Seq(new WarpSample(state.Map(rendering), Vector4.One)))
+                : CoordinateMap.Dispersed(context.Integration, state.Lens, state.Dispersion, lens => state.Varied(rendering, lens)))
+            .Map(PixelPass (samples) => new PixelPass.Warped(input, samples)))
+        .As();
 
     public CoordinateMap Map(Projection.Rectilinear rendering) => Varied(rendering, Lens);
 
@@ -144,7 +147,6 @@ internal sealed record AxialAberration(ShortSideLength Radius, Iris Aperture) : 
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-[JsonPolymorphic]
 [JsonDerivedType(typeof(Natural), nameof(Natural))]
 [JsonDerivedType(typeof(Outline), nameof(Outline))]
 internal abstract partial record Vignette : IPixelStage<Vignette> {
@@ -152,7 +154,7 @@ internal abstract partial record Vignette : IPixelStage<Vignette> {
 
     public static Fin<Option<PixelPass>> Pass(Vignette state, PixelPass input, PassContext context) =>
         state.Switch((Input: input, Context: context),
-            natural: static (run, _) => run.Context.Camera.Bind(static camera => camera.Lens is Projection.Rectilinear lens ? Some(lens) : None)
+            natural: static (run, _) => run.Context.Camera.Bind(static camera => camera.Rectilinear)
                 .Map(PixelPass (lens) => new PixelPass.Positional(run.Input, new PositionalOperation.Pull(new SignalLight(Vector4.UnitW, run.Context.Signal.Encode), new PullField.Illumination(lens)))),
             outline: static (run, outline) => Some<PixelPass>(new PixelPass.Positional(run.Input, new PositionalOperation.Pull(
                 RampLight.Light(outline.Pull, run.Context),

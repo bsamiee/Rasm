@@ -6,14 +6,14 @@ One `RpcGroup` of schema-typed procedures is the contract servers, clients, prot
 
 ```ts
 const Failure = Schema.Union([Unmatched, Schema.ErrorInstance()]);
-const AutomationRpcs = RpcGroup.make(
+const PeerRpcs = RpcGroup.make(
     Rpc.make('events', { payload: { identifiers: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) }, success: Event, stream: true }),
     Rpc.make('pressure', { success: Schema.Result(Pressure, Schema.ErrorInstance()), stream: true }),
-    Rpc.make('act', { payload: { instance: ProcessInstance, ...Act.fields }, success: Act.Result, error: Failure }),
+    Rpc.make('act', { payload: { target: Target, ...Action.fields }, success: Action.Result, error: Failure }),
 );
 ```
 
-`Unmatched` is the lookup package's error, and `Event`, `Pressure`, `ProcessInstance`, and `Act` are schemas of the contract a Swift peer serves:
+`Unmatched` is a package error a caller branches on, and `Event`, `Pressure`, `Target`, and `Action` are schemas of the contract a Swift peer serves:
 - `payload` fields build a `Schema.Struct`, and a spread of a class's `fields` joins its members to the request's own
 - `stream: true` streams `success` and moves `error` into the stream, so a failure ends the subscription and a source whose reads fail and recover streams `Schema.Result` elements
 - `Schema.ErrorInstance()` holds a peer's error as `message`, `name`, and `cause` where no package error names it, beside package errors a caller branches on

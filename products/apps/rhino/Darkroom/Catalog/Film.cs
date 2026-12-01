@@ -1,38 +1,24 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Encoding;
 
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct MarkTerms(float Likelihood, float White, HashSeed Seed);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct SpotTerms(MarkTerms Mark, CellTerms Cells);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct DamageMarks(
-    SpotTerms Specks, SpotTerms Dirt, SpotTerms Blotches, MarkTerms Scratches, float ScratchCount, float ScratchWidth, float ScratchDrift, MarkTerms Hairs, float HairShare, float HairWidth,
-    float HairLength, float HairCurl, float HairDrift, Octaves Octaves, float Exponent, float Randomness);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct FlickerGain(float Depth, float Position, Octaves Octaves, HashSeed Seed);
-
 internal sealed record DamageMark(float Likelihood, Hold Hold, float White) {
     public static DamageMark Default { get; } = new(0f, Hold.Create(Duration.FromSeconds(6d / 24d)), 0f);
 
-    public MarkTerms Terms(Duration time, int seed) => new(Likelihood, White, new HashSeed(seed, Hold.Period(time), 6u));
+    public MarkTerms Terms(Duration time, int seed) => new() { Likelihood = Likelihood, White = White, Seed = new HashSeed(seed, Hold.Period(time), 6u).Terms };
 }
 
 internal sealed record FilmSpots(DamageMark Mark, PointCells Cells) {
     public static FilmSpots Default { get; } = new(DamageMark.Default, new(ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), 0.02f, 2f * 0.2f, 1f, 0f, 0.3f));
 
-    public SpotTerms Terms(Duration time, int seed) => new(Mark.Terms(time, seed), Cells.Terms);
+    public SpotTerms Terms(Duration time, int seed) => new() { Mark = Mark.Terms(time, seed), Cells = Cells.Terms };
 }
 
 internal sealed record FilmDamage(
@@ -49,28 +35,40 @@ internal sealed record FilmDamage(
 
     public static Fin<Option<PixelPass>> Pass(FilmDamage state, PixelPass input, PassContext context) {
         Duration time = state.Timing.At(context);
-        Option<PixelPass> marked = Seq(state.Specks.Mark, state.Dirt.Mark, state.Blotches.Mark, state.Scratches, state.Hairs).Exists(static mark => mark.Likelihood > 0f)
-            ? state.Marked(input, time, context.Extent)
-            : None;
-        return state.WeaveX.IsNone && state.WeaveY.IsNone ? marked : state.Weave((float)time.TotalSeconds).Map(weave => Some(marked.IfNone(input).Through(weave)));
+        Fin<Option<PixelPass>> marked = Seq(state.Specks.Mark, state.Dirt.Mark, state.Blotches.Mark, state.Scratches, state.Hairs).Exists(static mark => mark.Likelihood > 0f)
+            ? state.Marked(input, time, context.Extent).Map(static pass => Some(pass))
+            : Option<PixelPass>.None;
+        return state.WeaveX.IsNone && state.WeaveY.IsNone ? marked : marked.Bind(held => state.Weave((float)time.TotalSeconds).Map(weave => Some(held.IfNone(input).Through(weave))));
     }
 
-    private PixelPass Marked(PixelPass input, Duration time, PixelExtent extent) {
+    private Fin<PixelPass> Marked(PixelPass input, Duration time, PixelExtent extent) {
         (float clock, float length, VoronoiNoise sites) = ((float)time.TotalSeconds, (float)HairLength.Pixels(extent), NoiseBasis.Voronoi.Default.Noise);
-        return new PixelPass.Kernel(
-            new PixelKernel<DamageMarks>(new DamageMarks(
-                Specks.Terms(time, Seed), Dirt.Terms(time, Seed), Blotches.Terms(time, Seed), Scratches.Terms(time, Seed), ScratchCount, (float)ScratchWidth.Pixels(extent), clock * ScratchRate,
-                Hairs.Terms(time, Seed),
-                HairCount * length * length / ((float)extent.Width * extent.Height), (float)HairWidth.Pixels(extent), length, HairCurl, clock * HairRate,
-                NoiseBasis.Perlin.Default.Octaves, sites.Exponent, sites.Randomness)),
-            [input], extent);
+        return PointCells.Quadrature.Map(PixelPass (rule) => new PixelPass.Kernel(
+            new PixelKernel<DamageMarks>(new DamageMarks {
+                Specks = Specks.Terms(time, Seed),
+                Dirt = Dirt.Terms(time, Seed),
+                Blotches = Blotches.Terms(time, Seed),
+                Scratches = Scratches.Terms(time, Seed),
+                ScratchCount = ScratchCount,
+                ScratchWidth = (float)ScratchWidth.Pixels(extent),
+                ScratchDrift = clock * ScratchRate,
+                Hairs = Hairs.Terms(time, Seed),
+                HairShare = HairCount * length * length / ((float)extent.Width * extent.Height),
+                HairWidth = (float)HairWidth.Pixels(extent),
+                HairLength = length,
+                HairCurl = HairCurl,
+                HairDrift = clock * HairRate,
+                StrandOctaves = NoiseBasis.Perlin.Default.Octaves.Terms,
+                SiteOctaves = NoiseBasis.Perlin.Plain.Octaves.Terms,
+                SiteExponent = sites.Exponent,
+                SiteRandomness = sites.Randomness,
+            }),
+            [input, rule], extent));
     }
 
     private Fin<CoordinateMap> Weave(float clock) =>
-        Pose.Validated(Vector2.Zero, 0f, Vector2.One, Vector2.Zero, Vector2.Zero).Map(CoordinateMap (rest) => new CoordinateMap.Shaken(
-            rest, Matrix3x2.Identity,
-            new PoseShake(clock, 0f, WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Octaves, new HashSeed(Seed, 0u, 22u)), 0f, Sampling.Linear,
-            (WrapMode.Clamp, WrapMode.Clamp)));
+        PoseShake.Validated(WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Octaves, new HashSeed(Seed, 0u, 22u)).Map(CoordinateMap (shake) =>
+            new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)));
 }
 
 internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Timing) : IPixelStage<FilmFlicker> {
@@ -79,7 +77,11 @@ internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Tim
     public static Fin<Option<PixelPass>> Pass(FilmFlicker state, PixelPass input, PassContext context) =>
         state.Depth is 0f ? None
             : Some<PixelPass>(new PixelPass.Kernel(
-                new PixelKernel<FlickerGain>(new FlickerGain(
-                    state.Depth, (float)state.Timing.At(context).TotalSeconds * state.Rate, NoiseBasis.Perlin.Default.Octaves, new HashSeed(state.Seed, 0u, 7u))),
+                new PixelKernel<FlickerGain>(new FlickerGain {
+                    Depth = state.Depth,
+                    Position = (float)state.Timing.At(context).TotalSeconds * state.Rate,
+                    Octaves = NoiseBasis.Perlin.Default.Octaves.Terms,
+                    Seed = new HashSeed(state.Seed, 0u, 7u).Terms,
+                }),
                 [input], context.Extent));
 }

@@ -4,8 +4,8 @@
 
 [workspace]
 resolver = "3"
-exclude  = [".cache"]                                                                                                                                                  # Crates tools unpack under the repository cache folder (uv sdist builds) stay outside this workspace
-members  = ["libs/rust/*/*", "products/ai/muxer", "tests/libs/rust/*/*", "tests/products/ai/muxer", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
+exclude  = [".cache"]                                                                                                                                                                        # Crates tools unpack under the repository cache folder (uv sdist builds) stay outside this workspace
+members  = ["libs/rust/*/*", "products/ai/derang", "products/ai/muxer", "tests/libs/rust/*/*", "tests/products/ai/muxer", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
 
 # --- [IDENTITY]
 
@@ -937,13 +937,18 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "8966cf7c1
 # --- [PROFILES] -------------------------------------------------------------------------
 
 [profile.dev]
-debug = "line-tables-only" # Backtraces show file and line with no variable or parameter info, fuller debug info slows each link
+debug = "full" # Debuggers read every variable, parameter, and type of a member frame
 
 [profile.dev.package."*"]
-debug = false # Non-member backtrace frames lack file and line
+debug = "line-tables-only" # Dependency frames show file and line, and dependencies compile no variable or type info
 
 [profile.release]
-strip = "symbols" # Installed binaries drop the symbol table, panics print addresses in place of function names
+debug = "line-tables-only" # Release frames show function, file, and line, read from the binary on Linux and from the build folder's objects on macOS
+
+[profile.release.package.rasm-lints]
+debug           = "full"     # Lint passes Dylint loads from its release build stop with their variables
+split-debuginfo = "unpacked" # Dylint loads a renamed copy, whose debug map still names the build folder's objects
+strip           = "none"
 
 [profile.dist]
 inherits        = "release" # `cargo dylint` builds lint libraries under unwinding `release`

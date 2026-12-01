@@ -276,7 +276,7 @@ const render = Effect.fn('render')(function* (found: Page | Spread | PageItem, l
         ...range,
     };
     const refused = HostError.refused(`export of ${found.toSpecifier()}`);
-    yield* UxpHost.preserve(app.pngExportPreferences, defaults, [...Struct.keys(defaults), ...Record.keys(given)]);
+    yield* preserve(app.pngExportPreferences, defaults, [...Struct.keys(defaults), ...Record.keys(given)]);
     yield* written(app.pngExportPreferences, given);
     const native = yield* path.fromFileUrl(file);
     yield* Effect.try({ try: () => source.exportFile(ExportFormat.PNG_FORMAT, native), catch: refused });
@@ -391,7 +391,6 @@ const source = Effect.fn('source')(function* (face: Font, characters: string) {
 ## [12]-[SCRIPTS]
 
 Scripts answer through one `script.setResult` call and fire no timers:
-
 - Script bodies run as one `ENTIRE_SCRIPT` function step named by the label its caller passes, where a throw rolls back and an outer variable keeps its thrown record
 - Clients find each install through Launch Services as an application that opens an `.idjs` URL, and send each request as a `do script` event in `uxpscript`
 - Runners switch to async mode for source holding `async ` before a function or `await ` before an expression, and reply empty before the body runs
@@ -417,7 +416,6 @@ InDesign runs `main` of every enabled plugin at launch, panel shown or hidden, a
 - `addEventListener` returns the listener an equal type and handler pair holds, and fails 30625 with `captures` true
 - Removing another context's `app.addEventListener` listener reads its `id` and `eventType` alone
 - Unload calls panel handlers with the main thread held in `PluginRuntime::destroy`, where a DOM call, a scope release included, deadlocks InDesign
-- Debugger sessions close before those calls, so a breakpoint in a panel handler never pauses an unload
 - Listeners register as `<plugin id>:<event>`, each registration removing the listener `app.eventListeners.itemByName` finds valid, and hold no release
 - Listeners of an unloaded context stay in `app.eventListeners`, and events firing on them leave later loads and quit unaffected
 - Panel menu toggles call neither `show` nor `hide`, and listeners of a hidden panel keep running their work

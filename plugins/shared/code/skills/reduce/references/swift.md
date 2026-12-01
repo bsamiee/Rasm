@@ -1,30 +1,30 @@
 # [SWIFT]
 
-Swift targets hold `.swift` files of root `Package.swift` modules, which `xcodebuild` builds through `.config/Rasm.xcworkspace`, and of nested SwiftPM root `products/developer/nx/apple/analyzer`. Placeholders: `<Module>` names a target as `Package.swift` and `nx show projects` print it, `<package>` its checkout folder, `<paths>` files each pass edits, `<dir>` session scratch folder, `<roots>` `libs products tests`, `$D` this checkout's Xcode build folder, `$B` its built products, `$MM` module map arguments a built module's symbol graph reads, and `sg <Module> <level>` writes one module's symbol graph at one access level to `<dir>/sg/<Module>/`, with a row per symbol (path, kind, level, first doc line) in `<dir>/sg/<Module>.tsv`:
+Swift targets hold `.swift` files of root `Package.swift` modules, which `xcodebuild` builds through workspace `<workspace>`, and of nested SwiftPM roots. Placeholders: `<Module>` names a target as `Package.swift` prints it, `<package>` its checkout folder, `<paths>` files each pass edits, `<dir>` session scratch folder, `<roots>` folders holding Swift code, `<maps>` folder of the repository's module maps over private frameworks, `<SPI>` module one of them declares, `<config>` the folder holding the repository's checker configuration, `$D` this checkout's Xcode build folder, `$B` its built products, `$MM` module map arguments a built module's symbol graph reads, and `sg <Module> <level>` writes one module's symbol graph at one access level to `<dir>/sg/<Module>/`, with a row per symbol (path, kind, level, first doc line) in `<dir>/sg/<Module>.tsv`:
 
 ```bash
-D=$(dirname "$(rg -l -a -F "$PWD/.config/Rasm.xcworkspace<" ~/Library/Developer/Xcode/DerivedData/Rasm-*/info.plist)") && B="$D/Build/Products/Debug"
-MM=$(fd -e modulemap . "$D/SourcePackages/checkouts" libs/swift/macos/SPI "$D/Build/Intermediates.noindex/GeneratedModuleMaps" | sed 's/^/-Xcc -fmodule-map-file=/')
+D=$(dirname "$(rg -l -a -F "$PWD/<workspace><" ~/Library/Developer/Xcode/DerivedData/*/info.plist)") && B="$D/Build/Products/Debug"
+MM=$(fd -e modulemap . "$D/SourcePackages/checkouts" <maps> "$D/Build/Intermediates.noindex/GeneratedModuleMaps" | sed 's/^/-Xcc -fmodule-map-file=/')
 sg() { mkdir -p <dir>/sg/$1 && xcrun swift-symbolgraph-extract -module-name "$1" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -sdk "$(xcrun --show-sdk-path)" \
     -I "$B" -F "$B" $MM -minimum-access-level "$2" -skip-synthesized-members -output-dir <dir>/sg/$1 &&
     jq -r '.symbols[] | [(.pathComponents | join(".")), .kind.identifier, .accessLevel, (.docComment.lines[0].text // "")] | @tsv' <dir>/sg/$1/*.symbols.json > <dir>/sg/$1.tsv; }
 ```
 
-Analyzer targets run `B=products/developer/nx/apple/analyzer/.build/out/Products/Debug MM= sg <Module> <level>`, as that root builds apart.
+Nested SwiftPM roots build apart, and targets of root folder `<root>` run `B=$(swift build --package-path <root> --show-bin-path) MM= sg <Module> <level>`.
 
 ## [01]-[SKILLS]
 
-| [INDEX] | [TARGET]          | [SKILLS]                      | [CONDITION]                                                |
-| :-----: | :---------------- | :---------------------------- | :--------------------------------------------------------- |
-|  [01]   | Any Swift         | `swift:coding`                | Every target, whatever it imports                          |
-|  [02]   | Tests             | `swift:testing`, `code:test`  | Test target under `tests/libs/swift`, analyzer `Tests/`    |
-|  [03]   | SDK or SPI member | `tool:inspect`, `search:code` | Imports `SPI`, or framework member its documentation omits |
+| [INDEX] | [TARGET]          | [SKILLS]                      | [CONDITION]                                                  |
+| :-----: | :---------------- | :---------------------------- | :----------------------------------------------------------- |
+|  [01]   | Any Swift         | `swift:coding`                | Every target, whatever it imports                            |
+|  [02]   | Tests             | `swift:testing`, `code:test`  | Test target, or pass changing one                            |
+|  [03]   | SDK or SPI member | `tool:inspect`, `search:code` | Imports `<SPI>`, or framework member its documentation omits |
 
 Core modules take no skill of their own, as the `swift:coding` module table names each module's field and its references name each module's forms.
 
 ## [02]-[SOURCES]
 
-Swift targets read the standard library, each module `swift:coding` lists, SDK, and repository SPI every session, whatever they import, at their build's resolved release, as most hand-written Swift in this repository restates one of them. Package reads, one command per step:
+Swift targets read the standard library, each module `swift:coding` lists, SDK, and repository module maps over private frameworks every session, whatever they import, at their build's resolved release. Package reads, one command per step:
 1. Version: Xcode, Swift, and SDK the build selects, and each pin of root `Package.resolved`, never a `from:` range of `Package.swift`
 2. Guide: package checkout's agent guide, else its DocC root article with topic groups, as checkouts hold DocC catalogs and no `AGENTS.md`
 3. Language: `Swift`, `_Concurrency`, `_StringProcessing`, `RegexBuilder`, `Synchronization`, and `Observation`
@@ -35,10 +35,10 @@ Swift targets read the standard library, each module `swift:coding` lists, SDK, 
 8. Settings and lifecycle: `Configuration`, `ServiceLifecycle`, and `UnixSignals`
 9. Observability: `Logging`, `Tracing`, `Instrumentation`, `OTel`, `OTelSemanticConventions`, and `SystemMetrics`
 10. Updates: `Sparkle`, binary framework the extractor reads from `$B`
-11. Command lines: `ArgumentParser` for analyzer targets, from the analyzer's own build
+11. Command lines: `ArgumentParser` for command-line targets, from the build holding it
 12. SDK: `Foundation`, `AppKit`, `Darwin`, and each further framework the target imports
-13. SPI: `libs/swift/macos/SPI/SPI.h` read whole, its Swift view, then exports of the framework its module map links
-14. Workspace: modules `<Module>` depends on with their folders from the Nx graph, each read whole and at its `package` level
+13. SPI: umbrella header of each module map under `<maps>` read whole, its Swift view, then exports of the framework it links
+14. Workspace: modules `<Module>` depends on with their folders from `Package.swift`, each read whole and at its `package` level
 15. Candidates: dependencies, pin products, SDK frameworks, Swift modules, and SPI listed whole, each module doing a target job read deeply and added
 
 ```bash
@@ -53,15 +53,16 @@ for m in System Subprocess; do sg $m public; done
 for m in Configuration ServiceLifecycle UnixSignals; do sg $m public; done
 for m in Logging Tracing Instrumentation OTel OTelSemanticConventions SystemMetrics; do sg $m public; done
 sg Sparkle public
-B=products/developer/nx/apple/analyzer/.build/out/Products/Debug MM= sg ArgumentParser public
+B=$(swift build --package-path <root> --show-bin-path) MM= sg ArgumentParser public
 for m in Foundation AppKit Darwin; do sg $m public; done
-xcrun swift-synthesize-interface -module-name SPI -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -I libs/swift/macos/SPI
-F=$(rg -oN 'link framework "(\w+)"' -r '$1' libs/swift/macos/SPI/module.modulemap) && dyld_info -exports "/System/Library/PrivateFrameworks/$F.framework/$F"
-nx graph --file=<dir>/graph.json && jq -r --arg p '<Module>' '.graph as $g | $g.dependencies[$p][].target | "\(.)\t\($g.nodes[.].data.root)"' <dir>/graph.json
+xcrun swift-synthesize-interface -module-name <SPI> -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -I <maps>
+F=$(rg -oN 'link framework "(\w+)"' -r '$1' <maps>/module.modulemap) && dyld_info -exports "/System/Library/PrivateFrameworks/$F.framework/$F"
+swift package --scratch-path <dir>/spm dump-package > <dir>/package.json && jq -r --arg m '<Module>' '.targets as $t | ($t[] | select(.name == $m) | .dependencies[] | (.byName // .target // .product)[0]) as $d
+    | $t[] | select(.name == $d) | "\(.name)\t\(.path // "Sources/\(.name)")"' <dir>/package.json
 sed -n '/^    dependencies: \[/,/^    \]/p' Package.swift
 for p in $(jq -r '.pins[].identity' Package.resolved); do swift package --package-path "$D/SourcePackages/checkouts/$p" --scratch-path <dir>/spm dump-package |
     jq -r --arg p "$p" '.products[] | "\($p)\t\(.name)\t\(.targets | join(","))"'; done
-ls "$(xcrun --show-sdk-path)/System/Library/Frameworks" "$(xcrun --show-sdk-path)/usr/lib/swift" "$(xcrun --show-sdk-platform-path)/Developer/Library/Frameworks" libs/swift/macos/SPI
+ls "$(xcrun --show-sdk-path)/System/Library/Frameworks" "$(xcrun --show-sdk-path)/usr/lib/swift" "$(xcrun --show-sdk-platform-path)/Developer/Library/Frameworks" <maps>
 ```
 
 Reads hold under conditions below:
@@ -74,21 +75,21 @@ Reads hold under conditions below:
 ## [03]-[MAPPING]
 
 Maps list what each module of the target declares, at which access level, and who reads it, one command per step, each run once:
-1. Levels: declarations per module at each access level, top-level declarations counted apart, from symbol graph of the last `nx build Rasm-Package`
+1. Levels: declarations per module at each access level, top-level declarations counted apart, from symbol graph of the last workspace build
 2. Wide access: `package` declarations no file outside their module names, each an `internal` candidate a build confirms
 3. Unread: declarations with a name the repository spells once, at the declaration itself
 4. Protocols: conformance sites per repository protocol, a count of 1 marking a protocol with one conformer
 5. Constants: module-scope and `static let` values, each traced to its readers and to the source owning its value
 6. Name families: names differing by builder word, affix, plural, or initialism case, each family read whole
 7. Suites: test files reading `internal` members through `@testable import`
-8. Dependents: modules and apps depending on `<Module>`, from `<dir>/graph.json` that `nx graph` writes
+8. Dependents: modules depending on `<Module>`, from `<dir>/package.json` that `dump-package` writes
 9. Text: sites spelling a member, key, host constant, or message a declaration holds, and mentions in docs, skills, and manifests
 10. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
 11. Nesting: deepest block per member from the compiler's parse tree, deepest first
 
 ```bash
 sg <Module> private && awk -F'\t' '{ n[$3]++; if ($1 !~ /\./) t[$3]++ } END { for (a in n) print a "\t" n[a] "\ttop " t[a] + 0 }' <dir>/sg/<Module>.tsv
-P=$(nx show project <Module> --json | jq -r .root) && awk -F'\t' 'NR == FNR { w[$0]; next } !($1 in w) { print $2 "\t" $3 }' \
+P=$(jq -r --arg m '<Module>' '.targets[] | select(.name == $m) | .path // "Sources/\($m)"' <dir>/package.json) && awk -F'\t' 'NR == FNR { w[$0]; next } !($1 in w) { print $2 "\t" $3 }' \
     <(rg -ow --no-filename -g '*.swift' -g "!$P/**" '[A-Za-z_]\w*' <roots> | sort -u) <(jq -r --arg r "file://$PWD/" '.symbols[] | select(.accessLevel == "package" and .location != null)
     | [(.pathComponents[-1] | sub("\\(.*"; "")), (.pathComponents | join(".")), "\(.location.uri | ltrimstr($r)):\(.location.position.line + 1)"] | @tsv' <dir>/sg/<Module>/*.symbols.json)
 awk -F'\t' 'NR == FNR { c[$2] = $1; next } c[$1] == 1' <(rg -ow --no-filename -g '*.swift' '[A-Za-z_]\w*' <roots> | sort | uniq -c | awk '{ print $1 "\t" $2 }') \
@@ -100,10 +101,10 @@ rg -n '^(\w+ )*let \w+|^\s+(@\w+ )*(\w+ )*static let \w+' <paths>
 ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r 'select(.path | endswith(".swift")) | .items[] | select(.isImport | not) | .name, (.members[]?.name | sub("^.*\\."; ""))' |
     sort -u | awk '{ k = $1; if (k ~ /^(make|create|build|new|run|to|from|get|with)[A-Z]/) sub(/^(make|create|build|new|run|to|from|get|with)/, "", k); k = tolower(k); sub(/(of|for|with|from|s|es)$/, "", k)
     v = tolower(substr($1, 1, 1)) substr($1, 2); sub(/s$/, "", v); if (!((k, v) in seen)) { seen[k, v]; d[k]++ } g[k] = g[k] " " $1 } END { for (k in g) if (d[k] > 1) print g[k] }'
-rg -l '@testable import <Module>\b' tests
-jq -r --arg p '<Module>' '.graph.dependencies | to_entries[] | select(any(.value[]; .target == $p)) | .key' <dir>/graph.json
+rg -l '@testable import <Module>\b' <roots>
+jq -r --arg m '<Module>' '.targets[] | select(any(.dependencies[]; (.byName // .target // .product)[0] == $m)) | .name' <dir>/package.json
 rg -nw '<name>' .
-jscpd --config .config/jscpd.json --similarity 0.6 --min-nodes 60 --format swift --reporters json --output <dir>/jscpd <roots>;
+jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format swift --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 xcrun swiftc -dump-parse -swift-version 6 <paths> 2>&1 | awk '{ match($0, /^ */); i = RLENGTH; while (n && b[n] >= i) n--; while (m && d[m] >= i) m-- }
@@ -117,10 +118,10 @@ xcrun swiftc -dump-parse -swift-version 6 <paths> 2>&1 | awk '{ match($0, /^ */)
 ```
 
 Command outputs read by their own rules:
-- Levels: libraries write no `public` and export at `package`, and graph `public` rows are macro output (`@CasePathable`'s `AllCasePaths`)
+- Levels: libraries exporting at `package` hold graph `public` rows of macro output alone (`@CasePathable`'s `AllCasePaths`)
 - Graph: private declarations have no source location, per-file counts of them come from the outline, and graph counts are per module
-- Dropped: symbol graphs omit `package` protocols refining a protocol of a `package import` module (`ModuleError`), and step 4 reads source
-- Build: symbol graphs read last build, and modules the extractor aborts on below `public` (`RPC`) take their map from outline
+- Dropped: symbol graphs omit `package` protocols refining a protocol of a `package import` module, and step 4 reads source
+- Build: symbol graphs read last build, and modules the extractor aborts on below `public` take their map from outline
 - Wide access: compiler rejects narrowings a wider signature exposes, and each printed row is a candidate a build of its narrowed form proves
 - Unread: macro and wrapper storage (`_name`, `_$observationRegistrar`, `$name`) lacks source text, and count 1 keeps hand-written declarations alone
 - Witnesses: stored fields a synthesized coder reads, cases a raw value decodes, and members a host calls by protocol have readers no text shows
@@ -128,19 +129,19 @@ Command outputs read by their own rules:
 - Families: type and value sharing a word (`kind: Kind`) follow Swift convention and print nothing, and each group is one concept spelled apart
 - Outline: tree-sitter fails on constructs (`where` on an `associatedtype`, `catch` pattern lists) and prints an `ERROR` name, its span read whole
 - Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
-- Nesting: no repository checker measures logic depth, as swiftlint `nesting` counts nested declarations alone
+- Nesting: swiftlint `nesting` counts nested declarations alone and measures no logic depth
 - Blocks: `{}` blocks below a member body count one level each (branch, `guard` else, loop, `do`, `catch`, `switch` case), an `else if` chain one
 - Closures: single-expression closures count no level unless their own body holds a branch, as a branch in a closure nested inside counts there
 - Parse: `-dump-parse` reads syntax with no imports or build, `-swift-version 6` accepts bare slash regex literals, and output goes to stderr
 
 ## [04]-[MECHANISMS]
 
-Swift states a concept once through its type: synthesis and attached macros write members a declaration implies, enums hold exclusive states, extensions attach operations to the type they act on, and access levels narrow each name to its readers. Root `Package.swift` decides which forms compile: `ExistentialAny` requires `any` on every existential, `InternalImportsByDefault` keeps imports internal, `MemberImportVisibility` resolves members only through modules the file imports, warnings are errors, and app module `Relay` takes `defaultIsolation(MainActor.self)`. Most reductions delete a member the compiler or a macro writes, or move a free function onto its type.
+Swift states a concept once through its type: synthesis and attached macros write members a declaration implies, enums hold exclusive states, extensions attach operations to the type they act on, and access levels narrow each name to its readers. Upcoming features and settings of `Package.swift` decide which forms compile: `ExistentialAny` requires `any` on every existential, `InternalImportsByDefault` keeps imports internal, `MemberImportVisibility` resolves members only through modules the file imports, and `defaultIsolation(MainActor.self)` puts an app module on the main actor. Most reductions delete a member the compiler or a macro writes, or move a free function onto its type.
 
 [NAMES]:
 - Initializers: `init` overloads, failable `init?`, and `init(_:) throws(E)` replace builders returning `Self`, as each type is its own constructor
 - Labels: argument labels state each parameter's role (`events(of:)`, `events(of:eventMask:)`), and base names join no preposition or noun
-- Nested types: parts of a type nest under it (`FileFailure.Reason`, `InstanceState.Activity`), and one exported name holds them
+- Nested types: parts of a type nest under it (`FileError.Reason`, `Download.Phase`), and one exported name holds them
 - Implicit members: static members and cases read as `.name` where the type is known, and types need no global constant beside them
 
 [SYNTHESIS]:
@@ -149,7 +150,7 @@ Swift states a concept once through its type: synthesis and attached macros writ
 - Strategies: `keyEncodingStrategy` and `keyDecodingStrategy` convert every key a coder writes, in place of a raw value per key
 - Conformances: `Equatable`, `Hashable`, `Comparable` for enums, and `CaseIterable.allCases` synthesize on a type or its extension in the same file
 - Raw values: `String` enum raw values default to their case name, and `RawRepresentable` over a `Codable` raw value codes through it
-- Conditional: `extension X: P where T: P {}` synthesizes `P` for each generic argument that holds it (`Lenient: Hashable`)
+- Conditional: `extension X: P where T: P {}` synthesizes `P` for each generic argument that holds it (`Pair: Hashable`)
 
 [CASES]:
 - Sums: enums with associated values hold exclusive states, `indirect` cases hold recursion, and a `switch` missing a new case fails to compile
@@ -158,10 +159,10 @@ Swift states a concept once through its type: synthesis and attached macros writ
 - Matching: tuple subjects decide over many values, `case let` binds in a condition list, and `where` holds a test one arm reads
 
 [EXTENSIONS]:
-- Protocol extensions: default members written once serve every conformer (`ModuleError.errorDescription`, `CaseTagged.encode(to:)`)
+- Protocol extensions: default members written once serve every conformer (`errorDescription` of an error protocol, `encode(to:)` of a wire protocol)
 - Constraints: `extension Sequence<UInt8>` and `where` clauses add members to every matching type, and a conformance adapts a host type
 - Placement: members sit on the type they act on, in their concept's file, in place of type-first free functions
-- Markers: protocols with a defaulted `associatedtype RawValue = Never where RawValue == Never` reject raw-value enums (`CaseTagged`)
+- Markers: protocols with a defaulted `associatedtype RawValue = Never where RawValue == Never` reject raw-value enums
 
 [ACCESS]:
 - Levels: `private` reaches its declaration and same-file extensions, `fileprivate` its file, `internal` its module, `package` its package
@@ -171,7 +172,7 @@ Swift states a concept once through its type: synthesis and attached macros writ
 [EFFECTS]:
 - Failure: `throws(E)` states one module error, `throws(Never)` none, and a generic `E` lets a higher-order function rethrow its closure's error
 - Isolation: `actor` holds state its updates suspend over, `Mutex` and `Atomic` synchronous state, `async let` and task groups child work
-- Default isolation: `Relay` declarations run on the main actor, and `nonisolated` on a type covers its members
+- Default isolation: modules under `defaultIsolation(MainActor.self)` run declarations on the main actor, and `nonisolated` on a type covers its members
 - Ownership: structs and enums copy, classes hold identity alone, `~Copyable` holds a single-owner handle, `sending` moves a value across regions
 
 [TYPES]:
@@ -182,17 +183,17 @@ Swift states a concept once through its type: synthesis and attached macros writ
 
 Host rules apply where the compiler checks code, each proved by a probe or a build of root `Package.swift`:
 - Coders: hand-written `init(from:)` keeps synthesized `encode(to:)` over the same `CodingKeys`, and a hand-written encoder matching it goes alone
-- Enums: synthesized `Codable` writes `{"<case>": {"<label>": ..., "_1": ...}}` and `{"<case>": {}}`, a shape apart from `CaseTagged`'s `_tag` field
+- Enums: synthesized `Codable` writes `{"<case>": {"<label>": ..., "_1": ...}}` and `{"<case>": {}}`, a shape apart from a `_tag` field form
 - Observable: synthesized `Codable` of an `@Observable` class writes `_<field>` keys, and its warning on `_$observationRegistrar` fails the build
 - Observable keys: `CodingKeys` of `case _<field> = "<field>"` rows keep synthesis for an `@Observable` class with wire names and no warning
 - Snake case: `.convertToSnakeCase` writes `traceID` as `trace_id` and leaves `[String: V]` keys as written
-- Chains: root `Package.swift` fails an expression past 200 type-check scopes, and flattened chains over `Result` and optionals state closure types
+- Chains: `-Xfrontend -warn-long-expression-type-checking-scopes <n>` under warnings as errors fails an expression past `<n>` type-check scopes, and flattened chains over `Result` and optionals state closure types
 - Case paths: `[case:]` subscript on a `Result` with a tuple success type crashes IR generation with no `error:` line, and non-tuple successes pass
 - Isolation: `swiftc -typecheck` passes region isolation and noncopyable move errors that `xcodebuild` reports, and only a build proves a pass
 
 ## [05]-[PATTERNS]
 
-Swift across the repository repeats patterns below, each a candidate the map confirms before any rebuild:
+Swift code repeats patterns below, each a candidate the map confirms before any rebuild:
 
 | [INDEX] | [PATTERN]              | [LOOK_FOR]                                                     | [REBUILD]                                     |
 | :-----: | :--------------------- | :------------------------------------------------------------- | :-------------------------------------------- |
@@ -212,10 +213,10 @@ Swift across the repository repeats patterns below, each a candidate the map con
 Rows hold under conditions below:
 - Row [01] -> `Bool` a wire or host format states stays a field of its boundary type, and decodes into its case once
 - Row [03] -> hand-written coders stay where stored types lack `Codable`, fields derive from host values, or other types decode from their container
-- Row [03] -> wire shapes apart from synthesis (`_tag` fields) take `CaseTagged`, and every reader of a changed wire is rebuilt in one pass
+- Row [03] -> wire shapes apart from synthesis (`_tag` fields) take a protocol whose default `encode(to:)` writes them, each reader rebuilt in one pass
 - Row [03] -> key strategies hold where one coder serves every type of a wire, and shared coders keep per-key raw values
 - Row [04] -> classes, actors, `package` structs another module constructs, and structs needing labels or defaults memberwise lacks keep their `init`
-- Row [05] -> protocols stay where another module fills them (`LockFailure`), generic code constrains on them, or an extension serves every conformer
+- Row [05] -> protocols stay where another module fills them, generic code constrains on them, or an extension serves every conformer
 - Row [06] -> generic functions over closures (`race`, `withTimeout`, `combine`) stay free, as no type owns them
 - Row [07] -> values the SDK headers lack (`"AXFrame"`) stay one constant, file-private where one file reads them
 - Row [08] -> `Mutex` fields inside an actor stay where nonisolated host callbacks read them, with `withCheckedContinuation` at one callback boundary
@@ -226,18 +227,18 @@ Rows hold under conditions below:
 
 ## [06]-[CHECK]
 
-Checks run per pass, each command in its own background call, one Xcode build at a time on this machine:
+Checks run per pass, each command in its own background call, one Xcode build at a time, `<fix>` and `<check>` naming the repository's own fix and check commands and `<scheme>` the workspace scheme building every module:
 
 ```bash
-hk fix <paths>
-nx affected -t check --files=<paths> --exclude=rasm
-nx test Rasm-Package -- -only-testing:<Target>[/<Suite>]
+<fix> <paths>
+<check> <paths>
+xcodebuild test -workspace <workspace> -scheme <scheme> -destination 'platform=macOS' -only-testing:<Target>[/<Suite>]
 ```
 
-- Autofix: swiftlint fixes rewrite `catch let name` to `catch` and `Type.init(` to `Self.init(`, and each file is read again after `hk fix`
-- Build: `check` builds `Rasm-Package` and each app reading the module in `xcodebuild`
+- Autofix: swiftlint fixes rewrite `catch let name` to `catch` and `Type.init(` to `Self.init(`, and each file is read again after `<fix>`
+- Build: `<check>` builds `<scheme>` and each app reading the module in `xcodebuild`
 - Log: build logs read at "The following build commands failed" and "Please submit a bug report", never at `error:` lines alone
 - Stale: failed modules leave importers on a stale interface, and importer errors can be false until the first cause is fixed
 - Suites: pass changing a suite or code under test -> test line naming its target, its other forms in `swift:testing`
-- Scope: passes exclude root project `rasm`, as its repository-wide knip and jscpd report findings outside pass paths
-- Analyzer: `products/developer/nx/apple/analyzer` is a SwiftPM root outside `Rasm-Package`, checked as `@rasm/nx-apple-darwin-arm64`
+- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they report findings outside pass paths
+- Nested roots: SwiftPM roots outside `<scheme>` build apart through `swift build --package-path <root>`

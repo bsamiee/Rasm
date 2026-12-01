@@ -59,6 +59,8 @@
         <TestPlans>
             <TestPlanReference reference="container:Rasm-Package.xctestplan" default="YES"/>
             <TestPlanReference reference="container:Performance.xctestplan"/>
+            <TestPlanReference reference="container:ThreadSanitizer.xctestplan"/>
+            <TestPlanReference reference="container:AddressSanitizer.xctestplan"/>
         </TestPlans>
     </TestAction>
 </Scheme>

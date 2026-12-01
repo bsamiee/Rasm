@@ -1,5 +1,6 @@
 import { hash } from 'node:crypto';
-import { join } from 'node:path';
+import { cpSync, rmSync } from 'node:fs';
+import { extname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type BuildOutputWorker, DEFAULT_WORKER_DIRECTORY_NAME, readBuildOutput } from '@cloudflare/build-output-utils';
@@ -71,6 +72,14 @@ const deployed = Effect.fnUntraced(function* (
     directory: string,
 ) {
     const name = named(config.name);
+    const published = yield* Effect.sync(() =>
+        UndefinedOr.map(assetsDir, (assets) => {
+            const staged = `${assets}.published`;
+            rmSync(staged, { recursive: true, force: true });
+            cpSync(assets, staged, { recursive: true, filter: (source) => extname(source) !== '.map' });
+            return staged;
+        }),
+    );
     const [triggers, exported] = [config.triggers ?? [], config.exports ?? {}];
     const consumers = triggers.filter((trigger) => trigger.type === 'queue');
     const schedules = triggers.filter((trigger) => trigger.type === 'scheduled');
@@ -127,7 +136,7 @@ const deployed = Effect.fnUntraced(function* (
             cacheOptions: config.cache,
             mainModule: config.manifest?.mainModule,
             modules: Array.fromNullishOr(bundleDir).flatMap((bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: CONTENT[type], contentFile: join(bundle, module) }))),
-            assets: UndefinedOr.map(assetsDir, (assets) => ({ directory: assets, config: config.assets })),
+            assets: UndefinedOr.map(published, (assets) => ({ directory: assets, config: config.assets })),
             bindings: [...stated, ...Record.collect(provided, (variable, binding) => ({ ...binding, name: variable }))],
             exports: Record.filter(exported, (entry) => entry.type !== 'workflow'),
         },

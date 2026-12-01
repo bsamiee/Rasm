@@ -1,8 +1,10 @@
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Units;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 using UnitsNet;
 
 namespace Rasm.Rhino.Viewport;
@@ -93,6 +95,21 @@ public static class Cameras {
 
     private static IO<CameraPose> Fitted(RhinoViewport viewport, Func<ViewportInfo, Fin<Unit>> fit) =>
         use(() => new ViewportInfo(viewport)).Bind(camera => IO.lift(fit(camera).Bind(_ => Read(camera)))).Bracket();
+
+    // --- [MATCHING]
+
+    [SupportedOSPlatform("macos27.0")]
+    public static unsafe IO<CameraPose> Matched(RhinoView view, Seq<(Point3d World, System.Drawing.Point Screen)> pairs) =>
+        use(static () => new ViewportInfo()).Bind(matched =>
+            from written in Native.Call<Unit>(view, (_, _) => {
+                Point3d[] world = [.. pairs.Map(static pair => pair.World)];
+                System.Drawing.Point[] screen = [.. pairs.Map(static pair => pair.Screen)];
+                fixed (Point3d* points = world)
+                fixed (System.Drawing.Point* pixels = screen)
+                    return NativeMethods.rasm_rhino_display_perspective_match(view.RuntimeSerialNumber, points, pixels, (nuint)world.Length, (void*)Interop.NativeNonConstPointer(matched));
+            })
+            from pose in IO.lift(Read(matched))
+            select pose).Bracket();
 
     // --- [MOVES]
 

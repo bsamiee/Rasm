@@ -12,7 +12,7 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
 - Fullscreen bands take at most half the terminal, the prompt included
 - `e.props.bodyColumns` is the band's width less the engine's five columns for `[-]`, the width to cut labels to
 - `ctrl+x tab` moves the keys into the band, Enter presses the ringed Button, and the band keeps the ring across a redraw by `key`
-- Band Buttons take no `hotkey` by owner rule, so a press is a click or Enter after `ctrl+x tab`
+- Band Buttons take no `hotkey`, so a press is a click or Enter after `ctrl+x tab`
 - Overflow past the Buttons the row holds becomes one `+N` Button opening a pane of the whole list, and a press on a row opens that pane scrolled to it
 
 `Delivery.Band` and a render `AbovePrompt` row draw one site, and the render row sits outermost, so its `next()` is the band rows `Delivery.Band` delivered:
@@ -41,7 +41,7 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
 `PromptHint`, `SessionMode`, `StatusLine`, and `Spinner` take rewrites of their props:
 - `PromptHint`: `next({ tail })` adds a dim tail after ` · `, `next({ hint })` replaces the hint while `e.props.isDraft`, and an own tree keeps the permission mode before it
 - `SessionMode`: `next({ modes: [...e.props.modes, label] })` adds a dim label at the footer's right in fullscreen, on its own row under the footer in the main layout
-- `StatusLine`: rows under the prompt from the `statusLine` setting; a mod writes no status line and no `$.ui.status` by owner rule
+- `StatusLine`: rows under the prompt from the `statusLine` setting; a mod writes no status line and no `$.ui.status`
 - `Spinner`: `next({ word, message, suffix })` names a wait the mod causes, raised on terminal, desktop, and VS Code
 
 ## [05]-[COMPOSER]

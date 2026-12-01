@@ -13,15 +13,15 @@ disable = ["blender", "darkroom"]
 [settings]
 disable_tools = [
     "cargo:cargo-edit",
+    "cargo:cargo-mutants",
     "dotnet:ClangSharpPInvokeGenerator",
     "dotnet:dotnet-counters",
-    "dotnet:dotnet-dump",
     "dotnet:dotnet-stack",
     "dotnet:dotnet-trace",
     "dotnet:ilspycmd",
     "github:Link-/gh-token",
-    "github:Samsung/netcoredbg",
     "github:llvm/llvm-project",
+    "github:viewizard/dncdbg",
     "http:rustc-source",
 ]
 

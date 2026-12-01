@@ -15,6 +15,7 @@
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
+                "CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
             }
@@ -39,9 +40,9 @@
         },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "address;undefined;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
+        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
         { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "thread" } },
-        { "name": "fuzz", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined" } },
+        { "name": "fuzz", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
         { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         {
             "name": "unreal",
@@ -64,6 +65,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
+                "CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_Catch2": true,
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
@@ -71,6 +73,7 @@
             }
         },
         { "name": "xcode-asan", "inherits": "xcode", "cacheVariables": { "RASM_SANITIZERS": "address;undefined;nullability;local-bounds" } },
+        { "name": "debug", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ],
     "buildPresets": [
@@ -83,6 +86,7 @@
         { "name": "unreal", "configurePreset": "unreal" },
         { "name": "xcode", "configurePreset": "xcode" },
         { "name": "xcode-asan", "configurePreset": "xcode-asan" },
+        { "name": "debug", "configurePreset": "debug" },
         { "name": "xcode-lint", "configurePreset": "xcode-lint" }
     ],
     "testPresets": [
@@ -185,6 +189,13 @@
             "steps": [
                 { "type": "configure", "name": "xcode-asan" },
                 { "type": "build", "name": "xcode-asan" }
+            ]
+        },
+        {
+            "name": "debug",
+            "steps": [
+                { "type": "configure", "name": "debug" },
+                { "type": "build", "name": "debug" }
             ]
         },
         {

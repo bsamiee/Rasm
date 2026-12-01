@@ -31,6 +31,12 @@ foreach(language IN ITEMS C CXX)
     string(APPEND CMAKE_${language}_FLAGS_INIT " -ffile-prefix-map=${CMAKE_SOURCE_DIR}=. -ffile-compilation-dir=.")
 endforeach()
 
+# --- [DEBUG_INFO]
+
+foreach(language IN ITEMS C CXX)
+    string(APPEND CMAKE_${language}_FLAGS_RELEASE_INIT " -g")
+endforeach()
+
 # --- [OBJECTIVE_CXX]
 
 set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")

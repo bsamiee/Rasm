@@ -7,19 +7,6 @@
 extern "C" {
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum RasmRhinoConstraintKind {
-    RasmRhinoConstraintKindNone,
-    RasmRhinoConstraintKindLine,
-    RasmRhinoConstraintKindArc,
-    RasmRhinoConstraintKindCircle,
-    RasmRhinoConstraintKindPlane,
-    RasmRhinoConstraintKindSphere,
-    RasmRhinoConstraintKindCylinder,
-    RasmRhinoConstraintKindCurve,
-} RasmRhinoConstraintKind;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct RasmRhinoUuid {
@@ -45,6 +32,11 @@ typedef struct RasmRhinoInterval {
     double t0;
     double t1;
 } RasmRhinoInterval;
+
+typedef struct RasmRhinoBoundingBox {
+    RasmRhinoPoint min;
+    RasmRhinoPoint max;
+} RasmRhinoBoundingBox;
 
 typedef struct RasmRhinoLine {
     RasmRhinoPoint from;
@@ -95,25 +87,15 @@ typedef struct RasmRhinoColor {
     uint32_t argb;
 } RasmRhinoColor;
 
-typedef union RasmRhinoConstraintGeometry {
-    RasmRhinoLine line;
-    RasmRhinoArc arc;
-    RasmRhinoCircle circle;
-    RasmRhinoPlane plane;
-    RasmRhinoSphere sphere;
-    RasmRhinoCylinder cylinder;
-    const void* _Nonnull curve;
-} RasmRhinoConstraintGeometry;
-
-typedef struct RasmRhinoConstraint {
-    RasmRhinoConstraintKind kind;
-    RasmRhinoConstraintGeometry geometry;
-} RasmRhinoConstraint;
-
 typedef struct RasmRhinoObject {
     uint32_t document;
     RasmRhinoUuid id;
 } RasmRhinoObject;
+
+typedef struct RasmRhinoRange {
+    uint32_t first;
+    uint32_t count;
+} RasmRhinoRange;
 
 typedef struct RasmRhinoHandle {
     uint32_t index;

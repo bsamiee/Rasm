@@ -12,7 +12,7 @@ Vitest options separate files and projects sharing a resource or state:
 ## [02]-[TYPE_TESTS]
 
 Runtime tests cover executed behavior, and type tests cover inference, assignability, rejection, and displayed types:
-- Vitest `typecheck` runs `*.test-d.ts` files under `typecheck.enabled`, or `--typecheck` on one run (`nx test <project> -- --typecheck`)
+- Vitest `typecheck` runs `*.test-d.ts` files under `typecheck.enabled`, or `--typecheck` on one run (`vitest run --typecheck`)
 - `expectTypeOf` and `assertType` state type assertions Vitest analyzes and never runs
 - `typecheck.checker` defaults to `tsc`, run with `--noEmit`, and `typecheck.tsconfig` to the nearest `tsconfig.json`
 - Source errors fail type tests unless `typecheck.ignoreSourceErrors` is on

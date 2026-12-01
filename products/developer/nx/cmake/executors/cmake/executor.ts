@@ -13,8 +13,8 @@ const Cmake = Schema.Struct({
     configure: Schema.String.annotate({ description: 'Configure preset writing the tree, run first where its binary folder holds no CMakeCache.txt' }),
     build: Schema.optionalKey(Schema.String).annotate({ description: 'Build preset cmake --build runs under, the binary folder alone where absent' }),
     folder: Schema.String.annotate({ description: 'Binary folder the configure preset writes, relative to the workspace root' }),
-    targets: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Targets cmake --build builds' }),
-    outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Artifacts the targets write, which the target's outputs name through {options.outputs.<n>}" }),
+    targets: Schema.Array(Schema.String).annotate({ description: 'Targets cmake --build builds, none where the project imports the packages its configure installs and builds nothing' }),
+    outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Artifacts the targets write, or the configure installs for a project building nothing, which the target's outputs name through {options.outputs.<n>}" }),
     package: Schema.optionalKey(
         Schema.Struct({
             preset: Schema.String.annotate({ description: 'Package preset cpack runs under' }),
@@ -47,7 +47,7 @@ const execute = executor(Cmake, function* ({ tree, configure, build, folder, tar
     yield* Option.match(Option.fromUndefinedOr(fixes), {
         onNone: Effect.fnUntraced(function* () {
             yield* configured;
-            yield* ran(['cmake', '--build', ...(build === undefined ? [binary] : ['--preset', build]), '--target', ...targets], packed === undefined);
+            yield* Array.match(targets, { onEmpty: () => Effect.void, onNonEmpty: (named) => Effect.asVoid(ran(['cmake', '--build', ...(build === undefined ? [binary] : ['--preset', build]), '--target', ...named], packed === undefined)) });
             yield* Option.match(Option.fromUndefinedOr(packed), {
                 onNone: () => Effect.void,
                 onSome: ({ preset, config, archives }) =>

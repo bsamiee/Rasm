@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using AppKit;
 using CoreGraphics;
@@ -13,24 +13,28 @@ using Rasm.Imaging.Quantization;
 using Rasm.Metal.Encoding;
 using Rasm.Metal.Graph;
 using Rasm.Metal.PerformanceShaders;
+using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace Rasm.Metal.CoreImage;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Filters {
-    internal const int MaximumClusters = 128;
+    private const int ClusterPasses = 20;
 
-    private const float ClusterPasses = 20f;
+    private static readonly Fin<int> Clusters =
+        from count in Optional(new CIKMeans().Attributes[CIFilterInputKey.Count] as NSDictionary).ToFin(Fault.Of(MetalReason.Missing, CIFilterInputKey.Count))
+        from most in Optional(count[CIFilterAttributes.Max] as NSNumber).ToFin(Fault.Of(MetalReason.Missing, CIFilterAttributes.Max))
+        select most.Int32Value;
 
     // --- [PALETTES]
 
-    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, MPSImage input, MPSImage destination) =>
+    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<Call> dither, MPSImage input, MPSImage destination) =>
         (from extent in input.Colored
          from entries in palette.Source.Switch(
-             reduced: reduced => Reduce(scope, input, extent, int.Min(reduced.Colors.IfNone(MaximumClusters), MaximumClusters)),
+             reduced: reduced => Reduce(scope, input, extent, int.Clamp(reduced.Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors)),
              mapped: mapped => scope.Image(mapped.Lights))
-         from written in Dithered(palette).Match(
+         from written in dither.Match(
              Some: call => scope.Dispatch(call, destination, [input, entries]),
              None: () => Nearest(scope, input, entries, destination))
          select written).Bracket();
@@ -42,21 +46,12 @@ internal static class Filters {
         from seeds in scope.Scratch(strip)
         from means in scope.Scratch(strip)
         from entries in scope.Scratch(strip)
-        from covered in scope.Dispatch(new ColorSamples(SampleRegion.Of(extent), Stored: 1u), colors, [input])
-        from levelled in scope.Dispatch(LuminanceSamples.Of(SampleRegion.Of(extent), None) with { Stored = 1u }, levels, [input])
+        from covered in scope.Dispatch(new ColorSamples { Region = Statistics.Region(extent), Stored = true.Flag }, colors, [input])
+        from levelled in scope.Dispatch(Statistics.Luminance(Statistics.Region(extent), None) with { Stored = true.Flag }, levels, [input])
         from picked in scope.Execute(new LevelPicks(extent, count), [colors, levels], [seeds])
         from clustered in Cluster(scope, colors, extent, seeds, count, means)
         from occupied in scope.Execute(new OccupiedMeans(count), [means], [entries])
         select (MPSImage)entries;
-
-    private static Option<Call> Dithered(QuantizationScheme.Palette palette) =>
-        palette.Strength is 0f
-            ? None
-            : palette.Method.Pattern.Match(
-                Left: thresholds => Some(thresholds).Filter(static map => map is not ThresholdMap.Rounding)
-                    .Map(map => Terms.Empty.Scalar(palette.Strength).Thresholds(map).Called(Calls.Named(palette, map))),
-                Right: diffusion => Some(Terms.Empty.Scalar(palette.Strength).Count((uint)diffusion.Weights.Width).Count((uint)diffusion.Weights.Height).Signed(diffusion.Offset)
-                    .Texture(Calls.Texels(diffusion.Weights)).Called(Calls.Named(palette, diffusion))));
 
     private static IO<Unit> Nearest(CommandScope scope, MPSImage input, MPSImage entries, MPSImage destination) =>
         from image in IO.lift(() => Textured(input))
@@ -65,6 +60,11 @@ internal static class Filters {
         select written;
 
     internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
+        from most in IO.lift(Clusters)
+        from clustered in count <= most ? Clustered(scope, colors, extent, seeds, count, means) : Iterated(scope, colors, extent, seeds, count, means)
+        select clustered;
+
+    private static IO<Unit> Clustered(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
         from image in IO.lift(() => Textured(colors))
         from centers in IO.lift(() => Textured(seeds))
         from clustered in Render(
@@ -75,16 +75,28 @@ internal static class Filters {
             means, flipped: false)
         select clustered;
 
+    private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
+        from moments in IO.lift(PixelExtent.Validated(count, 2))
+        from labels in scope.Scratch(extent)
+        from settled in toSeq(Enumerable.Range(0, ClusterPasses)).Fold(IO.pure((MPSImage)seeds), (prior, _) =>
+            from current in prior
+            from next in scope.Scratch(moments)
+            from labelled in scope.Dispatch(new PaletteLabels(), labels, [colors, current])
+            from gathered in scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next])
+            select (MPSImage)next)
+        from copied in scope.Copy(settled, means, new Rectangle(0, 0, count, 1), Point.Empty)
+        select copied;
+
     // --- [GLYPHS]
 
     internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination) =>
         from extent in destination.Colored
-        let text = new StringInfo(field.Characters)
-        let elements = toSeq(Enumerable.Range(0, text.LengthInTextElements).Select(at => text.SubstringByTextElements(at, 1))).Strict()
-        from tiled in IO.lift(Fault.Unless(extent.Width == (long)elements.Count * extent.Height, MetalReason.Mismatch, (extent.Width, extent.Height, elements.Count)))
-        from font in IO.lift(() => Fitted(field.Font, elements, extent.Height))
-        from tiles in IO.lift(() => elements.Map((element, at) => Tile(element, font, at, extent.Height)).Traverse(identity).As())
-        from written in Render(scope, () => tiles.Fold(CIImage.ClearImage, static (strip, tile) => tile.CreateByCompositingOverImage(strip)), destination, flipped: true)
+        let rows = (field.Elements.Count + field.Columns - 1) / field.Columns
+        from tiled in IO.lift(Fault.Unless(
+            (extent.Width, extent.Height) == (field.Columns * field.Side, rows * field.Side), MetalReason.Mismatch, (extent.Width, extent.Height, field.Columns, rows, field.Side)))
+        from font in IO.lift(() => Fitted(field.Font, field.Elements, field.Side))
+        from tiles in IO.lift(() => field.Elements.Map((element, at) => Tile(element, font, new Point(at % field.Columns, rows - 1 - (at / field.Columns)), field.Side)).Traverse(identity).As())
+        from written in Render(scope, () => tiles.Fold(CIImage.ClearImage, static (atlas, tile) => tile.CreateByCompositingOverImage(atlas)), destination, flipped: true)
         select written;
 
     private static Fin<NSFont> Fitted(GlyphFont font, Seq<string> elements, int side) =>
@@ -96,14 +108,15 @@ internal static class Filters {
 
     private static Fin<NSFont> Sized(GlyphFont font, double size) => Optional(NSFont.FromFontName(font.Key, (NFloat)size)).ToFin(Fault.Of(MetalReason.Missing, font.Key));
 
-    private static Fin<CIImage> Tile(string element, NSFont font, int at, int side) =>
+    private static Fin<CIImage> Tile(string element, NSFont font, Point cell, int side) =>
         Optional(new CIAttributedTextImageGenerator {
             Text = new NSAttributedString(element, new NSStringAttributes { Font = font, ForegroundColor = NSColor.White }), ScaleFactor = 1f, Padding = 0f,
         }.OutputImage)
             .ToFin(Fault.Of(MetalReason.Refused, element))
             .Map(image => image
-                .ImageByApplyingTransform(CGAffineTransform.MakeTranslation((NFloat)((at * (double)side) + double.Round((side - image.Extent.Width) / 2d) - image.Extent.X), -image.Extent.Y))
-                .ImageByCroppingToRect(new CGRect((double)at * side, 0d, side, side)));
+                .ImageByApplyingTransform(CGAffineTransform.MakeTranslation(
+                    (NFloat)(((double)cell.X * side) + double.Round((side - image.Extent.Width) / 2d) - image.Extent.X), (NFloat)(((double)cell.Y * side) - image.Extent.Y)))
+                .ImageByCroppingToRect(new CGRect((double)cell.X * side, (double)cell.Y * side, side, side)));
 
     // --- [RENDERING]
 
@@ -136,6 +149,6 @@ internal static class Filters {
         })
         select started;
 
-    internal static Fin<T> Answered<T>(T? answer, NSError? error, object subject) where T : class =>
+    private static Fin<T> Answered<T>(T? answer, NSError? error, object subject) where T : class =>
         Optional(answer).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));
 }

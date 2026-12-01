@@ -1,18 +1,21 @@
-#include <dispatch/dispatch.h>
+#include <CoreFoundation/CoreFoundation.h>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <flat_map>
 #include <functional>
+#include <initializer_list>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
+#include <span>
+#include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "rhino/events/events.h"
@@ -20,429 +23,784 @@
 #include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
-#include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::events {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+using Start = auto (*)(const Watch& watch) -> std::expected<std::reference_wrapper<Watcher>, Refusal>;
+
+namespace {
+
+template <typename Notification>
+class Concrete final : public Notification {
+public:
+    using Notification::Notification;
+
+    void Notify(const typename Notification::CParameters&) override {}
+};
+
+template <typename Notification>
+concept HeadlessAware = std::constructible_from<Concrete<Notification>, ON_UUID, bool, bool>;
+
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-static_assert(std::cmp_equal(std::to_underlying(RasmRhinoMeshTypeDefault), std::to_underlying(ON::default_mesh))
-              && std::cmp_equal(std::to_underlying(RasmRhinoMeshTypeRender), std::to_underlying(ON::render_mesh))
-              && std::cmp_equal(std::to_underlying(RasmRhinoMeshTypeAnalysis), std::to_underlying(ON::analysis_mesh))
-              && std::cmp_equal(std::to_underlying(RasmRhinoMeshTypePreview), std::to_underlying(ON::preview_mesh))
-              && std::cmp_equal(std::to_underlying(RasmRhinoMeshTypeAny), std::to_underlying(ON::any_mesh)));
-static_assert(std::cmp_equal(std::to_underlying(RasmRhinoAliasEventAdded), std::to_underlying(CRhinoEventWatcher::alias_added))
-              && std::cmp_equal(std::to_underlying(RasmRhinoAliasEventDeleted), std::to_underlying(CRhinoEventWatcher::alias_deleted))
-              && std::cmp_equal(std::to_underlying(RasmRhinoAliasEventUndeleted), std::to_underlying(CRhinoEventWatcher::alias_undeleted))
-              && std::cmp_equal(std::to_underlying(RasmRhinoAliasEventModified), std::to_underlying(CRhinoEventWatcher::alias_modified))
-              && std::cmp_equal(std::to_underlying(RasmRhinoAliasEventSorted), std::to_underlying(CRhinoEventWatcher::alias_sorted))
-              && std::cmp_equal(std::to_underlying(RasmRhinoAliasEventCurrent), std::to_underlying(CRhinoEventWatcher::alias_current)));
-static_assert(std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoDithering), std::to_underlying(CRhRdkEventWatcher::ri_dithering))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoCustomReflectiveEnvironment), std::to_underlying(CRhRdkEventWatcher::ri_custom_reflective_env))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoRhinoSettings), std::to_underlying(CRhRdkEventWatcher::ri_rhino_settings))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoRenderChannels), std::to_underlying(CRhRdkEventWatcher::ri_render_channels))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoSafeFrame), std::to_underlying(CRhRdkEventWatcher::ri_safe_frame))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoGroundPlane), std::to_underlying(CRhRdkEventWatcher::ri_ground_plane))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoSkylight), std::to_underlying(CRhRdkEventWatcher::ri_skylight))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoSun), std::to_underlying(CRhRdkEventWatcher::ri_sun))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoBackgroundEnvironment), std::to_underlying(CRhRdkEventWatcher::ri_background_env))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoCustomSkylightEnvironment), std::to_underlying(CRhRdkEventWatcher::ri_custom_skylight_env))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoGammaLinearWorkflow), std::to_underlying(CRhRdkEventWatcher::ri_gamma_linear_workflow))
-              && std::cmp_equal(std::to_underlying(RasmRhinoRenderingInfoPostEffects), std::to_underlying(CRhRdkEventWatcher::ri_post_effects)));
+#if defined(RHINO_THIRD_PARTY_OSX_PLUGIN_COMPILE)
+extern "C" const ON_UUID RHINO_UI_FILE_OPEN_EVENT;
+extern "C" const ON_UUID RHINO_UI_FILE_CLOSED_EVENT;
+extern "C" const ON_UUID RHINO_UI_FILE_MACRO_NEW_EVENT;
+extern "C" const ON_UUID RHINO_UI_FILE_MACRO_DELETE_EVENT;
+extern "C" const ON_UUID RHINO_UI_FILE_MACRO_MODIFIED_EVENT;
+#endif
+
+namespace {
+
+constexpr auto alias_events = Correspondence{
+    Row{RasmRhinoAliasEventAdded, CRhinoEventWatcher::alias_added},
+    Row{RasmRhinoAliasEventDeleted, CRhinoEventWatcher::alias_deleted},
+    Row{RasmRhinoAliasEventUndeleted, CRhinoEventWatcher::alias_undeleted},
+    Row{RasmRhinoAliasEventModified, CRhinoEventWatcher::alias_modified},
+    Row{RasmRhinoAliasEventSorted, CRhinoEventWatcher::alias_sorted},
+    Row{RasmRhinoAliasEventCurrent, CRhinoEventWatcher::alias_current},
+};
+
+constexpr auto rendering_infos = Correspondence{
+    Row{RasmRhinoRenderingInfoDithering, CRhRdkEventWatcher::ri_dithering},
+    Row{RasmRhinoRenderingInfoCustomReflectiveEnvironment, CRhRdkEventWatcher::ri_custom_reflective_env},
+    Row{RasmRhinoRenderingInfoRhinoSettings, CRhRdkEventWatcher::ri_rhino_settings},
+    Row{RasmRhinoRenderingInfoRenderChannels, CRhRdkEventWatcher::ri_render_channels},
+    Row{RasmRhinoRenderingInfoSafeFrame, CRhRdkEventWatcher::ri_safe_frame},
+    Row{RasmRhinoRenderingInfoGroundPlane, CRhRdkEventWatcher::ri_ground_plane},
+    Row{RasmRhinoRenderingInfoSkylight, CRhRdkEventWatcher::ri_skylight},
+    Row{RasmRhinoRenderingInfoSun, CRhRdkEventWatcher::ri_sun},
+    Row{RasmRhinoRenderingInfoBackgroundEnvironment, CRhRdkEventWatcher::ri_background_env},
+    Row{RasmRhinoRenderingInfoCustomSkylightEnvironment, CRhRdkEventWatcher::ri_custom_skylight_env},
+    Row{RasmRhinoRenderingInfoGammaLinearWorkflow, CRhRdkEventWatcher::ri_gamma_linear_workflow},
+    Row{RasmRhinoRenderingInfoPostEffects, CRhRdkEventWatcher::ri_post_effects},
+};
+
+constexpr auto render_mesh_changes = Correspondence{
+    Row{RasmRhinoRenderMeshChangeSingleObject, CRhRdkEventWatcher::eCRMChanged::kSingleObject},
+    Row{RasmRhinoRenderMeshChangeWholeDocument, CRhRdkEventWatcher::eCRMChanged::kWholeDocument},
+    Row{RasmRhinoRenderMeshChangeDocumentRenderMeshes, CRhRdkEventWatcher::eCRMChanged::kDocumentRenderMeshes},
+};
+
+constexpr auto content_kinds = Correspondence{
+    Row{RasmRhinoContentKindUnset, CRhRdkContent::Kinds::Unset},
+    Row{RasmRhinoContentKindMaterial, CRhRdkContent::Kinds::Material},
+    Row{RasmRhinoContentKindEnvironment, CRhRdkContent::Kinds::Environment},
+    Row{RasmRhinoContentKindTexture, CRhRdkContent::Kinds::Texture},
+};
+
+constexpr auto registration_in = [](const Pool<Subscription>& subscriptions, RasmRhinoHandle handle) { return registration_of(subscriptions, handle, &Subscription::registration); };
+
+constexpr auto objects = [](const CRhinoObject* const* list, int count) {
+    return elements_of(list, std::in_range<std::size_t>(count) ? static_cast<std::size_t>(count) : 0U).value_or(std::span<const CRhinoObject* const>{});
+};
+
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+namespace {
+
+struct Event {
+    // --- [FACE]
+
+    std::vector<std::uint32_t> numbers;
+    std::vector<RasmRhinoUuid> ids;
+    std::vector<std::uint16_t> text;
+    std::size_t split{};
+    RasmRhinoUuid id{};
+    std::uint32_t document{};
+    std::uint32_t serial{};
+    std::uint32_t value{};
+    std::uint32_t previous{};
+    std::int32_t index{};
+    std::uint8_t flag{};
+
+    auto lent(std::span<std::int32_t> layers) const -> RasmRhinoEvent {
+        return {
+            .ids = ids.data(),
+            .numbers = numbers.data(),
+            .text = text.data(),
+            .layers = layers.data(),
+            .id_count = ids.size(),
+            .number_count = numbers.size(),
+            .text_count = text.size(),
+            .layer_count = layers.size(),
+            .split = split,
+            .id = id,
+            .document = document,
+            .serial = serial,
+            .value = value,
+            .previous = previous,
+            .index = index,
+            .flag = flag,
+        };
+    }
+
+    // --- [DECODING]
+
+    static auto instances(const std::same_as<CRhRdkContentArray> auto&... contents) -> std::vector<RasmRhinoUuid> {
+        std::vector<RasmRhinoUuid> ids;
+        (ids.append_range(contents | std::views::transform([](const CRhRdkContent* content) { return std::bit_cast<RasmRhinoUuid>(content->InstanceId()); })), ...);
+        return ids;
+    }
+
+    static auto collect(const CRhRdkUuidCollection& collection) -> std::vector<RasmRhinoUuid> {
+        CRhRdkUuidCollection walked{collection};
+        walked.ResetIterator();
+        std::vector<RasmRhinoUuid> ids;
+        for (UUID next{}; std::cmp_less(ids.size(), walked.Count()) && walked.Next(next);) {
+            ids.push_back(std::bit_cast<RasmRhinoUuid>(next));
+        }
+        return ids;
+    }
+
+    static auto utf16(std::initializer_list<const wchar_t*> strings) -> std::vector<std::uint16_t> {
+        std::vector<std::uint16_t> text;
+        for (const wchar_t* string : strings) {
+            unsigned int status = 0U;
+            const auto convert = [string, &status](std::span<std::uint16_t> into) {
+                return ON_ConvertWideCharToUTF16(0, string, -1, into.data(), static_cast<int>(into.size()), &status, 0xFFFFFFFFU, ON_UnicodeCodePoint::ON_ReplacementCharacter, nullptr);
+            };
+            const std::size_t at = text.size();
+            const int count = string == nullptr ? 0 : std::max(convert({}), 0);
+            text.resize(at + static_cast<std::size_t>(count) + 1U);
+            if (count > 0) {
+                static_cast<void>(convert(std::span{text}.subspan(at)));
+            }
+        }
+        if (!text.empty()) {
+            text.pop_back();
+        }
+        return text;
+    }
+
+    // --- [CLASSIC]
+
+    static auto of() -> Event { return {}; }
+
+    static auto of(const CRhinoDoc& doc, bool quiet) -> Event { return {.document = doc.RuntimeSerialNumber(), .flag = quiet}; }
+
+    static auto of(const CRhinoDoc& doc, const CRhinoObject& object, ON::mesh_type mesh_type) -> Event {
+        return {.document = doc.RuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(mesh_type)};
+    }
+
+    static auto of(RasmRhinoAliasEvent event, int alias_index) -> Event { return {.value = static_cast<std::uint32_t>(event), .index = alias_index}; }
+
+    static auto of(RasmRhinoAliasEvent event, int alias_index, const CRhinoCommandAlias& old_settings) -> Event {
+        return {
+            .text = utf16({old_settings.m_alias.Array(), old_settings.m_macro.Array()}),
+            .value = static_cast<std::uint32_t>(event),
+            .index = alias_index,
+            .flag = old_settings.IsInstant(),
+        };
+    }
+
+    static auto of(unsigned int document, unsigned int deleted, unsigned int added) -> Event { return {.document = document, .serial = added, .previous = deleted}; }
+
+    // --- [NOTIFICATIONS]
+
+    static auto of(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> Event {
+        const std::span selected = objects(parameters.m_object_selected_list, parameters.m_object_selected_count);
+        const std::span deselected = objects(parameters.m_object_deselected_list, parameters.m_object_deselected_count);
+        const std::span named = selected.empty() ? deselected : selected;
+        const auto runtime_serial = [](const CRhinoObject* object) { return object->RuntimeSerialNumber(); };
+        std::vector<std::uint32_t> numbers = selected | std::views::transform(runtime_serial) | std::ranges::to<std::vector>();
+        numbers.append_range(deselected | std::views::transform(runtime_serial));
+        return {.numbers = std::move(numbers), .split = selected.size(), .document = named.empty() ? 0U : named.front()->DocumentRuntimeSerialNumber()};
+    }
+
+    static auto of(const CRhinoDisplayModeSettingsChanged::CParameters& parameters) -> Event { return {.id = std::bit_cast<RasmRhinoUuid>(parameters.m_changed_display_mode_id)}; }
+
+    static auto of(const CRhinoOnBeforePostReadViewUpdate::CParameters& parameters) -> Event {
+        return {.document = parameters.m_fro == nullptr ? 0U : parameters.m_fro->DestinationDocumentSerialNumber(), .flag = parameters.m_fro != nullptr && parameters.m_fro->Merge()};
+    }
+
+    static auto of(const CRhinoModelessUserInterfaceDocChanged::CParameters& parameters) -> Event { return {.document = parameters.m_previous_modeless_ui_rhino_doc_sn}; }
+
+    static auto of(const CRhinoTargetDocChanged::CParameters& parameters) -> Event { return {.document = parameters.m_previous_target_rhino_doc_sn}; }
+
+    static auto of(const CRhinoUiFileEvent::CParameters& parameters) -> Event {
+        return {.ids = {std::bit_cast<RasmRhinoUuid>(parameters.ItemId())}, .id = std::bit_cast<RasmRhinoUuid>(parameters.FileId())};
+    }
+
+    // --- [RENDERING]
+
+    static auto of(bool busy) -> Event { return {.flag = busy}; }
+
+    static auto of(RasmRhinoContentKind kind) -> Event { return {.value = static_cast<std::uint32_t>(kind)}; }
+
+    static auto of(const CRhinoObject& object) -> Event { return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber()}; }
+
+    static auto of(const CRhinoObject& object, const IRhRdkDecal& decal) -> Event {
+        return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = decal.CRC()};
+    }
+
+    static auto of(const CRhinoObject& object, RDK_DECAL_CRC previous) -> Event {
+        return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .previous = previous};
+    }
+
+    static auto of(const CRhinoObject& object, const IRhRdkDecal& decal, RDK_DECAL_CRC previous) -> Event {
+        return {.document = object.DocumentRuntimeSerialNumber(), .serial = object.RuntimeSerialNumber(), .value = decal.CRC(), .previous = previous};
+    }
+
+    static auto of(const CRhRdkDocument& rdk_document) -> Event { return {.document = rdk_document.RhinoDocSerial()}; }
+
+    template <typename Face>
+        requires std::is_enum_v<Face>
+    static auto of(const CRhRdkDocument& rdk_document, Face face) -> Event {
+        return {.document = rdk_document.RhinoDocSerial(), .value = static_cast<std::uint32_t>(face)};
+    }
+
+    static auto of(const CRhRdkDocument& rdk_document, RasmRhinoRenderMeshChange change, const CRhinoObject& object) -> Event {
+        return {.document = rdk_document.RhinoDocSerial(), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(change)};
+    }
+
+    static auto of(const CRhRdkDocument& rdk_document, const ON_TextureMapping& mapping) -> Event {
+        return {.id = std::bit_cast<RasmRhinoUuid>(mapping.Id()), .document = rdk_document.RhinoDocSerial()};
+    }
+
+    static auto of(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection& excluded) -> Event { return {.ids = collect(excluded), .document = rdk_document.RhinoDocSerial()}; }
+
+    static auto of(const CRhRdkDocument& rdk_document, const CRhRdkContentArray& added, bool name_loaded) -> Event {
+        return {.ids = instances(added), .document = rdk_document.RhinoDocSerial(), .flag = name_loaded};
+    }
+
+    static auto of(const CRhRdkDocument& rdk_document, const CRhRdkContent& content, CRhRdkEventWatcher::AutoDeletionStateChange change) -> Event {
+        return {
+            .id = std::bit_cast<RasmRhinoUuid>(content.InstanceId()),
+            .document = rdk_document.RhinoDocSerial(),
+            .flag = change == CRhRdkEventWatcher::AutoDeletionStateChange::Enter,
+        };
+    }
+
+    static auto of(const CRhRdkContent& content) -> Event { return {.id = std::bit_cast<RasmRhinoUuid>(content.InstanceId()), .document = CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc())}; }
+
+    static auto of(const CRhRdkContent& content, const UUID& group, const UUID& previous) -> Event {
+        return {
+            .ids = {std::bit_cast<RasmRhinoUuid>(group), std::bit_cast<RasmRhinoUuid>(previous)},
+            .id = std::bit_cast<RasmRhinoUuid>(content.InstanceId()),
+            .document = CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc()),
+        };
+    }
+
+    static auto of(const CRhRdkContentArray& selected, const CRhRdkContentArray& editable, const UUID& editor) -> Event {
+        return {.ids = instances(selected, editable), .split = std::ranges::size(selected), .id = std::bit_cast<RasmRhinoUuid>(editor)};
+    }
+
+    static auto of(const CRhRdkContentFactory& factory) -> Event {
+        return {.id = std::bit_cast<RasmRhinoUuid>(factory.ContentTypeId()), .value = static_cast<std::uint32_t>(content_kinds.encode(factory.Kind()).value_or(RasmRhinoContentKindUnset))};
+    }
+
+    static auto of(const IRhRdkRenderSession& session, bool success) -> Event {
+        return {.id = std::bit_cast<RasmRhinoUuid>(session.RenderSessionId()), .document = session.RhinoDocSerialNumber(), .flag = success};
+    }
+};
+
+struct Source {
+    RasmRhinoEventKind kind;
+    Start start;
+};
+
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-// --- [SUBSCRIPTIONS]
-
-auto Subscriptions::add(const Watch& watch, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
-    const std::scoped_lock lock{mutex_};
-    return pool_.add([&watch, callbacks](RasmRhinoHandle) { return Subscription{.registration = Registration{callbacks}, .watch = watch}; });
-}
-
-auto Subscriptions::remove(RasmRhinoHandle handle) -> std::expected<Subscription, Refusal> {
-    const std::scoped_lock lock{mutex_};
-    std::expected<Subscription, Refusal> removed = pool_.find(handle).transform([](Subscription& held) { return std::move(held); });
-    static_cast<void>(pool_.remove(handle));
-    return removed;
-}
-
-auto Subscriptions::clear() -> void {
-    const auto vacated = [this] {
-        const std::scoped_lock lock{mutex_};
-        return std::exchange(pool_, {});
-    }();
-}
-
-auto Subscriptions::callbacks(RasmRhinoHandle handle) -> std::optional<Registration<RasmRhinoEventWatcherCallbacks>> {
-    const std::scoped_lock lock{mutex_};
-    return registration_of(pool_, handle, &Subscription::registration);
-}
-
-auto Subscriptions::select(const Watch& watch) -> std::vector<RasmRhinoHandle> {
-    const std::scoped_lock lock{mutex_};
-    return pool_.entries() | std::views::filter([&watch](const auto& entry) { return entry.value.get().watch == watch; }) | std::views::transform(&Pool<Subscription>::Entry::handle)
-           | std::ranges::to<std::vector>();
-}
-
-// --- [DELIVERY]
-
-namespace {
-
-auto layer_deletion_of(RasmRhinoLayerDeletion deletion) -> std::optional<RasmRhinoLayerDeletion> {
-    switch (deletion) {
-    case RasmRhinoLayerDeletionNone:
-    case RasmRhinoLayerDeletionAll:
-    case RasmRhinoLayerDeletionListed:
-        return deletion;
-    }
-    return std::nullopt;
-}
-
-auto answer_of(const std::weak_ptr<Subscriptions>& subscriptions, RasmRhinoHandle handle, std::uint32_t document, ON_SimpleArray<int>& layer_index_list, RasmRhinoPrompt prompt)
-    -> RasmRhinoLayerDeletion {
-    ON_SimpleArray<int> staged{layer_index_list};
-    RasmRhinoEventAnswer answer{.layer_index_list = staged.Array(), .layer_deletion = RasmRhinoLayerDeletionAll};
-    const RasmRhinoEvent event{
-        .input = {.delete_layer_check = {.layer_index_list = layer_index_list.Array(), .count = layer_index_list.UnsignedCount(), .document = document, .prompt = prompt}},
-        .answer = &answer,
-        .kind = RasmRhinoEventKindDeleteLayerCheck,
-    };
-    const std::optional<RasmRhinoLayerDeletion> deletion =
-        ask(subscriptions, &Subscriptions::callbacks, handle, event) == RasmRhinoStatusDone ? layer_deletion_of(answer.layer_deletion) : std::nullopt;
-    if (deletion == RasmRhinoLayerDeletionListed) {
-        layer_index_list = std::move(staged);
-    }
-    return deletion.value_or(RasmRhinoLayerDeletionAll);
-}
-
-template <typename Base>
-class Watching : public Base {
+class Watcher {
 public:
-    template <typename... Arguments>
-    Watching(std::weak_ptr<Subscriptions> subscriptions, const Watch& watch, Arguments... arguments)
-        : Base{arguments...}, subscriptions_{std::move(subscriptions)}, watch_{watch} {}
+    explicit Watcher(RasmRhinoEventKind kind)
+        : kind_{kind} {}
 
-    Watching(const Watching&) = delete("Rhino calls a watcher at the address it registered");
-    Watching(Watching&&) = delete("Rhino calls a watcher at the address it registered");
-    auto operator=(const Watching&) -> Watching& = delete("Rhino calls a watcher at the address it registered");
-    auto operator=(Watching&&) -> Watching& = delete("Rhino calls a watcher at the address it registered");
+    Watcher(const Watcher&) = delete("Rhino calls a watcher at the address it registered, for the life of the process");
+    Watcher(Watcher&&) = delete("Rhino calls a watcher at the address it registered, for the life of the process");
+    auto operator=(const Watcher&) -> Watcher& = delete("Rhino calls a watcher at the address it registered, for the life of the process");
+    auto operator=(Watcher&&) -> Watcher& = delete("Rhino calls a watcher at the address it registered, for the life of the process");
 
-    ~Watching() override = default;
+    virtual ~Watcher() = default;
 
-    auto serve(const std::weak_ptr<Subscriptions>& subscriptions) -> void { subscriptions_ = subscriptions; }
+    // --- [CLAIMS]
 
-protected:
-    auto emit(RasmRhinoEventKind kind, const RasmRhinoEventInput& input, std::shared_ptr<const void> read = nullptr) const -> void {
-        if (kind != watch_.kind) {
-            return;
-        }
-        if (::RhinoIsMainThread()) {
-            deliver(input);
-            return;
-        }
-        dispatch_async_f(dispatch_get_main_queue(), std::make_unique<Delivery>(Delivery{.watcher = *this, .input = input, .read = std::move(read)}).release(), [](void* context) {
-            const std::unique_ptr<Delivery> delivery{static_cast<Delivery*>(context)};
-            delivery->watcher.get().deliver(delivery->input);
+    auto kind() const -> RasmRhinoEventKind { return kind_; }
+
+    auto claim(std::weak_ptr<Pool<Subscription>> subscriptions, RasmRhinoHandle handle, const ON_UUID& subject) -> std::expected<void, Refusal> {
+        return listen(subject).transform([this, &subscriptions, handle] {
+            subscriptions_ = std::move(subscriptions);
+            handle_ = handle;
+            claims_.fetch_add(1U, std::memory_order_relaxed);
         });
     }
 
-    auto decide_layer_deletion(std::uint32_t document, ON_SimpleArray<int>& layer_index_list, RasmRhinoPrompt prompt) const -> std::optional<RasmRhinoLayerDeletion> {
-        if (watch_.kind != RasmRhinoEventKindDeleteLayerCheck || !::RhinoIsMainThread()) {
-            return std::nullopt;
-        }
-        const std::weak_ptr<Subscriptions> subscriptions = subscriptions_;
-        const std::shared_ptr<Subscriptions> held = subscriptions.lock();
-        RasmRhinoLayerDeletion decided = RasmRhinoLayerDeletionAll;
-        for (const RasmRhinoHandle handle : held == nullptr ? std::vector<RasmRhinoHandle>{} : held->select(watch_)) {
-            if (decided == RasmRhinoLayerDeletionNone) {
-                break;
-            }
-            const RasmRhinoLayerDeletion answered = answer_of(subscriptions, handle, document, layer_index_list, prompt);
-            decided = answered == RasmRhinoLayerDeletionAll ? decided : answered;
-        }
-        return decided;
+    auto vacate() -> void {
+        claims_.fetch_add(1U, std::memory_order_relaxed);
+        subscriptions_.reset();
+        quiet();
     }
 
 private:
-    struct Delivery {
-        std::reference_wrapper<const Watching> watcher;
-        RasmRhinoEventInput input;
-        std::shared_ptr<const void> read;
-    };
+    virtual auto listen(const ON_UUID& subject) -> std::expected<void, Refusal> = 0;
 
-    auto deliver(const RasmRhinoEventInput& input) const -> void {
-        const std::weak_ptr<Subscriptions> subscriptions = subscriptions_;
-        const std::shared_ptr<Subscriptions> held = subscriptions.lock();
-        RasmRhinoEventAnswer unread{.layer_index_list = nullptr, .layer_deletion = RasmRhinoLayerDeletionAll};
-        const RasmRhinoEvent event{.input = input, .answer = &unread, .kind = watch_.kind};
-        for (const RasmRhinoHandle handle : held == nullptr ? std::vector<RasmRhinoHandle>{} : held->select(watch_)) {
-            static_cast<void>(ask(subscriptions, &Subscriptions::callbacks, handle, event));
+    virtual auto quiet() -> void = 0;
+
+    RasmRhinoEventKind kind_;
+    std::atomic<std::uint64_t> claims_{0U};
+    std::weak_ptr<Pool<Subscription>> subscriptions_;
+    RasmRhinoHandle handle_{};
+
+    // --- [DELIVERY]
+
+protected:
+    auto claimed() const -> bool { return claims_.load(std::memory_order_relaxed) % 2U == 1U; }
+
+    template <typename... Arguments>
+    auto deliver(RasmRhinoEventKind kind, const Arguments&... arguments) const -> void {
+        const std::uint64_t current = claims_.load(std::memory_order_relaxed);
+        if (kind != kind_ || current % 2U == 0U) {
+            return;
+        }
+        if (::RhinoIsMainThread()) {
+            static_cast<void>(route(Event::of(arguments...), {}));
+            return;
+        }
+        post(current, std::make_shared<const Event>(Event::of(arguments...)));
+    }
+
+    template <typename... Arguments>
+    auto deliver_before(RasmRhinoEventKind kind, const Arguments&... arguments) const -> void {
+        if (::RhinoIsMainThread()) {
+            deliver(kind, arguments...);
         }
     }
 
-    std::weak_ptr<Subscriptions> subscriptions_;
-    Watch watch_;
+    template <typename... Arguments>
+    auto answer(std::span<std::int32_t> layers, const Arguments&... arguments) const -> RasmRhinoStatus {
+        return route(Event::of(arguments...), layers);
+    }
+
+private:
+    auto route(const Event& event, std::span<std::int32_t> layers) const -> RasmRhinoStatus { return ask(subscriptions_, registration_in, handle_, event.lent(layers)); }
+
+    auto post(std::uint64_t posted, std::shared_ptr<const Event> event) const -> void {
+        const CFRunLoopRef main = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
+            if (claims_.load(std::memory_order_relaxed) == posted) {
+                static_cast<void>(route(*event, {}));
+            }
+        });
+        CFRunLoopWakeUp(main);
+    }
 };
-
-}
-
-// --- [WATCHERS]
 
 namespace {
 
-struct OldAlias {
-    ON_wString alias;
-    ON_wString macro;
+template <typename Sdk>
+class Enabled : public Sdk, public Watcher {
+public:
+    template <typename... Arguments>
+    explicit Enabled(RasmRhinoEventKind kind, const Arguments&... arguments)
+        : Sdk(arguments...), Watcher{kind} {}
+
+private:
+    auto listen(const ON_UUID& subject) -> std::expected<void, Refusal> override {
+        return require(ON_UuidIsNil(subject), Refusal::Invalid).and_then([this] {
+            this->Enable(true);
+            return require(this->IsEnabled(), Refusal::Declined);
+        });
+    }
+
+    auto quiet() -> void override { this->Enable(false); }
 };
 
-auto content_of(const CRhRdkContent& content) -> RasmRhinoContent {
-    return {.document = CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc()), .id = std::bit_cast<RasmRhinoUuid>(content.InstanceId())};
-}
-
-auto rendering_info_of(CRhRdkEventWatcher::rendering_info info) -> std::optional<RasmRhinoRenderingInfo> {
-    switch (info) {
-    case CRhRdkEventWatcher::ri_dithering:
-    case CRhRdkEventWatcher::ri_custom_reflective_env:
-    case CRhRdkEventWatcher::ri_rhino_settings:
-    case CRhRdkEventWatcher::ri_render_channels:
-    case CRhRdkEventWatcher::ri_safe_frame:
-    case CRhRdkEventWatcher::ri_ground_plane:
-    case CRhRdkEventWatcher::ri_skylight:
-    case CRhRdkEventWatcher::ri_sun:
-    case CRhRdkEventWatcher::ri_background_env:
-    case CRhRdkEventWatcher::ri_custom_skylight_env:
-    case CRhRdkEventWatcher::ri_gamma_linear_workflow:
-    case CRhRdkEventWatcher::ri_post_effects:
-        return static_cast<RasmRhinoRenderingInfo>(info);
-    case CRhRdkEventWatcher::ri_save_support_files:
-    case CRhRdkEventWatcher::ri_gamma:
-    case CRhRdkEventWatcher::ri_use_linear_workflow:
-    case CRhRdkEventWatcher::ri_tone_mapping:
-    case CRhRdkEventWatcher::ri_tone_mapper_params:
-    case CRhRdkEventWatcher::ri_force32bit:
-        break;
-    }
-    return std::nullopt;
-}
-
-}
-
-class DefinedEventWatcher final : public Watching<CRhinoEventWatcher> {
+class Classic final : public Enabled<CRhinoEventWatcher> {
 public:
-    using Watching::Watching;
+    using Enabled::Enabled;
 
-    void OnUpdateObjectMesh(CRhinoDoc&, CRhinoObject& object, ON::mesh_type mesh_type) override {
-        emit(RasmRhinoEventKindUpdateObjectMesh, {.update_object_mesh = {.object = identity_of(object), .mesh_type = static_cast<RasmRhinoMeshType>(mesh_type)}});
-    }
+    // --- [EVENTS]
+
+    void OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) override { deliver(RasmRhinoEventKindUpdateObjectMesh, doc, object, mesh_type); }
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
-        const std::optional<RasmRhinoLayerDeletion> decided = decide_layer_deletion(doc.RuntimeSerialNumber(), layer_index_list, quiet ? RasmRhinoPromptQuiet : RasmRhinoPromptAllowed);
-        return decided ? static_cast<int>(*decided) : CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet);
+        if (kind() != RasmRhinoEventKindDeleteLayerCheck || !claimed()) {
+            return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet);
+        }
+        if (!::RhinoIsMainThread()) {
+            return 0;
+        }
+        std::vector<std::int32_t> staged = layer_index_list | std::ranges::to<std::vector>();
+        const RasmRhinoStatus status = answer(staged, doc, quiet);
+        if (status == RasmRhinoStatusMissing) {
+            return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet);
+        }
+        if (status != RasmRhinoStatusDone || std::ranges::all_of(staged, [](std::int32_t layer) { return layer < 0; })) {
+            return 0;
+        }
+        if (std::ranges::equal(staged, layer_index_list)) {
+            return 1;
+        }
+        std::ranges::copy(staged, layer_index_list.begin());
+        return 2;
     }
 
     void AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) override {
-        const std::shared_ptr<const OldAlias> old = old_settings == nullptr ? nullptr : std::make_shared<const OldAlias>(OldAlias{.alias = old_settings->m_alias, .macro = old_settings->m_macro});
-        const RasmRhinoAliasTable alias_table{
-            .old_alias = old == nullptr ? nullptr : &old->alias,
-            .old_macro = old == nullptr ? nullptr : &old->macro,
-            .event = static_cast<RasmRhinoAliasEvent>(event),
-            .alias_index = alias_index,
-        };
-        emit(RasmRhinoEventKindAliasTable, {.alias_table = alias_table}, old);
-    }
-};
-
-class DefinedRdkEventWatcher final : public Watching<CRhRdkEventWatcher> {
-public:
-    using Watching::Watching;
-
-    void OnRenderingSettingsChanged(const CRhRdkDocument& document, rendering_info info, const void*) override {
-        if (const std::optional<RasmRhinoRenderingInfo> changed = rendering_info_of(info)) {
-            emit(RasmRhinoEventKindRenderingSettingsChanged, {.rendering_settings = {.document = document.RhinoDocSerial(), .info = *changed}});
+        const std::optional<RasmRhinoAliasEvent> encoded = alias_events.encode(event);
+        if (encoded && old_settings != nullptr) {
+            deliver(RasmRhinoEventKindAliasTable, *encoded, alias_index, *old_settings);
+        } else if (encoded) {
+            deliver(RasmRhinoEventKindAliasTable, *encoded, alias_index);
         }
     }
 
-    void OnPostEffectSettingsChanged(const CRhRdkDocument& document, const void*) override { emit(RasmRhinoEventKindPostEffectSettingsChanged, {.document = document.RhinoDocSerial()}); }
-
-    void OnDisplayUpdateBegin() override { emit(RasmRhinoEventKindDisplayUpdateBegin, {}); }
-
-    void OnDisplayUpdateEnded() override { emit(RasmRhinoEventKindDisplayUpdateEnded, {}); }
-
-    void OnContentNotesChanging(const CRhRdkContent& content) override { emit(RasmRhinoEventKindContentNotesChanging, {.content = content_of(content)}); }
-
-    void OnContentNotesChanged(const CRhRdkContent& content) override { emit(RasmRhinoEventKindContentNotesChanged, {.content = content_of(content)}); }
-
-    void OnContentTagsChanging(const CRhRdkContent& content) override { emit(RasmRhinoEventKindContentTagsChanging, {.content = content_of(content)}); }
-
-    void OnContentTagsChanged(const CRhRdkContent& content) override { emit(RasmRhinoEventKindContentTagsChanged, {.content = content_of(content)}); }
-
-    void OnRenderingFinished(const IRhRdkRenderSession& session, bool success) override {
-        const RasmRhinoRenderingFinished rendering_finished{
-            .render_session = std::bit_cast<RasmRhinoUuid>(session.RenderSessionId()),
-            .document = session.RhinoDocSerialNumber(),
-            .result = success ? RasmRhinoRenderResultCompleted : RasmRhinoRenderResultFailed,
-        };
-        emit(RasmRhinoEventKindRenderingFinished, {.rendering_finished = rendering_finished});
-    }
-
-    void OnRenderEngineStateChanged(bool busy) override {
-        emit(RasmRhinoEventKindRenderEngineStateChanged, {.render_engine_state = busy ? RasmRhinoRenderEngineStateBusy : RasmRhinoRenderEngineStateIdle});
-    }
-
-    void OnModifyObjectTextureMapping(const CRhRdkDocument&, const CRhinoObject& object) override { emit(RasmRhinoEventKindModifyObjectTextureMapping, {.object = identity_of(object)}); }
-
-    void OnDecalAdded(const CRhinoObject& object, const IRhRdkDecal& decal) override {
-        emit(RasmRhinoEventKindDecalAdded, {.decal = {.object = identity_of(object), .decal_crc = decal.CRC(), .old_decal_crc = ON_NIL_DECAL_CRC}});
-    }
-
-    void OnDecalDeleted(const CRhinoObject& object, RDK_DECAL_CRC old_decal_crc) override {
-        emit(RasmRhinoEventKindDecalDeleted, {.decal = {.object = identity_of(object), .decal_crc = ON_NIL_DECAL_CRC, .old_decal_crc = old_decal_crc}});
-    }
-
-    void OnDecalModified(const CRhinoObject& object, const IRhRdkDecal& decal, RDK_DECAL_CRC old_decal_crc) override {
-        emit(RasmRhinoEventKindDecalModified, {.decal = {.object = identity_of(object), .decal_crc = decal.CRC(), .old_decal_crc = old_decal_crc}});
+    void OnObjectReplaced(unsigned int rhino_doc_serial_number, unsigned int deleted_object_sn, unsigned int added_object_sn) override {
+        deliver(RasmRhinoEventKindObjectReplaced, rhino_doc_serial_number, deleted_object_sn, added_object_sn);
     }
 };
 
-class DefinedDisplayModeSettingsChanged final : public Watching<CRhinoDisplayModeSettingsChanged> {
+class Rendering final : public Enabled<CRhRdkEventWatcher> {
 public:
-    using Watching::Watching;
+    Rendering(RasmRhinoEventKind kind, std::optional<ON_UUID> custom)
+        : Enabled{kind, false}, custom_{custom} {}
 
-    void Notify(const CParameters& params) override { emit(RasmRhinoEventKindDisplayModeSettingsChanged, {.display_mode = std::bit_cast<RasmRhinoUuid>(params.m_changed_display_mode_id)}); }
-};
+    // --- [DOCUMENTS]
 
-class DefinedOnBeforePostReadViewUpdate final : public Watching<CRhinoOnBeforePostReadViewUpdate> {
-public:
-    using Watching::Watching;
+    void OnLazyTimer() override { deliver(RasmRhinoEventKindLazyTimer); }
 
-    void Notify(const CParameters& params) override {
-        if (params.m_fro != nullptr) {
-            const RasmRhinoPostReadViewUpdate update{.document = params.m_fro->DestinationDocumentSerialNumber(), .read = params.m_fro->Merge() ? RasmRhinoFileReadMerge : RasmRhinoFileReadOpen};
-            emit(RasmRhinoEventKindBeforePostReadViewUpdate, {.post_read_view_update = update});
+    void OnRenderingSettingsChanged(const CRhRdkDocument& rdkDoc, rendering_info info, const void*) override {
+        if (const std::optional<RasmRhinoRenderingInfo> encoded = rendering_infos.encode(info)) {
+            deliver(RasmRhinoEventKindRenderingSettingsChanged, rdkDoc, *encoded);
         }
     }
+
+    void OnPostEffectSettingsChanged(const CRhRdkDocument& rdkDoc, const void*) override { deliver(RasmRhinoEventKindPostEffectSettingsChanged, rdkDoc); }
+
+    void OnRhinoSettingsChanged(const CRhRdkDocument& rdkDoc) override { deliver(RasmRhinoEventKindRhinoSettingsChanged, rdkDoc); }
+
+    void OnDisplayUpdateBegin() override { deliver(RasmRhinoEventKindDisplayUpdateBegin); }
+
+    void OnDisplayUpdateEnded() override { deliver(RasmRhinoEventKindDisplayUpdateEnded); }
+
+    // --- [CONTENTS]
+
+    void OnContentRenaming(const CRhRdkContent& content) override { deliver_before(RasmRhinoEventKindContentRenaming, content); }
+
+    void OnContentNotesChanging(const CRhRdkContent& content) override { deliver_before(RasmRhinoEventKindContentNotesChanging, content); }
+
+    void OnContentNotesChanged(const CRhRdkContent& content) override { deliver(RasmRhinoEventKindContentNotesChanged, content); }
+
+    void OnContentTagsChanging(const CRhRdkContent& content) override { deliver_before(RasmRhinoEventKindContentTagsChanging, content); }
+
+    void OnContentTagsChanged(const CRhRdkContent& content) override { deliver(RasmRhinoEventKindContentTagsChanged, content); }
+
+    void OnContentSelection(const CRhRdkContentArray& aContentSel, const CRhRdkContentArray& aContentEdit, const UUID& uuidEditor) override {
+        deliver(RasmRhinoEventKindContentSelection, aContentSel, aContentEdit, uuidEditor);
+    }
+
+    void OnContentAutoDeletion(const CRhRdkDocument& rdkDoc, const CRhRdkContent& content, AutoDeletionStateChange change) override {
+        deliver(RasmRhinoEventKindContentAutoDeletion, rdkDoc, content, change);
+    }
+
+    void OnContentAddedByUser(const CRhRdkDocument& rdkDoc, const CRhRdkContentArray& aContent, bool bNameWasLoaded) override {
+        deliver(RasmRhinoEventKindContentAddedByUser, rdkDoc, aContent, bNameWasLoaded);
+    }
+
+    void OnContentFilterChanged(const CRhRdkDocument& rdkDoc, const CRhRdkUuidCollection& excludedRenderEngines) override {
+        deliver(RasmRhinoEventKindContentFilterChanged, rdkDoc, excludedRenderEngines);
+    }
+
+    void OnContentBlossomBegin(const CRhRdkBasicMaterial& v4Material) override { deliver_before(RasmRhinoEventKindContentBlossomBegin, v4Material); }
+
+    void OnContentBlossomEnd(const CRhRdkBasicMaterial* pBlossom) override {
+        if (pBlossom != nullptr) {
+            deliver(RasmRhinoEventKindContentBlossomEnd, *pBlossom);
+        } else {
+            deliver(RasmRhinoEventKindContentBlossomEnd);
+        }
+    }
+
+    void OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& uuidGroupNew, const UUID& uuidGroupOld) override {
+        deliver(RasmRhinoEventKindContentGroupIdChanged, content, uuidGroupNew, uuidGroupOld);
+    }
+
+    // --- [FACTORIES]
+
+    void OnFactoryAdded(const CRhRdkContentFactory& factory) override { deliver(RasmRhinoEventKindFactoryAdded, factory); }
+
+    void OnAllFactoriesAdded() override { deliver(RasmRhinoEventKindAllFactoriesAdded); }
+
+    void OnFactoryDeleting(const CRhRdkContentFactory& factory) override { deliver_before(RasmRhinoEventKindFactoryDeleting, factory); }
+
+    void OnFactoryDeleted(CRhRdkContent::Kinds deleted) override {
+        if (const std::optional<RasmRhinoContentKind> encoded = content_kinds.encode(deleted)) {
+            deliver(RasmRhinoEventKindFactoryDeleted, *encoded);
+        }
+    }
+
+    // --- [RENDERING]
+
+    void OnRenderingFinished(const IRhRdkRenderSession& session, bool bSuccess) override { deliver(RasmRhinoEventKindRenderingFinished, session, bSuccess); }
+
+    void OnRenderEngineStateChanged(bool bBusy) override { deliver(RasmRhinoEventKindRenderEngineStateChanged, bBusy); }
+
+    void OnCustomEvent(const UUID& uuidCode, void*) override {
+        if (custom_ == uuidCode) {
+            deliver(kind());
+        }
+    }
+
+    // --- [OBJECTS]
+
+    void TextureMappingTableEvent(const CRhRdkDocument& rdkDoc, const ON_TextureMapping& mapping) override { deliver(RasmRhinoEventKindTextureMappingTable, rdkDoc, mapping); }
+
+    void OnModifyObjectTextureMapping(const CRhRdkDocument&, const CRhinoObject& obj) override { deliver(RasmRhinoEventKindModifyObjectTextureMapping, obj); }
+
+    void OnCustomRenderMeshesChanged(const CRhRdkDocument& rdkDoc, const CRhinoObject* pObject, eCRMChanged crmc) override {
+        const std::optional<RasmRhinoRenderMeshChange> encoded = render_mesh_changes.encode(crmc);
+        if (encoded && pObject != nullptr) {
+            deliver(RasmRhinoEventKindCustomRenderMeshesChanged, rdkDoc, *encoded, *pObject);
+        } else if (encoded) {
+            deliver(RasmRhinoEventKindCustomRenderMeshesChanged, rdkDoc, *encoded);
+        }
+    }
+
+    void OnDecalAdded(const CRhinoObject& obj, const IRhRdkDecal& decal) override { deliver(RasmRhinoEventKindDecalChanged, obj, decal); }
+
+    void OnDecalDeleted(const CRhinoObject& obj, RDK_DECAL_CRC old_decal_crc) override { deliver(RasmRhinoEventKindDecalChanged, obj, old_decal_crc); }
+
+    void OnDecalModified(const CRhinoObject& obj, const IRhRdkDecal& decal, RDK_DECAL_CRC old_decal_crc) override { deliver(RasmRhinoEventKindDecalChanged, obj, decal, old_decal_crc); }
+
+private:
+    std::optional<ON_UUID> custom_;
 };
 
-// --- [STATE]
+template <typename Notification>
+class Notified final : public Enabled<Notification> {
+public:
+    using Enabled<Notification>::Enabled;
+
+    void Notify(const typename Notification::CParameters& parameters) override { this->deliver(this->kind(), parameters); }
+};
+
+template <>
+void Notified<CRhinoOnBeforePostReadViewUpdate>::Notify(const CParameters& parameters) {
+    deliver_before(kind(), parameters);
+}
+
+template <>
+void Notified<CRhinoUiFileEvent>::Notify(const CParameters& parameters) {
+    if (parameters.EventId() == EventId()) {
+        deliver(kind(), parameters);
+    }
+}
+
+class Window final : public IRhRdkRenderWindow::IEventWatcher, public Watcher {
+public:
+    Window(RasmRhinoEventKind kind, Hints hint)
+        : Watcher{kind}, hint_{hint} {}
+
+    // --- [EVENTS]
+
+    void OnRenderWindowEvent(Hints hint) override {
+        if (hint == hint_) {
+            deliver(kind());
+        }
+    }
+
+    auto EVF(const wchar_t*, void*) -> void* override { return nullptr; }
+
+private:
+    auto listen(const ON_UUID& subject) -> std::expected<void, Refusal> override {
+        return present(::RhRdkFindRenderWindow(subject), Refusal::Missing).transform([this, &subject](IRhRdkRenderWindow& window) {
+            window.RegisterEventWatcher(*this);
+            session_ = subject;
+        });
+    }
+
+    auto quiet() -> void override {
+        if (IRhRdkRenderWindow* const window = ::RhRdkFindRenderWindow(session_); window != nullptr) {
+            window->UnregisterEventWatcher(*this);
+        }
+    }
+
+    Hints hint_;
+    ON_UUID session_ = ON_nil_uuid;
+};
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-auto listen(CRhinoEventWatcher& watcher) -> bool {
-    watcher.Register();
-    watcher.Enable();
-    return watcher.IsEnabled();
+// --- [STARTS]
+
+template <std::derived_from<Watcher> Made>
+auto adopt(std::unique_ptr<Made> made) -> std::reference_wrapper<Watcher> {
+    return *made.release();
 }
 
-auto listen(CRhinoEventWatcherEx& watcher) -> bool { return watcher.Register(); }
-
-auto listen(const CRhRdkEventWatcher& watcher) -> bool { return watcher.IsEnabled(); }
-
-template <typename Defined>
-    requires std::constructible_from<Watcher, std::reference_wrapper<Defined>>
-auto start_watcher(std::unique_ptr<Defined> defined) -> std::expected<Watcher, Refusal> {
-    return listen(*defined) ? std::expected<Watcher, Refusal>{std::ref(*defined.release())} : std::unexpected{Refusal::Declined};
+auto start_classic(const Watch& watch) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
+    auto made = std::make_unique<Classic>(watch.kind, has_flag(watch.headless, RasmRhinoHeadlessFlagBitsDocuments), has_flag(watch.headless, RasmRhinoHeadlessFlagBitsApplication));
+    made->Register();
+    return adopt(std::move(made));
 }
 
-auto enable(Watcher watcher, bool enabled) -> void {
-    watcher.visit([enabled](auto defined) { defined.get().Enable(enabled); });
-}
-
-auto watcher_of(const Watch& watch, const std::weak_ptr<Subscriptions>& subscriptions) -> std::expected<Watcher, Refusal> {
+template <typename Notification, const ON_UUID*... Identity>
+auto start_notified(const Watch& watch) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
     const auto product = std::bit_cast<ON_UUID>(watch.product);
-    const bool documents = has_flag(watch.headless, RasmRhinoHeadlessFlagBitsDocuments);
-    const bool application = has_flag(watch.headless, RasmRhinoHeadlessFlagBitsApplication);
-    switch (watch.kind) {
-    case RasmRhinoEventKindUpdateObjectMesh:
-    case RasmRhinoEventKindDeleteLayerCheck:
-    case RasmRhinoEventKindAliasTable:
-        return start_watcher(std::make_unique<DefinedEventWatcher>(subscriptions, watch, documents, application));
-    case RasmRhinoEventKindRenderingSettingsChanged:
-    case RasmRhinoEventKindPostEffectSettingsChanged:
-    case RasmRhinoEventKindDisplayUpdateBegin:
-    case RasmRhinoEventKindDisplayUpdateEnded:
-    case RasmRhinoEventKindContentNotesChanging:
-    case RasmRhinoEventKindContentNotesChanged:
-    case RasmRhinoEventKindContentTagsChanging:
-    case RasmRhinoEventKindContentTagsChanged:
-    case RasmRhinoEventKindRenderingFinished:
-    case RasmRhinoEventKindRenderEngineStateChanged:
-    case RasmRhinoEventKindModifyObjectTextureMapping:
-    case RasmRhinoEventKindDecalAdded:
-    case RasmRhinoEventKindDecalDeleted:
-    case RasmRhinoEventKindDecalModified:
-        return watch.headless == 0U ? start_watcher(std::make_unique<DefinedRdkEventWatcher>(subscriptions, watch)) : std::unexpected{Refusal::Mismatched};
-    case RasmRhinoEventKindDisplayModeSettingsChanged:
-        return start_watcher(std::make_unique<DefinedDisplayModeSettingsChanged>(subscriptions, watch, product, documents, application));
-    case RasmRhinoEventKindBeforePostReadViewUpdate:
-        return start_watcher(std::make_unique<DefinedOnBeforePostReadViewUpdate>(subscriptions, watch, product, documents, application));
+    std::unique_ptr<Notified<Notification>> made = [&watch, &product] {
+        if constexpr (sizeof...(Identity) != 0U) {
+            return std::make_unique<Notified<Notification>>(watch.kind, product, *Identity...);
+        } else if constexpr (HeadlessAware<Notification>) {
+            return std::make_unique<Notified<Notification>>(
+                watch.kind, product, has_flag(watch.headless, RasmRhinoHeadlessFlagBitsDocuments), has_flag(watch.headless, RasmRhinoHeadlessFlagBitsApplication));
+        } else {
+            return std::make_unique<Notified<Notification>>(watch.kind, product);
+        }
+    }();
+    return require(made->Register(), Refusal::Declined).transform([&made] { return adopt(std::move(made)); });
+}
+
+template <const ON_UUID*... Custom>
+auto start_rendering(const Watch& watch) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
+    return adopt(std::make_unique<Rendering>(watch.kind, std::optional<ON_UUID>{*Custom...}));
+}
+
+template <IRhRdkRenderWindow::IEventWatcher::Hints Hint>
+auto start_window(const Watch& watch) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
+    return adopt(std::make_unique<Window>(watch.kind, Hint));
+}
+
+// --- [SOURCES]
+
+constexpr auto sources = std::to_array<Source>({
+    {.kind = RasmRhinoEventKindUpdateObjectMesh, .start = start_classic},
+    {.kind = RasmRhinoEventKindDeleteLayerCheck, .start = start_classic},
+    {.kind = RasmRhinoEventKindAliasTable, .start = start_classic},
+    {.kind = RasmRhinoEventKindObjectReplaced, .start = start_classic},
+    {.kind = RasmRhinoEventKindChangeObjectSelectState, .start = start_notified<CRhinoOnChangeObjectSelectState>},
+    {.kind = RasmRhinoEventKindDisplayModeSettingsChanged, .start = start_notified<CRhinoDisplayModeSettingsChanged>},
+    {.kind = RasmRhinoEventKindBeforePostReadViewUpdate, .start = start_notified<CRhinoOnBeforePostReadViewUpdate>},
+    {.kind = RasmRhinoEventKindModelessUserInterfaceDocChanged, .start = start_notified<CRhinoModelessUserInterfaceDocChanged>},
+    {.kind = RasmRhinoEventKindTargetDocChanged, .start = start_notified<CRhinoTargetDocChanged>},
+    {.kind = RasmRhinoEventKindUiFileOpen, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_OPEN_EVENT>},
+    {.kind = RasmRhinoEventKindUiFileClosed, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_CLOSED_EVENT>},
+    {.kind = RasmRhinoEventKindUiFileMacroNew, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_MACRO_NEW_EVENT>},
+    {.kind = RasmRhinoEventKindUiFileMacroDelete, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_MACRO_DELETE_EVENT>},
+    {.kind = RasmRhinoEventKindUiFileMacroModified, .start = start_notified<CRhinoUiFileEvent, &RHINO_UI_FILE_MACRO_MODIFIED_EVENT>},
+    {.kind = RasmRhinoEventKindLazyTimer, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindRenderingSettingsChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindPostEffectSettingsChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindDisplayUpdateBegin, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindDisplayUpdateEnded, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindUserDataTransformed, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentRenaming, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentNotesChanging, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentNotesChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentTagsChanging, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentTagsChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentSelection, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentAutoDeletion, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentAddedByUser, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentFilterChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentBlossomBegin, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentBlossomEnd, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindContentGroupIdChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindFactoryAdded, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindAllFactoriesAdded, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindFactoryDeleting, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindFactoryDeleted, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindRhinoSettingsChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindRenderingFinished, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindRenderEngineStateChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindTextureMappingTable, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindModifyObjectTextureMapping, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindCustomRenderMeshesChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindDecalChanged, .start = start_rendering<>},
+    {.kind = RasmRhinoEventKindAsynchronousBakingCompleted, .start = start_rendering<&uuidEventAsynchronousBakingCompleted>},
+    {.kind = RasmRhinoEventKindPostEffectParamChanged, .start = start_rendering<&uuidEventPostEffectParamChanged>},
+    {.kind = RasmRhinoEventKindRenderWindowChannel, .start = start_window<IRhRdkRenderWindow::IEventWatcher::Hints::Channel>},
+    {.kind = RasmRhinoEventKindRenderWindowSessionState, .start = start_window<IRhRdkRenderWindow::IEventWatcher::Hints::SessionState>},
+    {.kind = RasmRhinoEventKindRenderWindowPostEffectProgress, .start = start_window<IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectProgress>},
+    {.kind = RasmRhinoEventKindRenderWindowHistogram, .start = start_window<IRhRdkRenderWindow::IEventWatcher::Hints::Histogram>},
+    {.kind = RasmRhinoEventKindRenderWindowPostEffectOnOff, .start = start_window<IRhRdkRenderWindow::IEventWatcher::Hints::PostEffectOnOff>},
+});
+
+static_assert(std::ranges::equal(
+                  sources, std::views::indices(sources.size()), [](RasmRhinoEventKind kind, std::size_t index) { return std::cmp_equal(std::to_underlying(kind), index); }, &Source::kind)
+              && sources.back().kind == RasmRhinoEventKindRenderWindowPostEffectOnOff);
+
+// --- [IDLE]
+
+auto take(Idle& idle, const Watch& watch) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
+    const auto found = idle.find(watch);
+    if (found != idle.end()) {
+        const std::reference_wrapper<Watcher> watcher = found->second;
+        idle.erase(found);
+        return watcher;
     }
-    return std::unexpected{Refusal::Invalid};
+    const auto source = std::ranges::find(sources, watch.kind, &Source::kind);
+    return source == sources.end() ? std::unexpected{Refusal::Invalid} : source->start(watch);
 }
 
 }
+
+// --- [STATE]
 
 State::State(const ON_UUID& product)
-    : product_{std::bit_cast<std::array<std::uint8_t, sizeof(ON_UUID)>>(product)}, subscriptions_{std::make_shared<Subscriptions>()} {
+    : product_{std::bit_cast<std::array<std::uint8_t, sizeof(ON_UUID)>>(product)}, subscriptions_{std::make_shared<Pool<Subscription>>()} {
     if (idle_ == nullptr) {
-        idle_ = std::make_unique<std::flat_multimap<Watch, Watcher>>().release();
+        idle_ = std::make_unique<Idle>().release();
     }
 }
 
 State::~State() {
-    for (const auto& [watch, watcher] : watchers_) {
-        enable(watcher, false);
-        idle_->emplace(watch, watcher);
+    for (const auto entry : subscriptions_->entries()) {
+        Watcher& watcher = entry.value.get().watcher;
+        watcher.vacate();
+        idle_->emplace(entry.value.get().watch, watcher);
     }
-    subscriptions_->clear();
 }
 
-auto State::register_watcher(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
-    return flag_set_of<RasmRhinoHeadlessFlagBitsDocuments, RasmRhinoHeadlessFlagBitsApplication>(headless).and_then([this, kind, callbacks](RasmRhinoHeadlessFlags flags) {
+auto State::watch(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, const ON_UUID& subject, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
+    return flag_set_of<RasmRhinoHeadlessFlagBitsDocuments, RasmRhinoHeadlessFlagBitsApplication>(headless).and_then([this, kind, &subject, callbacks](RasmRhinoHeadlessFlags flags) {
         const Watch watch{.product = product_, .kind = kind, .headless = flags};
-        return start(watch).and_then([this, &watch, callbacks] {
-            const std::expected<RasmRhinoHandle, Refusal> added = subscriptions_->add(watch, callbacks);
-            reconcile(watch);
+        return take(*idle_, watch).and_then([this, &watch, &subject, callbacks](Watcher& watcher) {
+            const std::expected<RasmRhinoHandle, Refusal> added = subscriptions_->add([this, &watch, &subject, &watcher, callbacks](RasmRhinoHandle handle) {
+                return watcher.claim(subscriptions_, handle, subject).transform([&watch, &watcher, callbacks] {
+                    return Subscription{.registration = Registration{callbacks}, .watch = watch, .watcher = watcher};
+                });
+            });
+            if (!added) {
+                idle_->emplace(watch, watcher);
+            }
             return added;
         });
     });
 }
 
-auto State::unregister_watcher(RasmRhinoHandle watcher) -> std::expected<void, Refusal> {
-    return subscriptions_->remove(watcher).transform([this](const Subscription& removed) { reconcile(removed.watch); });
+auto State::release(RasmRhinoHandle handle) -> std::expected<void, Refusal> {
+    return subscriptions_->find(handle).and_then([this, handle](Subscription& held) {
+        const Watch watch = held.watch;
+        Watcher& watcher = held.watcher;
+        watcher.vacate();
+        return subscriptions_->remove(handle).transform([&watch, &watcher] { idle_->emplace(watch, watcher); });
+    });
 }
-
-auto State::start(const Watch& watch) -> std::expected<void, Refusal> {
-    return watchers_.contains(watch) ? std::expected<void, Refusal>{} : claim(watch).transform([this, &watch](Watcher watcher) { watchers_.emplace(watch, watcher); });
-}
-
-auto State::claim(const Watch& watch) -> std::expected<Watcher, Refusal> {
-    const auto found = idle_->find(watch);
-    if (found == idle_->end()) {
-        return watcher_of(watch, subscriptions_);
-    }
-    const Watcher watcher = found->second;
-    idle_->erase(found);
-    watcher.visit([this](auto defined) { defined.get().serve(subscriptions_); });
-    return watcher;
-}
-
-auto State::reconcile(const Watch& watch) -> void { enable(watchers_.find(watch)->second, !subscriptions_->select(watch).empty()); }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_events_watcher_register(
-    RasmRhinoSession* _Nonnull session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoEventWatcherHandle* _Nonnull watcher) noexcept {
-    return status_of(session->events->register_watcher(kind, headless, callbacks).transform([](RasmRhinoHandle handle) { return RasmRhinoEventWatcherHandle{.handle = handle}; }), *watcher);
+extern "C" RasmRhinoStatus rasm_rhino_events_watcher_register(RasmRhinoSession* _Nonnull session,
+                                                              RasmRhinoEventKind kind,
+                                                              RasmRhinoHeadlessFlags headless,
+                                                              RasmRhinoUuid subject,
+                                                              RasmRhinoEventWatcherCallbacks callbacks,
+                                                              RasmRhinoHandle* _Nonnull handle) noexcept {
+    return status_of(session->events->watch(kind, headless, std::bit_cast<ON_UUID>(subject), callbacks), *handle);
 }
-
-extern "C" RasmRhinoStatus rasm_rhino_events_watcher_unregister(RasmRhinoSession* _Nonnull session, RasmRhinoEventWatcherHandle watcher) noexcept {
-    return status_of(session->events->unregister_watcher(watcher.handle));
-}
-
-extern "C" RasmRhinoStatus rasm_rhino_events_continuous_main_loop_enable() noexcept { return ::RhinoEnableContinuousMainLoop() ? RasmRhinoStatusDone : RasmRhinoStatusDeclined; }
-
-extern "C" void rasm_rhino_events_continuous_main_loop_disable() noexcept { ::RhinoDisableContinuousMainLoop(); }
 
 }

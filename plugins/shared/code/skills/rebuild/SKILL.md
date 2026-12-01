@@ -240,7 +240,7 @@ Rewrites keep every behavior of the base and change its shape:
 Nesting counts levels of logic, each a scope a reader holds open through the next:
 - Levels: each nested callback, branch, arm body, and loop scope, read from syntax at any print width
 - Data: value literals, schema and table declarations, markup, test group bodies, and API builder chains count none, their callbacks counted
-- Limit: `[04]-[CODE_QUALITY]` of the project instructions, and each checker's own count from its configuration
+- Limit: nesting limit of the project instructions, and each checker's own count from its configuration
 - Ragged: depth rising, falling, and rising again in one member is a chain written as a tree, a defect under the limit
 - Guards: a language's early-exit forms (`guard let`, `let ... else`, `?`, `yield*`) are binding chains and stay
 
@@ -303,8 +303,8 @@ Members get faster through fewer passes, allocations, and parses over one input,
 ## [07]-[CLOSING]
 
 Passes close on the repository's own checks, then a whole read of the diff, and a pass with a red step or a hit in the read stays open:
-1. Format: `hk fix <paths>`, each file it changed read again, as an autofix can drop a binding
-2. Check: `nx run-many -t check -p <edited and consumer projects>`, or its language's type checker for a file outside any project, until green
+1. Format: the repository's formatter and autofixes over `<paths>`, each file they changed read again, as an autofix can drop a binding
+2. Check: the repository's check command over edited and consumer projects, or its language's type checker for a file outside any project, until green
 3. Diff: `git diff <base> -- <paths>` and each untracked file read whole after the last green check, as a form a check forced reaches no earlier read
 4. Rebuild: each hit of the read rebuilt, then steps 1 to 3 again
 5. Commit: `git commit -- <paths>` once a read finds no hit, naming each path, as a commit with no paths takes every staged path in the tree
@@ -334,14 +334,14 @@ Rows no edit table holds, each found in the diff read:
 Checks and their findings take one form each:
 - Findings: each finding in an edited or consumer project is fixed at its cause after a fresh read, whoever wrote the line
 - Diagnostics: a fix keeps the rebuilt form, and a type a compiler asks for is stated on the value that lost it
-- Tree: checks run in the tree through nx, never in a scratch copy or through a tool outside the lock
+- Tree: checks run in the tree through the repository's task runner, never in a scratch copy or through a tool outside the lock
 - Tests: a test the rebuild breaks takes the new shape or goes
 
 Reports and commits take their rebuild over their bad form:
 
 | [INDEX] | [FOUND]                                                                 | [REBUILD]                                          |
 | :-----: | :---------------------------------------------------------------------- | :------------------------------------------------- |
-|  [01]   | Fix reported after `hk check` alone, type error answered by reasoning   | Check run again green, its output read             |
+|  [01]   | Fix reported after a lint run alone, type error answered by reasoning   | Check run again green, its output read             |
 |  [02]   | List of follow-ups for someone else in a report                         | Each item fixed in the pass                        |
 |  [03]   | "A consumer needed it", "left as is", "kept for the lint", "to be safe" | Fact and source naming why it stays, or removed    |
 |  [04]   | Commit body narrating forms or reasons the diff lacks                   | Removals, owners, behavior changes with consumers  |
