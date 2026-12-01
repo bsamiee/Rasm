@@ -19,7 +19,7 @@ public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, HashMap<
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record Output {
-    internal sealed record Into(MPSImage Target) : Output;
+    internal sealed record Frame(MPSImage Target) : Output;
     internal sealed record ReadBack : Output;
 }
 
@@ -58,12 +58,12 @@ public sealed class PassEncoder {
 
     public IO<MPSCommandBuffer> Encode(PixelPass pass, FrameTextures frame, Reporting reporting) =>
         from buffer in IO.lift(() => MPSCommandBuffer.Create(Queue))
-        from _ in Encoded(buffer, Some(frame), pass, new Output.Into(new MPSImage(frame.Write, 4)), reporting)
+        from _ in Encoded(buffer, Some(frame), pass, new Output.Frame(new MPSImage(frame.Write, 4)), reporting)
         select buffer;
 
     private IO<MPSImage> Encoded(MPSCommandBuffer buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
         from nodes in IO.lift(() => Plan.Of(pass, Textures.Constant))
-        from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, into: static (_, into) => (int)into.Target.Height, readBack: static (stages, _) => stages)))
+        from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
         let scope = new CommandScope(this, buffer, frame, recording)
         from root in scope.Encoded(nodes, output)
         from _ in IO.lift(() => scope.Finished(nodes))
@@ -283,7 +283,7 @@ public sealed class CommandScope {
     private IO<MPSImage> Destination(Node node, Option<Output> output, PixelExtent extent) =>
         output.Match(
             Some: root => root.Switch((Scope: this, Extent: extent),
-                into: static (state, into) => state.Scope.Matched(into.Target, state.Extent),
+                frame: static (state, frame) => state.Scope.Matched(frame.Target, state.Extent),
                 readBack: static (state, _) => state.Scope.Persisted(state.Extent)),
             None: () => Allocated(node, extent));
 
@@ -301,7 +301,7 @@ public sealed class CommandScope {
         IO.lift(image.ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(found => Placed(found, output));
 
     private IO<MPSImage> Placed(MPSImage image, Option<Output> output) =>
-        output.Bind(static root => root.Switch<Option<MPSImage>>(into: static into => into.Target, readBack: static _ => None)).Match(
+        output.Bind(static root => root.Switch<Option<MPSImage>>(frame: static frame => frame.Target, readBack: static _ => None)).Match(
             Some: target => Extent(image).Bind(extent => Matched(target, extent)).Bind(_ => IO.lift(() => Copied(image, target))),
             None: () => IO.pure(image));
 
