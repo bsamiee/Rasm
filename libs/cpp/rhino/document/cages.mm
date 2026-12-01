@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <concepts>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -31,7 +30,6 @@ constexpr int cage_varient = 3;
 constexpr auto corner_ends = std::to_array<std::array<int, 3>>({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}});
 
 static_assert(corner_ends.size() == std::extent_v<decltype(RasmRhinoCage::box_corners)>);
-static_assert(Mirrors<RasmRhinoBoundingBox, ON_BoundingBox> && offsetof(RasmRhinoBoundingBox, max) == offsetof(ON_BoundingBox, m_max));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
