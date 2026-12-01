@@ -68,8 +68,8 @@ struct Optional {
     bool HasValue;
 };
 
-static_assert(sizeof(TableTexture) == sizeof(uint64_t), "a table texture is the resource identifier the encoder writes");
-static_assert(sizeof(StepHeader) == 16, "a record starts on the alignment of every term it holds");
+static_assert(sizeof(TableTexture) == sizeof(uint64_t), "TableTexture size differs from MTLResourceID");
+static_assert(sizeof(StepHeader) == 16, "StepHeader size differs from terms alignment");
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

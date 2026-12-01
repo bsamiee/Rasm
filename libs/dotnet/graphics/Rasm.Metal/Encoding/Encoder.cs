@@ -31,13 +31,13 @@ internal abstract partial record Output {
 
 [SmartEnum]
 public sealed partial class MetalReason : IFaultReason {
-    public static readonly MetalReason Missing = new("not available");
+    public static readonly MetalReason Missing = new("missing");
     public static readonly MetalReason Refused = new("refused by Metal");
     public static readonly MetalReason Mismatch = new("mismatched extent");
-    public static readonly MetalReason Oversize = new("past the device's texture limit");
-    public static readonly MetalReason Failed = new("failed on the GPU");
-    public static readonly MetalReason Overflow = new("past the stack its kernel holds");
-    public static readonly MetalReason Timeout = new("past the work one command buffer runs within the GPU watchdog");
+    public static readonly MetalReason Oversize = new("over device texture limit");
+    public static readonly MetalReason Failed = new("from command buffer");
+    public static readonly MetalReason Overflow = new("over kernel stack depth");
+    public static readonly MetalReason Timeout = new("over GPU watchdog budget");
 
     public string Message { get; }
 }

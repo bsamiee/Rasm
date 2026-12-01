@@ -44,8 +44,8 @@
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="ListMetalInputs">
-        <Error Condition="!$([MSBuild]::IsOSPlatform('OSX'))" Text="$(MSBuildProjectName) compiles @(MetalSource->Count()) Metal sources with xcrun, which a $(NETCoreSdkRuntimeIdentifier) host lacks" />
-        <Error Condition="'$(SupportedOSPlatformVersion)' == ''" Text="$(MSBuildProjectName) states no SupportedOSPlatformVersion, the macOS version its Metal sources deploy to" />
+        <Error Condition="!$([MSBuild]::IsOSPlatform('OSX'))" Text="$(MSBuildProjectName): @(MetalSource->Count()) Metal sources need xcrun, absent on $(NETCoreSdkRuntimeIdentifier)" />
+        <Error Condition="'$(SupportedOSPlatformVersion)' == ''" Text="$(MSBuildProjectName): SupportedOSPlatformVersion missing for Metal deployment" />
         <Exec Command="$(_MetalVersion)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_MetalVersionLine" />
         </Exec>
