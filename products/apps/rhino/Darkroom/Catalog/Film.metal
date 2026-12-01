@@ -38,14 +38,15 @@ inline auto hairs(constant DamageMarks& marks, const uint field, const float2 pi
     return float2(coverage, draw.y < marks.Hairs.White ? coverage : 0.0f);
 }
 
-inline auto spots(const SpotTerms spot, const uint index, const float2 point, const float side) -> float2 {
-    return mark_shown(spot.Mark, index) ? point_disc(spot.Cells, point, side, mark_shot(spot.Mark.Seed, index), spot.Mark.White) : float2(0.0f);
+inline auto spots(const SpotTerms spot, const uint index, const float2 point, const float side, const TableTexture rule) -> float2 {
+    return mark_shown(spot.Mark, index) ? point_disc(spot.Cells, point, side, mark_shot(spot.Mark.Seed, index), spot.Mark.White, rule) : float2(0.0f);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void damage_marks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                              metal::texture2d<float, metal::access::read> frame [[texture(1)]],
+                             metal::texture2d<float, metal::access::read> rule [[texture(2)]],
                              constant DamageMarks& marks [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
@@ -54,7 +55,8 @@ inline auto spots(const SpotTerms spot, const uint index, const float2 point, co
     const float2 point = pixel / (2.0f * side);
     const float2 scratched = mark_shown(marks.Scratches, 3u) ? scratches(marks, mark_unheld(marks.Scratches, 3u), pixel, extent.x) : float2(0.0f);
     const float2 haired = mark_shown(marks.Hairs, 4u) ? hairs(marks, mark_unheld(marks.Hairs, 4u), pixel) : float2(0.0f);
-    const float4 spotted = marked(marked(marked(frame.read(position), spots(marks.Specks, 0u, point, side)), spots(marks.Dirt, 1u, point, side)), spots(marks.Blotches, 2u, point, side));
+    const float4 spotted =
+        marked(marked(marked(frame.read(position), spots(marks.Specks, 0u, point, side, rule)), spots(marks.Dirt, 1u, point, side, rule)), spots(marks.Blotches, 2u, point, side, rule));
     output.write(marked(marked(spotted, scratched), haired), position);
 }
 

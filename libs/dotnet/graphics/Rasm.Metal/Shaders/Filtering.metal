@@ -458,7 +458,7 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
 [[kernel]] void diffraction_iris(Write output [[texture(0)]], const device DiffractionIrisTerms& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 corner = float2(int2(position) - terms.Side / 2);
     const float sign = (position.x + position.y) % 2 == 0 ? 1.0f : -1.0f;
-    output.write(float4(sign * iris_mass(terms.Iris, float(terms.Side) / (2.0f * terms.Iris.Circumradius), float4(corner, corner + 1.0f), terms.Rule)), position);
+    output.write(float4(sign * iris_mass(terms.Iris, float(terms.Side) / (2.0f * terms.Iris.Circumradius), 0.0f, float4(corner, corner + 1.0f), terms.Rule)), position);
 }
 
 [[kernel]] void diffraction_lines(Write output [[texture(0)]], Read half [[texture(1)]], const device DiffractionLines& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {

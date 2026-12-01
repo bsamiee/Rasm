@@ -4,15 +4,13 @@ using Darkroom.Chain;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Metal;
 using Rasm.Metal.Encoding;
 using UnitsNet;
 
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct CellTerms(float Spacing, float Density, float Size, float Variation, float Spread, float Softness);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct ParticleTerms(
@@ -29,13 +27,18 @@ internal sealed record PointCells(ShortSideLength Spacing, float Density, float 
     private const float Randomness = 0.5f;
     private const float Largest = (1f - Randomness) / 2f;
 
+    private static readonly IrisTerms Disc = Iris.Create(3, 0d, 1d, 0d, 1d).Terms;
+
     public static PointCells Default { get; } = new(ShortSideLength.Create(0.01f * ReferenceFrame.GreaterSide), 0.5f, 2f * 0.2f, 0.5f, 1f, 0.5f);
 
     public bool Empty => Size is 0f || Density is 0f;
 
     public double Reach => (double)(float)Spacing * Size * Largest;
 
-    public CellTerms Terms => new(Spacing, Density, Size, Variation, Spread, Softness);
+    public static Fin<PixelPass> Quadrature => KernelTables.Data([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
+
+    public CellTerms Terms =>
+        new() { Spacing = Spacing, Density = Density, Size = Size, Variation = Variation, Spread = Spread, Softness = Softness, Randomness = Randomness, Largest = Largest, Disc = Disc };
 }
 
 internal sealed record ParticleField(

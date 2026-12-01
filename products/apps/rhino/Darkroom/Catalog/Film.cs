@@ -35,15 +35,15 @@ internal sealed record FilmDamage(
 
     public static Fin<Option<PixelPass>> Pass(FilmDamage state, PixelPass input, PassContext context) {
         Duration time = state.Timing.At(context);
-        Option<PixelPass> marked = Seq(state.Specks.Mark, state.Dirt.Mark, state.Blotches.Mark, state.Scratches, state.Hairs).Exists(static mark => mark.Likelihood > 0f)
-            ? state.Marked(input, time, context.Extent)
-            : None;
-        return state.WeaveX.IsNone && state.WeaveY.IsNone ? marked : state.Weave((float)time.TotalSeconds).Map(weave => Some(marked.IfNone(input).Through(weave)));
+        Fin<Option<PixelPass>> marked = Seq(state.Specks.Mark, state.Dirt.Mark, state.Blotches.Mark, state.Scratches, state.Hairs).Exists(static mark => mark.Likelihood > 0f)
+            ? state.Marked(input, time, context.Extent).Map(static pass => Some(pass))
+            : Option<PixelPass>.None;
+        return state.WeaveX.IsNone && state.WeaveY.IsNone ? marked : marked.Bind(held => state.Weave((float)time.TotalSeconds).Map(weave => Some(held.IfNone(input).Through(weave))));
     }
 
-    private PixelPass Marked(PixelPass input, Duration time, PixelExtent extent) {
+    private Fin<PixelPass> Marked(PixelPass input, Duration time, PixelExtent extent) {
         (float clock, float length, VoronoiNoise sites) = ((float)time.TotalSeconds, (float)HairLength.Pixels(extent), NoiseBasis.Voronoi.Default.Noise);
-        return new PixelPass.Kernel(
+        return PointCells.Quadrature.Map(PixelPass (rule) => new PixelPass.Kernel(
             new PixelKernel<DamageMarks>(new DamageMarks {
                 Specks = Specks.Terms(time, Seed),
                 Dirt = Dirt.Terms(time, Seed),
@@ -63,7 +63,7 @@ internal sealed record FilmDamage(
                 SiteExponent = sites.Exponent,
                 SiteRandomness = sites.Randomness,
             }),
-            [input], extent);
+            [input, rule], extent));
     }
 
     private Fin<CoordinateMap> Weave(float clock) =>
