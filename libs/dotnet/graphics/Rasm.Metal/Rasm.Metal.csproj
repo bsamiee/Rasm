@@ -27,6 +27,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="Riok.Mapperly" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
@@ -47,6 +48,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Imaging">
+        <PackageReference Include="SixLabors.ImageSharp" />
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 
