@@ -1,6 +1,6 @@
 # [CSHARP]
 
-C# targets hold `.cs` files of projects `Workspace.slnx` lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name as `nx show projects` prints it, `<paths>` files each pass touches, `<dir>` session scratch folder, and `<roots>` `libs products tests`.
+C# targets hold `.cs` files of projects the solution lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name, `<obj>` its intermediate folder holding `project.assets.json`, `<packages>` the NuGet global packages folder, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding C# code, `<config>` the folder holding the repository's checker configuration, and `<nesting rule>` the repository's ast-grep nesting rule.
 
 ## [01]-[SKILLS]
 
@@ -11,15 +11,15 @@ C# targets hold `.cs` files of projects `Workspace.slnx` lists. Placeholders: `<
 |  [03]   | Mapping          | `dotnet:mapperly`                             | Members copied between shapes by hand            |
 |  [04]   | Buffers, kernels | `dotnet:memory`                               | Span, buffer, or numeric loop written by hand    |
 |  [05]   | Drawn UI         | `dotnet:ui`                                   | Drawing, text layout, color, or Eto control code |
-|  [06]   | Tests            | `code:test`, `rhino:testing` for Rhino suites | Suite under `tests/`, or pass changing one       |
+|  [06]   | Tests            | `code:test`, `rhino:testing` for Rhino suites | Test project, or pass changing one               |
 |  [07]   | MSBuild          | `msbuild:antipatterns`, `msbuild:evaluation`  | `.csproj`, `.props`, `.targets`                  |
 |  [08]   | Packages         | `msbuild:packaging`                           | `Directory.Packages.props`, `.slnx`              |
 
-Rhino and Grasshopper code takes table rows alone. File `using` lines never decide rows, as `Directory.Build.targets` adds global usings per reference (`LanguageExt.Prelude`, `Thinktecture`, `Rasm.Telemetry.Api`, aliases `Duration` and `Length`).
+Rhino and Grasshopper code takes table rows alone. File `using` lines never decide rows, as MSBuild `Using` items can add global usings per reference (`LanguageExt.Prelude`, `Thinktecture`, aliases).
 
 ## [02]-[SOURCES]
 
-C# targets read their compiler, BCL, LanguageExt, Thinktecture, generator output, and host SDK every session, whatever they import, then central manifest whole, as most hand-rolled C# here restates one of them. Package reads, commands below in step order:
+C# targets read their compiler, BCL, LanguageExt, Thinktecture, generator output, and host SDK every session, whatever they import, then central manifest whole. Package reads, commands below in step order:
 1. Language: SDK compiler and language versions, features its docs list confirmed by one probe build at project framework
 2. Runtime: BCL reference pack at its version in project assets file, XML ids per kind into `<dir>`
 3. LanguageExt: each `LanguageExt.*` package the assets file resolves, `README.nuget.md` read whole, XML ids per kind, then codelens namespaces
@@ -31,12 +31,11 @@ C# targets read their compiler, BCL, LanguageExt, Thinktecture, generator output
 
 ```bash
 dotnet --version && dotnet "$(dirname "$(readlink -f "$(command -v dotnet)")")/sdk/$(dotnet --version)/Roslyn/bincore/csc.dll" -langversion:?
-jq -r '.project.frameworks[].downloadDependencies[] | select(.name == "Microsoft.NETCore.App.Ref") | .version | ltrimstr("[") | split(",")[0]' \
-    .artifacts/dotnet/obj/<name>/project.assets.json
-jq -r '.libraries | keys[] | select(test("^(LanguageExt|Thinktecture)"))' .artifacts/dotnet/obj/<name>/project.assets.json
+jq -r '.project.frameworks[].downloadDependencies[] | select(.name == "Microsoft.NETCore.App.Ref") | .version | ltrimstr("[") | split(",")[0]' <obj>/project.assets.json
+jq -r '.libraries | keys[] | select(test("^(LanguageExt|Thinktecture)"))' <obj>/project.assets.json
 yq -p xml -oy '[.Project.ItemGroup[].PackageVersion[]? | select(."+@Include" == "<Id>") | ."+@Version"][0]' Directory.Packages.props
-fd -d 1 -i '^(agents\.md|llms.*\.txt|readme(\.nuget)?\.md|docs)$' .cache/nuget/packages/<id>/<version>
-fd -e xml . .cache/nuget/packages/<id>/<version>
+fd -d 1 -i '^(agents\.md|llms.*\.txt|readme(\.nuget)?\.md|docs)$' <packages>/<id>/<version>
+fd -e xml . <packages>/<id>/<version>
 rg -o 'name="([TMPFE]):([^"(]+)' -r '$1 $2' <xml> > <dir>/<id>.members.txt && cut -d' ' -f1 <dir>/<id>.members.txt | sort | uniq -c
 ilspycmd -l cisde <dll>
 rg -n 'Label=|<PackageVersion (Include|Update)=' Directory.Packages.props
@@ -52,7 +51,7 @@ get_project_dependencies {"project": "<name>"}
 
 Reads hold under conditions below:
 - Version: assets row where project references its package, catalog pin through `yq` where it references none yet
-- Store: `NuGet.config` sets `.cache/nuget/packages`, folder names lowercase, BCL pack under `microsoft.netcore.app.ref/<version>/ref/<tfm>`
+- Store: `dotnet nuget locals global-packages --list` prints `<packages>`, folder names lowercase, BCL pack under `microsoft.netcore.app.ref/<version>/ref/<tfm>`
 - Folders: packages hold one XML file per `lib/<tfm>` or `ref/<tfm>`, and newest folder at or below project framework decides
 - Host: RhinoCommon holds `RhinoCommon.xml`, `Eto.xml`, and `Rhino.UI.dll` with no XML, Grasshopper2 `Grasshopper2.xml` and `GrasshopperIO.xml`
 - Generated: output exists in compilation alone, `get_source_generators` names paths no disk file holds, and `get_generated_code` reads them
@@ -70,7 +69,7 @@ Maps list what each file of the target declares at which level and who reads it,
 5. Readers: codelens references by symbol identity, callers, implementors, attribute holders, reflection reads, and members nothing references
 6. Text: sites spelling a member, key, setting name, or message a declaration holds, and mentions across docs, skills, and manifests
 7. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
-8. Nesting: sites at limit hk's rule sets, then members ranked by codelens `maxNesting` and `cognitive`
+8. Nesting: sites past the repository's nesting rule, then members ranked by codelens `maxNesting` and `cognitive`
 
 ```bash
 ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | . as $t
@@ -87,12 +86,12 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
     | (.members // [])[] | select((.signature // "") | test("^(\\[[^]]*\\]\\s*)*(public|internal)\\b[^(=]*\\b(const|static readonly)\\b"))
     | (.name | split(".") | if length > 1 then .[-2] else $t end) as $o
     | select(.signature | test("static readonly " + $o + "\\b") | not) | "\($p):\(.range.start.line + 1)\t\(.signature | sub("\\s*=.*"; ""))"'
-cat .artifacts/dotnet/obj/<name>/release/<name>.GlobalUsings.g.cs
+fd -g '<name>.GlobalUsings.g.cs' <obj> -X cat
 rg -nw '<name>' .
-jscpd --config .config/jscpd.json --similarity 0.6 --min-nodes 60 --format csharp --reporters json --output <dir>/jscpd <roots>;
+jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format csharp --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
-ast-grep scan --filter no-fourth-nesting-level-csharp --report-style short <paths>
+ast-grep scan --filter <nesting rule> --report-style short <paths>
 ```
 
 ```text
@@ -114,13 +113,11 @@ Command outputs read by their own rules:
 - Kinds: `write` and `readwrite` find mutation, `invocation` and `method_group` calls, `object_creation` construction a factory replaces
 - Unused: smart enum items read by generated `Items` alone print as unused, as `find_unused_symbols` drops generated reads
 - Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
-- Levels: rule counts `if` (`else if` chain once), loops, switches, and conditionals, one-arm `x switch { var y => ... }` binding none
-- Closures: lambda, anonymous method, and local function bodies count one level when holding 2 or more statements or one control statement
-- Ranking: codelens rows of `<paths>` files order whole reads, `maxNesting` counting chained conditionals as nested where hk's rule counts one level
+- Ranking: codelens rows of `<paths>` files order whole reads, `maxNesting` counting chained conditionals as nested
 
 ## [04]-[MECHANISMS]
 
-C# states behavior on nominal types, and its compiler and source generators write members from one declaration. Most cuts replace hand-written members with a declaration form and narrow each declaration to its readers' level. Root `Directory.Build.props` decides which forms compile: `LangVersion` `preview` over SDK compiler, `net10.0` for every project but Roslyn components on `netstandard2.0`, and warnings as errors under `AnalysisLevel` `latest-all`.
+C# states behavior on nominal types, and its compiler and source generators write members from one declaration. Most cuts replace hand-written members with a declaration form and narrow each declaration to its readers' level. `Directory.Build.props` properties decide which forms compile: `LangVersion` over the SDK compiler, each project's target framework (`netstandard2.0` for Roslyn components), and `AnalysisLevel` under warnings as errors.
 
 [DECLARATIONS]:
 - Records: positional `record` declares constructor, `init` properties, value equality, `Deconstruct`, `ToString`, and `with` in one line
@@ -178,7 +175,7 @@ Host rules apply where a compiler or generator refuses a form, each proved by on
 
 ## [05]-[PATTERNS]
 
-C# across the repository repeats patterns below, each a candidate a map confirms before any rebuild:
+C# code repeats patterns below, each a candidate a map confirms before any rebuild:
 
 | [INDEX] | [PATTERN]                 | [LOOK_FOR]                                                 | [REBUILD]                                    |
 | :-----: | :------------------------ | :--------------------------------------------------------- | :------------------------------------------- |
@@ -212,15 +209,16 @@ Rows hold under conditions below:
 
 ## [06]-[CHECK]
 
-Checks run per pass, each command in its own background call, with `--files` taking `<paths>` joined by commas:
+Checks run per pass, each command in its own background call, `<fix>` naming the repository's own fix command:
 
 ```bash
-hk fix <paths>
-nx affected -t check --files=<paths> --exclude=rasm
+<fix> <paths>
+dotnet build <project> -warnaserror
+dotnet format <project> --verify-no-changes
 ```
 
-- Scope: passes exclude root project `rasm`, as its repository-wide checks (jscpd, knip, NuGet restore) report findings outside pass paths
-- Build: `check--dotnet-build` compiles with warnings as errors under every analyzer, the repository's `RASM` rules included
-- Format: `check--dotnet-format` checks style, and codelens `get_diagnostics` runs analyzers with no option values and decides nothing
-- Manifest: `<paths>` holding `.csproj`, `.props`, `.targets`, or `packages.lock.json` -> same `nx affected` line without `--exclude=rasm`
+- Scope: repository-wide checks (jscpd, knip, NuGet restore) stay out of pass checks, as they report findings outside pass paths
+- Build: `dotnet build` compiles with warnings as errors under every analyzer the project references, the repository's own analyzers included
+- Format: `dotnet format --verify-no-changes` checks style, and codelens `get_diagnostics` runs analyzers with no option values and decides nothing
+- Manifest: `<paths>` holding `.csproj`, `.props`, `.targets`, or `packages.lock.json` -> `dotnet restore --locked-mode` and repository-wide checks run too
 - Host: Rhino and Grasshopper plug-ins have no validator, and host-loaded changes prove themselves through their `rhino:testing` suite

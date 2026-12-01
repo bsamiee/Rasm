@@ -1,24 +1,24 @@
 # [TYPESCRIPT]
 
-TypeScript targets hold `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, and `.mjs` files, read by `rg -t ts -t js`. Placeholders: `<project>` names project folder holding `package.json`, `<tsconfig>` project tsconfig with `include` holding target (`tsconfig.app.json` beside `tsconfig.json` of `references` alone), `<paths>` files each pass edits, and `<dir>` session scratch folder.
+TypeScript targets hold `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, and `.mjs` files, read by `rg -t ts -t js`. Placeholders: `<project>` names project folder holding `package.json`, `<tsconfig>` project tsconfig with `include` holding target (`tsconfig.app.json` beside `tsconfig.json` of `references` alone), `<paths>` files each pass edits, `<dir>` session scratch folder, `<exports>` the export-listing script of `search:code`, `<scope>` the workspace's package scope, and `<config>` the folder holding the repository's checker configuration.
 
 ## [01]-[SKILLS]
 
-| [INDEX] | [TARGET]         | [SKILLS]                                  | [CONDITION]                                              |
-| :-----: | :--------------- | :---------------------------------------- | :------------------------------------------------------- |
-|  [01]   | Any TypeScript   | `typescript:coding`, `typescript:effect`  | Every target, whatever it imports                        |
-|  [02]   | Tests            | `typescript:testing`                      | `*.test.ts`, suite under `tests/`                        |
-|  [03]   | Claude Code mod  | `plugin-authoring`, `sazandeh:mod-ui`     | Imports `@rasm/claude-code/*`, host in tsconfig `files`  |
-|  [04]   | Adobe UXP plugin | `creative-cloud:coding`                   | Imports `adobe:<host>`, `@adobe/*`, types `@adobe-uxp-*` |
-|  [05]   | ExtendScript     | `creative-cloud:coding`                   | `tsconfig.extendscript.json` project, its callers        |
-|  [06]   | Chrome extension | `modern-web-guidance:chrome-extensions`   | `manifest.json` holding `manifest_version`               |
-|  [07]   | Browser UI       | `modern-web-guidance:modern-web-guidance` | Runs in a web page or holds `.css`                       |
+| [INDEX] | [TARGET]         | [SKILLS]                                  | [CONDITION]                                               |
+| :-----: | :--------------- | :---------------------------------------- | :-------------------------------------------------------- |
+|  [01]   | Any TypeScript   | `typescript:coding`, `typescript:effect`  | Every target, whatever it imports                         |
+|  [02]   | Tests            | `typescript:testing`                      | `*.test.ts`, test suite                                   |
+|  [03]   | Claude Code mod  | `plugin-authoring`, `sazandeh:mod-ui`     | Module `hooks/hooks.json` lists, host in tsconfig `files` |
+|  [04]   | Adobe UXP plugin | `creative-cloud:coding`                   | Imports `adobe:<host>`, `@adobe/*`, types `@adobe-uxp-*`  |
+|  [05]   | ExtendScript     | `creative-cloud:coding`                   | `tsconfig.extendscript.json` project, its callers         |
+|  [06]   | Chrome extension | `modern-web-guidance:chrome-extensions`   | `manifest.json` holding `manifest_version`                |
+|  [07]   | Browser UI       | `modern-web-guidance:modern-web-guidance` | Runs in a web page or holds `.css`                        |
 
 ExtendScript files compile under `lib` `es5`, and forms compile there only where `es5` declares their members.
 
 ## [02]-[SOURCES]
 
-TypeScript targets read `effect` with every subpath export and their runtime's platform package every session, whatever they import, as most hand-rolled code in this repository restates one of them. Package reads, one command per step:
+TypeScript targets read `effect` with every subpath export and their runtime's platform package every session, whatever they import. Package reads, one command per step:
 1. Guide: `effect` release the project resolves, its `AGENTS.md` and `ai-docs/` files read whole
 2. Core: export listing of `effect`, groups as `.tsv` files, its `entries:` lines naming each subpath export
 3. Subpaths: export listing of every subpath export step 2 prints (`effect/http`, `effect/reactivity`), read against the target's jobs
@@ -26,19 +26,18 @@ TypeScript targets read `effect` with every subpath export and their runtime's p
 5. Runtime: `files`, `types`, and `lib` of `<tsconfig>`, for picking each platform layer `typescript:effect` lists per host
 6. Node: built-ins and flags of pinned Node, for code a Node process runs alone, never a build-time Node beside another host
 7. Host: each declaration file step 5 prints and every file augmenting its module, read at members the target calls or restates
-8. Workspace: each `@rasm/*` specifier the target imports, resolved from its project to a source file read whole
+8. Workspace: each `<scope>/*` specifier the target imports, resolved from its project to a source file read whole
 9. Catalog: pnpm catalog listed whole, each package fitting a job the target does by hand read through steps 2 and 3, then added to its project
 
 ```bash
 jq -r .version <project>/node_modules/effect/package.json && fd -d 1 '^(AGENTS\.md|llms.*\.txt|ai-docs)$' <project>/node_modules/effect
-node plugins/shared/search/skills/code/scripts/exports.ts <project> effect
-node plugins/shared/search/skills/code/scripts/exports.ts <project> effect | awk '/^entries:/ { on = 1; next } on { print $1 }' |
-    xargs -n 1 node plugins/shared/search/skills/code/scripts/exports.ts <project>
-node plugins/shared/search/skills/code/scripts/exports.ts <project> @effect/platform-<runtime>
+node <exports> <project> effect
+node <exports> <project> effect | awk '/^entries:/ { on = 1; next } on { print $1 }' | xargs -n 1 node <exports> <project>
+node <exports> <project> @effect/platform-<runtime>
 tsc --showConfig -p <tsconfig> | jq -c '{files: [.files[]? | select(endswith(".d.ts"))], types: .compilerOptions.types, lib: .compilerOptions.lib}'
 node -p "require('node:module').builtinModules.join('\n')" && node --help
 rg -l --no-ignore "^declare module '" <declaration-folder>
-rg -oNI "(?:from |import\()'(@rasm/[^']+)'" -r '$1' -t ts -t js <target> | sort -u |
+rg -oNI "(?:from |import\()'(<scope>/[^']+)'" -r '$1' -t ts -t js <target> | sort -u |
     (cd <project> && xargs node --input-type=module -e "import { fileURLToPath } from 'node:url'; for (const s of process.argv.slice(1)) console.log(s, fileURLToPath(import.meta.resolve(s)))")
 yq '.catalog, .catalogs' pnpm-workspace.yaml
 ```
@@ -66,9 +65,9 @@ ast-grep outline <paths> --items exports --json=stream | jq -r '.items[].name' |
         if (m > 1) { g[p[1] "-"] = g[p[1] "-"] " " $1; n[p[1] "-"]++; g["-" p[m]] = g["-" p[m]] " " $1; n["-" p[m]]++ } }
         END { for (k in g) if (n[k] > (k ~ /-/ ? 2 : 1)) print k ":" g[k] }'
 ast-grep outline <paths> --items exports --json=stream | jq -r '.path as $p | .items[] | select(.name | test("^[A-Z][A-Z0-9_]+$")) | "\($p)\t\(.name)"'
-knip --config .config/knip.json --trace-file <file> --no-progress --no-config-hints
+knip --config <config>/knip.json --trace-file <file> --no-progress --no-config-hints
 rg -nw '<name>' .
-jscpd --config .config/jscpd.json --similarity 0.6 --min-nodes 60 --format typescript,tsx,javascript,jsx --reporters json --output <dir>/jscpd <roots>;
+jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format typescript,tsx,javascript,jsx --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 oxlint -c <dir>/nesting.json --format json <paths> |
@@ -85,17 +84,17 @@ Command outputs read by their own rules:
 - Entries: knip counts every entry export as used, so entry names no outside import line, doc, or skill reads are exports findings
 - Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
 - Nesting: `nesting.json` holds `{"rules": {"max-nested-callbacks": ["error", {"max": 1}], "max-depth": ["error", {"max": 1}]}}`, exit 1 on any site
-- Limits: `.oxlintrc.json` sets `max-nested-callbacks` to 3 and `max-depth` to its default 4, and both count `Effect.gen` and `Effect.fn` generators
+- Limits: `max-nested-callbacks` and `max-depth` of the repository's oxlint configuration bound each site, and both count `Effect.gen` and `Effect.fn` generators
 
 ## [04]-[MECHANISMS]
 
-TypeScript keeps separate value and type spaces, merges declarations sharing a name, and computes types from values. Most cuts delete a declaration by deriving it from the declaration that states its fact. Root `tsconfig.base.json` decides which forms compile: `erasableSyntaxOnly` rejects `enum`, value `namespace`, and parameter properties, `noUncheckedIndexedAccess` types each read through a `string` key as `V | undefined`, and patched `tsc` fails on every `@effect/language-service` diagnostic its `diagnosticSeverity` lists.
+TypeScript keeps separate value and type spaces, merges declarations sharing a name, and computes types from values. Most cuts delete a declaration by deriving it from the declaration that states its fact. Compiler options decide which forms compile: `erasableSyntaxOnly` rejects `enum`, value `namespace`, and parameter properties, `noUncheckedIndexedAccess` types each read through a `string` key as `V | undefined`, and a `tsc` the `@effect/language-service` patch holds fails on every diagnostic its `diagnosticSeverity` lists.
 
 [NAMES]:
 - Value and type: `const` and `type` of one concept share one name (`const Notice = Data.taggedEnum<Notice>()` beside its `type Notice`)
 - Exports: one `export { Notice }` exports value, type, and statics under one name, and readers import one symbol
 - Classes: `Schema.Class`, `Schema.TaggedError`, `Data.Class`, and `Context.Service` classes are type, constructor, and tag in one declaration
-- Statics: class statics hold codecs, tables, builders, and services (`UxpManifest.json`, `InterfaceMap.Store`) under the class name
+- Statics: class statics hold codecs, tables, builders, and services (`Manifest.json`, `Catalog.Store`) under the class name
 - Records: `Schema.Class` or `Schema.Opaque<X>()(struct)` states a record schema and its type, in place of `Schema.Struct` with an alias
 - Unions: unions, literals, and scalars keep `type X = typeof X.Type` beside their schema, as a class over a non-object base fails TS2509
 - Members: case and member types read as `typeof X.cases.Tag.Type`, as `typescript/no-namespace` rejects a `declare namespace X` merging them
@@ -111,7 +110,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - Keys: mapped types remap keys through an `as` clause over a template literal type (`` `on${Capitalize<K>}` ``), and one union states each name
 - Tables: `keyof typeof` a keyed record for its key union, `(typeof X)[K]` for one row, `Struct.keys` and `Record.map` for its key list and columns
 - Literal unions: `Schema.Literals([...])` holds union (`typeof X.Type`), list (`X.literals`), and decoder in one declaration
-- Host types: `Pick`, `Omit`, and indexed access (`Parameters<EngineInterface['agent']['register']>[0]`) over a host or package declaration
+- Host types: `Pick`, `Omit`, and indexed access (`Parameters<Client['session']['open']>[0]`) over a host or package declaration
 - Manifests: `import plugin from '#/package.json' with { type: 'json' }` types and reads name, version, or export map of the manifest
 
 [INFERENCE]:
@@ -164,7 +163,7 @@ Host rules apply where a host checks code, each proved by one run of its check o
 
 ## [05]-[PATTERNS]
 
-TypeScript across the repository repeats patterns below, each a candidate the map confirms before any rebuild:
+TypeScript code repeats patterns below, each a candidate the map confirms before any rebuild:
 
 | [INDEX] | [PATTERN]          | [LOOK_FOR]                                                      | [REBUILD]                                         |
 | :-----: | :----------------- | :-------------------------------------------------------------- | :------------------------------------------------ |
@@ -203,17 +202,16 @@ Rows hold under conditions below:
 
 ## [06]-[CHECK]
 
-Checks run per pass, each command in its own background call, with `--files` taking `<paths>` joined by commas:
+Checks run per pass, each command in its own background call, `<fix>` and `<check>` naming the repository's own fix and check commands:
 
 ```bash
-hk fix <paths>
-nx affected -t check --files=<paths> --exclude=rasm
-nx run <plugin>:build
-claude plugin validate .artifacts/vite/<plugin> --json
+<fix> <paths>
+<check> <paths>
+claude plugin validate <plugin build> --json
 ```
 
-- Scope: passes exclude root project `rasm`, as its repository-wide knip and jscpd report findings outside pass paths
-- Manifest: `<paths>` holding `package.json` or `pnpm-lock.yaml` -> same `nx affected` line without `--exclude=rasm`
-- Plugin: Claude Code plugin or a library it bundles in `<paths>` -> validator over its fresh build, `<plugin>` as `nx show projects` prints it
+- Scope: repository-wide knip and jscpd stay out of pass checks, as they report findings outside pass paths
+- Manifest: `<paths>` holding `package.json` or `pnpm-lock.yaml` -> repository-wide checks run too
+- Plugin: Claude Code plugin or a library it bundles in `<paths>` -> validator over `<plugin build>`, the plugin's fresh build folder
 - Validate: `.success` holds the result, and each error prints a `message` naming bundle chunk and broken rule
 - Other host -> validator its host skill names (`creative-cloud:coding`)

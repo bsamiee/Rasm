@@ -26,7 +26,7 @@ Commands name `<project>` for a project folder, `<scratch>` for a session scratc
 
 ## [01]-[TYPESCRIPT]
 
-Owners: Effect and its runtime platform package, built-ins of the runtime consumers bundle into (Node, Bun under Claude Code hooks, UXP), host declaration files, `@rasm/*` libraries, then pnpm's catalog:
+Owners: Effect and its runtime platform package, built-ins of the runtime consumers bundle into (Node, Bun under Claude Code hooks, UXP), host declaration files, workspace libraries, then pnpm's catalog:
 - Index: Effect's module summaries, run again per subpath the runtime reaches (`ai`, `http`, `process`, `sql`)
 - Inventory: every Effect member with renamed exports (`try`, `catch`, `Array`), other packages followed through each `export *` and brace list
 
@@ -41,11 +41,11 @@ awk '/^catalog:/ { f = 1; next } f && /^[a-z]/ { exit } f && /# --- \[/ { s = $3
 node -p "require('node:module').builtinModules.join('\n')"
 ```
 
-Adobe hosts read Atelier's `atelier://object-model/<host>` resource in place of a declaration file.
+Adobe hosts read resource `atelier://object-model/<host>` of the `atelier` server in place of a declaration file.
 
 ## [02]-[PYTHON]
 
-Owners: standard library, `expression`, `msgspec`, `anyio`, and dependency groups of the uv root holding a target, as host roots (`libs/python/blender`) resolve their own versions, `<uv-root>` naming that root and `<python>` its interpreter:
+Owners: standard library, `expression`, `msgspec`, `anyio`, and dependency groups of the uv root holding a target, as host roots (a Blender root) resolve their own versions, `<uv-root>` naming that root and `<python>` its interpreter:
 - Inventory: every module of a package with members and signatures, as `pydoc <package>` alone lists the top module
 - Search: `--no-ignore` reaches installed sources and stubs, as `.venv/.gitignore` ignores every file
 
@@ -59,19 +59,19 @@ rg -l -i --no-ignore '<job words>' <uv-root>/.venv/lib/python*/site-packages --g
 
 ## [03]-[CSHARP]
 
-Owners: BCL, `LanguageExt.Core`, Thinktecture, Mapperly, and RhinoCommon, Grasshopper, and Eto for Rhino targets, then the central catalog:
+Owners: BCL, `LanguageExt.Core`, Thinktecture, Mapperly, and RhinoCommon, Grasshopper, and Eto for Rhino targets, then the central catalog, `<obj>` naming the project's intermediate folder holding `project.assets.json`:
 - Version: the one a project restored, as catalog rows name MSBuild properties (`$(RhinoVersion)`) and conditional `Update` rows
-- Packages: folder NuGet reports, as `NuGet.config` moves it into the repository cache
+- Packages: folder NuGet reports, as `NuGet.config` can move it
 - Types: every public type, documented or not, as XML documentation lists documented types alone
 - Built-ins: BCL members from the reference pack's documentation ids
 - Members: each member taking or returning a job's type, read from its inventory, as extension and `Prelude` members sit outside the type
 - Catalog: `Transitive Pinning` holds pins and no candidates
 
 ```bash
-jq -r '.libraries | keys[] | select(startswith("<Id>/"))' .artifacts/dotnet/obj/<Project>/project.assets.json
+jq -r '.libraries | keys[] | select(startswith("<Id>/"))' <obj>/project.assets.json
 dotnet nuget locals global-packages --list
 ilspycmd --dump-table TypeDef --json <dll> | jq -r '.rows[] | select(.Attributes | test("(^|, )(Public|NestedPublic)")) | .Namespace + "." + .Name'
-ilspycmd -p -o .cache/ilspy/<Name>/<Version> <dll> && rg -n '^\s*public ' .cache/ilspy/<Name>/<Version> > <scratch>/<Name>.txt
+ilspycmd -p -o <scratch>/ilspy/<Name>/<Version> <dll> && rg -n '^\s*public ' <scratch>/ilspy/<Name>/<Version> > <scratch>/<Name>.txt
 rg -oI 'name="[TM]:[^"]+' "$(dirname "$(readlink -f "$(command -v dotnet)")")/packs/Microsoft.NETCore.App.Ref/<version>/ref/net<major>.0" --glob '*.xml'
 rg -w '<Type>' <scratch>/<Name>.txt
 rg -n 'Label=|Version=' Directory.Packages.props
@@ -89,20 +89,20 @@ Owners: `core`, `alloc`, and `std` at the pinned nightly, then `[workspace.depen
 ```bash
 yq -p toml -oy '.workspace.dependencies.<crate>' Cargo.toml
 sed -n '/^\[workspace.dependencies\]/,/^\[workspace.lints/p' Cargo.toml
-cargo doc --locked --no-deps -p <crate>@<version> && rg -o 'href="[^"]+\.html">[^<]+' .artifacts/cargo/doc/<crate_name>/all.html > <scratch>/<crate>.txt
-rg -l -i '<job words>' .cargo/rustc-source/library/core/src .cargo/rustc-source/library/alloc/src .cargo/rustc-source/library/std/src --glob '*.rs'
+cargo doc --locked --no-deps --target-dir <scratch>/cargo -p <crate>@<version> && rg -o 'href="[^"]+\.html">[^<]+' <scratch>/cargo/doc/<crate_name>/all.html > <scratch>/<crate>.txt
+L="$(rustc --print sysroot)/lib/rustlib/src/rust/library" && rg -l -i '<job words>' "$L/core/src" "$L/alloc/src" "$L/std/src" --glob '*.rs'
 ```
 
 Trait methods sit on each trait's page or source, as `all.html` lists items alone.
 
 ## [05]-[SWIFT]
 
-Owners: Swift's standard library and compiler, Foundation, AppKit, Darwin, other SDK frameworks, repository modules and `SPI`, then root `Package.swift` dependencies. macOS has no package catalog, and most jobs a Swift file hand-writes sit in the SDK:
+Owners: Swift's standard library and compiler, Foundation, AppKit, Darwin, other SDK frameworks, repository modules and module maps over private frameworks, then root `Package.swift` dependencies, `<checkouts>` naming the `SourcePackages/checkouts` folder of the workspace's Xcode build folder. macOS has no package catalog, and most jobs a Swift file hand-writes sit in the SDK:
 - Swift interface: a framework's own, as overlays and Swift-only modules hold API no Clang synthesis prints
 - Clang interface: a framework's headers as Swift, submodules included
 - Repository modules: each a candidate before new code
 - Package dependency: public declarations with modules it re-exports, from the checkout Xcode resolved
-- Private framework: exports `SPI` links, compared with what its header declares
+- Private framework: exports of the framework a module map links, compared with what its header declares
 
 ```bash
 SDK="$(xcrun --show-sdk-path)"
@@ -110,13 +110,13 @@ rg -ic '<job words>' "$SDK"/System/Library/Frameworks/*/{Headers,Frameworks/*/He
 fd -e swiftinterface arm64e-apple-macos "$SDK/System/Library/Frameworks/<Framework>.framework" "$SDK/usr/lib/swift/<Module>.swiftmodule"
 xcrun swift-synthesize-interface -module-name <Framework> -sdk "$SDK" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -include-submodules > <scratch>/<Framework>.swift
 swift package dump-package | jq -r '.targets[] | select(.type != "test") | .name + " " + (.path // "")'
-rg -n '^\s*(@_exported import|public |open )' .cache/nx/workspace-data/xcode-packages/.config/Rasm.xcworkspace/checkouts/<package>/Sources
+rg -n '^\s*(@_exported import|public |open )' <checkouts>/<package>/Sources
 dyld_info -exports /System/Library/PrivateFrameworks/<Framework>.framework/<Framework>
 ```
 
 ## [06]-[CPP]
 
-Owners: libc++ at the LLVM row of mise, read through its `std` module, then `vcpkg.json` ports at its `builtin-baseline`, and `vcpkg search` lists ports outside it before any hand-written library:
+Owners: libc++ of the pinned LLVM, read through its `std` module, then `vcpkg.json` ports at its `builtin-baseline`, and `vcpkg search` lists ports outside it before any hand-written library:
 
 ```bash
 rg -oIN 'using std::[\w:]+' "$(dirname "$(command -v clang++)")/../share/libc++/v1/std" > <scratch>/std.txt

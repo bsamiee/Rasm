@@ -192,7 +192,7 @@ Literals and facts with no source chosen take one or go, never through constants
 
 ### [07.6]-[NESTING]
 
-Nesting counts levels of logic readers hold open, in any language, up to the project's limit (3 in CLAUDE.md). Data literals, schema declarations, and markup trees count for none, and logic inside their callbacks counts, single-expression closures with no branch or loop counting none. Ragged depth (stepping in, back, and in again) writes step chains as trees, and passes rebuild it below the limit. Each level takes the first rebuild that holds:
+Nesting counts levels of logic readers hold open, in any language, up to the project's limit. Data literals, schema declarations, and markup trees count for none, and logic inside their callbacks counts, single-expression closures with no branch or loop counting none. Ragged depth (stepping in, back, and in again) writes step chains as trees, and passes rebuild it below the limit. Each level takes the first rebuild that holds:
 1. Name each level by its verb (decode, look up, choose, apply)
 2. Remove steps changing no value later steps read and no observable effect
 3. Replace level with member performing it
