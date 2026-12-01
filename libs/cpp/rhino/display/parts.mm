@@ -1627,7 +1627,7 @@ auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t first, const double* _Nonnull values, size_t count, RasmRhinoTransition transition) noexcept {
+rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition) noexcept {
     return status_of(session->display->lists.find(handle).and_then([&](std::shared_ptr<List>& held_list) {
         return elements_of(values, count).and_then([&](std::span<const double> given) { return ease(*held_list, first, given, transition, Clock::now()); });
     }));
