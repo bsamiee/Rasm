@@ -138,7 +138,7 @@ auto add_localizers(ON_MorphControl& control, std::span<const RasmRhinoLocalizer
     return {};
 }
 
-auto create_control(const RasmRhinoCage& face, std::span<const RasmRhinoLocalizer> localizers) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+auto create_morph_control(const RasmRhinoCage& face, std::span<const RasmRhinoLocalizer> localizers) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     auto control = std::make_unique<ON_MorphControl>();
     control->m_varient = cage_variant;
     return build_cage(control->m_nurbs_cage, face)
@@ -154,7 +154,7 @@ auto in_active_document(const CRhinoObject& object) -> std::expected<std::refere
                                                                                                      : std::unexpected{Refusal::Unsupported};
 }
 
-auto relation_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, Refusal> {
+auto control_object_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, Refusal> {
     const CRhinoMorphControl* const control = CRhinoMorphControl::Cast(&object);
     return present(control == nullptr ? RhinoControlObject(&object) : control, Refusal::Declined);
 }
@@ -181,8 +181,8 @@ auto capture(const CRhinoMorphControl& control, std::span<const std::reference_w
     return {};
 }
 
-auto exchange(const RasmRhinoObject& target, const ON_SimpleArray<ON_UUID>& joining) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, Refusal> {
-    return object_of(target).and_then(in_active_document).and_then(relation_of).and_then([&target, &joining](const CRhinoMorphControl& control) {
+auto capture_joining(const RasmRhinoObject& target, const ON_SimpleArray<ON_UUID>& joining) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, Refusal> {
+    return object_of(target).and_then(in_active_document).and_then(control_object_of).and_then([&target, &joining](const CRhinoMorphControl& control) {
         return joining_objects(target.document, joining)
             .and_then([&control](const std::vector<std::reference_wrapper<const CRhinoObject>>& captives) { return capture(control, captives); })
             .transform([&control] { return std::cref(control); });
@@ -203,15 +203,15 @@ extern "C" RasmRhinoStatus rasm_rhino_document_cage_read(const void* _Nonnull ge
     }));
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control) noexcept {
-    return status_of(elements_of(localizers, count).and_then([&cage](std::span<const RasmRhinoLocalizer> rows) { return create_control(cage, rows); }), *control);
+extern "C" RasmRhinoStatus rasm_rhino_document_morph_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control) noexcept {
+    return status_of(elements_of(localizers, count).and_then([&cage](std::span<const RasmRhinoLocalizer> rows) { return create_morph_control(cage, rows); }), *control);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_captive_exchange(RasmRhinoObject object, const void* _Nonnull joining, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control) noexcept {
-    return status_of(exchange(object, *static_cast<const ON_SimpleArray<ON_UUID>*>(joining)).transform([captives](const CRhinoMorphControl& found) {
-        ON_SimpleArray<const CRhinoObject*> relation;
-        RhinoGetCaptiveObjects(&found, relation);
-        assign_range(*static_cast<ON_SimpleArray<ON_UUID>*>(captives), relation, &CRhinoObject::ModelObjectId);
+extern "C" RasmRhinoStatus rasm_rhino_document_captives_capture(RasmRhinoObject object, const void* _Nonnull joining, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control) noexcept {
+    return status_of(capture_joining(object, *static_cast<const ON_SimpleArray<ON_UUID>*>(joining)).transform([captives](const CRhinoMorphControl& found) {
+        ON_SimpleArray<const CRhinoObject*> captive_objects;
+        RhinoGetCaptiveObjects(&found, captive_objects);
+        assign_range(*static_cast<ON_SimpleArray<ON_UUID>*>(captives), captive_objects, &CRhinoObject::ModelObjectId);
         return std::bit_cast<RasmRhinoUuid>(found.ModelObjectId());
     }),
                      *control);

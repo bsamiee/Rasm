@@ -55,9 +55,9 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_put(RasmRhinoO
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_read(const void* _Nonnull geometry, RasmRhinoCage* _Nonnull cage, void* _Nonnull points, void* _Nonnull weights);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_morph_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_captive_exchange(RasmRhinoObject object, const void* _Nonnull joining, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_captives_capture(RasmRhinoObject object, const void* _Nonnull joining, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control);
 
 #ifdef __cplusplus
 }

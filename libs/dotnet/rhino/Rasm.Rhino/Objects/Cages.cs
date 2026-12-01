@@ -36,17 +36,17 @@ public sealed record CageLocalizer(LocalizerShape Shape, double SupportDistance,
 
 public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
     [SupportedOSPlatform("macos27.0")]
-    public static IO<Option<CageCapture>> Of(RhinoDoc doc, Guid id) => Exchange(doc, id, []);
+    public static IO<Option<CageCapture>> Of(RhinoDoc doc, Guid id) => Captured(doc, id, []);
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<CageCapture> Capture(RhinoDoc doc, Guid control, Seq<Guid> captives) =>
-        Exchange(doc, control, captives).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Declined, (control, captives)))));
+        Captured(doc, control, captives).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Declined, (control, captives)))));
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<Option<CageCapture>> Exchange(RhinoDoc doc, Guid id, Seq<Guid> joining) =>
+    private static unsafe IO<Option<CageCapture>> Captured(RhinoDoc doc, Guid id, Seq<Guid> joining) =>
         (from joined in use(() => new SimpleArrayGuid(joining))
          from held in use(static () => new SimpleArrayGuid())
-         from control in Native.Find<Guid>(id, (_, found) => NativeMethods.rasm_rhino_document_captive_exchange(
+         from control in Native.Find<Guid>(id, (_, found) => NativeMethods.rasm_rhino_document_captives_capture(
              new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, (void*)joined.ConstPointer(), (void*)held.NonConstPointer(), found))
          select control.Map(found => new CageCapture(found, toSeq(held.ToArray())))).Bracket();
 }
@@ -79,7 +79,7 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
         from control in Native.Made<MorphControl>(this, (_, made) => {
             RasmRhinoLocalizer[] rows = [.. localizers.Map(static localizer => localizer.Face)];
             fixed (RasmRhinoLocalizer* first = rows)
-                return NativeMethods.rasm_rhino_document_cage_control_create(face, first, (nuint)rows.Length, (void**)made);
+                return NativeMethods.rasm_rhino_document_morph_control_create(face, first, (nuint)rows.Length, (void**)made);
         })
         select control;
 
