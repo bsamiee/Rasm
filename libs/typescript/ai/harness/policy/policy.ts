@@ -67,6 +67,7 @@ interface Progress extends Pick<Tally, 'faults' | 'move' | 'notes'> {
 }
 interface Edits extends Pick<Tally, 'edits' | 'faults'> {
     readonly script: Option.Option<Script>;
+    readonly failed: readonly string[];
 }
 interface Result extends Pick<Tally, 'faults' | 'notes' | 'reasons'> {
     readonly instead: Option.Option<Action>;
@@ -153,6 +154,11 @@ class Policy {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isFrom =
+    (rules: readonly string[]) =>
+    ({ outcome }: Heard): boolean =>
+        outcome.rules.some((rule) => rules.includes(rule));
+const withdraw = (rules: readonly string[], move: Move, fallback: Move): Move => (Array.isReadonlyArrayNonEmpty(move.notes) && move.notes.every(isFrom(rules)) ? fallback : { ...move, notes: move.notes.filter(Predicate.not(isFrom(rules))) });
 const message = <E>(cause: Cause.Cause<E>) => Cause.prettyErrors(cause).map(Struct.get('message')).join('; ');
 const evaluate = (rule: string) => {
     const lift = Match.type<Verdict<Kind> | FlagEdit>().pipe(
@@ -279,7 +285,7 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
             return Match.value({ joined, alone, idle: Option.exists(held.script, ({ source }) => source === script.source) }).pipe(
                 Match.when({ joined: Exit.isSuccess }, ({ joined: { value } }): Edits => ({ ...held, edits: [...held.edits, edit], script: Option.some(value) })),
                 Match.when({ alone: Exit.isSuccess, idle: true }, ({ alone: { value } }): Edits => ({ ...held, edits: [edit], script: Option.some(value) })),
-                Match.when({ alone: Exit.isFailure }, ({ alone: { cause } }): Edits => ({ ...held, faults: [...held.faults, `${edit.rule}: its rewrite could not apply, so the call ran without it: ${message(cause)}`] })),
+                Match.when({ alone: Exit.isFailure }, ({ alone: { cause } }): Edits => ({ ...held, failed: [...held.failed, edit.rule], faults: [...held.faults, `${edit.rule}: its rewrite could not apply, so the call ran without it: ${message(cause)}`] })),
                 Match.orElse(() => held),
             );
         });
@@ -287,14 +293,15 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
         const { script } = Array.lastNonEmpty(trail);
         const invocations = (yield* script.invocations).flatMap(({ leaves }) => leaves);
         const sum = Tally.combineAll(yield* Effect.forEach(rounds, (decide) => decide({ action, script, invocations, cwd, shell, path, run: reached.run })));
-        const edited = yield* Effect.reduce(Array.isReadonlyArrayNonEmpty(sum.reasons) ? [] : sum.edits, (): Edits => ({ edits: [], script: Option.none(), faults: [] }), apply(script));
+        const edited = yield* Effect.reduce(Array.isReadonlyArrayNonEmpty(sum.reasons) ? [] : sum.edits, (): Edits => ({ edits: [], script: Option.none(), faults: [], failed: [] }), apply(script));
         const [before, by] = [Array.dedupe(trail.flatMap((seen) => seen.by)), edited.edits.map((each) => each.rule)];
         const editors = Array.dedupe([...before, ...by]);
-        const held = { move: Order.max<Tally['move']>(byRun)(reached, sum.move), notes: [...told, ...sum.notes], faults: [...failed, ...sum.faults, ...edited.faults] };
+        const held = { move: Order.max<Tally['move']>(byRun)(reached, withdraw(edited.failed, sum.move, Tally.initialValue.move)), notes: [...told, ...sum.notes.filter(Predicate.not(isFrom(edited.failed)))], faults: [...failed, ...sum.faults, ...edited.faults] };
         const kept = Option.getOrElse(first, () => ({ move: held.move, notes: held.notes }));
         const rewritten = Option.filter(edited.script, ({ source }) => source !== script.source);
         const sources = [...trail.map((seen) => seen.script.source), ...Option.toArray(rewritten).map(({ source }) => source)];
-        const revert = (how: string) => [[{ ...kept, script: Array.headNonEmpty(trail).script, reasons: [], rules: [], faults: [...held.faults, `${editors.join(', ')}: rewrites ${how}, so the call ran as written.`] }], Option.none()] as const;
+        const revert = (how: string) =>
+            [[{ move: withdraw(editors, kept.move, asked), notes: kept.notes.filter(Predicate.not(isFrom(editors))), script: Array.headNonEmpty(trail).script, reasons: [], rules: [], faults: [...held.faults, `${editors.join(', ')}: rewrites ${how}, so the call ran as written.`] }], Option.none()] as const;
         return Match.value({ denied: Array.isReadonlyArrayNonEmpty(sum.reasons), rewritten: Option.getOrUndefined(rewritten), cycled: new Set(sources).size < sources.length, endless: trail.length >= editors.length * Math.max(1, words) + 2, moved: held.move.run !== reached.run }).pipe(
             Match.when(
                 { denied: true },
