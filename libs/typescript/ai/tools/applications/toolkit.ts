@@ -23,21 +23,20 @@ const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const tools = Toolkit.make(Applications.tool, View.tool, Inspect.tool, Act.tool, ExecuteScript.tool, Diagnostics.tool);
-const runs = tools.toLayer(
-    Effect.all({
-        applications: bind(Applications.run),
-        view: bind(View.run),
-        inspect: bind(Inspect.run),
-        act: bind(Act.run),
-        execute_script: bind(ExecuteScript.run),
-        diagnostics: bind(Diagnostics.run),
-    }),
-);
+const rendering = Toolkit.make(Applications.tool, View.rendering, Inspect.tool, Act.tool, ExecuteScript.tool, Diagnostics.tool);
+const handlers = Effect.all({
+    applications: bind(Applications.run),
+    view: bind(View.run),
+    inspect: bind(Inspect.run),
+    act: bind(Act.run),
+    execute_script: bind(ExecuteScript.run),
+    diagnostics: bind(Diagnostics.run),
+});
 const ApplicationTools = Object.assign(tools, {
     settings: [View.Side] as const,
-    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof typeof tools.tools, typeof ExecuteScript.tool.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) =>
-        Layer.merge(Handles.toolkit(tools, { descriptions: { ...descriptions, execute_script: (seams.script ?? ExecuteScript.Script.defaultValue()).description } }), Notices.layer).pipe(
-            Layer.provide(runs),
+    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof typeof tools.tools, typeof ExecuteScript.tool.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
+        const options = { descriptions: { ...descriptions, execute_script: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Applications.tool.name, View.tool.name, Inspect.tool.name, Act.tool.name] };
+        return Layer.merge(seams.render === undefined ? Layer.provide(Handles.toolkit(tools, options), tools.toLayer(handlers)) : Layer.provide(Handles.toolkit(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
             Layer.provide(
                 Layer.succeedContext(
                     Context.empty().pipe(
@@ -49,7 +48,8 @@ const ApplicationTools = Object.assign(tools, {
                 ),
             ),
             Layer.provide(Layer.unwrap(Effect.map(Folders, ({ state }) => InterfaceMap.layer(state)))),
-        ),
+        );
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

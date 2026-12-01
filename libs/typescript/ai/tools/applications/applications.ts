@@ -39,7 +39,7 @@ const tool = Tool.make('applications', {
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
 })
-    .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false), Context.add(Tool.Meta, { 'anthropic/alwaysLoad': true })))
+    .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false)))
     .annotate(Handles.Instructions, ['Start with applications: list shows running applications, and open sets the target of later calls.', "Results open with target events since the last call and each attached application's dialogs and exits, and name the call answering a dialog or continuing a cut."]);
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -193,7 +193,12 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
     const bound = UndefinedOr.match(wait, { onUndefined: () => Duration.infinity, onDefined: Duration.seconds });
     yield* Target.hold(quit.map(({ instance }) => Target.Hold.Quitting({ instance })));
     const outcomes = yield* Effect.forEach(quit, ({ instance }) => Effect.result(Effect.timeoutOption(server.quit({ instance, ...Struct.pick(given, ['mode']) }), bound)), { concurrency: 'unbounded' });
-    const after = Instance.byInstance(yield* SubscriptionRef.get(server.running));
+    const exited = Array.zipWith(quit, outcomes, ({ instance }, outcome) => ({ instance, outcome })).flatMap(({ instance, outcome }) => (outcome.pipe(Result.getSuccess, Option.flatten, Option.exists(({ state }) => Instance.State.isAnyOf(['exited'])(state))) ? [instance] : []));
+    const listed = yield* SubscriptionRef.changes(server.running).pipe(
+        Stream.filter((rows) => !exited.some((instance) => Record.has(Instance.running(rows), instance))),
+        Stream.runHead,
+    );
+    const after = Instance.byInstance(Option.getOrElse(listed, Array.empty<Instance>));
     return new Report({
         rows: Array.zipWith(quit, outcomes, (each, outcome) => {
             const [name, row] = [each.name ?? each.identifier, Option.getOrElse(chosen, () => each)];

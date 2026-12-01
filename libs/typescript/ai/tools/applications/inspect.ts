@@ -35,9 +35,7 @@ const tool = Tool.make('inspect', {
     success: Report.schema,
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
-}).annotateMerge(
-    Context.make(Tool.Readonly, true).pipe(Context.add(Tool.Meta, { 'anthropic/alwaysLoad': true }), Context.add(Handles.Instructions, ['Containers read in an application join its interface map; search the map with inspect find before opening a menu or dialog, and act on a remembered hit by its printed path.'])),
-);
+}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Handles.Instructions, ['Containers read in an application join its interface map; search the map with inspect find before opening a menu or dialog, and act on a remembered hit by its printed path.'])));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

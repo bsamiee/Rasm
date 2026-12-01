@@ -22,37 +22,53 @@ const LIMIT = 6;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Side = setting('longest-side', Count, Flag.withDefault(1568), 'Longest side in pixels of each image a view returns');
-const tool = Tool.make('view', {
-    description:
-        'Shows the target as images: front window, every window, one container or control, a document, an object, or an enlarged pixel rectangle of a window image; with seconds, key frames of a recording, each naming the step or event before it. Image lines name their window and pixel size. Act points count pixels of the last whole window image, and crops, element views, failed views, and cropped key frames keep it in place; marks draws each reference a pointer step takes. Changed rectangles of key frames count pixels of the first key frame, and of shows one at screen resolution',
-    parameters: Schema.Struct({
+const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
+const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
+    const objects = shown.literals.includes('object');
+    const named = objects ? ['document', 'object'] : ['document'];
+    return Schema.Struct({
         of: Schema.optionalKey(
             Schema.Union([
-                Schema.Literals(['front', 'all', 'document', 'object']),
+                shown,
                 Address.At,
                 Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(([x, y, wide, high]: readonly [number, number, number, number]) => x >= 0 && y >= 0 && wide > 0 && high > 0, { expected: 'a rectangle [x, y, width, height] from 0 with a width and height above 0' })),
             ]).annotate({
-                description:
-                    'front when absent; all for every window, one off screen or covered shown from its backing store; document or object with id; a reference or path as inspect prints it, a status item shown unpressed and a menu item with an outline of its open menus; or a rectangle [x, y, width, height] in pixels of a window image, shown at screen resolution',
+                description: `front when absent; all for every window, one off screen or covered shown from its backing store; ${Report.format.list(named, 'disjunction')} with id; a reference or path as inspect prints it, a status item shown unpressed and a menu item with an outline of its open menus; or a rectangle [x, y, width, height] in pixels of a window image, shown at screen resolution`,
             }),
         ),
         in: Schema.optionalKey(Address.At.annotate({ description: 'Window whose image the rectangle counts pixels of, named where view returned images of more than one' })),
-        id: Schema.optionalKey(Schema.String.annotate({ description: 'document: document a result names; object: id a script result gives the object' })),
+        id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'document: document a result names; object: id a script result gives the object' : 'Document a result names' })),
         marks: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draw the frame and reference of each control on the image' })),
         seconds: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Seconds to record, key frames returned in place of one image' })),
         frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Most key frames a recording returns: 1 the last state, 2 the first and last whole, more the states between cropped to their change', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
         into: Schema.optionalKey(Installed.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'an absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Absolute path the recording is also written to as a movie, .mov or .mp4' }))),
     }).check(
         Schema.makeFilter(({ of, id, marks = false, seconds, into }: { readonly of?: unknown; readonly id?: string; readonly marks?: boolean; readonly seconds?: number; readonly into?: URL }) => [
-            ...(seconds !== undefined && (marks || of === 'object') ? [{ path: ['seconds'], issue: 'not taken with marks or of:"object"' }] : []),
+            ...(seconds !== undefined && (marks || of === 'object') ? [{ path: ['seconds'], issue: `not taken with ${Report.format.list(['marks', ...(objects ? ['of:"object"'] : [])], 'disjunction')}` }] : []),
             ...(into !== undefined && seconds === undefined ? [{ path: ['into'], issue: 'takes seconds' }] : []),
-            ...(id === undefined && (of === 'document' || of === 'object') ? [{ path: ['id'], issue: 'required with of:"document" and of:"object"' }] : []),
+            ...(id === undefined && (of === 'document' || of === 'object')
+                ? [
+                      {
+                          path: ['id'],
+                          issue: `required with ${Report.format.list(
+                              named.map((each) => `of:"${each}"`),
+                              'disjunction',
+                          )}`,
+                      },
+                  ]
+                : []),
         ]),
-    ),
+    );
+};
+const tool = Tool.make('view', {
+    description:
+        'Shows the target as images: front window, every window, one container or control, a document, or an enlarged pixel rectangle of a window image; with seconds, key frames of a recording, each naming the step or event before it. Image lines name their window and pixel size. Act points count pixels of the last whole window image, and crops, element views, failed views, and cropped key frames keep it in place; marks draws each reference a pointer step takes. Changed rectangles of key frames count pixels of the first key frame, and of shows one at screen resolution',
+    parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
-}).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Tool.Meta, { 'anthropic/alwaysLoad': true })));
+}).annotate(Tool.Destructive, false);
+const rendering = tool.setParameters(parameters(Shown));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -190,7 +206,8 @@ const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeo
 
 const View = {
     tool,
-    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, marks = false, seconds, frames: limit, into }: Tool.Parameters<typeof tool>) {
+    rendering,
+    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, marks = false, seconds, frames: limit, into }: Tool.Parameters<typeof rendering>) {
         const target = yield* Effect.cached(Target.current);
         const read = yield* Effect.cached(Effect.flatMap(target, (aim) => Address.read(aim)));
         const marked = yield* Effect.when(read, Effect.succeed(marks));

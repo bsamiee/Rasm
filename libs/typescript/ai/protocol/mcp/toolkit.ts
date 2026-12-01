@@ -77,10 +77,10 @@ const issueLines = (issue: SchemaIssue.Issue, at: readonly PropertyKey[]): reado
 
 const registerToolkit: <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(
     toolkit: Toolkit.Toolkit<Tools>,
-    options?: { readonly descriptions?: { readonly [Name in keyof Tools]?: string }; readonly annotations?: Context.Context<never> },
+    options?: { readonly descriptions?: { readonly [Name in keyof Tools]?: string }; readonly annotations?: Context.Context<never>; readonly alwaysLoad?: readonly (keyof Tools & string)[] },
 ) => Effect.Effect<void, never, McpServer.McpServer | McpServer.ToolkitRequirements<Tools>> = Effect.fnUntraced(function* <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(
     toolkit: Toolkit.Toolkit<Tools>,
-    { descriptions = {}, annotations = Context.empty() }: { readonly descriptions?: Record.ReadonlyRecord<string, string | undefined>; readonly annotations?: Context.Context<never> } = {},
+    { descriptions = {}, annotations = Context.empty(), alwaysLoad = [] }: { readonly descriptions?: Record.ReadonlyRecord<string, string | undefined>; readonly annotations?: Context.Context<never>; readonly alwaysLoad?: readonly string[] } = {},
 ) {
     const server = yield* McpServer.McpServer;
     const decoders: Record.ReadonlyRecord<string, (payload: unknown, options: SchemaAST.ParseOptions) => Effect.Effect<unknown, Schema.SchemaError>> = Record.map(toolkit.tools, (tool) => Schema.decodeUnknownEffect(Schema.toCodecJson(tool.parametersSchema)));
@@ -105,7 +105,9 @@ const registerToolkit: <Tools extends Record.ReadonlyRecord<string, Tool.Any & {
             }),
     });
     yield* toolkit.pipe(
-        Struct.lambda<<Held extends Record.ReadonlyRecord<string, Tool.Any>>(held: Toolkit.Toolkit<Held>) => Toolkit.Toolkit<Held>>((held) => Toolkit.make(...Record.values(held.tools).map((tool) => tool.annotate(Tool.Strict, true)))),
+        Struct.lambda<<Held extends Record.ReadonlyRecord<string, Tool.Any>>(held: Toolkit.Toolkit<Held>) => Toolkit.Toolkit<Held>>((held) =>
+            Toolkit.make(...Record.collect(held.tools, (name, tool) => (alwaysLoad.includes(name) ? tool.annotate(Tool.Meta, { ...Option.getOrElse(Context.getOption(tool.annotations, Tool.Meta), Record.empty), 'anthropic/alwaysLoad': true }) : tool).annotate(Tool.Strict, true))),
+        ),
         McpServer.registerToolkit,
         Effect.provideService(McpServer.McpServer, served),
     );
