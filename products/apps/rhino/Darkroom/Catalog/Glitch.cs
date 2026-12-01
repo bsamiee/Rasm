@@ -15,7 +15,7 @@ namespace Darkroom.Catalog;
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct GlitchOffsets(
-    Vector2 Block, Vector2 Shift, Vector2 Slide, float Jitter, float Density, float Tear, float TearPeriod, uint Blocked, uint Wrap, int Seed, uint Period, uint Stream);
+    Vector2 Block, Vector2 Shift, float Jitter, float Density, float Tear, float TearPeriod, uint Blocked, int Seed, uint Period, uint Stream);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct GlitchCorruption(Vector2 Block, float Density, float Luma, float Chroma, int Seed, uint Period, uint Stream);
@@ -87,29 +87,33 @@ internal sealed record Glitch(
         };
 
     private Option<PixelPass> Displaced(PixelPass input, PassContext context) =>
-        (Split is not 0f, Moves) switch {
-            (true, _) => Some<PixelPass>(new PixelPass.Warped(
+        (Split is not 0f, Moves, Plane: Offsets(context)) switch {
+            (true, _, var plane) => Some<PixelPass>(new PixelPass.Warped(
                 input,
                 CoordinateMap.Integrated(
-                    context.Integration, tau => Sample(context, 1d - Slide + (Slide * tau), Vector4.UnitX), tau => Sample(context, (Slide * (1d - tau)) - 1d, Vector4.UnitZ))
-                .Add(Sample(context, 0d, new Vector4(0f, 1f, 0f, 1f))))),
-            (false, true) => Some<PixelPass>(new PixelPass.Warped(input, [Sample(context, 0d, Vector4.One)])),
-            (false, false) => None,
+                    context.Integration,
+                    tau => Sample(plane, 1d - Slide + (Slide * tau), Vector4.UnitX),
+                    tau => Sample(plane, (Slide * (1d - tau)) - 1d, Vector4.UnitZ))
+                .Add(Sample(plane, 0d, new Vector4(0f, 1f, 0f, 1f))))),
+            (false, true, var plane) => Some<PixelPass>(new PixelPass.Warped(input, [new WarpSample(Moved(plane), Vector4.One)])),
+            (false, false, _) => None,
         };
 
-    private WarpSample Sample(PassContext context, double share, Vector4 gains) =>
-        (context.Extent, Along: float.SinCos((float)SplitDirection.Radians.ToDouble())) switch {
-            var (extent, along) => new WarpSample(
-                new CoordinateMap.Offsets(
-                    new PixelPass.Kernel(
-                        new PixelKernel<GlitchOffsets>(new GlitchOffsets(
-                            Block(extent), new Vector2((float)BlockShift.Pixels(extent), (float)BlockLift.Pixels(extent)), (float)(share * Split * extent.ShortSide) * new Vector2(along.Cos, -along.Sin),
-                            SplitJitter, BlockDensity, (float)Tear.Pixels(extent), (float)TearPeriod.Pixels(extent), Convert.ToUInt32(Blocks), KernelCodes.Ordinal(WrapMode.Items, Wrap), Seed,
-                            Hold.Period(Timing.At(context)), Stream)),
-                        [], extent),
-                    Moves ? Sampling.Nearest : Sampling.Linear, (Wrap, Wrap)),
-                gains),
+    private PixelPass.Kernel Offsets(PassContext context) =>
+        new(new PixelKernel<GlitchOffsets>(new GlitchOffsets(
+                Block(context.Extent), new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), SplitJitter, BlockDensity, (float)Tear.Pixels(context.Extent),
+                (float)TearPeriod.Pixels(context.Extent), Convert.ToUInt32(Blocks), Seed, Hold.Period(Timing.At(context)), Stream)),
+            [], context.Extent);
+
+    private WarpSample Sample(PixelPass.Kernel plane, double share, Vector4 gains) =>
+        (Reach: (float)(share * Split * plane.Extent.ShortSide), Along: float.SinCos((float)SplitDirection.Radians.ToDouble())) switch {
+            var (reach, along) => new CoordinateMap.Offsets(
+                plane, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, -reach * along.Cos, reach * along.Sin, 0f, 0f, 0f, 0f, 0f, 1f), Sampling.Linear, (Wrap, Wrap)) switch {
+                    var split => new WarpSample(Moves ? new CoordinateMap.Composed(Moved(plane), split) : split, gains),
+                },
         };
+
+    private CoordinateMap.Offsets Moved(PixelPass.Kernel plane) => new(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
 
     private PixelPass.Kernel Corrupted(PixelPass signal, PassContext context) =>
         new(new PixelKernel<GlitchCorruption>(new GlitchCorruption(

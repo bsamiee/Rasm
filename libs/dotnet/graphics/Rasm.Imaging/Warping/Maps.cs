@@ -109,7 +109,7 @@ public abstract partial record CoordinateMap {
 
     public sealed record STMap(PixelPass Coordinates, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);
 
-    public sealed record Offsets(PixelPass Plane, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);
+    public sealed record Offsets(PixelPass Plane, Matrix4x4 Gain, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);
 
     public sealed record Gradient(PixelPass Height, Matrix3x2 Gain, Option<PixelPass> Plane, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);
 

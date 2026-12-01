@@ -157,10 +157,8 @@ internal sealed record AnalogVideo(
         select input.Through(new CoordinateMap.Composed(
             new CoordinateMap.Composed(
                 new CoordinateMap.Planar(Matrix3x2.CreateTranslation(0f, (float)(Fraction((double)RollRate * Now(context)) * height)), Sampling.Linear, (WrapMode.Periodic, WrapMode.Periodic)),
-                new CoordinateMap.Offsets(Routed(sync, new Matrix4x4(0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)), Sampling.Linear, (WrapMode.Black, WrapMode.Black))),
-            new CoordinateMap.Offsets(Routed(sync, new Matrix4x4(1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)), Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))));
-
-    private static PixelPass Routed(PixelPass sync, Matrix4x4 channels) => new PixelPass.Point(sync, new ColorTransform.Affine(channels));
+                new CoordinateMap.Offsets(sync, Matrix4x4.CreateScale(0f, 1f, 0f), Sampling.Linear, (WrapMode.Black, WrapMode.Black))),
+            new CoordinateMap.Offsets(sync, Matrix4x4.CreateScale(1f, 0f, 0f), Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))));
 
     // --- [SIGNAL]
 
