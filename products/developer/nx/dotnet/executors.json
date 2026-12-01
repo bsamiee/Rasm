@@ -12,7 +12,7 @@
             "batchImplementation": "./dist/executors/format/executor#batch",
             "preferBatch": true,
             "schema": "./executors/format/schema.json",
-            "description": "Runs dotnet format commands in order on one project, or once each over a solution of every batched project"
+            "description": "Runs dotnet format commands in order on one project, or once each over a solution of every batched project, formatting the files of those projects alone"
         }
     }
 }

@@ -18,7 +18,7 @@ class Format extends Schema.Opaque<Format>()(
         project: Schema.String.annotate({ description: 'Project file the commands run on' }),
         temporary: Schema.optionalKey(Folder).annotate({ description: "Folder the commands take as TMPDIR, which .NET's Path.GetTempPath reads on Unix and where Roslyn's MSBuild build host leaves the socket of its named pipe" }),
         __unparsed__: Words,
-    }).annotate({ title: 'Format', description: 'Runs dotnet format commands in order on one project, or once each over a solution of every batched project' }),
+    }).annotate({ title: 'Format', description: 'Runs dotnet format commands in order on one project, or once each over a solution of every batched project, formatting the files of those projects alone' }),
 ) {}
 const Report = Schema.Struct({ FilePath: Schema.String }).pipe(Schema.Array, Schema.fromJsonString).annotate({ description: 'The file dotnet format --report writes, one entry per document it changed or would change' });
 
@@ -39,7 +39,7 @@ const formatted = Effect.fnUntraced(function* (root: string, group: Array.NonEmp
         commands,
         Effect.fnUntraced(function* (command, index) {
             const report = path.join(folder, `${index}.json`);
-            const argv = ['dotnet', ...command, target, '--report', report, ...words] as const;
+            const argv = ['dotnet', ...command, target, '--include', ...members.map((member) => path.relative(root, member.folder) || '.'), '--report', report, ...words] as const;
             const { stdout, stderr, code } = yield* spawned(argv, { cwd: root, env: Option.match(tmpdir, { onNone: () => ({}), onSome: (TMPDIR) => ({ TMPDIR }) }) }).pipe(
                 Effect.map((printed) => ({ stdout: printed, stderr: '', code: 0 })),
                 Effect.catchReason('NxError', 'Exited', (exited) => Effect.succeed(exited)),

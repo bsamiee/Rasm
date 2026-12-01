@@ -95,6 +95,23 @@ describe('format batch', () => {
             { task: 'b:build--dotnet', result: { ...first?.result } },
         ]);
     });
+
+    it('checks the files of the batched projects alone, leaving a project they reference outside the batch to its own task', async ({ workspace }) => {
+        workspace.write({
+            '.editorconfig': 'root = true\n\n[*.cs]\ndotnet_style_require_accessibility_modifiers = always\ndotnet_diagnostic.IDE0040.severity = warning\n',
+            'lib/lib.csproj': project([]),
+            'lib/Shapes.cs': 'namespace Lib;\n\nstatic class Shapes;\n',
+            'a/a.csproj': project(['../lib/lib.csproj']),
+            'a/Views.cs': 'namespace A;\n\ninternal static class Views;\n',
+            'b/b.csproj': project([]),
+            'b/Cells.cs': 'namespace B;\n\ninternal static class Cells;\n',
+        });
+        const style = [['format', 'style', '--verify-no-changes']] as const;
+
+        const ran = await Array.fromAsync(formatted(graphed({ a: [], b: [] }), { 'a:build--dotnet': { project: 'a/a.csproj', commands: style }, 'b:build--dotnet': { project: 'b/b.csproj', commands: style } }, {}, context(workspace.root)));
+
+        expect(Record.fromIterableWith(ran, ({ task, result: { success } }) => [task, success] as const)).toStrictEqual({ 'a:build--dotnet': true, 'b:build--dotnet': true });
+    });
 });
 
 describe('batch order', () => {
