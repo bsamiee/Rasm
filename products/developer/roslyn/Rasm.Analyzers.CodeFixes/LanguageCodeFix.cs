@@ -35,6 +35,13 @@ public sealed class EscapeCharacterCodeFix() : RasmCodeFix(("RASM3116", static (
 }
 
 [ExportCodeFixProvider(LanguageNames.CSharp)]
+public sealed class TrailingCommaCodeFix() : RasmCodeFix(("RASM3117", static (_, _) => "Place the trailing comma the list's lines call for")) {
+    protected override async Task<Document> ChangedAsync(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) =>
+        document.WithText((await document.GetTextAsync(cancellation).ConfigureAwait(false))
+            .WithChanges(diagnostics.Select(static diagnostic => new TextChange(diagnostic.Location.SourceSpan, diagnostic.Location.SourceSpan.IsEmpty ? "," : ""))));
+}
+
+[ExportCodeFixProvider(LanguageNames.CSharp)]
 public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (site, generator) => $"Inline `{generator.GetName(site)}`")) {
     protected override async Task<Document> ChangedAsync(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
         SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
