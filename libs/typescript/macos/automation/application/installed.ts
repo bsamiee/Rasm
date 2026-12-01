@@ -31,6 +31,7 @@ class Entry extends Schema.Class<Entry, { readonly brand: unique symbol }>('Entr
     drivenBy: Installation.fields.claim,
 }) {
     static readonly Offer = Schema.Struct(Struct.omit(Entry.fields, ['drivenBy']));
+    static readonly names = (row: Entry, query: string) => Array.containsWith(Unmatched.named)([row.name, row.identifier, row.url.href], query);
     static readonly byBundle = Function.memoize((rows: readonly Entry[]) => Record.fromIterableBy(rows, (row) => row.url.href));
     static readonly instancesOf = (rows: readonly Instance[], holder: { readonly attaches: (instance: Instance) => boolean }) => (row: Pick<Entry, 'url' | 'identifier'>) => {
         const [own, elsewhere] = Array.partition(Option.getOrElse(Record.get(byIdentifier(rows), row.identifier), Array.empty), (each) => (each.url.href === row.url.href ? Result.succeed(each) : Result.fail(each)));
@@ -38,8 +39,7 @@ class Entry extends Schema.Class<Entry, { readonly brand: unique symbol }>('Entr
         return { matched: Array.isReadonlyArrayNonEmpty(own) ? own : held, foreign };
     };
     static readonly lookup = Effect.fnUntraced(function* <E>(rows: readonly Entry[], query: string, further: Effect.Effect<readonly Entry[], E>) {
-        const formNames = (row: Entry) => [row.name, row.identifier, row.url.href];
-        const named = (held: readonly Entry[]) => held.filter((row) => Array.containsWith(Unmatched.named)([...formNames(row), row.product, ...Option.toArray(row.bundleName)], query));
+        const named = (held: readonly Entry[]) => held.filter((row) => Entry.names(row, query) || Array.containsWith(Unmatched.named)([row.product, ...Option.toArray(row.bundleName)], query));
         const listed = named(rows);
         const more = Array.isReadonlyArrayEmpty(listed) ? yield* further : [];
         const all = [...rows, ...more];
@@ -49,7 +49,7 @@ class Entry extends Schema.Class<Entry, { readonly brand: unique symbol }>('Entr
         );
         const forms = Array.dedupeWith(
             Option.getOrElse(matched, Array.empty).map((row) =>
-                Array.containsWith(Unmatched.named)(formNames(row), query)
+                Entry.names(row, query)
                     ? row
                     : Option.getOrElse(
                           Array.findFirst(all, ({ product }) => product === row.product),

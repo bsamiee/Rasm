@@ -9,7 +9,6 @@ import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Unmatched } from '@rasm/search/unmatched';
 import { Array, ByteSize, Cause, Context, DateTime, Duration, Effect, Equivalence, HashSet, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Act } from '#/act';
@@ -216,7 +215,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
 const Applications = {
     run: Effect.fnUntraced(function* ({ action = 'list', application, ...given }: Tool.Parameters<typeof Tools.applications>) {
         const [{ attached }, entries] = yield* Effect.all([Handle.use((handle) => handle.get(Target)), Installed.use(Struct.get('entries'))]);
-        const [named = application] = Record.keys(Record.filter(Entry.byBundle(entries), (row, bundle) => HashSet.has(attached, bundle) && application !== undefined && Array.containsWith(Unmatched.named)([row.name, row.identifier, row.product, ...Option.toArray(row.bundleName)], application)));
+        const [named = application] = Record.keys(Record.filter(Entry.byBundle(entries), (row, bundle) => HashSet.has(attached, bundle) && application !== undefined && Entry.names(row, application)));
         return yield* { open: () => open(named, given), close: () => close(named, given), list: () => UndefinedOr.match(named, { onDefined: describe, onUndefined: () => list(given) }) }[action]();
     }),
 };
