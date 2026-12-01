@@ -201,7 +201,7 @@ public abstract partial class PixelPass {
 public static class PassEdges {
     extension(PixelPass pass) {
         public Seq<PixelPass> Inputs =>
-            pass.Switch<Seq<PixelPass>>(
+            pass.Switch(
                 frame: static _ => [],
                 guide: static _ => [],
                 image: static _ => [],
@@ -244,7 +244,7 @@ public static class PassEdges {
 
     extension(ImageFilter filter) {
         private Seq<PixelPass> Inputs =>
-            filter.Switch<Seq<PixelPass>>(
+            filter.Switch(
                 gaussian: static _ => [],
                 separable: static _ => [],
                 convolution: static _ => [],
@@ -271,7 +271,7 @@ public static class PassEdges {
 
     extension(DenoiseFilter filter) {
         private Seq<PixelPass> Inputs =>
-            filter.Switch<Seq<PixelPass>>(
+            filter.Switch(
                 beauty: static beauty => beauty.Guides.ToSeq().Bind(static guides => guides.Albedo.Cons(guides.Normal.ToSeq())),
                 lightmap: static _ => [],
                 albedo: static _ => [],
@@ -280,7 +280,7 @@ public static class PassEdges {
 
     extension(CoordinateMap coordinates) {
         private Seq<PixelPass> Inputs =>
-            coordinates.Switch<Seq<PixelPass>>(
+            coordinates.Switch(
                 stMap: static map => [map.Coordinates],
                 offsets: static map => [map.Plane],
                 gradient: static map => [map.Height, .. map.Plane.ToSeq()],
@@ -325,7 +325,7 @@ public static class PassEdges {
 
     extension(QuantizationScheme scheme) {
         private Seq<PixelPass> Inputs =>
-            scheme.Switch<Seq<PixelPass>>(
+            scheme.Switch(
                 uniform: static uniform => uniform.Method.Inputs,
                 posterized: static _ => [],
                 palette: static palette => palette.Source.Inputs + palette.Method.Inputs,
@@ -340,7 +340,7 @@ public static class PassEdges {
     }
 
     extension(Dither method) {
-        private Seq<PixelPass> Inputs => method.Pattern.Match<Seq<PixelPass>>(Left: static thresholds => thresholds.Inputs, Right: static _ => []);
+        private Seq<PixelPass> Inputs => method.Pattern.Match(Left: static thresholds => thresholds.Inputs, Right: static _ => []);
     }
 
     extension(ThresholdMap thresholds) {

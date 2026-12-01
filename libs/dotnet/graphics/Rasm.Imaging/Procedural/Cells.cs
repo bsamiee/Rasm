@@ -8,7 +8,7 @@ public sealed record CellGrid(long Columns, long Rows) {
     public static CellGrid Fit(PixelExtent extent, double width, double height) {
         return new(Count(extent.Width, width), Count(extent.Height, height));
 
-        static long Count(int pixels, double size) => (long)double.Clamp(double.Round(pixels / size, MidpointRounding.ToEven), 1d, pixels);
+        static long Count(int pixels, double size) => long.Max(1L, (long)double.Round(pixels / size, MidpointRounding.ToEven));
     }
 }
 

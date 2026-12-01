@@ -8,7 +8,7 @@ namespace Rasm.Imaging.Tone;
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ToneCurveShape {
-    internal Seq<FrameStatistic> Statistics => Switch<Seq<FrameStatistic>>(
+    internal Seq<FrameStatistic> Statistics => Switch(
         sigmoid: static _ => [],
         segmented: static _ => [],
         drago: static drago => drago.White.Statistics,
