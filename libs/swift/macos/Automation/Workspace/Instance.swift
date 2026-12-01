@@ -98,7 +98,7 @@ extension InstanceObserver {
             switch (state, mode == .forcing, sent) {
                 case (.exited, _, _): return await states().reduce(state) { _, next in next }
                 case (.running(let running), false, _) where asked || !running.asking.isEmpty || running.status.is(\.unresponsive) && running.status.isIdle: return state
-                case (.running(let running), false, false) where !running.status.isIdle && running.status != .unresponsive(thread: .runnable): continue
+                case (.running(let running), false, false) where running.status.is(\.unresponsive) && !running.status.isIdle && running.status != .unresponsive(thread: .runnable): continue
                 case (_, _, false):
                     sent = true
                     ready.yield()
