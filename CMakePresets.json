@@ -94,7 +94,10 @@
         { "name": "fuzz", "inherits": ["report", "sanitizers"], "configurePreset": "fuzz", "filter": { "include": { "label": "fuzz" } } },
         { "name": "bench", "inherits": "report", "configurePreset": "release", "output": { "verbosity": "verbose" }, "filter": { "include": { "label": "benchmark" } } }
     ],
-    "packagePresets": [{ "name": "release", "configurePreset": "release", "generators": ["TXZ"] }],
+    "packagePresets": [
+        { "name": "release", "configurePreset": "release", "generators": ["TXZ"] },
+        { "name": "xcode", "configurePreset": "xcode", "generators": ["TXZ"] }
+    ],
     "workflowPresets": [
         {
             "name": "default",
