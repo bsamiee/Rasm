@@ -1,5 +1,5 @@
 using Eto.Forms;
-using Rhino.UI;
+using Rasm.Rhino.Persistence;
 
 namespace Rasm.Rhino.UI.Styling;
 
@@ -9,10 +9,7 @@ public static class HostTheme {
 
     // --- [CHANGES]
 
-    public static HostEvent<Unit> Changed =>
-        Subscriptions.Merged(
-            Subscriptions.On<EventHandler, EventArgs>(static h => ThemeSettings.ThemeChanged += h, static h => ThemeSettings.ThemeChanged -= h, static handler => handler.Invoke).Choose(static _ => Some(unit)),
-            IHostPlatform.Current.Changed);
+    public static HostEvent<Unit> Changed => Subscriptions.Merged(RhinoTheme.ThemeChanged, Preferences.AppSettingsChanged, IHostPlatform.Current.Changed);
 
     // --- [APPLICATION]
 
