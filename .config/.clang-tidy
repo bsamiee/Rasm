@@ -22,8 +22,6 @@ Checks:
     - readability-*
     # Binary numeric functions can require matching operand types
     - -bugprone-easily-swappable-parameters
-    # Include cleaner flags `import std` names as missing includes
-    - -misc-include-cleaner
     # Test expectations and formula coefficients use literals
     - -cppcoreguidelines-avoid-magic-numbers
     - -readability-magic-numbers

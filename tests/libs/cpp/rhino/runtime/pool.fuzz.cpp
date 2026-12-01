@@ -2,10 +2,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <expected>
 #include <optional>
 #include <print>
-#include <span>
 #include <string>
 
 #include "model.hpp"
