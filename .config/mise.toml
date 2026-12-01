@@ -113,7 +113,7 @@ VCPKG_FORCE_SYSTEM_BINARIES = "1"
 # --- [CMAKE]
 
 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH"
-CMAKE_SYSTEM_ENVIRONMENT_ID     = '''{% set_global digests = "" %}{% for file in ["cmake/hardening.cmake", "cmake/toolchains/llvm.cmake", "cmake/toolchains/unreal.cmake", "cmake/toolchains/xcode.cmake", "xcode.xcconfig"] %}{% set_global digests = digests ~ ((config_root ~ "/.config/" ~ file) | hash_file) %}{% endfor %}{{ digests | hash }}'''
+CMAKE_SYSTEM_ENVIRONMENT_ID     = '''{% set_global digests = "" %}{% for file in ["cmake/hardening.cmake", "cmake/toolchain.cmake", "cmake/toolchains/llvm.cmake", "cmake/toolchains/unreal.cmake", "cmake/toolchains/xcode.cmake", "xcode.xcconfig"] %}{% set_global digests = digests ~ ((config_root ~ "/.config/" ~ file) | hash_file) %}{% endfor %}{{ digests | hash }}'''
 
 # --- [DEPS] -----------------------------------------------------------------------------
 
