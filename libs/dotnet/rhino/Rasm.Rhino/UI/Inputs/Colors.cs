@@ -173,9 +173,8 @@ public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>>
             from painted in colored(chosen.Map(static held => new Color4f(held.Held.Color)))
             from placed in chosen.Traverse(held => position.Show(held.Held.Position)).As()
             select unit
+        from dragged in Surfaces.Dragged(strip, at => RampShown.Position(at, strip.Width), edit => Positioned(latest, strip, edit) >> shown)
         from pressed in Subscriptions.On<MouseEventArgs>(h => strip.MouseDown += h, h => strip.MouseDown -= h).Attach(args =>
-            from focused in IO.lift(strip.Focus)
-            from captured in IO.lift(() => { if (args.Buttons is MouseButtons.Primary) strip.CaptureMouse(); })
             from row in latest
             let picked = args.Buttons is MouseButtons.Primary || !strip.IsMouseCaptured
                 ? strip.State.Nearest(args.Location, strip.Size).Map(static index => (Current: index, Opening: index))
@@ -184,16 +183,6 @@ public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>>
             from added in when(picked.IsNone && args.Buttons is MouseButtons.Primary, row.Edited(new Edit<ColorRamp>.Changed(Applies: true, row.Ramp.Added(RampShown.Position(args.Location, strip.Width))))).As()
             from redrawn in shown
             select unit)
-        from dragged in Subscriptions.On<MouseEventArgs>(h => strip.MouseMove += h, h => strip.MouseMove -= h).Attach(args =>
-            IO.lift(() => strip.IsMouseCaptured && Mouse.IsAnyButtonPressed(MouseButtons.Primary))
-                .Bind(captured => when(captured, Positioned(latest, strip, new Edit<double>.Changed(Applies: false, RampShown.Position(args.Location, strip.Width))).Bind(_ => shown)).As()))
-        from released in Subscriptions.On<MouseEventArgs>(h => strip.MouseUp += h, h => strip.MouseUp -= h).Attach(args =>
-            IO.lift(() => strip.IsMouseCaptured).Bind(captured => when(captured,
-                IO.lift(strip.ReleaseMouseCapture)
-                >> IO.lift<Edit<double>>(() => Mouse.IsAnyButtonPressed(MouseButtons.Primary)
-                    ? new Edit<double>.Cancel()
-                    : new Edit<double>.Changed(Applies: true, RampShown.Position(args.Location, strip.Width)))
-                    .Bind(edit => Positioned(latest, strip, edit)).Bind(_ => shown)).As()))
         from keyed in Subscriptions.Inline<KeyEventArgs>(h => strip.KeyDown += h, h => strip.KeyDown -= h).Attach(args =>
             when(args.Key is Keys.Delete or Keys.Backspace,
                 from row in latest

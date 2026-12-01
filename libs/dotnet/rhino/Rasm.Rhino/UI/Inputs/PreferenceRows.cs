@@ -71,20 +71,13 @@ public static class PreferenceRows {
                 Edited = edit => edit.Switch(
                     (Restore: restore, Write: write, Swap: swap),
                     changed: static (state, held) => held.Applies
-                        ? Taken(state.Restore).Bind(_ => state.Write(held.Value))
+                        ? state.Restore.Exchange(static _ => None).Bind(_ => state.Write(held.Value))
                         : atomicIO(() => state.Restore.Value).Bind(prior => prior.Match(
                             Some: _ => state.Write(held.Value),
                             None: IO<Unit> () => state.Swap(held.Value).Bind(back => atomicIO(() => state.Restore.Value = Some(back))).Map(unit))),
-                    cancel: static (state, _) => Taken(state.Restore).Bind(static prior => prior.IfNone(IO.pure(unit)))),
+                    cancel: static (state, _) => state.Restore.Exchange(static _ => None).Bind(static prior => prior.IfNone(IO.pure(unit)))),
             },
         };
-
-    private static IO<Option<IO<Unit>>> Taken(Ref<Option<IO<Unit>>> restore) =>
-        atomicIO(() => {
-            Option<IO<Unit>> held = restore.Value;
-            restore.Value = None;
-            return held;
-        });
 
     private static IO<Unit> Ignored<T>(Edit<T> _) where T : notnull => IO.pure(unit);
 }

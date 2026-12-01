@@ -130,24 +130,13 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
             from inputs in across.Show(view.State.PickedPoint.Map(static point => CurveChannel.X.Get(point)))
             from outputs in along.Show(view.State.PickedPoint.Map(static point => CurveChannel.Y.Get(point)))
             select unit
+        from dragged in Surfaces.Dragged(view, at => view.State.Plotted(at, view.Size), edit => Dragged(active, view, edit) >> shown)
         from pressed in Subscriptions.On<MouseEventArgs>(h => view.MouseDown += h, h => view.MouseDown -= h).Attach(args =>
-            from focused in IO.lift(view.Focus)
-            from captured in IO.lift(() => { if (args.Buttons is MouseButtons.Primary) view.CaptureMouse(); })
-            let picked = args.Buttons is MouseButtons.Primary || !view.IsMouseCaptured ? view.State.Nearest(args.Location, view.Size) : view.State.Picked
+            from picked in IO.lift(() => args.Buttons is MouseButtons.Primary || !view.IsMouseCaptured ? view.State.Nearest(args.Location, view.Size) : view.State.Picked)
             from chosen in view.Show(view.State with { Picked = picked })
             from added in when(picked.IsNone && args.Buttons is MouseButtons.Primary, Inserted(active, view, [view.State.Plotted(args.Location, view.Size).X])).As()
             from redrawn in shown
             select unit)
-        from dragged in Subscriptions.On<MouseEventArgs>(h => view.MouseMove += h, h => view.MouseMove -= h).Attach(args =>
-            IO.lift(() => view.IsMouseCaptured && Mouse.IsAnyButtonPressed(MouseButtons.Primary))
-                .Bind(captured => when(captured, Dragged(active, view, new Edit<Vector2>.Changed(Applies: false, view.State.Plotted(args.Location, view.Size))).Bind(_ => shown)).As()))
-        from released in Subscriptions.On<MouseEventArgs>(h => view.MouseUp += h, h => view.MouseUp -= h).Attach(args =>
-            IO.lift(() => view.IsMouseCaptured).Bind(captured => when(captured,
-                IO.lift(view.ReleaseMouseCapture)
-                >> IO.lift<Edit<Vector2>>(() => Mouse.IsAnyButtonPressed(MouseButtons.Primary)
-                    ? new Edit<Vector2>.Cancel()
-                    : new Edit<Vector2>.Changed(Applies: true, view.State.Plotted(args.Location, view.Size)))
-                    .Bind(edit => Dragged(active, view, edit)).Bind(_ => shown)).As()))
         from keys in Subscriptions.Inline<KeyEventArgs>(h => view.KeyDown += h, h => view.KeyDown -= h).Attach(args =>
             when(args.Key is Keys.Delete or Keys.Backspace, Removed(active, view).Bind(_ => IO.lift(() => { args.Handled = true; })).Bind(_ => shown)).As())
         from chooser in toSeq(first.Channels).Count is 1

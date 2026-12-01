@@ -288,11 +288,7 @@ internal static class Lists {
             })),
             Subscriptions.Inline<DragEventArgs>(h => grid.DragDrop += h, h => grid.DragDrop -= h).Attach(args =>
                 from current in latest
-                from moved in atomicIO(() => {
-                    HashSet<TKey> held = dragging.Value;
-                    dragging.Value = [];
-                    return held;
-                })
+                from moved in dragging.Exchange(static _ => [])
                 from info in IO.lift(() => Optional(grid.GetDragInfo(args)))
                 from sent in (from drop in info
                               from node in RowItem<TItem>.Of(drop.Item)
