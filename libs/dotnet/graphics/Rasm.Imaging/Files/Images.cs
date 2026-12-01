@@ -128,11 +128,11 @@ public abstract partial record ImageFile {
                     new WhitePoint(stated.WhiteX, stated.WhiteY))).As());
 
     private static void Unassociated(Span<Vector4> pixels) {
-        foreach (ref Vector4 pixel in pixels) {
-            Vector128<float> lanes = pixel.AsVector128();
+        for (int x = 0; x < pixels.Length; x++) {
+            Vector128<float> lanes = pixels[x].AsVector128();
             Vector128<float> alpha = Vector128.Shuffle(lanes, Vector128.Create(3));
             Vector128<float> color = Vector128.ConditionalSelect(Vector128.GreaterThan(alpha, Vector128<float>.Zero), lanes / alpha, Vector128<float>.Zero);
-            pixel = Vector128.ConditionalSelect(Vector128.Create(-1, -1, -1, 0).AsSingle(), color, lanes).AsVector4();
+            pixels[x] = Vector128.ConditionalSelect(Vector128.Create(-1, -1, -1, 0).AsSingle(), color, lanes).AsVector4();
         }
     }
 

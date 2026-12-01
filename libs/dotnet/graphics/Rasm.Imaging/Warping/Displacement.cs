@@ -21,7 +21,7 @@ public sealed partial class MapReading {
     public Fin<PixelPass> Pass(
         PixelPass input, PixelExtent extent, Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation, Vector3 luminance, float exposure,
         Sampling sampling, WrapMode wrap) =>
-        from source in map.Match(Some: image => Fit(image, tile, extent), None: () => Fin.Succ(input))
+        from source in map.Match(Some: image => Fit(image, tile, extent), None: () => input)
         let reach = amount * extent.ShortSide
         let turn = float.SinCos(-rotation)
         let gain = new Matrix3x2(-reach.X * turn.Cos, -reach.X * turn.Sin, reach.Y * turn.Sin, -reach.Y * turn.Cos, 0f, 0f)
@@ -33,7 +33,7 @@ public sealed partial class MapReading {
             offsets: static state => new CoordinateMap.Offsets(new PixelPass.Point(state.Source, Offset(state.Gain, -1f)), state.Sampling, state.Wrap))
         select (PixelPass)new PixelPass.Warped(input, [new WarpSample(read, Vector4.One)]);
 
-    private static PixelPass Relief(PixelPass source, double sigma, Vector3 luminance, float exposure) =>
+    private static PixelPass.Filtered Relief(PixelPass source, double sigma, Vector3 luminance, float exposure) =>
         (luminance / (Metering.MiddleGray * float.Exp2(-exposure))) switch {
             var weights => new PixelPass.Filtered(
                 new PixelPass.Point(source, ColorTransform.Of([
@@ -56,9 +56,9 @@ public sealed partial class MapReading {
                 var height => PixelExtent.Validated(int.Max(1, (int)double.Round(image.Extent.Width * height / image.Extent.Height, MidpointRounding.ToEven)), int.Max(1, (int)double.Round(height, MidpointRounding.ToEven)))
                     .Map(size => (PixelPass)new PixelPass.Generated(extent, new ProceduralField.Tiled(Resize(image, size), None))),
             },
-            None: () => Fin.Succ(Resize(image, extent)));
+            None: () => Resize(image, extent));
 
-    private static PixelPass Resize(PixelFrame image, PixelExtent extent) =>
+    private static PixelPass.Filtered Resize(PixelFrame image, PixelExtent extent) =>
         new PixelPass.Filtered(new PixelPass.Image(new ImageSource.Frame(image)), new ImageFilter.Scale(extent, Sampling.Linear));
 }
 
