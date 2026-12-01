@@ -158,7 +158,7 @@ internal abstract partial record ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, CurveControls.Default);
 
         public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            Controls.Applied(context.Working, ToneCurve.Sigmoid(Contrast, Skew, Black, display.Device.Peak));
+            ToneCurve.Sigmoid(Contrast, Skew, Black, display.Device.Peak).Map(shape => Controls.Applied(context.Working, shape));
     }
 
     public sealed record HablePiecewise(float ToeStrength, float ToeLength, float ShoulderAngle, float Gamma, float ShoulderStrength, float ShoulderLength, CurveControls Controls) : ToneMapping {
@@ -172,7 +172,7 @@ internal abstract partial record ToneMapping {
         public static Logarithmic Default { get; } = new(0.85f, None, CurveControls.Default);
 
         public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            Controls.Applied(context.Working, ToneCurve.Drago(Bias, Whitened(White, context.Working), display.Device.Peak));
+            ToneCurve.Drago(Bias, Whitened(White, context.Working), display.Device.Peak).Map(shape => Controls.Applied(context.Working, shape));
     }
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float LightAdaptation, float ChromaticAdaptation) : ToneMapping {
