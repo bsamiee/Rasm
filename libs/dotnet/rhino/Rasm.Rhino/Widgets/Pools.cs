@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Collections.Generic;
-using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
@@ -145,27 +144,26 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     private RasmRhinoDisplayList header;
 
     private sealed class Lowering {
-        public List<Measure> Declared { get; } = [];
-        public List<WidgetSheet> Sheets { get; } = [];
-        public List<(Part Part, int Sheet, bool Panel)> Laid { get; } = [];
-        public List<(uint Style, uint Readout, uint Label)> Styled { get; } = [];
-        public List<(Panel Panel, int Sheet, WidgetSheet Chain)> Panelled { get; } = [];
-        public List<(uint Style, Seq<(uint Row, uint Caption)> Rows)> Panes { get; } = [];
-        public List<HashMap<(KeyboardKey Key, ModifierKey Modifier), StateEdit>> Pressed { get; } = [];
-        public Queue<(uint Component, int First, int Count)> Drawn { get; } = new();
+        public List<Declaration> Declarations { get; } = [];
+        public List<LaidPart> Parts { get; } = [];
         public Dictionary<Part, uint> Indices { get; } = new(ReferenceEqualityComparer.Instance);
-        public Dictionary<(int Sheet, WidgetRole Role, Option<uint> Series, WidgetLook Own, bool Panel), uint> Requests { get; } = new();
-        public List<(WidgetLook Look, bool Panel)> Requested { get; } = [];
-        public Dictionary<UInt128, uint> Tabled { get; } = new();
-        public List<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> Tables { get; } = [];
-        public Dictionary<Primitive.Built, GeometryBase> Built { get; } = new(ReferenceEqualityComparer.Instance);
-        public List<Crossing> Crossings { get; } = [];
-        public Dictionary<CommonObject, uint> Crossed { get; } = new(ReferenceEqualityComparer.Instance);
+        public List<LaidPanel> Panels { get; } = [];
+        public OrderedDictionary<(WidgetLook Look, bool Panel), Unit> Requests { get; } = new();
+        public Dictionary<Primitive.Built, GeometryBase> Built { get; } = new();
+        public OrderedDictionary<CommonObject, Crossing> Crossings { get; } = new(ReferenceEqualityComparer.Instance);
         public Dictionary<string, RasmRhinoRange> Strings { get; } = new(StringComparer.Ordinal);
         public Dictionary<(ValueFormat Format, int Digits), uint> Formats { get; } = new();
         public Dictionary<Rail, uint> Rails { get; } = new(ReferenceEqualityComparer.Instance);
         public List<Error> Faults { get; } = [];
     }
+
+    private sealed record Declaration(Measure Measure, uint First);
+
+    private sealed record LaidPart(Part Part, bool Panel, uint Style, uint Readout, uint Label);
+
+    private sealed record LaidPanel(Panel Panel, uint Style, Seq<LaidRow> Rows);
+
+    private sealed record LaidRow(PanelRow Row, uint Style, Seq<RasmRhinoCell> Cells);
 
     private sealed record Crossing(CommonObject Held, nint Pointer, Option<uint> Crc, bool Owned) {
         public bool Keeps(Crossing prior) => ReferenceEquals(Held, prior.Held) && (Owned || (Crc.IsSome && Crc == prior.Crc));
@@ -201,21 +199,20 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     // --- [LOWERING]
 
     public uint Declared(Measure measure) {
-        uint first = (uint)lowering.Declared.Sum(static held => held.Components.Count);
-        lowering.Declared.Add(measure);
+        uint first = lowering.Declarations is [.., var last] ? last.First + (uint)last.Measure.Components.Count : 0u;
+        lowering.Declarations.Add(new Declaration(measure, first));
         return first;
     }
 
     public IO<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh) =>
-        from expanded in IO.lift(() => Expand(widget, presence))
-        from built in toSeq(lowering.Laid.SelectMany(static entry => entry.Part.Primitives).OfType<Primitive.Built>().Distinct())
-            .TraverseM(static held => held.Build.Map(geometry => (Held: held, Geometry: geometry))).As()
-        from held in IO.lift(() => built.Iter(made => lowering.Built[made.Held] = made.Geometry))
-        from acquired in toSeq(lowering.Laid.SelectMany(static entry => entry.Part.Primitives).OfType<Primitive.Image>().Select(static image => image.Of).OfType<DisplayImage.Pixels>().Distinct())
+        from expanded in IO.lift(() => Lay(widget, WidgetSheet.Base.Combine(widget.Sheet), presence.Sheet, panel: false))
+        from built in toSeq(lowering.Parts.SelectMany(static laid => laid.Part.Primitives).OfType<Primitive.Built>().Distinct())
+            .TraverseM(held => held.Build.Bind(geometry => IO.lift(() => lowering.Built[held] = geometry))).As()
+        from acquired in toSeq(lowering.Parts.SelectMany(static laid => laid.Part.Primitives).OfType<Primitive.Image>().Select(static image => image.Of).OfType<DisplayImage.Pixels>().Distinct())
             .TraverseM(pixels => images.Find(pixels).Match(Some: static handle => IO.pure(handle), None: () => pixels.Acquire().Map(handle => images.FindOrAdd(pixels, handle)))).As()
-        from backdrops in Looks.Backdrops(toSeq(lowering.Requested).Map(static request => request.Look))
-        from rows in IO.lift(() => Resolve(backdrops))
-        from written in IO.lift(() => Write(presence, host, stated, refresh, backdrops.First, rows))
+        from backdrops in Looks.Backdrops(toSeq(lowering.Requests.Keys).Map(static request => request.Look))
+        from tables in IO.lift(() => Resolve(backdrops))
+        from written in IO.lift(() => Write(presence, host, stated, refresh, backdrops.First, tables))
         from checked in lowering.Faults.Count == 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(lowering.Faults)))
         select checked;
 
@@ -261,96 +258,91 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         return 0u;
     }
 
-    // --- [EXPANSION]
+    // --- [LAYING]
 
-    private Unit Expand(Widget widget, WidgetPresence presence) {
-        Expand(widget, WidgetSheet.Base.Combine(widget.Sheet), presence.Sheet, panel: false);
-        for (int at = 0; at < lowering.Panelled.Count; at++)
-            foreach (PanelField.Drawn drawn in lowering.Panelled[at].Panel.Rows.SelectMany(static row => row.Fields).OfType<PanelField.Drawn>())
-                Expand(drawn, lowering.Panelled[at].Chain, presence.Sheet);
-        for (int at = 0; at < lowering.Laid.Count; at++)
-            lowering.Indices.TryAdd(lowering.Laid[at].Part, (uint)at);
-        lowering.Styled.AddRange(lowering.Laid.Select(entry => Requested(entry.Part, entry.Sheet, entry.Panel)));
-        lowering.Panes.AddRange(lowering.Panelled.Select(entry => (
-            Requested(entry.Sheet, entry.Panel.Role, None, WidgetLook.Empty, panel: true),
-            entry.Panel.Rows.Map(row => (Requested(entry.Sheet, row.Role, None, WidgetLook.Empty, panel: true), Requested(entry.Sheet, row.Fields.IsEmpty ? row.Role : WidgetRole.Caption, None, WidgetLook.Empty, panel: true))))));
-        return unit;
+    private void Lay(Widget widget, WidgetSheet chain, WidgetSheet over, bool panel) {
+        WidgetSheet sheet = chain.Combine(over);
+        foreach (Part part in widget.Parts) {
+            lowering.Indices.TryAdd(part, (uint)lowering.Parts.Count);
+            uint style = Requested(sheet[part.Role, part.Series].Combine(part.Look), panel);
+            lowering.Parts.Add(new LaidPart(
+                part,
+                panel,
+                style,
+                part.Readout.IsSome ? Requested(sheet[WidgetRole.Readout, part.Series], panel) : style,
+                part.Primitives.Exists(static primitive => primitive is Primitive.Ruler) ? Requested(sheet[WidgetRole.TickLabel, part.Series], panel) : style));
+        }
+        foreach (((KeyboardKey key, ModifierKey modifier), StateEdit edit) in widget.Pressed)
+            Keys.Add(new RasmRhinoKeyEdit { key = (uint)key, modifiers = Masked(modifier), edit = edit.Index });
+        foreach (Panel held in widget.Panels)
+            lowering.Panels.Add(Lay(held, sheet, chain, over));
     }
 
-    private void Expand(Widget widget, WidgetSheet chain, WidgetSheet over, bool panel) {
-        int sheet = lowering.Sheets.Count;
-        lowering.Sheets.Add(chain.Combine(over));
-        lowering.Laid.AddRange(widget.Parts.Map(part => (part, sheet, panel)));
-        lowering.Pressed.Add(widget.Pressed);
-        lowering.Panelled.AddRange(widget.Panels.Map(held => (held, sheet, chain)));
-    }
+    private LaidPanel Lay(Panel panel, WidgetSheet sheet, WidgetSheet chain, WidgetSheet over) =>
+        new(panel, Requested(sheet[panel.Role, None], panel: true), panel.Rows.Map(row => Requested(sheet[row.Role, None], panel: true) switch {
+            var style => new LaidRow(
+                row,
+                style,
+                new RasmRhinoCell {
+                    kind = RasmRhinoCellKind.Row,
+                    caption = row.Caption.Map(Lowered).IfNone(default(RasmRhinoRange)),
+                    style = Requested(sheet[row.Fields.IsEmpty ? row.Role : WidgetRole.Caption, None], panel: true),
+                }
+                    .Cons(row.Fields.Map((field, column) => Lay(field, chain, over) with { column = (uint)column + 1u, style = style }))),
+        }));
 
-    private void Expand(PanelField.Drawn drawn, WidgetSheet chain, WidgetSheet over) {
+    private RasmRhinoCell Lay(PanelField field, WidgetSheet chain, WidgetSheet over) =>
+        field.Switch(
+            (Pools: this, Chain: chain, Over: over),
+            drawn: static (state, held) => state.Pools.Lay(held, state.Chain, state.Over),
+            entry: static (state, held) => new RasmRhinoCell {
+                kind = RasmRhinoCellKind.Entry,
+                text = state.Pools.Lowered(held.Text),
+                placeholder = state.Pools.Lowered(held.Placeholder),
+                edit = held.Commit.Index,
+            },
+            list: static (_, held) => new RasmRhinoCell { kind = RasmRhinoCellKind.List, component = held.Of.First });
+
+    private RasmRhinoCell Lay(PanelField.Drawn drawn, WidgetSheet chain, WidgetSheet over) {
         uint component = Declared(Cell);
         Values.Reserve(Cell.Components.Count).Clear();
         Parameter<(double First, double Second)> size = new(Cell, component, string.Empty);
         Widget cell = drawn.Of(new CellSize(size[0], size[1]));
-        lowering.Drawn.Enqueue((component, lowering.Laid.Count, cell.Parts.Count));
-        Expand(cell, chain.Combine(cell.Sheet), over, panel: true);
+        uint first = (uint)lowering.Parts.Count;
+        Lay(cell, chain.Combine(cell.Sheet), over, panel: true);
+        return new RasmRhinoCell { kind = RasmRhinoCellKind.Drawn, component = component, parts = new RasmRhinoRange { first = first, count = (uint)cell.Parts.Count } };
     }
 
     // --- [LOOKS]
 
-    private (uint Style, uint Readout, uint Label) Requested(Part part, int sheet, bool panel) =>
-        Requested(sheet, part.Role, part.Series, part.Look, panel) switch {
-            var style => (
-                style,
-                part.Readout.IsSome ? Requested(sheet, WidgetRole.Readout, part.Series, WidgetLook.Empty, panel) : style,
-                part.Primitives.Exists(static primitive => primitive is Primitive.Ruler) ? Requested(sheet, WidgetRole.TickLabel, part.Series, WidgetLook.Empty, panel) : style),
-        };
-
-    private uint Requested(int sheet, WidgetRole role, Option<uint> series, WidgetLook own, bool panel) {
-        if (lowering.Requests.TryGetValue((sheet, role, series, own, panel), out uint at))
-            return at;
-        lowering.Requested.Add((lowering.Sheets[sheet][role, series].Combine(own), panel));
-        return lowering.Requests[(sheet, role, series, own, panel)] = (uint)lowering.Requested.Count - 1u;
+    private uint Requested(WidgetLook look, bool panel) {
+        _ = lowering.Requests.TryAdd((look, panel), unit, out int at);
+        return (uint)at;
     }
 
-    private Fin<Seq<uint>> Resolve((Backdrop First, Backdrop Alternate) backdrops) =>
-        toSeq(lowering.Requested).TraverseM(request =>
+    private Fin<Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)>> Resolve((Backdrop First, Backdrop Alternate) backdrops) =>
+        toSeq(lowering.Requests.Keys).TraverseM(request =>
             from first in this.Style(request.Look, backdrops.First, Ground(backdrops.First, request.Panel))
             from alternate in this.Style(request.Look, backdrops.Alternate, Ground(backdrops.Alternate, request.Panel))
-            select Tabled(first, alternate)).As();
-
-    private uint Tabled(RasmRhinoStyle first, RasmRhinoStyle alternate) {
-        XxHash128 digest = new();
-        digest.Append(MemoryMarshal.AsBytes(new ReadOnlySpan<RasmRhinoStyle>(in first)));
-        digest.Append(MemoryMarshal.AsBytes(new ReadOnlySpan<RasmRhinoStyle>(in alternate)));
-        UInt128 key = digest.GetCurrentHashAsUInt128();
-        if (lowering.Tabled.TryGetValue(key, out uint at))
-            return at;
-        lowering.Tables.Add((first, alternate));
-        return lowering.Tabled[key] = (uint)lowering.Tables.Count - 1u;
-    }
+            select (First: first, Alternate: alternate)).As();
 
     private static Unicolour Ground(Backdrop backdrop, bool panel) => panel ? backdrop.Panel : backdrop.View;
 
     // --- [ROWS]
 
-    private Unit Write(WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh, Backdrop first, Seq<uint> rows) {
-        for (int position = 0; position < lowering.Declared.Count; position++) {
+    private Unit Write(WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh, Backdrop first, Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> tables) {
+        for (int position = 0; position < lowering.Declarations.Count; position++) {
             bool locked = presence.Locked.Exists(held => held == position);
-            Components.Add(lowering.Declared[position].Components, component => Lowered(component, locked));
+            Components.Add(lowering.Declarations[position].Measure.Components, component => Lowered(component, locked));
         }
-        for (int at = 0; at < lowering.Laid.Count; at++) {
-            (Part part, int _, bool panel) = lowering.Laid[at];
-            (uint style, uint readout, uint label) = lowering.Styled[at];
-            Parts.Add(Lowered(part, (rows[(int)style], rows[(int)readout], rows[(int)label]), Ground(first, panel), first));
-        }
-        for (int at = 0; at < lowering.Panelled.Count; at++)
-            Lowered(lowering.Panelled[at].Panel, lowering.Panes[at].Style, lowering.Panes[at].Rows, rows);
-        foreach (HashMap<(KeyboardKey Key, ModifierKey Modifier), StateEdit> pressed in lowering.Pressed)
-            foreach (((KeyboardKey key, ModifierKey modifier), StateEdit edit) in pressed)
-                Keys.Add(new RasmRhinoKeyEdit { key = (uint)key, modifiers = Masked(modifier), edit = edit.Index });
-        bool alternates = lowering.Tables.Exists(static pair => !Pool.Equal(pair.First, pair.Alternate));
-        Styles.Add(toSeq(lowering.Tables), static pair => pair.First);
+        bool alternates = tables.Exists(static pair => !Pool.Equal(pair.First, pair.Alternate));
+        Styles.Add(tables, static pair => pair.First);
         if (alternates)
-            Styles.Add(toSeq(lowering.Tables), static pair => pair.Alternate);
+            Styles.Add(tables, static pair => pair.Alternate);
+        foreach (LaidPart laid in lowering.Parts)
+            Parts.Add(Lowered(laid, Ground(first, laid.Panel), first));
+        foreach (LaidPanel laid in lowering.Panels)
+            Lowered(laid);
         (string singular, string plural) = host.Switch(overlay: static _ => (string.Empty, string.Empty), resident: static held => (held.Singular, held.Plural));
         header = new RasmRhinoDisplayList {
             refresh = refresh,
@@ -358,9 +350,9 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             singular = Lowered(singular),
             plural = Lowered(plural),
             presence = stated | (presence.Visible ? 0 : RasmRhinoPresenceFlagBits.Hidden) | (presence.Enabled ? 0 : RasmRhinoPresenceFlagBits.Disabled) | (first.Dark ? RasmRhinoPresenceFlagBits.Dark : 0),
-            alternate = alternates ? (uint)lowering.Tables.Count : 0u,
+            alternate = alternates ? (uint)tables.Count : 0u,
         };
-        foreach (CommonObject held in retired.Where(held => !lowering.Crossed.ContainsKey(held)))
+        foreach (CommonObject held in retired.Where(held => !lowering.Crossings.ContainsKey(held)))
             held.Dispose();
         retired.Clear();
         return unit;
@@ -405,23 +397,25 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     // --- [PARTS]
 
-    private RasmRhinoPart Lowered(Part part, (uint Style, uint Readout, uint Label) styled, Unicolour on, Backdrop backdrop) =>
-        Framed(part.Frame) with {
-            shown = Lowered(part.Shown.IfNone(1d)),
-            repeat = Lowered(part.Repeat.Map(static held => held.Count).IfNone(1d)),
-            repeat_offset = Lowered(part.Repeat.Map(static held => held.Offset).IfNone(Point3d.Origin)),
-            repeat_turn = Lowered(part.Repeat.Map(static held => held.Turn).IfNone(0d)),
-            input = Lowered(part.Input),
-            primitives = Primitives.Add(part.Primitives, primitive => Lowered(primitive, styled.Label, on, backdrop)),
-            motions = Motions.Add(part.Motions, Lowered),
-            readout = part.Readout.Map(Lowered).IfNone(default(RasmRhinoRange)),
-            tooltip = Lowered(part.Tooltip.IfNone(() => Held(part.Input).Map(static held => held.Caption).IfNone(string.Empty))),
-            step = Indexed(part.Step || Held(part.Input), static held => held.First),
-            secondary = Indexed(part.Secondary, static held => held.Index),
-            group = part.Group.Match(Some: Index, None: () => Index(part)),
-            style = styled.Style,
-            readout_style = styled.Readout,
-            disabled = Convert.ToByte(!part.Enabled),
+    private RasmRhinoPart Lowered(LaidPart laid, Unicolour on, Backdrop backdrop) =>
+        laid.Part switch {
+            var part => Framed(part.Frame) with {
+                shown = Lowered(part.Shown.IfNone(1d)),
+                repeat = Lowered(part.Repeat.Map(static held => held.Count).IfNone(1d)),
+                repeat_offset = Lowered(part.Repeat.Map(static held => held.Offset).IfNone(Point3d.Origin)),
+                repeat_turn = Lowered(part.Repeat.Map(static held => held.Turn).IfNone(0d)),
+                input = Lowered(part.Input),
+                primitives = Primitives.Add(part.Primitives, primitive => Lowered(primitive, laid.Label, on, backdrop)),
+                motions = Motions.Add(part.Motions, Lowered),
+                readout = part.Readout.Map(Lowered).IfNone(default(RasmRhinoRange)),
+                tooltip = Lowered(part.Tooltip.IfNone(() => Held(part.Input).Map(static held => held.Caption).IfNone(string.Empty))),
+                step = Indexed(part.Step || Held(part.Input), static held => held.First),
+                secondary = Indexed(part.Secondary, static held => held.Index),
+                group = part.Group.Match(Some: Index, None: () => Index(part)),
+                style = laid.Style,
+                readout_style = laid.Readout,
+                disabled = Convert.ToByte(!part.Enabled),
+            },
         };
 
     private RasmRhinoPart Framed(PartFrame frame) =>
@@ -682,53 +676,26 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     // --- [PANELS]
 
-    private void Lowered(Panel panel, uint style, Seq<(uint Row, uint Caption)> styled, Seq<uint> rows) {
+    private void Lowered(LaidPanel laid) {
+        PanelPlacement placement = laid.Panel.Placement;
         uint at = Panels.Add(new RasmRhinoPanel {
-            tracked = Lowered(panel.Placement.Tracked.ToSeq()),
-            dismissed = Indexed(panel.Placement.Dismissed, static edit => edit.Index),
-            style = rows[(int)style],
-            width = panel.Width,
-            inset_x = panel.Placement.Inset.Width,
-            inset_y = panel.Placement.Inset.Height,
-            horizontal = panel.Placement.Horizontal,
-            vertical = panel.Placement.Vertical,
-            flags = (panel.Placement.FillsWidth ? RasmRhinoPanelFlagBits.FillsWidth : 0) | (panel.Placement.AtPointer ? RasmRhinoPanelFlagBits.AtPointer : 0),
+            tracked = Lowered(placement.Tracked.ToSeq()),
+            dismissed = Indexed(placement.Dismissed, static edit => edit.Index),
+            style = laid.Style,
+            width = laid.Panel.Width,
+            inset_x = placement.Inset.Width,
+            inset_y = placement.Inset.Height,
+            horizontal = placement.Horizontal,
+            vertical = placement.Vertical,
+            flags = (placement.FillsWidth ? RasmRhinoPanelFlagBits.FillsWidth : 0) | (placement.AtPointer ? RasmRhinoPanelFlagBits.AtPointer : 0),
         });
-        foreach (((PanelRow row, (uint Row, uint Caption) looked), int index) in panel.Rows.Zip(styled).Map(static (pair, index) => (pair, index))) {
-            RasmRhinoCell shared = new() {
-                shown = Lowered(row.Shown.IfNone(1d)),
-                panel = at,
-                row = (uint)index,
-                style = rows[(int)looked.Row],
-                extent = Extent(rows[(int)looked.Row]),
-            };
-            Cells.Add(shared with { kind = RasmRhinoCellKind.Row, caption = row.Caption.Map(Lowered).IfNone(default(RasmRhinoRange)), style = rows[(int)looked.Caption] });
-            foreach ((PanelField field, int column) in row.Fields.Map(static (field, column) => (field, column)))
-                Cells.Add(Lowered(field, shared with { column = (uint)column + 1u }));
+        foreach ((LaidRow row, int index) in laid.Rows.Map(static (row, index) => (row, index))) {
+            RasmRhinoScalar shown = Lowered(row.Row.Shown.IfNone(1d));
+            RasmRhinoScalar extent = Styles.Rows[(int)row.Style].states[(int)RasmRhinoStyleState.Idle].extent;
+            if (extent.program.count != 0u)
+                lowering.Faults.Add(Fault.Of(RhinoReason.Unsupported, row.Row));
+            Cells.Add(row.Cells, cell => cell with { shown = shown, panel = at, row = (uint)index, extent = (float)extent.constant });
         }
-    }
-
-    private RasmRhinoCell Lowered(PanelField field, RasmRhinoCell cell) =>
-        field.Switch(
-            (Pools: this, Cell: cell),
-            drawn: static (state, _) => state.Pools.lowering.Drawn.Dequeue() switch {
-                var (component, first, count) => state.Cell with {
-                    kind = RasmRhinoCellKind.Drawn,
-                    component = component,
-                    parts = new RasmRhinoRange { first = (uint)first, count = (uint)count },
-                },
-            },
-            entry: static (state, held) => state.Cell with {
-                kind = RasmRhinoCellKind.Entry,
-                text = state.Pools.Lowered(held.Text),
-                placeholder = state.Pools.Lowered(held.Placeholder),
-                edit = held.Commit.Index,
-            },
-            list: static (state, held) => state.Cell with { kind = RasmRhinoCellKind.List, component = held.Of.First });
-
-    private float Extent(uint style) {
-        RasmRhinoStyle row = lowering.Tables[(int)style].First;
-        return (float)row.states[(int)RasmRhinoStyleState.Idle].extent.constant;
     }
 
     // --- [GEOMETRY]
@@ -739,10 +706,10 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     private uint Crossed(ViewportInfo viewport) => Crossed(viewport, held => new Crossing(held, Interop.NativeNonConstPointer(viewport), None, Owned: false));
 
     private uint Crossed(CommonObject held, Func<CommonObject, Crossing> crossing) {
-        if (lowering.Crossed.TryGetValue(held, out uint at))
-            return at;
-        lowering.Crossings.Add(crossing(held));
-        return lowering.Crossed[held] = (uint)lowering.Crossings.Count - 1u;
+        if (lowering.Crossings.IndexOf(held) is var at and >= 0)
+            return (uint)at;
+        lowering.Crossings.Add(held, crossing(held));
+        return (uint)lowering.Crossings.Count - 1u;
     }
 
     private static Option<uint> Digest(GeometryBase geometry) =>
@@ -754,7 +721,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         All.Zip(other.All).All(static pair => pair.First.Same(pair.Second))
         && Pool.Equal(header, other.header)
         && lowering.Crossings.Count == other.lowering.Crossings.Count
-        && lowering.Crossings.Zip(other.lowering.Crossings).All(static pair => pair.First.Keeps(pair.Second));
+        && lowering.Crossings.Values.Zip(other.lowering.Crossings.Values).All(static pair => pair.First.Keeps(pair.Second));
 
     public RasmRhinoStatus Add(RasmRhinoSession* session, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* list) {
         nint handle = (nint)list;
@@ -762,12 +729,13 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     }
 
     public RasmRhinoStatus Define(RasmRhinoSession* session, RasmRhinoHandle list, DisplayPools prior) =>
-        Same(prior) ? RasmRhinoStatus.Done : Pinned(session, prior.lowering.Crossings, (native, rows) => NativeMethods.rasm_rhino_display_list_define(native, list, rows));
+        Same(prior) ? RasmRhinoStatus.Done : Pinned(session, prior.lowering.Crossings.Values, (native, rows) => NativeMethods.rasm_rhino_display_list_define(native, list, rows));
 
-    private RasmRhinoStatus Pinned(RasmRhinoSession* session, List<Crossing> kept, Entry<RasmRhinoDisplayList> entry) {
-        using SpanOwner<nint> pointers = SpanOwner<nint>.Allocate(lowering.Crossings.Count);
-        for (int at = 0; at < lowering.Crossings.Count; at++)
-            pointers.Span[at] = at < kept.Count && lowering.Crossings[at].Keeps(kept[at]) ? 0 : lowering.Crossings[at].Pointer;
+    private RasmRhinoStatus Pinned(RasmRhinoSession* session, IReadOnlyList<Crossing> kept, Entry<RasmRhinoDisplayList> entry) {
+        IReadOnlyList<Crossing> crossings = lowering.Crossings.Values;
+        using SpanOwner<nint> pointers = SpanOwner<nint>.Allocate(crossings.Count);
+        for (int at = 0; at < crossings.Count; at++)
+            pointers.Span[at] = at < kept.Count && crossings[at].Keeps(kept[at]) ? 0 : crossings[at].Pointer;
         fixed (RasmRhinoComponent* component = Components.Rows)
         fixed (double* value = Values.Rows)
         fixed (RasmRhinoOperation* operation = Operations.Rows)
@@ -856,7 +824,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     public Unit Clear() {
         foreach (Pool pool in All)
             pool.Clear();
-        retired.AddRange(lowering.Crossings.Where(static crossing => crossing.Owned).Select(static crossing => crossing.Held));
+        retired.AddRange(lowering.Crossings.Values.Where(static crossing => crossing.Owned).Select(static crossing => crossing.Held));
         lowering = new();
         header = default;
         return unit;
@@ -865,7 +833,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     public void Dispose() {
         foreach (Pool pool in All)
             pool.Dispose();
-        foreach (CommonObject held in retired.Concat(lowering.Crossings.Where(static crossing => crossing.Owned).Select(static crossing => crossing.Held)))
+        foreach (CommonObject held in retired.Concat(lowering.Crossings.Values.Where(static crossing => crossing.Owned).Select(static crossing => crossing.Held)))
             held.Dispose();
     }
 }
