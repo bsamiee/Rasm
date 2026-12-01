@@ -1244,11 +1244,12 @@ auto selected(const List& list, const Evaluation& evaluation, const Selection& s
 
 auto same(const Look& left, const Look& right) -> bool {
     const auto bits = [](const Look& look) {
-        return std::tuple{&look.row.get(),
+        return std::tuple{look.row.get().point_style,
                           std::bit_cast<std::uint32_t>(look.fill),
                           std::bit_cast<std::uint32_t>(look.stroke),
                           std::bit_cast<std::uint32_t>(look.halo),
                           std::bit_cast<std::uint64_t>(look.width),
+                          std::bit_cast<std::uint64_t>(look.halo_width),
                           std::bit_cast<std::uint64_t>(look.opacity),
                           std::bit_cast<std::uint64_t>(look.extent),
                           std::bit_cast<std::uint64_t>(look.inner)};
