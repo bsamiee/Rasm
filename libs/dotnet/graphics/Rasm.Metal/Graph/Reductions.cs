@@ -3,7 +3,7 @@ using MetalPerformanceShadersGraph;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 
-namespace Rasm.Imaging.Metal.Graph;
+namespace Rasm.Metal.Graph;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

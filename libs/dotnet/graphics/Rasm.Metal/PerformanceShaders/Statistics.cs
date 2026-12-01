@@ -5,12 +5,12 @@ using CommunityToolkit.HighPerformance;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
-using Rasm.Imaging.Metal.Encoding;
-using Rasm.Imaging.Metal.Graph;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
+using Rasm.Metal.Encoding;
+using Rasm.Metal.Graph;
 
-namespace Rasm.Imaging.Metal.PerformanceShaders;
+namespace Rasm.Metal.PerformanceShaders;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

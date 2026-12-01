@@ -4,15 +4,16 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Metal.Encoding;
-using Rasm.Imaging.Metal.Graph;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Encoding;
+using Rasm.Metal.Graph;
 
-namespace Rasm.Imaging.Metal.PerformanceShaders;
+namespace Rasm.Metal.PerformanceShaders;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

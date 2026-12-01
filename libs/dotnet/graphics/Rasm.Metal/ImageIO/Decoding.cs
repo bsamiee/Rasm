@@ -4,10 +4,11 @@ using CoreImage;
 using Foundation;
 using ImageIO;
 using Metal;
-using Rasm.Imaging.Metal.Encoding;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Encoding;
 
-namespace Rasm.Imaging.Metal.ImageIO;
+namespace Rasm.Metal.ImageIO;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

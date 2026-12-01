@@ -2,9 +2,9 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Metal.Encoding;
 using UnitsNet;
 using Wacton.Unicolour;
 

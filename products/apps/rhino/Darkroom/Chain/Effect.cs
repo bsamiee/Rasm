@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Metal.Encoding;
 using Rasm.Rhino;
 using Rasm.Rhino.Objects;
 using Rasm.Rhino.Render.Effects;

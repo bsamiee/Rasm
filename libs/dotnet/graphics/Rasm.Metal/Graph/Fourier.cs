@@ -2,14 +2,15 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Metal.Encoding;
-using Rasm.Imaging.Metal.PerformanceShaders;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Metal.Encoding;
+using Rasm.Metal.PerformanceShaders;
 
-namespace Rasm.Imaging.Metal.Graph;
+namespace Rasm.Metal.Graph;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -4,7 +4,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 
-namespace Rasm.Imaging.Metal.Encoding;
+namespace Rasm.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

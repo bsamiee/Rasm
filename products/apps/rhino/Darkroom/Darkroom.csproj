@@ -78,7 +78,7 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/macos/Rasm.Imaging.Metal/Rasm.Imaging.Metal.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />

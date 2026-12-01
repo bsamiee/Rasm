@@ -1,10 +1,11 @@
 using System.Drawing;
 using Metal;
 using MetalPerformanceShaders;
-using Rasm.Imaging.Metal.Encoding;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Encoding;
 
-namespace Rasm.Imaging.Metal.PerformanceShaders;
+namespace Rasm.Metal.PerformanceShaders;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

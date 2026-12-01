@@ -4,7 +4,7 @@ using CoreFoundation;
 using Foundation;
 using Metal;
 
-namespace Rasm.Imaging.Metal.Encoding;
+namespace Rasm.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

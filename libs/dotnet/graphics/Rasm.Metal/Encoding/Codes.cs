@@ -7,7 +7,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
 
-namespace Rasm.Imaging.Metal.Encoding;
+namespace Rasm.Metal.Encoding;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

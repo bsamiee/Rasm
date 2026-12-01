@@ -17,7 +17,7 @@ using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using TinyEXR;
 
-namespace Rasm.Imaging.Metal.Encoding;
+namespace Rasm.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -5,13 +5,13 @@ using Metal;
 using MetalPerformanceShaders;
 using Microsoft.Win32.SafeHandles;
 using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Metal.Encoding;
-using Rasm.Imaging.Metal.PerformanceShaders;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Encoding;
+using Rasm.Metal.PerformanceShaders;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
 
-namespace Rasm.Imaging.Metal.Denoising;
+namespace Rasm.Metal.Denoising;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

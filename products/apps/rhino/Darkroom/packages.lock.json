@@ -196,7 +196,7 @@
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
-      "rasm.imaging.metal": {
+      "rasm.metal": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",

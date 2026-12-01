@@ -9,7 +9,7 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Pixels;
 
-namespace Rasm.Imaging.Metal.Encoding;
+namespace Rasm.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -3,7 +3,7 @@ using Darkroom.Output;
 using Darkroom.Queue;
 using Darkroom.Review;
 using MathNet.Numerics.Integration;
-using Rasm.Imaging.Metal.Encoding;
+using Rasm.Metal.Encoding;
 using Rasm.Rhino;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.PlugIns;

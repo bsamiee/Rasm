@@ -3,10 +3,10 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
-using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Encoding;
 
-namespace Rasm.Imaging.Metal.Graph;
+namespace Rasm.Metal.Graph;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

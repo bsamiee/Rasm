@@ -13,7 +13,7 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 
-namespace Rasm.Imaging.Metal.Encoding;
+namespace Rasm.Metal.Encoding;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -139,12 +139,12 @@ internal static class Parameters {
             metering: static (terms, metering) => metering switch {
                 ((var low, var high, var center, var start, var end), var working) => terms.Scalar(low).Scalar(high).Scalar(center).Pair(start).Pair(end).Matrix(working.ToXyz),
             },
-            scope: static (terms, scope) => scope switch { Pixels.Measurement.Scope(var kind) => Scope(terms, kind) },
-            clipping: static (terms, clipping) => clipping switch { Pixels.Measurement.Clipping(var levels) => levels switch { (var low, var high) => terms.Scalar(low).Scalar(high) } },
+            scope: static (terms, scope) => scope switch { Imaging.Pixels.Measurement.Scope(var kind) => Scope(terms, kind) },
+            clipping: static (terms, clipping) => clipping switch { Imaging.Pixels.Measurement.Clipping(var levels) => levels switch { (var low, var high) => terms.Scalar(low).Scalar(high) } },
             palette: static (terms, palette) => palette switch { (var size, var region) => terms.Signed(size).Rectangle(region) },
             lighting: static (terms, lighting) => lighting switch { (var working, var analysis, var size) => terms.Matrix(working.ToXyz).Extent(analysis).Signed(size) },
             patches: static (terms, patches) => patches switch { (var placement, var working) => terms.Placement(placement).Matrix(working.ToXyz) },
-            comparison: static (terms, comparison) => comparison switch { Pixels.Measurement.Comparison(var reference) => terms.Texture(new Table.Pass(reference)) },
+            comparison: static (terms, comparison) => comparison switch { Imaging.Pixels.Measurement.Comparison(var reference) => terms.Texture(new Table.Pass(reference)) },
             temperature: static (terms, temperature) => temperature switch { (var working, var region) => terms.Matrix(working.ToXyz).Rectangle(region) });
 
     private static Terms Scope(Terms terms, Scope scope) =>

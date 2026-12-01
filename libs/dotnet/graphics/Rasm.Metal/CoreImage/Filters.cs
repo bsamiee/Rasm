@@ -7,14 +7,14 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using ObjCRuntime;
-using Rasm.Imaging.Metal.Encoding;
-using Rasm.Imaging.Metal.Graph;
-using Rasm.Imaging.Metal.PerformanceShaders;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
+using Rasm.Metal.Encoding;
+using Rasm.Metal.Graph;
+using Rasm.Metal.PerformanceShaders;
 
-namespace Rasm.Imaging.Metal.CoreImage;
+namespace Rasm.Metal.CoreImage;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Filtering;
 
-namespace Rasm.Imaging.Metal.Encoding;
+namespace Rasm.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

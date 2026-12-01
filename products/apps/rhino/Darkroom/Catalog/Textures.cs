@@ -2,9 +2,9 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using MathNet.Numerics;
-using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Metal.Encoding;
 using UnitsNet;
 
 namespace Darkroom.Catalog;

@@ -3,11 +3,11 @@ using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
-using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Encoding;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;
