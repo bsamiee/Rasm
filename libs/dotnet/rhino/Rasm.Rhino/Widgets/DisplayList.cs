@@ -150,6 +150,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         public List<LaidPanel> Panels { get; } = [];
         public OrderedDictionary<(WidgetStyle Style, bool Panel), Unit> Requests { get; } = new();
         public Dictionary<Primitive.Built, GeometryBase> Built { get; } = new();
+        public Dictionary<DisplayImage.Pixels, RasmRhinoHandle> Images { get; } = new();
         public OrderedDictionary<CommonObject, Crossing> Crossings { get; } = new(ReferenceEqualityComparer.Instance);
         public Dictionary<string, RasmRhinoRange> Strings { get; } = new(StringComparer.Ordinal);
         public Dictionary<(ValueFormat Format, int Digits), uint> Formats { get; } = new();
@@ -182,7 +183,8 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         from built in toSeq(lowering.Parts.SelectMany(static laid => laid.Part.Primitives).OfType<Primitive.Built>().Distinct())
             .TraverseM(held => held.Build.Bind(geometry => IO.lift(() => lowering.Built[held] = geometry))).As()
         from acquired in toSeq(lowering.Parts.SelectMany(static laid => laid.Part.Primitives).OfType<Primitive.Image>().Select(static image => image.Of).OfType<DisplayImage.Pixels>().Distinct())
-            .TraverseM(pixels => images.Find(pixels).Match(Some: static handle => IO.pure(handle), None: () => pixels.Acquire().Map(handle => images.FindOrAdd(pixels, handle)))).As()
+            .TraverseM(pixels => images.Find(pixels).Match(Some: static handle => IO.pure(handle), None: () => pixels.Acquire().Map(handle => images.FindOrAdd(pixels, handle)))
+                .Bind(handle => IO.lift(() => lowering.Images[pixels] = handle))).As()
         from environments in Styles.Environments(toSeq(lowering.Requests.Keys).Map(static request => request.Style))
         from tables in IO.lift(Resolve(environments))
         from written in IO.lift(() => Write(widget.Frame, presence, host, stated, refresh, environments.First, tables))
@@ -651,7 +653,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                     image = held.Of.Switch(
                             state.List,
                             svg: static (list, svg) => new RasmRhinoImage { svg = list.Lowered(svg.Text) },
-                            pixels: static (list, pixels) => new RasmRhinoImage { image = list.Acquired(pixels) })
+                            pixels: static (list, pixels) => new RasmRhinoImage { image = list.lowering.Images[pixels] })
                         with { at = state.List.Lowered(held.At), width = state.List.Lowered(held.Width), height = state.List.Lowered(held.Height) },
                 },
             },
@@ -668,12 +670,6 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             retired.Add(point);
         return Point(point.Location);
     }
-
-    private RasmRhinoHandle Acquired(DisplayImage.Pixels pixels) =>
-        images.Find(pixels).IfNone(() => {
-            lowering.Faults.Add(Fault.Of(RhinoReason.Missing, pixels));
-            return default;
-        });
 
     private RasmRhinoPrimitive Point(Place at) => new() { kind = RasmRhinoPrimitiveKind.Point, data = new() { point = Lowered(at) } };
 
