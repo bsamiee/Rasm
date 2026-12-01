@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.Rhino.Persistence;
 using Rhino.PlugIns;
 
@@ -5,23 +6,26 @@ namespace Rasm.Rhino.Render.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CyclesSetting<T>(string Key, bool Document) where T : notnull {
-    internal Option<IO<Option<T>>> Derived { get; init; }
+public record CyclesSetting<T>([CallerMemberName] string Key = "") where T : notnull {
+    internal Option<IO<T>> Stated { get; init; }
 
-    public IO<Option<T>> Default => Derived.IfNone(() => Cycles.Node.Bind(node => node.Default<T>(Key)));
+    public IO<Option<T>> Default => Stated.Match(Some: static stated => stated.Map(static value => Some(value)), None: () => Cycles.Node.Bind(node => node.Default<T>(Key)));
 
-    public IO<Option<T>> Effective(RenderSettingsSource source) =>
-        from stored in Document
-            ? RenderSettingsSources.Read(source, scope => IO.lift(() => ArchivableDictionaries.Find<T>(scope.Settings.UserDictionary, Key)))
-            : IO.pure(Option<T>.None)
-        from value in stored.Match(Some: static held => IO.pure(Some(held)), None: Applied.Bind(applied => applied.Match(Some: static held => IO.pure(Some(held)), None: Default)))
+    public IO<Option<T>> Applied =>
+        from node in Cycles.Node
+        from settings in node.Existing
+        from value in settings.Bind(held => SettingOverloads<T>.Read(held, Key, [])).Match(Some: static held => IO.pure(Some(held)), None: () => Default)
         select value;
 
-    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preferences.Dictionary(RenderSettingsSources.Dictionary(source), Key, fallback);
-
     public IO<Preference<T>> Application(T fallback) => Cycles.Node.Map(node => Preferences.Setting(node, Key, fallback));
+}
 
-    private IO<Option<T>> Applied => Cycles.Node.Bind(static node => node.Existing).Map(held => held.Bind(settings => SettingOverloads<T>.Read(settings, Key, [])));
+public sealed record CyclesDocumentSetting<T>([CallerMemberName] string Key = "") : CyclesSetting<T>(Key) where T : notnull {
+    public IO<Option<T>> Effective(RenderSettingsSource source) =>
+        RenderSettingsSources.Read(source, scope => IO.lift(() => ArchivableDictionaries.Find<T>(scope.Settings.UserDictionary, Key)))
+            .Bind(stored => stored.Match(Some: static held => IO.pure(Some(held)), None: () => Applied));
+
+    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preferences.Dictionary(RenderSettingsSources.Dictionary(source), Key, fallback);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -38,48 +42,49 @@ public static class Cycles {
 
     // --- [DOCUMENTS]
 
-    public static readonly CyclesSetting<int> RenderPreset = new(nameof(RenderPreset), Document: true);
-    public static readonly CyclesSetting<int> Seed = new(nameof(Seed), Document: true);
-    public static readonly CyclesSetting<int> Samples = new(nameof(Samples), Document: true);
-    public static readonly CyclesSetting<bool> UseDocumentSamples = new(nameof(UseDocumentSamples), Document: true);
-    public static readonly CyclesSetting<int> MaxBounce = new(nameof(MaxBounce), Document: true);
-    public static readonly CyclesSetting<int> MaxDiffuseBounce = new(nameof(MaxDiffuseBounce), Document: true);
-    public static readonly CyclesSetting<int> MaxGlossyBounce = new(nameof(MaxGlossyBounce), Document: true);
-    public static readonly CyclesSetting<int> MaxTransmissionBounce = new(nameof(MaxTransmissionBounce), Document: true);
-    public static readonly CyclesSetting<int> MaxVolumeBounce = new(nameof(MaxVolumeBounce), Document: true);
-    public static readonly CyclesSetting<int> TransparentMaxBounce = new(nameof(TransparentMaxBounce), Document: true);
-    public static readonly CyclesSetting<int> TextureBakeQuality = new(nameof(TextureBakeQuality), Document: true);
-    public static readonly CyclesSetting<bool> UseAdaptiveSampling = new(nameof(UseAdaptiveSampling), Document: true);
-    public static readonly CyclesSetting<double> AdaptiveThreshold = new(nameof(AdaptiveThreshold), Document: true);
-    public static readonly CyclesSetting<int> AdaptiveMinSamples = new(nameof(AdaptiveMinSamples), Document: true);
-    public static readonly CyclesSetting<int> AoBounces = new(nameof(AoBounces), Document: true);
-    public static readonly CyclesSetting<double> SampleClampDirect = new(nameof(SampleClampDirect), Document: true);
-    public static readonly CyclesSetting<double> SampleClampIndirect = new(nameof(SampleClampIndirect), Document: true);
-    public static readonly CyclesSetting<double> FilterGlossy = new(nameof(FilterGlossy), Document: true);
-    public static readonly CyclesSetting<bool> CausticsReflective = new(nameof(CausticsReflective), Document: true);
-    public static readonly CyclesSetting<bool> CausticsRefractive = new(nameof(CausticsRefractive), Document: true);
-    public static readonly CyclesSetting<bool> UseDirectLight = new(nameof(UseDirectLight), Document: true);
-    public static readonly CyclesSetting<bool> UseIndirectLight = new(nameof(UseIndirectLight), Document: true);
-    public static readonly CyclesSetting<bool> MaxPasses = new(nameof(MaxPasses), Document: true);
-    public static readonly CyclesSetting<int> Threads = new(nameof(Threads), Document: true);
-    public static readonly CyclesSetting<double> SunLightFactor = new(nameof(SunLightFactor), Document: true);
-    public static readonly CyclesSetting<double> AreaLightFactor = new(nameof(AreaLightFactor), Document: true);
-    public static readonly CyclesSetting<double> LinearLightFactor = new(nameof(LinearLightFactor), Document: true);
-    public static readonly CyclesSetting<double> PointLightFactor = new(nameof(PointLightFactor), Document: true);
-    public static readonly CyclesSetting<double> SpotLightFactor = new(nameof(SpotLightFactor), Document: true);
-    public static readonly CyclesSetting<string> IntermediateSelectedDeviceStr = new(nameof(IntermediateSelectedDeviceStr), Document: true);
+    public static readonly CyclesDocumentSetting<int> RenderPreset = new();
+    public static readonly CyclesDocumentSetting<int> Seed = new();
+    public static readonly CyclesDocumentSetting<int> Samples = new();
+    public static readonly CyclesDocumentSetting<bool> UseDocumentSamples = new();
+    public static readonly CyclesDocumentSetting<int> AaSamples = new();
+    public static readonly CyclesDocumentSetting<int> VolumeSamples = new();
+    public static readonly CyclesDocumentSetting<int> MaxBounce = new();
+    public static readonly CyclesDocumentSetting<int> MaxDiffuseBounce = new();
+    public static readonly CyclesDocumentSetting<int> MaxGlossyBounce = new();
+    public static readonly CyclesDocumentSetting<int> MaxTransmissionBounce = new();
+    public static readonly CyclesDocumentSetting<int> MaxVolumeBounce = new();
+    public static readonly CyclesDocumentSetting<int> TransparentMaxBounce = new();
+    public static readonly CyclesDocumentSetting<int> TextureBakeQuality = new();
+    public static readonly CyclesDocumentSetting<bool> UseAdaptiveSampling = new();
+    public static readonly CyclesDocumentSetting<double> AdaptiveThreshold = new();
+    public static readonly CyclesDocumentSetting<int> AdaptiveMinSamples = new();
+    public static readonly CyclesDocumentSetting<int> AoBounces = new();
+    public static readonly CyclesDocumentSetting<double> SampleClampDirect = new();
+    public static readonly CyclesDocumentSetting<double> SampleClampIndirect = new();
+    public static readonly CyclesDocumentSetting<double> LightSamplingThreshold = new();
+    public static readonly CyclesDocumentSetting<double> FilterGlossy = new();
+    public static readonly CyclesDocumentSetting<bool> NoCaustics = new();
+    public static readonly CyclesDocumentSetting<bool> CausticsReflective = new();
+    public static readonly CyclesDocumentSetting<bool> CausticsRefractive = new();
+    public static readonly CyclesDocumentSetting<bool> UseDirectLight = new();
+    public static readonly CyclesDocumentSetting<bool> UseIndirectLight = new();
+    public static readonly CyclesDocumentSetting<bool> MaxPasses = new();
+    public static readonly CyclesDocumentSetting<int> Threads = new();
+    public static readonly CyclesDocumentSetting<double> SunLightFactor = new();
+    public static readonly CyclesDocumentSetting<double> AreaLightFactor = new();
+    public static readonly CyclesDocumentSetting<double> LinearLightFactor = new();
+    public static readonly CyclesDocumentSetting<double> PointLightFactor = new();
+    public static readonly CyclesDocumentSetting<double> SpotLightFactor = new();
+    public static readonly CyclesDocumentSetting<string> IntermediateSelectedDeviceStr = new();
 
     // --- [APPLICATION]
 
-    public static readonly CyclesSetting<int> ThrottleMs = new(nameof(ThrottleMs), Document: false);
-    public static readonly CyclesSetting<string> SelectedDeviceStr = new(nameof(SelectedDeviceStr), Document: false);
-    public static readonly CyclesSetting<bool> StartGpuKernelCompiler = new(nameof(StartGpuKernelCompiler), Document: false);
-    public static readonly CyclesSetting<bool> UseLightTree = new(nameof(UseLightTree), Document: false);
-    public static readonly CyclesSetting<int> PixelSize = new(nameof(PixelSize), Document: false) {
-        Derived = Some(IO.lift(static () => ((long)Eto.Forms.Screen.PrimaryScreen.Bounds.Width * (long)Eto.Forms.Screen.PrimaryScreen.Bounds.Height) switch {
-            >= 33_177_600 => Some(4),
-            >= 8_294_400 => Some(2),
-            _ => Some(1),
-        })),
-    };
+    public static readonly CyclesSetting<int> ThrottleMs = new();
+    public static readonly CyclesSetting<string> SelectedDeviceStr = new();
+    public static readonly CyclesSetting<bool> StartGpuKernelCompiler = new();
+    public static readonly CyclesSetting<bool> UseLightTree = new();
+    public static readonly CyclesSetting<int> PixelSize = new() { Stated = IO.lift(static () => DefaultPixelSize(owner: null)) };
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_PixelSize")]
+    private static extern int DefaultPixelSize([UnsafeAccessorType("RhinoCyclesCore.Settings.DefaultEngineSettings, RhinoCyclesCore")] object? owner);
 }

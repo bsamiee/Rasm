@@ -1,4 +1,3 @@
-using System.Globalization;
 using Rasm.Rhino.Render.Content;
 using Rhino;
 using Rhino.Render;
@@ -19,23 +18,22 @@ public static class Environments {
     private static readonly Seq<string> GainParameters = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
 
     public static IO<Option<double>> Intensity(RenderEnvironment lighting) =>
-        IO.lift(() => Optional(lighting.FirstChild)).Bind(static child => child.Match(Some: Gain, None: static () => IO.pure(Option<(string Parameter, double Gain)>.None)))
-            .Map(static held => held.Map(static found => found.Gain));
+        IO.lift(() => Optional(lighting.FirstChild)).Bind(static child => child.Traverse(Gains).As()).Map(static found => found.Bind(static gains => gains.Head).Map(static gain => gain.Value));
 
     public static IO<Unit> SetIntensity(RenderEnvironment lighting, double intensity) =>
-        from texture in IO.lift(() => Optional(lighting.FirstChild).ToFin(Fault.Of(RhinoReason.Missing, $"child of {lighting.Id}")))
+        from texture in IO.lift(() => Conversions.Required(lighting.FirstChild, subject: (lighting.Id, nameof(RenderContent.FirstChild))))
         from edited in Contents.Edit(texture, RenderContent.ChangeContexts.Program, [Gained(intensity)])
         select unit;
 
-    private static IO<Option<(string Parameter, double Gain)>> Gain(RenderContent texture) =>
-        GainParameters.TraverseM(parameter => ContentFields.GetParameter<double>(texture, parameter).Map(gain => gain.Map(held => (parameter, held)))).As()
-            .Map(static found => found.Somes().Head);
+    private static IO<Seq<(string Parameter, double Value)>> Gains(RenderContent texture) =>
+        GainParameters.TraverseM(parameter => ContentFields.GetParameter<double>(texture, parameter).Map(gain => gain.Map(value => (Parameter: parameter, Value: value)))).As().Map(static found => found.Somes());
 
     private static Step<RenderContent> Gained(double intensity) =>
-        new(texture =>
-            from held in Gain(texture).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, $"gain parameter of {texture.Id}"))))
-            from written in ContentFields.SetParameter(texture, held.Parameter, intensity)
-            select texture, string.Create(CultureInfo.InvariantCulture, $"gain {intensity}"));
+        Steps.Derived<RenderContent>(texture =>
+            from gains in Gains(texture)
+            from gain in IO.lift(gains.Head.ToFin(Fault.Of(RhinoReason.Missing, (texture.Id, GainParameters))))
+            from written in ContentFields.SetParameter(texture, gain.Parameter, intensity)
+            select texture);
 
     // --- [LIGHTING]
 
@@ -64,9 +62,9 @@ public static class Environments {
                     return content;
                 }),
                 Contents.Child(() => RenderContentType.NewContentFromTypeId(ContentUuids.PhysicalSkyTextureType, doc), slot)])
-            from texture in IO.lift(Optional(created.FindChild(slot)).ToFin(Fault.Of(RhinoReason.Missing, $"slot {slot} of {created.Id}")))
+            from texture in IO.lift(Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
             from configured in Contents.Edit(texture, RenderContent.ChangeContexts.Program, [
-                new Step<RenderContent>(sky => ContentFields.SetParameter(sky, "use-document-sun", useDocumentSun).Map(_ => sky), "use-document-sun"),
+                Steps.Derived<RenderContent>(sky => ContentFields.SetParameter(sky, "use-document-sun", useDocumentSun).Map(_ => sky)),
                 Gained(intensity)])
             from attached in Contents.Attach(doc, created)
             select created.Id);

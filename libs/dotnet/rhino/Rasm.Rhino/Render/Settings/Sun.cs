@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Globalization;
 using System.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Rhino.Document;
@@ -135,7 +134,7 @@ public sealed record SunSite(GeoCoordinate Place, Angle North, StandardOffset St
     private static Fin<double> Root(Func<double, double> function, double lower, double upper) =>
         Brent.TryFindRoot(function, lower, upper, HourAccuracy, RootIterations, out double root)
             ? root
-            : Fault.Of(RhinoReason.Missing, string.Create(CultureInfo.InvariantCulture, $"root in [{lower}, {upper}]"));
+            : Fault.Of(RhinoReason.Missing, (lower, upper));
 }
 
 public sealed record SunSample(Vector3d Direction, Angle Azimuth, Angle Altitude, Color Color, double JulianDay);

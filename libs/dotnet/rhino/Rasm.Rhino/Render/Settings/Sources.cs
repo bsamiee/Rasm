@@ -48,7 +48,7 @@ public static class RenderSettingsSources {
                  from committed in Committed(held.Doc, staged)
                  select edited).Bracket()),
             section: static (body, held) => SectionModels.Write(held.Host, Provider.RhinoSettings, data =>
-                (from lent in Products.Of(data.GetRenderSettings)
+                (from lent in use(Products.Of(data.GetRenderSettings))
                  from edited in body(new RenderSettingsScope(lent, held.Doc.ModelUnits))
                  from committed in IO.lift(() => data.SetRenderSettings(lent))
                  select edited).Bracket()),
