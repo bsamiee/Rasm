@@ -215,7 +215,9 @@ Code reloads follow host rules:
 - Blender writes bytecode beside extension sources and checks it by source size and whole-second mtime, and an edit keeping both loads the old code
 - Extensions with a manifest range excluding the running Blender raise `RuntimeError` at each enable without importing and keep their preference row
 
-Code changes reach a session through an upgrade install or a `disable` and `enable` cycle:
+Code changes reach a running session through `bpy.ops.extensions.package_install_files(filepath=<archive>, repo=<repository>, enable_on_install=True)` or a `disable` and `enable` cycle:
+- `package_install_files` disables the extension, drops its `sys.modules` entries, installs, and enables, so `register()` runs on fresh modules
+- `install-file` from another process replaces the files, and the session runs its loaded modules until the cycle
 - Enables after a `disable` or a raising `register()` load changed submodules once every `sys.modules` entry at or under the package leaves
 - `handle_error` collects release and registration faults
 - `enable` returns `None` when the extension stays disabled

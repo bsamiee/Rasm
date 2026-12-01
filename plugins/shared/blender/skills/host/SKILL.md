@@ -55,7 +55,7 @@ Pictures come from the source that draws current state:
 
 Sessions open in order:
 1. `lsof -a -nP -iTCP:9876-9877 -sTCP:LISTEN` names the GUI pid
-2. With no listener, open Blender with `PYTHONPYCACHEPREFIX` and `--python-use-system-env`
+2. With no listener, open Blender with `--python-use-system-env`
 3. `get_blendfile_summary_path_info` names the open file and its `is_dirty` state
 4. `get_addon_status` on `mcp-for-blender` answers `"source": "native"`, or `"error"` while replacing a quit GUI's socket, `native` on its next call
 
@@ -162,22 +162,19 @@ Each source writes its log to one place:
 | :-----: | :--------------- | :----------------------------------------------------------------------------------------------------- |
 |  [01]   | Background run   | Calling shell                                                                                          |
 |  [02]   | Task GUI         | `execute_blender_code` answers, Info editor lines in `window_manager.reports`                          |
-|  [03]   | Crash, Blender   | `blender.crash.txt` in `filepaths.temporary_directory`, else process `TMPDIR`                          |
-|  [04]   | Extension logger | `logs/<extension id>.log`, `logs/<command id>.log` per background command, under `extension_path_user` |
-|  [05]   | Queue run        | `runs/<key>.log` under `extension_path_user`, output of render and farm programs as JSON records       |
+|  [03]   | Extension logger | `logs/<extension id>.log`, `logs/<command id>.log` per background command, under `extension_path_user` |
+|  [04]   | Queue run        | `runs/<key>.log` under `extension_path_user`, output of render and farm programs as JSON records       |
 
 Log reads follow host rules:
-- Blender Python reads Python variables (`PYTHONUNBUFFERED`, `PYTHONPYCACHEPREFIX`) under `--python-use-system-env` alone, prints reaching the log per line and bytecode the `PYTHONPYCACHEPREFIX` folder
+- Blender Python reads Python variables (`PYTHONUNBUFFERED`) under `--python-use-system-env` alone, prints reaching the log per line
 - `--log "<categories>"` selects log categories, and `--log-level trace` prints every level
 - `--log-level trace --log "context"` prints each context member an operator read, tagged with the calling script line
 - `--log operator --log-level debug --log-file <file>` logs operator calls, `rg -o 'Finished (bpy\.ops\..*)' -r '$1' <file>` printing each runnable
-- Crash reports read before the next run starts, concurrent Blenders sharing one file
 - `Cannot connect to Blender` answers mean no GUI listens on the answering server's port
 
 ## [09]-[EVALUATION]
 
 Blender resolves user folders through `BLENDER_USER_CONFIG|SCRIPTS|EXTENSIONS|DATAFILES`, then `BLENDER_USER_RESOURCES` naming an existing base folder; unresolved lookups have no profile fallback. A fresh profile is an empty folder those variables name:
 - `folder=$(mktemp -d) && BLENDER_USER_RESOURCES=$folder TMPDIR=$folder blender --python-use-system-env <arguments>` runs Blender on an empty profile and prints its output
-- `--python-use-system-env` before other arguments reads `PYTHONPYCACHEPREFIX` and `PYTHONUSERBASE` from the process
+- `--python-use-system-env` before other arguments reads `PYTHONUSERBASE` from the process
 - Fresh profiles load Blender's bundled interpreter alone, and project packages reach a run as an extension installed on the user's profile ([07])
-- Crash reports sit in the folder's root
