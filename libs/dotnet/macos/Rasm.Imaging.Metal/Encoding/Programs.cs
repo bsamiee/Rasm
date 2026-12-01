@@ -310,6 +310,7 @@ public static class Calls {
             normals: static normals => Terms.Empty.Seeded(normals.Seed).Flag(normals.Lines.IsSome).Signed(normals.Lines.IfNone(0)).Called(Named(normals)),
             tiled: static tiled => Terms.Empty.Texture(new Table.Pass(tiled.Tile)).Seeded(tiled.Seed).Called(Named(tiled)),
             spectral: static _ => None,
+            distance: static distance => Terms.Empty.Field(distance.Field, distance.Frame).Called(Named(distance)),
             coverage: static coverage => Terms.Empty.Field(coverage.Field, coverage.Frame).Scalar(coverage.Growth).Scalar(coverage.Band).Called(Named(coverage)),
             focus: static focus => Terms.Empty.Field(focus.Region, focus.Frame).Scalar(focus.Feather).Signed(focus.Power).Scalar(focus.Cap).Called(Named(focus)),
             spread: static spread => spread.Function.Switch<ProceduralField.Spread, Option<Call>>(spread,
