@@ -1,0 +1,55 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "derang"
+version           = "0.1.0"
+edition.workspace = true
+description       = "MCP server that drives debug adapters: launches and attaches programs, stops them at breakpoints, and reads their state"
+publish           = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[bin]]
+name = "derang"
+path = "main.rs"
+test = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+futures                            = { workspace = true }
+tokio                              = { workspace = true }
+tokio-util                         = { workspace = true }
+bytes                              = { workspace = true }
+memchr                             = { workspace = true }
+itertools                          = { workspace = true }
+camino                             = { workspace = true }
+fs-err                             = { workspace = true }
+process-wrap                       = { workspace = true }
+sysinfo                            = { workspace = true }
+which                              = { workspace = true }
+nix                                = { workspace = true, features = ["signal"] }
+nonempty-collections               = { workspace = true }
+sysexits                           = { workspace = true }
+thiserror                          = { workspace = true }
+derive_more                        = { workspace = true }
+strum                              = { workspace = true }
+uuid                               = { workspace = true }
+serde                              = { workspace = true }
+serde_json                         = { workspace = true }
+serde_path_to_error                = { workspace = true }
+schemars                           = { workspace = true }
+rmcp                               = { workspace = true, features = ["server", "macros"] }
+opentelemetry-semantic-conventions = { workspace = true }
+tracing                            = { workspace = true }
+tracing-subscriber                 = { workspace = true }
+clap                               = { workspace = true }
+rasm-cli                           = { workspace = true }
+rasm-mcp                           = { workspace = true, features = ["app"] }
+rasm-process                       = { workspace = true }
+rasm-telemetry                     = { workspace = true, features = ["process"] }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true
