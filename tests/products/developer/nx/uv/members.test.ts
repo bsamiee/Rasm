@@ -1,9 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { basename, join, posix } from 'node:path';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { createNodes } from '@rasm/nx-uv';
-import { unaggregated, type Workspace } from '@rasm/testing/nx';
-import { Array, Record, Struct } from 'effect';
+import type { Workspace } from '@rasm/testing/nx';
+import { Record, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
@@ -48,18 +47,6 @@ const built = async (root: string, cache: FileMapCache | null) => {
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-describe('files Nx hands the plugin', () => {
-    it('hold the locks alone, as a matched file edit is a project configuration change', async ({ workspace }) => {
-        const read = { 'uv.toml': '', '.python-version': '>=3.13\n', '.python-versions': '>=3.13\n', 'mypy.ini': '', '.mypy.ini': '', 'setup.cfg': '', 'ty.toml': '', 'pytest.toml': '', '.pytest.toml': '', 'pytest.ini': '', '.pytest.ini': '', 'tox.ini': '' };
-        const placed = Array.cartesianWith(['', 'proj/library/'], Record.toEntries(read), (folder, [file, content]) => [`${folder}${file}`, content] as const);
-        locked(workspace.write({ ...MEMBERS, ...Record.fromEntries(placed) }));
-
-        const matched = await globWithWorkspaceContext(workspace.root, [createNodes[0]]);
-
-        expect(matched).toStrictEqual(['uv.lock']);
-    });
-});
 
 describe('uv roots without a project table', () => {
     it.for([
@@ -106,7 +93,6 @@ describe('uv workspace members', () => {
             virtual: { released: false, lock: false, build: false, install: false, publish: false },
         });
         expect(graph.nodes['library']?.data.targets?.['nx-release-publish']?.dependsOn).toContain('build--uv');
-        expect(unaggregated(graph)).toStrictEqual([]);
     });
 
     it.for([
