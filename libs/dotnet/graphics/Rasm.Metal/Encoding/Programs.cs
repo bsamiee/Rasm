@@ -215,7 +215,7 @@ public static class Calls {
             }).Called(Named(wheels))],
             ramp: static (_, ramp) => [Terms.Of(bind => new RampTerms {
                 Luminance = ramp.Working.Luminance, Offset = ramp.Colors.Sampling.Offset, Colors = bind(new Table.Pass(new PixelPass.Point(Colors(ramp.Colors), ramp.TableEncoding))),
-                Positions = bind(new Table.Texels([.. ramp.Colors.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], ramp.Colors.Samples.Length)),
+                Opacity = bind(new Table.Texels([.. ramp.Colors.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], ramp.Colors.Samples.Length)),
             }).Called(Named(ramp))],
             toneCurve: static (input, curve) => [Shaped(curve, input).Called(Named(curve, curve.Shape))],
             aces: static (_, aces) => [Terms.Of(bind => new AcesTables {
@@ -429,7 +429,7 @@ public static class Calls {
             focus: static focus => Fielded(Postfix(focus.Region, focus.Frame),
                 program => Terms.Of(new FocusTerms { Program = program, Feather = focus.Feather, Power = focus.Power, Cap = focus.Cap })).Called(Named(focus)),
             spread: static spread => spread.Function.Switch<ProceduralField.Spread, Option<Call>>(spread,
-                veiling: static (owner, veiling) => Terms.Of(new SpreadVeilingTerms { DegreesPerPixel = (float)veiling.DegreesPerPixel }).Called(Named(owner, veiling)),
+                veiling: static (_, _) => None,
                 diffraction: static (_, _) => None,
                 bokeh: static (owner, bokeh) => Terms.Of(new SpreadBokehTerms { Iris = bokeh.Iris.Terms, Fringe = (float)bokeh.Fringe, Radii = bokeh.Radii }).Called(Named(owner, bokeh))),
             surface: static surface => surface.Glass.Switch(new SurfaceTerms { Scale = surface.Scale, Held = surface.Held, Seed = surface.Seed.Terms },
