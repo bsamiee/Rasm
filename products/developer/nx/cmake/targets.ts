@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { type CreateNodesContext, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
 import { above, type Anchor, EXECUTORS, inside, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
-import { Array, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Filter, Option, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 import { contained, MACRO, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
 
@@ -23,132 +23,131 @@ class Options extends Schema.Opaque<Options>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shelled = (word: string) => (word.search(MACRO) === -1 ? quoteShellArg(word) : `"${word.replaceAll(SHELL, (held: string, space: string | undefined, name: string | undefined) => (space === undefined ? `\\${held}` : `\${${name}}`))}"`);
+const line = (argv: readonly string[]) => argv.map((word) => (word.search(MACRO) === -1 ? quoteShellArg(word) : `"${word.replaceAll(SHELL, (held: string, space: string | undefined, name: string | undefined) => (space === undefined ? `\\${held}` : `\${${name}}`))}"`)).join(' ');
 
-const line = (argv: readonly string[]) => argv.map(shelled).join(' ');
-
-const contents = (file: string) => ({ runtime: line(['cmake', '-E', 'cat', file]) });
+const pathInputs = (paths: readonly string[]) => {
+    const [files, outside] = Array.partition(paths, Filter.fromPredicate(contained));
+    return [...files.map(templated('.')), ...outside.map((file) => ({ runtime: line(['cmake', '-E', 'cat', file]) }))];
+};
 
 const preset = (name: string | undefined) => Array.fromNullishOr(name).flatMap((stated) => ['--preset', stated]);
 
 const flagged = (workflow: Workflow, flag: string) => workflow.tidy.map(({ launcher }) => Array.findFirst(launcher.split(';'), (word) => (word.startsWith(flag) ? Option.some(word.slice(flag.length)) : Option.none())));
 
-const varied = <A>(workflows: readonly Workflow[], each: (workflow: Workflow) => A) =>
-    Option.map(Array.head(workflows), (first) => ({
-        options: each(first),
-        ...(workflows.length > 1 && { configurations: Record.fromIterableWith(Array.drop(workflows, 1), (workflow) => [workflow.name, each(workflow)] as const) }),
-    }));
+const varied = <A>(workflows: readonly Workflow[], each: (workflow: Workflow) => A) => Option.map(Array.head(workflows), (first) => ({ options: each(first), configurations: Record.fromIterableWith(Array.drop(workflows, 1), (workflow) => [workflow.name, each(workflow)] as const) }));
 
 const from = (base: string) => (at: string) => (isAbsolute(at) ? at : posix.normalize(posix.relative(base, at)));
 
 const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath }: Options, workflows: Array.NonEmptyReadonlyArray<Workflow>, declared: Stated, context: CreateNodesContext, anchor: Anchor) => {
-    const head = Option.getOrElse(Array.findFirst(workflows, Struct.get('contained')), () => Array.headNonEmpty(workflows));
+    const head = Option.getOrElse(
+        Array.findFirst(workflows, (workflow) => contained(workflow.tree)),
+        () => Array.headNonEmpty(workflows),
+    );
     const compiling: readonly Workflow[] = member.compiled ? workflows : [];
-    const cached = compiling.filter(Struct.get('contained'));
-    const tested = head.test === undefined ? [] : cached.filter(({ test }) => test !== undefined);
+    const cached = compiling.filter((workflow) => contained(workflow.tree));
+    const all = posix.join(member.build, 'all');
     const within = from(tree.root);
-    const removal = (at: string) => ['cmake', '-E', 'rm', '-rf', within(at)];
+    const sources = ['default', '^default', { externalDependencies: [] }];
     const ran = (commands: readonly (readonly string[])[], forwarded?: readonly string[]) => ({
         cwd: tree.root,
         parallel: false,
         commands: commands.map((argv) => ({ command: line(argv), forwardAllArgs: argv === forwarded })),
     });
-    const checked = Array.findFirst(cached, ({ tidy }) => tidy.length > 0);
-    const packing = Array.findFirst(member.packaged ? tree.packages : [], ({ name: stated, configurePreset }) => Array.findFirst(cached, ({ configure }) => configure === configurePreset).pipe(Option.map((workflow) => ({ workflow, stated }))));
-    const sources = ['default', '^default', { externalDependencies: [] }];
-    const looked = [...above(posix.dirname(member.root)), posix.join(member.root, '**')].map((at) => posix.join(at, '.clang-tidy'));
-    const tidied = (workflow: Workflow) => {
-        const [files, outside] = Array.partition(Array.dedupe(flagged(workflow, '--config-file=').flatMap(Option.match({ onNone: () => looked, onSome: (at) => [posix.normalize(at.replaceAll(WORKING, tree.root))] }))), (at) => (contained(at) ? Result.succeed(at) : Result.fail(at)));
-        return [...files.map(templated('.')), ...outside.map(contents), ...Array.dedupe(workflow.tidy.flatMap(({ launcher }) => launcher.split(';', 1))).map((program) => ({ runtime: `${line([program])} --version` }))];
-    };
+    const target = (stated: TargetConfiguration): TargetConfiguration => ({ executor: 'nx:run-commands', parallelism: false, inputs: sources, ...stated });
     const planned = (workflow: Workflow, defines: Readonly<Record<string, string>> = {}) => {
         const reset: Readonly<Record<string, string>> = Record.fromIterableWith(workflow.tidy, ({ variable }) => [`${variable}_EXPORT_FIXES_DIR`, ''] as const);
-        const build = ['cmake', '--build', within(workflow.tree), ...preset(workflow.build), '--target', posix.join(member.build, 'all')];
         return {
             folder: posix.join(workflow.tree, member.build),
             configure: ['cmake', '--preset', workflow.configure, '-S', '.', ...Record.collect({ ...reset, ...defines }, (name, value) => `-D${name}=${value}`)],
-            build,
-            lint: [...build, ...member.verifiers.filter(({ set }) => workflow.verifies[set]).map(({ target }) => target)],
+            build: ['cmake', '--build', within(workflow.tree), ...preset(workflow.build), '--target', all],
         };
     };
-    type Run = ReturnType<typeof ran>;
-    const target = (help: string, description: string, row: { readonly options: Run; readonly configurations?: Readonly<Record<string, Run>> }, extra: Partial<TargetConfiguration>): TargetConfiguration => ({
-        executor: 'nx:run-commands',
-        ...row,
-        parallelism: false,
-        inputs: sources,
-        metadata: { description, help: { command: `${help} --help`, example: row.options.commands.some(({ forwardAllArgs }) => forwardAllArgs) ? { args: ['--verbose'] } : {} } },
-        ...extra,
-    });
-    const builds = (workflow: Workflow) => {
-        const { folder, configure, build } = planned(workflow);
-        return { ...ran([configure, build]), outputs: [templated('.')(folder)] };
-    };
-    const tests = (workflow: Workflow) => {
-        const { folder, configure } = planned(workflow);
-        const ctest = ['ctest', ...preset(workflow.test), '--test-dir', within(folder)];
-        const after = Array.fromNullishOr(workflow.after).map((stated) => ['cmake', '--build', within(workflow.tree), '--preset', stated]);
-        return ran([configure, ctest, ...after], ctest);
-    };
-    const installs = (workflow: Workflow) => {
-        const { folder, configure, build } = planned(workflow);
-        const install = ['cmake', '--install', within(folder)];
-        return ran([configure, build, install], install);
-    };
-    const checks = (workflow: Workflow) => {
-        const { folder, configure, lint } = planned(workflow);
-        return ran([removal(folder), configure, lint], lint);
-    };
-    const fixes = (workflow: Workflow) => {
-        const fixer = 'clang-apply-replacements';
-        const defines = workflow.tidy.flatMap(({ variable, launcher: stated }) => [[variable, `${stated};--warnings-as-errors=-*`] as const, [`${variable}_EXPORT_FIXES_DIR`, fixer] as const]);
-        const style = Option.getOrElse(Option.firstSomeOf(flagged(workflow, '--format-style=')), () => 'file');
-        const { folder, configure, lint } = planned(workflow, Object.fromEntries(defines));
-        const apply = [fixer, '--format', `--style=${style}`, within(posix.join(folder, fixer))];
-        return ran([removal(folder), configure, lint, apply], apply);
-    };
-    const compiled = Option.map(varied(cached, builds), (row) => target('cmake --build', `Builds the ${posix.join(member.build, 'all')} target of the tree its workflow preset configures with cmake --build, every target ${member.name} adds`, row, { cache: true, outputs: ['{options.outputs.0}'] }));
+    const checked = Array.findFirst(cached, ({ tidy }) => tidy.length > 0);
+    const packing = Array.findFirst(member.packaged ? tree.packages : [], ({ name: stated, configurePreset }) => Array.findFirst(cached, ({ configure }) => configure === configurePreset).pipe(Option.map((workflow) => ({ workflow, stated }))));
     const cpack = Option.map(packing, ({ workflow, stated }) => {
         const { folder, configure, build } = planned(workflow);
         const archives = UndefinedOr.match(outputPath, { onUndefined: () => posix.join(folder, 'packages'), onDefined: (at) => posix.join(at, 'cpack') });
         const run = from(workflow.tree);
         const packed = ['cpack', '--preset', stated, '--config', run(posix.join(folder, 'CPackConfig.cmake')), '-B', run(folder), '-D', `CPACK_OUTPUT_FILE_PREFIX=${run(archives)}`];
-        return target(
-            'cpack',
-            `Builds ${member.name} in workflow ${workflow.name}, empties its package folder, and packs its install tree with cpack, which names the archive`,
-            { options: ran([configure, build, removal(archives), packed], packed) },
-            {
-                cache: true,
-                outputs: [templated(member.root)(archives)],
-            },
-        );
+        return target({
+            options: ran([configure, build, ['cmake', '-E', 'rm', '-rf', within(archives)], packed], packed),
+            cache: true,
+            outputs: [templated(member.root)(archives)],
+            metadata: { description: `Builds ${member.name} in workflow ${workflow.name}, empties its package folder, and packs its install tree with cpack, which names the archive`, help: { command: 'cpack --help', example: { args: ['--verbose'] } } },
+        });
     });
-    const installed = head.contained ? [`--x-install-root=${posix.join(from(member.root)(head.tree), 'vcpkg_installed')}`] : [];
+    const installed = contained(head.tree) ? [`--x-install-root=${posix.join(from(member.root)(head.tree), 'vcpkg_installed')}`] : [];
     const tools: Verbs = {
-        build: Record.getSomes({ cmake: compiled }),
+        build: Record.getSomes({
+            cmake: Option.map(
+                varied(cached, (workflow) => {
+                    const { folder, configure, build } = planned(workflow);
+                    return { ...ran([configure, build]), outputs: [templated('.')(folder)] };
+                }),
+                (row) => target({ ...row, cache: true, outputs: ['{options.outputs.0}'], metadata: { description: `Builds the ${all} target of the tree its workflow preset configures with cmake --build, every target ${member.name} adds`, help: { command: 'cmake --build', example: {} } } }),
+            ),
+        }),
         pack: Record.getSomes({ cpack }),
         check: Record.getSomes({
-            'clang-tidy': Option.map(checked, (workflow) =>
-                target(
-                    'clang-tidy',
-                    `Removes the build folder of ${member.name} in workflow ${workflow.name} and builds it again with each header-set verification target its configure preset enables, reporting the findings and failed verification of every unit as errors with clang-tidy`,
-                    { options: checks(workflow) },
-                    { cache: true, inputs: [...sources, ...tidied(workflow)] },
-                ),
-            ),
+            'clang-tidy': Option.map(checked, (workflow) => {
+                const { configure, build } = planned(workflow);
+                const looked = [...above(posix.dirname(member.root)), posix.join(member.root, '**')].map((at) => posix.join(at, '.clang-tidy'));
+                const configs = Array.dedupe(flagged(workflow, '--config-file=').flatMap(Option.match({ onNone: () => looked, onSome: (at) => [posix.normalize(at.replaceAll(WORKING, tree.root))] })));
+                const programs = Array.dedupe(workflow.tidy.flatMap(({ launcher }) => launcher.split(';', 1)));
+                return target({
+                    options: ran([configure, build], build),
+                    cache: true,
+                    inputs: [...sources, ...pathInputs(configs), ...programs.map((program) => ({ runtime: line([program, '--version']) }))],
+                    metadata: {
+                        description: `Builds the ${all} target of the tree workflow ${workflow.name} configures, whose units and header-set verification compile under clang-tidy, reporting their findings and failed verification as errors`,
+                        help: { command: 'cmake --build', example: { args: ['--verbose'] } },
+                    },
+                });
+            }),
         }),
         fix: Record.getSomes({
-            'clang-tidy': Option.map(checked, (workflow) =>
-                target(
-                    'clang-apply-replacements',
-                    `Removes the build folder of ${member.name} in workflow ${workflow.name}, builds it again with each header-set verification target its configure preset enables, and applies the replacements clang-tidy exports for every unit, then formats the changed lines with clang-apply-replacements`,
-                    { options: fixes(workflow) },
-                    {},
-                ),
+            'clang-tidy': Option.map(checked, (workflow) => {
+                const fixer = 'clang-apply-replacements';
+                const { folder, configure, build } = planned(
+                    workflow,
+                    Record.fromEntries(
+                        workflow.tidy.flatMap(({ variable, launcher }) => [
+                            [variable, `${launcher};--warnings-as-errors=-*`],
+                            [`${variable}_EXPORT_FIXES_DIR`, fixer],
+                        ]),
+                    ),
+                );
+                const styled = Option.map(Option.firstSomeOf(flagged(workflow, '--format-style=')), (style) => `--style=${style}`);
+                const apply = [fixer, '--format', ...Option.toArray(styled), within(posix.join(folder, fixer))];
+                return target({
+                    options: ran([configure, build, apply], apply),
+                    metadata: {
+                        description: `Builds the ${all} target of the tree workflow ${workflow.name} configures with clang-tidy findings as warnings, then applies the replacements clang-tidy exports for its units and formats the changed lines with clang-apply-replacements`,
+                        help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } },
+                    },
+                });
+            }),
+        }),
+        test: Record.getSomes({
+            ctest: Option.map(
+                varied(head.test === undefined ? [] : cached.filter(({ test }) => test !== undefined), (workflow) => {
+                    const { folder, configure } = planned(workflow);
+                    const ctest = ['ctest', ...preset(workflow.test), '--test-dir', within(folder)];
+                    return ran([configure, ctest, ...Array.fromNullishOr(workflow.after).map((stated) => ['cmake', '--build', within(workflow.tree), '--preset', stated])], ctest);
+                }),
+                (row) => target({ ...row, cache: true, dependsOn: ['build--cmake'], metadata: { description: `Runs the tests of ${member.name} with ctest, the test preset deciding whether none is an error`, help: { command: 'ctest --help', example: { args: ['--verbose'] } } } }),
             ),
         }),
-        test: Record.getSomes({ ctest: Option.map(varied(tested, tests), (row) => target('ctest', `Runs the tests of ${member.name} with ctest, the test preset deciding whether none is an error`, row, { cache: true, dependsOn: ['build--cmake'] })) }),
-        install: Record.getSomes({ cmake: Option.map(varied(compiling, installs), (row) => target('cmake --install', `Builds ${member.name}, then installs it under the install prefix its configure preset states with cmake --install`, row, {})) }),
+        install: Record.getSomes({
+            cmake: Option.map(
+                varied(compiling, (workflow) => {
+                    const { folder, configure, build } = planned(workflow);
+                    const install = ['cmake', '--install', within(folder)];
+                    return ran([configure, build, install], install);
+                }),
+                (row) => target({ ...row, metadata: { description: `Builds ${member.name}, then installs it under the install prefix its configure preset states with cmake --install`, help: { command: 'cmake --install', example: { args: ['--verbose'] } } } }),
+            ),
+        }),
         upgrade: Array.match(member.registries, {
             onEmpty: () => ({}),
             onNonEmpty: (held) => ({
@@ -163,20 +162,19 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                 },
             }),
         }),
+        attach: Record.getSomes({ gh: Option.as(cpack, { dependsOn: ['pack--cpack'] }) }),
     };
     const released = Option.isSome(cpack);
-    const tags = [...(released ? tagged(context.nxJsonConfiguration) : []), ...head.confined.map((platform) => `os:${platform}`)];
-    return projected(member.root, 'cmake', { ...tools, clean: { ...(Option.isSome(compiled) && { cmake: { parallelism: false } }) }, attach: { ...(Option.isSome(cpack) && { gh: { dependsOn: ['pack--cpack'] } }) } }, declared, anchor, {
+    return projected(member.root, 'cmake', tools, declared, anchor, {
         name: member.name,
-        ...(Array.isReadonlyArrayNonEmpty(tags) && { tags }),
+        tags: [...(released ? tagged(context.nxJsonConfiguration) : []), ...head.confined.map((platform) => `os:${platform}`)],
         ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
         ...(member.compiled && {
             namedInputs: {
                 default: [
                     ...(getNamedInputs(member.root, context)['default'] ?? ['{projectRoot}/**/*']),
                     ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
-                    ...member.inputs.files.map(templated('.')),
-                    ...member.inputs.outside.map(contents),
+                    ...pathInputs([...member.inputs.files, ...member.inputs.outside]),
                     { runtime: 'cmake --version' },
                     ...Array.dedupe(cached.flatMap(({ toolchain }) => Array.fromNullishOr(toolchain))).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', normalizePath(relative(context.workspaceRoot, PROBE))]) })),
                     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),
