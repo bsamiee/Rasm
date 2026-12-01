@@ -24,6 +24,7 @@ const TIDY = /^CMAKE_(?:C|CXX|OBJC|OBJCXX)_CLANG_TIDY$/u;
 const DISABLING = /^CMAKE_DISABLE_FIND_PACKAGE_(?<name>.+)$/u;
 const WORKING = '$env{PWD}';
 const MACRO = /\$(?<space>env|penv)?\{(?<name>\w+)\}/gu;
+const REFERENCE = /\$(?:ENV|CACHE)?\{/u;
 const TOKEN = /#\[(?<comment>=*)\[[\s\S]*?\]\k<comment>\]|#[^\n]*|\[(?<bracket>=*)\[[\s\S]*?\]\k<bracket>\]|"(?<quoted>(?:\\[\s\S]|[^"\\])*)"|(?<head>[A-Za-z_]\w*)[ \t]*\(|[^\s()#"]+|[()]/gu;
 const SPENCER = /\\(?<escaped>[\s\S])|\[(?<members>\^?[\]-]?[^\]]*)\]|[{}\]]/gu;
 const HOST = { hostSystemName: process.platform === 'win32' ? 'Windows' : type(), pathListSep: delimiter };
@@ -207,8 +208,9 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     const chains = new Map(configurePresets.map(({ name }, at) => [name, inheriting.pipe(Graph.dfs({ start: [at] }), Graph.values, Array.fromIterable)] as const));
     const conditionOf = (name: string): Option.Option<Condition> => Option.flatMap(Option.fromUndefinedOr(byName.get(name)), ({ condition, inherits = [] }) => (condition === undefined ? Array.findFirst(Array.ensure(inherits), conditionOf) : Option.fromNullOr(condition)));
     const workflows = yield* Effect.filterMapEffect(
-        workflowPresets.flatMap(({ name, steps }) => Array.fromNullishOr(step(steps, 'configure')).map((configure) => ({ name, steps, configure }))),
-        Effect.fnUntraced(function* ({ name, steps, configure }) {
+        workflowPresets,
+        Effect.fnUntraced(function* ({ name, steps }) {
+            const { name: configure } = yield* Effect.mapError(Effect.fromOption(Option.filter(Array.head(steps), (first) => first.type === 'configure')), () => new Cause.UnknownError(steps, `${presets} lists workflow preset ${name} opening with no configure step, which cmake refuses`));
             const chain = yield* Effect.mapError(Effect.fromNullishOr(chains.get(configure)), () => new Cause.UnknownError(configure, `${presets} lists workflow preset ${name} configuring through ${configure}, a configure preset it does not define, which cmake refuses`));
             const environment = Record.filter(INHERITED.combineAll(chain.map((preset) => preset.environment ?? {})), Predicate.isString);
             const variables = INHERITED.combineAll(chain.map(({ cacheVariables = {} }) => cacheVariables));
@@ -264,7 +266,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             Array.findFirst(above(folder), (at) => folders.has(at)),
             () => root,
         );
-    const defined = Record.fromEntries(invoked.filter(({ name }) => DEFINING.has(name)).flatMap(({ folder, args }) => Array.take(args, 1).map(({ value }) => [value, owner(folder)] as const)));
+    const defined = Record.fromEntries(invoked.filter(({ name }) => DEFINING.has(name)).flatMap(({ folder, args }) => Option.toArray(Option.filter(Array.head(args), ({ value }) => !REFERENCE.test(value))).map(({ value }) => [value, owner(folder)] as const)));
     const linked = Map.groupBy(
         invoked.flatMap(({ file, folder, args }) => {
             const from = Option.getOrElse(
