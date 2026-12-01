@@ -91,17 +91,18 @@
     <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
 
     <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration" Condition="'@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))' != ''">
-        <MSBuild Projects="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework;RuntimeIdentifier">
+        <MSBuild Projects="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework;RuntimeIdentifier" SkipNonexistentTargets="true">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedPlatform" />
         </MSBuild>
         <ItemGroup>
-            <_HostPlatform Include="@(_ReferencedPlatform)" Condition="$([MSBuild]::IsOSPlatform('%(Identity)'))" />
+            <_HostPlatform Include="@(_ReferencedPlatform)" Condition="'@(_ReferencedPlatform)' != '' and $([MSBuild]::IsOSPlatform('%(Identity)'))" />
         </ItemGroup>
         <PropertyGroup>
+            <_StatedReferences>;@(_ReferencedPlatform->'%(MSBuildSourceProjectFile)');</_StatedReferences>
             <_HostedReferences>;@(_HostPlatform->'%(MSBuildSourceProjectFile)');</_HostedReferences>
         </PropertyGroup>
         <ItemGroup>
-            <ProjectReference Remove="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' == 'false' and !$(_HostedReferences.Contains(';%(ProjectReference.FullPath);'))" />
+            <ProjectReference Remove="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' == 'false' and $(_StatedReferences.Contains(';%(ProjectReference.FullPath);')) and !$(_HostedReferences.Contains(';%(ProjectReference.FullPath);'))" />
         </ItemGroup>
     </Target>
 
