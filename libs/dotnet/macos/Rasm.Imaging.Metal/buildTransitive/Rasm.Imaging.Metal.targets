@@ -18,7 +18,34 @@
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != ''" />
     </ItemGroup>
 
+    <ItemGroup Label="Metal Codes" Condition="'$(EmbedMetalLibrary)' == 'true' and '@(MetalCodes)' != ''">
+        <_MetalCodesTool Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
+        <NxRuntimeInput Include="@(_MetalCodesTool)" />
+        <FileWrites Include="$(IntermediateOutputPath)MetalCodes.g.cs;$(IntermediateOutputPath)MetalCodes.inputs" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ListMetalCodesInputs">
+        <Exec Command="%(_MetalCodesTool.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" ItemName="_MetalCodesToolVersion" />
+        </Exec>
+        <WriteLinesToFile File="$(IntermediateOutputPath)MetalCodes.inputs" Lines="@(MetalCodes->'%(FullPath)');@(_MetalCodesToolVersion)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    </Target>
+
+    <Target Name="GenerateMetalCodes" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalCodesInputs" Condition="'@(_MetalCodesTool)' != ''" Inputs="@(MetalCodes);$(IntermediateOutputPath)MetalCodes.inputs;$(MSBuildThisFileFullPath)" Outputs="$(IntermediateOutputPath)MetalCodes.g.cs">
+        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_MetalCodesResources" />
+        </Exec>
+        <PropertyGroup>
+            <_MetalCodesEnvironment>DYLD_FALLBACK_LIBRARY_PATH=$([MSBuild]::NormalizeDirectory('$(_MetalCodesResources)', '..', '..'))</_MetalCodesEnvironment>
+        </PropertyGroup>
+        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_MetalCodesResources)&quot; --config types=unix --generate generated-code=type --generate enum-member-type-name=false --generate file-scoped-namespaces @(MetalCodes->'--file &quot;%(FullPath)&quot;', ' ') --namespace $(RootNamespace) --with-access-specifier &quot;*=Internal&quot; --output &quot;$(IntermediateOutputPath)MetalCodes.g.cs.tmp&quot;" EnvironmentVariables="$(_MetalCodesEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+        <Move SourceFiles="$(IntermediateOutputPath)MetalCodes.g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)MetalCodes.g.cs" />
+        <ItemGroup>
+            <Compile Include="$(IntermediateOutputPath)MetalCodes.g.cs" />
+        </ItemGroup>
+    </Target>
 
     <Target Name="ListMetalInputs">
         <Error Condition="!$([MSBuild]::IsOSPlatform('OSX'))" Text="$(MSBuildProjectName) compiles @(MetalSource->Count()) Metal sources with xcrun, which a $(NETCoreSdkRuntimeIdentifier) host lacks" />

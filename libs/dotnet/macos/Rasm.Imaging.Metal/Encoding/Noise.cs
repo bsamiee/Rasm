@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 
 namespace Rasm.Imaging.Metal.Encoding;
@@ -14,14 +13,14 @@ public readonly record struct NoiseTerms(
 
     public static NoiseTerms Of(NoiseBasis basis) =>
         basis.Switch(
-            new NoiseTerms { ScaleX = 1f, ScaleY = 1f, Basis = KernelCodes.Code(basis) },
+            new NoiseTerms { ScaleX = 1f, ScaleY = 1f, Basis = basis.Code },
             perlin: static (terms, perlin) => terms with {
                 Octaves = perlin.Octaves,
                 Distortion = perlin.Distortion,
                 First = perlin.Offset,
                 Second = perlin.Gain,
                 Dimensions = perlin.Dimensions.Key,
-                Variant = KernelCodes.Ordinal(Fractal.Items, perlin.Fractal),
+                Variant = perlin.Fractal.Code,
             },
             voronoi: static (terms, voronoi) => terms with {
                 Octaves = voronoi.Noise.Octaves,
@@ -29,7 +28,7 @@ public readonly record struct NoiseTerms(
                 Second = voronoi.Noise.Randomness,
                 Third = voronoi.Noise.Smoothness,
                 Dimensions = voronoi.Noise.Dimensions.Key,
-                Variant = KernelCodes.Ordinal(VoronoiFeature.Items, voronoi.Noise.Feature),
+                Variant = voronoi.Noise.Feature.Code,
             },
             gabor: static (terms, gabor) => terms with {
                 First = gabor.Frequency,
@@ -48,8 +47,8 @@ public readonly record struct NoiseTerms(
                 First = (float)wave.Phase.Radians.ToDouble(),
                 Second = wave.DetailScale,
                 Dimensions = wave.Dimensions.Key,
-                Variant = KernelCodes.Ordinal(WaveForm.Items, wave.Form),
-                Profile = KernelCodes.Ordinal(WaveProfile.Items, wave.Profile),
+                Variant = wave.Form.Code,
+                Profile = wave.Profile.Code,
             },
             white: static (terms, white) => terms with { Dimensions = white.Dimensions.Key });
 }

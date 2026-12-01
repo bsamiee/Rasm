@@ -60,6 +60,10 @@
         <Using Include="Rasm.Telemetry.Api" />
     </ItemGroup>
 
+    <ItemGroup Label="Metal">
+        <MetalCodes Include="Shaders/Codes.h" />
+    </ItemGroup>
+
     <ItemGroup Label="Package Files">
         <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
         <None Include="Shaders/*.h" Pack="true" PackagePath="Shaders/" />
