@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "rhino/runtime/runtime.h"
 
 #ifdef __cplusplus
@@ -12,22 +15,76 @@ typedef enum RasmRhinoEventKind {
     RasmRhinoEventKindUpdateObjectMesh,
     RasmRhinoEventKindDeleteLayerCheck,
     RasmRhinoEventKindAliasTable,
+    RasmRhinoEventKindObjectReplaced,
+    RasmRhinoEventKindTransformObject,
+    RasmRhinoEventKindAfterTransformObject,
+    RasmRhinoEventKindChangeObjectSelectState,
+    RasmRhinoEventKindSetActiveDetailObject,
+    RasmRhinoEventKindDisplayModeChanged,
+    RasmRhinoEventKindDisplayModeSettingsChanged,
+    RasmRhinoEventKindBeforePostReadViewUpdate,
+    RasmRhinoEventKindAfterPostReadViewUpdate,
+    RasmRhinoEventKindIsIdle,
+    RasmRhinoEventKindModelessUserInterfaceDocChanged,
+    RasmRhinoEventKindTargetDocChanged,
+    RasmRhinoEventKindPlugInSettingsChanged,
+    RasmRhinoEventKindUiFileOpen,
+    RasmRhinoEventKindUiFileClosed,
+    RasmRhinoEventKindUiFileMacroNew,
+    RasmRhinoEventKindUiFileMacroDelete,
+    RasmRhinoEventKindUiFileMacroModified,
+    RasmRhinoEventKindMainLoop,
+    RasmRhinoEventKindViewModified,
+    RasmRhinoEventKindDocUserStringChanged,
+    RasmRhinoEventKindPageViewPropertiesChanged,
+    RasmRhinoEventKindViewEnableDrawingChanged,
+    RasmRhinoEventKindObjectAnalysisModeChanged,
+    RasmRhinoEventKindDocSectionStyleTableChanged,
+    RasmRhinoEventKindDocMarkupTableChanged,
+    RasmRhinoEventKindDocMarkupViewChanged,
+    RasmRhinoEventKindDocPageViewGroupTableChanged,
+    RasmRhinoEventKindWorksessionFile,
+    RasmRhinoEventKindLazyTimer,
     RasmRhinoEventKindRenderingSettingsChanged,
     RasmRhinoEventKindPostEffectSettingsChanged,
     RasmRhinoEventKindDisplayUpdateBegin,
     RasmRhinoEventKindDisplayUpdateEnded,
+    RasmRhinoEventKindUndoRedoBegin,
+    RasmRhinoEventKindUserDataTransformed,
+    RasmRhinoEventKindSelectionChanged,
+    RasmRhinoEventKindContentRenaming,
     RasmRhinoEventKindContentNotesChanging,
     RasmRhinoEventKindContentNotesChanged,
     RasmRhinoEventKindContentTagsChanging,
     RasmRhinoEventKindContentTagsChanged,
+    RasmRhinoEventKindContentSelection,
+    RasmRhinoEventKindContentAutoDeletion,
+    RasmRhinoEventKindContentAddedByUser,
+    RasmRhinoEventKindContentFilterChanged,
+    RasmRhinoEventKindContentBlossomBegin,
+    RasmRhinoEventKindContentBlossomEnd,
+    RasmRhinoEventKindContentGroupIdChanged,
+    RasmRhinoEventKindFactoryAdded,
+    RasmRhinoEventKindAllFactoriesAdded,
+    RasmRhinoEventKindFactoryDeleting,
+    RasmRhinoEventKindFactoryDeleted,
+    RasmRhinoEventKindRhinoSettingsChanged,
     RasmRhinoEventKindRenderingFinished,
     RasmRhinoEventKindRenderEngineStateChanged,
+    RasmRhinoEventKindTextureMappingTable,
     RasmRhinoEventKindModifyObjectTextureMapping,
+    RasmRhinoEventKindCustomRenderMeshesChanged,
     RasmRhinoEventKindDecalAdded,
     RasmRhinoEventKindDecalDeleted,
     RasmRhinoEventKindDecalModified,
-    RasmRhinoEventKindDisplayModeSettingsChanged,
-    RasmRhinoEventKindBeforePostReadViewUpdate,
+    RasmRhinoEventKindAsynchronousBakingCompleted,
+    RasmRhinoEventKindPostEffectParamChanged,
+    RasmRhinoEventKindDecalUserDataTransformed,
+    RasmRhinoEventKindRenderWindowChannel,
+    RasmRhinoEventKindRenderWindowSessionState,
+    RasmRhinoEventKindRenderWindowPostEffectProgress,
+    RasmRhinoEventKindRenderWindowHistogram,
+    RasmRhinoEventKindRenderWindowPostEffectOnOff,
 } RasmRhinoEventKind;
 
 typedef enum RasmRhinoHeadlessFlagBits {
@@ -36,25 +93,6 @@ typedef enum RasmRhinoHeadlessFlagBits {
 } RasmRhinoHeadlessFlagBits;
 
 typedef uint32_t RasmRhinoHeadlessFlags;
-
-typedef enum RasmRhinoMeshType {
-    RasmRhinoMeshTypeDefault,
-    RasmRhinoMeshTypeRender,
-    RasmRhinoMeshTypeAnalysis,
-    RasmRhinoMeshTypePreview,
-    RasmRhinoMeshTypeAny,
-} RasmRhinoMeshType;
-
-typedef enum RasmRhinoLayerDeletion {
-    RasmRhinoLayerDeletionNone,
-    RasmRhinoLayerDeletionAll,
-    RasmRhinoLayerDeletionListed,
-} RasmRhinoLayerDeletion;
-
-typedef enum RasmRhinoPrompt {
-    RasmRhinoPromptQuiet,
-    RasmRhinoPromptAllowed,
-} RasmRhinoPrompt;
 
 typedef enum RasmRhinoAliasEvent {
     RasmRhinoAliasEventAdded,
@@ -66,111 +104,51 @@ typedef enum RasmRhinoAliasEvent {
 } RasmRhinoAliasEvent;
 
 typedef enum RasmRhinoRenderingInfo {
-    RasmRhinoRenderingInfoDithering = 2,
-    RasmRhinoRenderingInfoCustomReflectiveEnvironment = 7,
-    RasmRhinoRenderingInfoRhinoSettings = 8,
-    RasmRhinoRenderingInfoRenderChannels = 9,
-    RasmRhinoRenderingInfoSafeFrame = 10,
-    RasmRhinoRenderingInfoGroundPlane = 11,
-    RasmRhinoRenderingInfoSkylight = 12,
-    RasmRhinoRenderingInfoSun = 13,
-    RasmRhinoRenderingInfoBackgroundEnvironment = 14,
-    RasmRhinoRenderingInfoCustomSkylightEnvironment = 15,
-    RasmRhinoRenderingInfoGammaLinearWorkflow = 16,
-    RasmRhinoRenderingInfoPostEffects = 17,
+    RasmRhinoRenderingInfoDithering,
+    RasmRhinoRenderingInfoCustomReflectiveEnvironment,
+    RasmRhinoRenderingInfoRhinoSettings,
+    RasmRhinoRenderingInfoRenderChannels,
+    RasmRhinoRenderingInfoSafeFrame,
+    RasmRhinoRenderingInfoGroundPlane,
+    RasmRhinoRenderingInfoSkylight,
+    RasmRhinoRenderingInfoSun,
+    RasmRhinoRenderingInfoBackgroundEnvironment,
+    RasmRhinoRenderingInfoCustomSkylightEnvironment,
+    RasmRhinoRenderingInfoGammaLinearWorkflow,
+    RasmRhinoRenderingInfoPostEffects,
 } RasmRhinoRenderingInfo;
 
-typedef enum RasmRhinoRenderResult {
-    RasmRhinoRenderResultCompleted,
-    RasmRhinoRenderResultFailed,
-} RasmRhinoRenderResult;
+typedef enum RasmRhinoRenderMeshChange {
+    RasmRhinoRenderMeshChangeSingleObject,
+    RasmRhinoRenderMeshChangeWholeDocument,
+    RasmRhinoRenderMeshChangeDocumentRenderMeshes,
+} RasmRhinoRenderMeshChange;
 
-typedef enum RasmRhinoRenderEngineState {
-    RasmRhinoRenderEngineStateIdle,
-    RasmRhinoRenderEngineStateBusy,
-} RasmRhinoRenderEngineState;
-
-typedef enum RasmRhinoFileRead {
-    RasmRhinoFileReadOpen,
-    RasmRhinoFileReadMerge,
-} RasmRhinoFileRead;
+typedef enum RasmRhinoContentKind {
+    RasmRhinoContentKindUnset,
+    RasmRhinoContentKindMaterial,
+    RasmRhinoContentKindEnvironment,
+    RasmRhinoContentKindTexture,
+} RasmRhinoContentKind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct RasmRhinoEventWatcherHandle {
-    RasmRhinoHandle handle;
-} RasmRhinoEventWatcherHandle;
-
-typedef struct RasmRhinoUpdateObjectMesh {
-    RasmRhinoObject object;
-    RasmRhinoMeshType mesh_type;
-} RasmRhinoUpdateObjectMesh;
-
-typedef struct RasmRhinoDeleteLayerCheck {
-    const int32_t* _Nullable layer_index_list;
-    size_t count;
-    uint32_t document;
-    RasmRhinoPrompt prompt;
-} RasmRhinoDeleteLayerCheck;
-
-typedef struct RasmRhinoAliasTable {
-    const void* _Nullable old_alias;
-    const void* _Nullable old_macro;
-    RasmRhinoAliasEvent event;
-    int32_t alias_index;
-} RasmRhinoAliasTable;
-
-typedef struct RasmRhinoRenderingSettings {
-    uint32_t document;
-    RasmRhinoRenderingInfo info;
-} RasmRhinoRenderingSettings;
-
-typedef struct RasmRhinoContent {
-    uint32_t document;
-    RasmRhinoUuid id;
-} RasmRhinoContent;
-
-typedef struct RasmRhinoRenderingFinished {
-    RasmRhinoUuid render_session;
-    uint32_t document;
-    RasmRhinoRenderResult result;
-} RasmRhinoRenderingFinished;
-
-typedef struct RasmRhinoDecal {
-    RasmRhinoObject object;
-    uint32_t decal_crc;
-    uint32_t old_decal_crc;
-} RasmRhinoDecal;
-
-typedef struct RasmRhinoPostReadViewUpdate {
-    uint32_t document;
-    RasmRhinoFileRead read;
-} RasmRhinoPostReadViewUpdate;
-
-typedef union RasmRhinoEventInput {
-    RasmRhinoUpdateObjectMesh update_object_mesh;
-    RasmRhinoDeleteLayerCheck delete_layer_check;
-    RasmRhinoAliasTable alias_table;
-    RasmRhinoRenderingSettings rendering_settings;
-    uint32_t document;
-    RasmRhinoContent content;
-    RasmRhinoRenderingFinished rendering_finished;
-    RasmRhinoRenderEngineState render_engine_state;
-    RasmRhinoObject object;
-    RasmRhinoDecal decal;
-    RasmRhinoUuid display_mode;
-    RasmRhinoPostReadViewUpdate post_read_view_update;
-} RasmRhinoEventInput;
-
-typedef struct RasmRhinoEventAnswer {
-    int32_t* _Nullable layer_index_list;
-    RasmRhinoLayerDeletion layer_deletion;
-} RasmRhinoEventAnswer;
-
 typedef struct RasmRhinoEvent {
-    RasmRhinoEventInput input;
-    RasmRhinoEventAnswer* _Nonnull answer;
+    RasmRhinoXform xform;
+    const RasmRhinoUuid* _Nullable ids;
+    const uint32_t* _Nullable numbers;
+    const uint16_t* _Nullable text;
+    int32_t* _Nullable layers;
+    size_t id_count;
+    size_t number_count;
+    size_t text_count;
+    size_t layer_count;
+    RasmRhinoUuid id;
+    uint32_t document;
+    uint32_t value;
+    int32_t index;
     RasmRhinoEventKind kind;
+    uint8_t flag;
 } RasmRhinoEvent;
 
 typedef struct RasmRhinoEventWatcherCallbacks {
@@ -182,13 +160,7 @@ typedef struct RasmRhinoEventWatcherCallbacks {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_watcher_register(
-    RasmRhinoSession* _Nonnull session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoEventWatcherHandle* _Nonnull watcher);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_watcher_unregister(RasmRhinoSession* _Nonnull session, RasmRhinoEventWatcherHandle watcher);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_continuous_main_loop_enable(void);
-
-__attribute__((nothrow)) void rasm_rhino_events_continuous_main_loop_disable(void);
+    RasmRhinoSession* _Nonnull session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoUuid subject, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoHandle* _Nonnull handle);
 
 #ifdef __cplusplus
 }
