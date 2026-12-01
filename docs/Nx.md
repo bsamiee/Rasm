@@ -15,6 +15,7 @@ Plugin globs, `targetDefaults` rows, and what Nx does with each:
 - Root `.gitignore` and root `.nxignore` alone keep a changed file out of `nx affected`
 - `targetDefaults` keys take an array of rows with `filter.projects`, tags included, and merge into inferred targets without creating one
 - Configuration options merge over a target's default options, so plugins state an option in each configuration its default value is wrong for
+- Outputs vary per configuration through `{options.<name>}` alone, and `nx:run-commands` warns of an object option only where a command forwards arguments
 - `"..."` in a `targetDefaults` `dependsOn` keeps the entries a plugin inferred
 - `dependsOn` entries naming projects, by name or pattern, warn "misconfigured" on each task they plan no dependency for
 - `dependsOn` strings of form `<project>:<target>` naming no project warn as a target name holding `:` no project holds
@@ -33,6 +34,7 @@ Task hash contents:
 - Tasks hash executor project files for `@nx/` and `@nrwl/` executors alone, and other workspace executors through an input naming their project
 - Target `dependsOn` and inputs stay out of other tasks' hashes
 - Inputs belong to a target and never to a configuration, and a task hash holds its configuration name and overrides
+- Runtime inputs hash a command's stdout and stderr whatever its exit code, so a probe a host cannot run hashes its refusal
 - `{ fileset, includeIgnored: true }` hashes a gitignored or linked path from disk, and a linked file where it points
 - `includeIgnored` filesets count toward `nx affected` only where they overlap a task's declared outputs
 - Projects owning no tracked file hold no entry in Nx's file map, and a task with inputs reaching one through a graph edge fails to hash
