@@ -482,7 +482,7 @@ internal static class Looks {
                                 style = look.Slant.IfNone(Font.FontStyle.Upright),
                                 stretch = look.Stretch.IfNone(Font.FontStretch.Medium),
                             }),
-                            halo_width = look.HaloWidth.IfNone(0f) + (backdrop.Accessibility.IncreaseContrast ? 0.5f : 0f),
+                            halo_width = look.HaloWidth.IfNone(backdrop.Accessibility.DifferentiateWithoutColor ? 1f : 0f) + (backdrop.Accessibility.IncreaseContrast ? 0.5f : 0f),
                             inset_x = look.Inset.Map(static inset => inset.X).IfNone(0f),
                             inset_y = look.Inset.Map(static inset => inset.Y).IfNone(0f),
                             gap = look.Gap.IfNone(0f),
