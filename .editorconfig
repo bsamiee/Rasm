@@ -58,6 +58,7 @@ csharp_new_line_between_query_expression_clauses = false
 
 # --- [SEVERITY]
 
+dotnet_diagnostic.CA2213.severity = none # Reads disposal only through a call on each field, so an owner disposing its fields through a collection of them reports every field
 dotnet_diagnostic.CA1517.severity = none # Counts foreach over a Span parameter as a read whatever the loop variable's ref kind, so a foreach (ref T x in span) writer gets a ReadOnlySpan fix that fails to compile
 
 [tests/**/*.cs]
