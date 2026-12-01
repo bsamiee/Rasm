@@ -38,7 +38,8 @@ public static class HatchPatterns {
                  (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description) = (HatchPatternFillType.Lines, UnitSystem.Millimeters, false, "");
                  pattern.DeleteAllUserStrings();
              })
-             from lined in Products.Accepted(() => pattern.SetHatchLines([line]) == 1)
+             let lines = Seq(line)
+             from lined in IO.lift(Fault.Unless(pattern.SetHatchLines(lines) == lines.Count, RhinoReason.Declined, (nameof(HatchPattern.SetHatchLines), lines.Count)))
              select lined).Bracket())]);
 
     // --- [PREVIEW]
