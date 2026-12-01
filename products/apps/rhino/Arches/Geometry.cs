@@ -38,12 +38,6 @@ internal sealed partial class ArchSpan {
 
 internal sealed record ArchFrame(Plane Plane, double Length) {
     public Point3d At(System.Numerics.Complex at) => Plane.PointAt(at.Real * Length, at.Imaginary * Length);
-
-    public Curve Drawn(ArchArc arc) {
-        int turn = double.Sign(arc.Sweep);
-        double angle = turn * (arc.Start - arc.Center).Phase;
-        return new ArcCurve(new Arc(new Circle(new Plane(At(arc.Center), Plane.XAxis, turn * Plane.YAxis), arc.Radius * Length), new Interval(angle, angle + double.Abs(arc.Sweep))));
-    }
 }
 
 internal sealed record Haunch(Curve Soffit, Curve Enclosure, Seq<Curve> Extrados);
@@ -63,7 +57,7 @@ internal abstract partial record Intrados {
         public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings) =>
             from soffit in Line(tolerances, frame, Arcs)
             from enclosure in Line(tolerances, frame, Enclosure)
-            from lines in IO.lift(() => Offsets(frame.Length, rings))
+            from lines in IO.lift(Offsets(frame.Length, rings))
             from extrados in Products.Each(lines.Map(line => Line(tolerances, frame, line)))
             select new Haunch(soffit, enclosure, extrados);
 
@@ -72,7 +66,13 @@ internal abstract partial record Intrados {
         private Fin<Seq<Seq<ArchArc>>> Offsets(double length, Seq<double> rings) => Products.Each(rings, (ring, _) => ArchArc.Offset(Enclosure, ring / length));
 
         private static IO<Curve> Line(Tolerances tolerances, ArchFrame frame, Seq<ArchArc> arcs) =>
-            from segments in Products.Many(() => arcs.Map(frame.Drawn))
+            from segments in Products.Many(() => arcs.Map(arc => double.Sign(arc.Sweep) switch {
+                var turn => (turn * (arc.Start - arc.Center).Phase) switch {
+                    var angle => (Curve)new ArcCurve(new Arc(
+                        new Circle(new Plane(frame.At(arc.Center), frame.Plane.XAxis, turn * frame.Plane.YAxis), arc.Radius * frame.Length),
+                        new Interval(angle, angle + double.Abs(arc.Sweep)))),
+                },
+            }))
             from line in CurveConstruction.Joined(tolerances, segments, preserveDirection: true)
             select line;
     }
@@ -119,11 +119,9 @@ internal static class ArchGeometry {
 
     // --- [FORMS]
 
-    public static IO<Curve> Profile(Tolerances tolerances, ArchState arch) => arch.Intrados(tolerances).Whole(tolerances, arch.Frame);
-
     public static IO<Brep> Body(Tolerances tolerances, ArchState arch) =>
         from haunch in arch.Intrados(tolerances).Haunch(tolerances, arch.Frame, arch.Body.Rings)
-        from beds in IO.lift(() => Beds(arch, haunch.Enclosure))
+        from beds in IO.lift(Beds(arch, haunch.Enclosure))
         from soffits in Pieces(tolerances, haunch.Soffit, beds, 0d)
         from backs in Products.Each(haunch.Extrados.Zip(arch.Body.Rings).Map(line => Pieces(tolerances, line.First, beds, line.Second)))
         let sides = arch.Body.Voussoirs / 2

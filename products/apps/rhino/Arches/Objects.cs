@@ -28,7 +28,15 @@ internal sealed class ArchSolid : DefinedBrepObject<ArchSolid, ArchState>, IDefi
 
 internal static class ArchObjects {
     public static ObjectDefinition<ArchState> Definition { get; } =
-        new(ArchState.Codec, static (tolerances, arch) => arch.Form.Geometry(tolerances, arch), static (arch, xform) => arch.Transformed(xform)) {
+        new(ArchState.Codec, static (tolerances, arch) => arch.Form.Geometry(tolerances, arch), static (arch, xform) => (Frame: arch.Span.Frame, Up: xform * arch.Span.Frame.YAxis) switch {
+            var (frame, up) =>
+                from span in ArchSpan.Validated(xform * arch.Span.Start, xform * arch.Span.End, Vector3d.CrossProduct(xform * frame.XAxis, up))
+                let placed = span.Frame
+                let scale = up * placed.YAxis
+                from keystone in arch.Body.Keystone.Traverse(held => Keystone.Validated(held.Width, held.Projection * scale)).As()
+                from body in ArchBody.Validated(arch.Body.Ring * scale, arch.Body.Depth * (xform * frame.ZAxis * placed.ZAxis), arch.Body.Voussoirs, keystone)
+                select arch with { Span = span, Rise = arch.Rise * scale, Body = body },
+        }) {
             Shell = static geometry => geometry switch {
                 Curve curve => new ArchProfile(curve),
                 Brep brep => new ArchSolid(brep),

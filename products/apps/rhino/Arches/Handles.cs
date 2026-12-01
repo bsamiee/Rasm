@@ -18,7 +18,8 @@ internal static class ArchHandles {
         Plane frame = arch.Value.Span.Frame;
         Plane side = arch.Value.Frame.Plane;
         Arch kind = arch.Value.Choice.Arch;
-        WidgetState<ArchState> fitted = arch.Zoom(static held => held, (_, next) => next.Fitted(tolerances));
+        WidgetState<ArchState> fitted = arch.Zoom(static held => held, (_, next) =>
+            next.Form == ArchForm.Body ? next.Intrados(tolerances).Fits(next.Span.Baseline.Length, next.Body.Rings).Map(_ => next) : next);
         Parameter<Arch> type = fitted.Parameter(ArchPrompts.Type, Measures.Choice(kind.Family.Choices, static held => held.Caption), static held => held.Choice.Arch,
             static (held, picked) => held with { Choice = ArchChoice.First(picked) });
         Parameter<Point3d> start = fitted.Parameter("Start", Measures.Point, static held => held.Span.Start,
@@ -63,7 +64,7 @@ internal static class ArchHandles {
         Parameter<double> depth = shell.Parameter("Depth", Measures.Length(Lengths(resolution, double.MinValue, double.MaxValue)), static body => body.Depth,
             static (body, value) => ArchBody.Validated(body.Ring, value, body.Voussoirs, body.Keystone));
         Parameter<bool> keyed = shell.Parameter(nameof(Keystone), Measures.Flag(LabelPair.NoYes.Off, LabelPair.NoYes.On), static body => body.Keystone.IsSome,
-            static (body, held) => ArchBody.Validated(body.Ring, body.Depth, body.Voussoirs, held ? body.Keystone | Some(Keystone.Flush) : None));
+            static (body, held) => ArchBody.Validated(body.Ring, body.Depth, body.Voussoirs, held ? body.Keystone | Some(Keystone.Create(1d, 0d)) : None));
         Option<WidgetState<Keystone>> keystone = shell.Maybe(static body => body.Keystone, static (body, held) => ArchBody.Validated(body.Ring, body.Depth, body.Voussoirs, held));
         Option<Parameter<double>> projection = keystone.Map(held => held.Parameter("Projection", Measures.Length(Lengths(resolution, 0d, double.MaxValue)), static stone => stone.Projection,
             static (stone, value) => Keystone.Validated(stone.Width, value)));
