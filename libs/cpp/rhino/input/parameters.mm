@@ -1153,6 +1153,14 @@ auto stepped(const display::List& list, std::uint32_t component, double value, d
     return std::clamp(rounded(row, row.increment, moved), range.Min(), range.Max());
 }
 
+auto increments_across(const display::List& list, std::uint32_t component) -> double {
+    const RasmRhinoComponent& row = list.rows.components[component];
+    const ON_Interval soft{row.soft.t0, row.soft.t1};
+    const ON_Interval shown = bounded(soft.IsIncreasing() || soft.IsDecreasing() ? soft : range_of(row));
+    const double across = logarithmic(row) ? std::log(shown.Max() / shown.Min()) / std::log((row.range.t0 + row.increment) / row.range.t0) : shown.Length() / row.increment;
+    return std::isfinite(across) && across > 0.0 ? across : 0.0;
+}
+
 auto rest_of(const display::List& list, std::uint32_t component) -> std::optional<double> {
     const std::span<const RasmRhinoScalar> rest = display::slice(list.rows.scalars, list.rows.components[component].rest);
     return rest.empty() ? std::nullopt : std::optional{rest.front().constant};

@@ -542,7 +542,7 @@ auto DefinedUserInterfaceObject<Base>::OnMouseDoubleClick(const CRhinoMouseEvent
 }
 
 template <typename Base>
-auto DefinedUserInterfaceObject<Base>::step(const CRhinoMouseEventArgs& mouse, double lines) -> void {
+auto DefinedUserInterfaceObject<Base>::step(const CRhinoMouseEventArgs& mouse, double delta, bool precise) -> void {
     const std::shared_ptr<Overlay> overlay = overlay_.lock();
     CRhinoDoc* const document = mouse.Document();
     CRhinoViewport* const viewport = mouse.Viewport();
@@ -558,7 +558,7 @@ auto DefinedUserInterfaceObject<Base>::step(const CRhinoMouseEventArgs& mouse, d
         if (!held) {
             return;
         }
-        overlay->gesture = Stepping{.list = focus->part.list, .held = std::move(*held), .mouse = mouse, .component = component, .lines = 0.0, .at = display::Clock::now()};
+        overlay->gesture = Stepping{.list = focus->part.list, .held = std::move(*held), .mouse = mouse, .component = component, .steps = 0.0, .at = display::Clock::now()};
     }
     Stepping& stepping = std::get<Stepping>(overlay->gesture);
     if ((event.phase & NSEventPhaseCancelled) != 0U) {
@@ -566,10 +566,14 @@ auto DefinedUserInterfaceObject<Base>::step(const CRhinoMouseEventArgs& mouse, d
         overlay->gesture = std::monostate{};
         return;
     }
-    stepping.lines += lines;
+    const CRhinoDisplayPipeline* const pipeline = mouse.Pipeline();
+    stepping.steps += precise ? display::span_of(*list, *viewport, pipeline == nullptr ? std::nullopt : this->port_of(*pipeline), focus->part.part)
+                                    .transform([&](double span) { return delta / span * input::increments_across(*list, component); })
+                                    .value_or(0.0)
+                              : delta;
     stepping.at = display::Clock::now();
-    const double whole = std::trunc(stepping.lines);
-    stepping.lines -= whole;
+    const double whole = std::trunc(stepping.steps);
+    stepping.steps -= whole;
     if (whole != 0.0) {
         static_cast<void>(input::move(*list, stepping.held, component, input::stepped(*list, component, list->values[component].current, whole)));
         display::redraw(*list);
@@ -594,7 +598,7 @@ template <typename Base>
 auto DefinedUserInterfaceObject<Base>::OnMouseWheel(const CRhinoMouseEventArgs& mouse, int delta) -> void {
     Base::OnMouseWheel(mouse, delta);
     const ProtectedRegion region;
-    step(mouse, static_cast<double>(delta > 0) - static_cast<double>(delta < 0));
+    step(mouse, static_cast<double>(delta > 0) - static_cast<double>(delta < 0), false);
 }
 
 template <typename Base>
@@ -602,7 +606,9 @@ auto DefinedUserInterfaceObject<Base>::OnTrackpadScroll(const CRhinoMouseEventAr
     Base::OnTrackpadScroll(mouse, horizontal, vertical);
     const ProtectedRegion region;
     NSEvent* const event = NSApp.currentEvent;
-    step(mouse, event.type == NSEventTypeScrollWheel ? static_cast<double>(event.deltaY) : static_cast<double>(vertical));
+    const bool wheel = event.type == NSEventTypeScrollWheel;
+    const bool precise = wheel && event.hasPreciseScrollingDeltas;
+    step(mouse, precise ? static_cast<double>(event.scrollingDeltaY) : wheel ? static_cast<double>(event.deltaY) : static_cast<double>(vertical), precise);
 }
 
 template <typename Base>

@@ -110,7 +110,7 @@ struct Stepping {
     input::Held held;
     CRhinoMouseEventArgs mouse;
     std::uint32_t component;
-    double lines;
+    double steps;
     display::Clock::time_point at;
 };
 
@@ -168,7 +168,7 @@ protected:
 
     auto hover(std::optional<Part> hit) -> bool;
 
-    auto step(const CRhinoMouseEventArgs& mouse, double lines) -> void;
+    auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise) -> void;
 
     auto take(CRhinoDoc& document, Part part, FocusReason reason) -> void;
 

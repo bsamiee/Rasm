@@ -189,6 +189,8 @@ auto move(display::List& list, Held& held, std::uint32_t component, double value
 
 auto stepped(const display::List& list, std::uint32_t component, double value, double steps) -> double;
 
+auto increments_across(const display::List& list, std::uint32_t component) -> double;
+
 auto rest_of(const display::List& list, std::uint32_t component) -> std::optional<double>;
 
 // --- [TEXT]
