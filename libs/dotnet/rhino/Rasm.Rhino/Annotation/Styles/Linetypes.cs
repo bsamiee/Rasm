@@ -24,7 +24,7 @@ public static class Linetypes {
 
     // --- [ROWS]
 
-    public static TableKind<Linetype> Kind { get; } = TableKinds.Linetypes with { Unchanged = Some<Func<Linetype, Linetype, bool>>(Unchanged) };
+    public static TableKind<Linetype> Kind { get; } = TableKinds.Linetypes with { Unchanged = Some(Unchanged) };
 
     public static TableKind<Linetype> References { get; } = Kind with { Add = static (doc, row) => doc.Linetypes.AddReferenceLinetype(row) };
 
@@ -53,7 +53,7 @@ public static class Linetypes {
         }).Strict();
 
     private static RowEdit<Linetype> SetSegments(Seq<double> segments) {
-        return new(Steps.Of<Linetype>(row => Held(row) || (!segments.IsEmpty && row.SetSegments(segments))), Some<Func<Linetype, bool>>(Held));
+        return new(Steps.Of<Linetype>(row => Held(row) || (!segments.IsEmpty && row.SetSegments(segments))), Some(Held));
 
         bool Held(Linetype row) => Segments(row) == segments;
     }
@@ -67,7 +67,7 @@ public static class Linetypes {
                 row.SetTaper(startWidth, waist.IfNone(Point2d.Unset), endWidth);
                 return Held(row);
             }),
-            Some<Func<Linetype, bool>>(Held));
+            Some(Held));
 
         bool Held(Linetype row) => Taper(row) == points;
     }
