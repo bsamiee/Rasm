@@ -57,7 +57,13 @@ function(set_member_options)
         list(APPEND folders ${nested})
         set_property(TARGET ${targets} APPEND PROPERTY COMPILE_OPTIONS ${compile})
         set_property(TARGET ${targets} APPEND PROPERTY INTERFACE_COMPILE_OPTIONS "$<BUILD_LOCAL_INTERFACE:${compile}>")
-        set_property(TARGET ${targets} APPEND PROPERTY LINK_OPTIONS "$<$<AND:$<PLATFORM_ID:Darwin>,$<STREQUAL:$<TARGET_PROPERTY:TYPE>,SHARED_LIBRARY>>:LINKER:-exported_symbol,_rasm_*>")
+        set_property(
+            TARGET ${targets}
+            APPEND
+            PROPERTY
+                LINK_OPTIONS
+                    "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,SHARED_LIBRARY>:$<$<PLATFORM_ID:Darwin>:LINKER:-exported_symbol,_rasm_*>$<$<PLATFORM_ID:Linux>:LINKER:--version-script=${CMAKE_BINARY_DIR}/exports.map>>"
+        )
         foreach(target IN LISTS targets)
             get_target_property(type ${target} TYPE)
             get_target_property(interface ${target} VERIFY_INTERFACE_HEADER_SETS)
@@ -93,6 +99,9 @@ function(set_member_options)
         endforeach()
     endwhile()
 endfunction()
+if(LINUX)
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/exports.map" CONTENT "{\n    global: rasm_*;\n    local: *;\n};\n" @ONLY)
+endif()
 cmake_language(DEFER CALL set_member_options)
 
 # --- [CPACK] ----------------------------------------------------------------------------
@@ -105,6 +114,9 @@ endif()
 
 set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+foreach(component IN ITEMS MAJOR MINOR PATCH)
+    set(CPACK_PACKAGE_VERSION_${component} "${PROJECT_VERSION_${component}}")
+endforeach()
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "${PROJECT_DESCRIPTION}")
 set(CPACK_PACKAGE_HOMEPAGE_URL "${PROJECT_HOMEPAGE_URL}")
 set(CPACK_SYSTEM_NAME "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")

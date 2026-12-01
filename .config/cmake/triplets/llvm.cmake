@@ -16,10 +16,12 @@ endif()
 
 set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE static)
-set(VCPKG_BUILD_TYPE release)
+if(NOT CMAKE_HOST_WIN32)
+    set(VCPKG_BUILD_TYPE release)
+endif()
 
 # --- [TOOLCHAIN]
 
 set(VCPKG_ENV_PASSTHROUGH_UNTRACKED PATH)
-set(VCPKG_HASH_ADDITIONAL_FILES "${CMAKE_CURRENT_LIST_DIR}/../hardening.cmake")
+set(VCPKG_HASH_ADDITIONAL_FILES "${CMAKE_CURRENT_LIST_DIR}/../toolchain.cmake" "${CMAKE_CURRENT_LIST_DIR}/../hardening.cmake" "${CMAKE_CURRENT_LIST_DIR}/../../xcode.xcconfig")
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/../toolchains/llvm.cmake")
