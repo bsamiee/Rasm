@@ -1,8 +1,5 @@
 #include "rhino/grips/grips.h"
 
-#import <AppKit/NSApplication.h>
-#import <AppKit/NSEvent.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -26,14 +23,6 @@
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::grips {
-
-namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr auto pressed_events = std::to_array<NSEventType>({NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged, NSEventTypeLeftMouseUp});
-
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -187,11 +176,9 @@ private:
         if (!shown || !viewport || m_owner_object == nullptr) {
             return;
         }
-        if (const auto stale = std::ranges::find(held_, std::optional{part}, &input::Hold::part); stale != held_.end()) {
-            input::cancel(*shown->list, std::move(*stale), now);
-            held_.erase(stale);
-        }
-        if (std::expected<input::Hold, Refusal> pressed = input::press(shown->list, part, *viewport, grips::pointer_of(*viewport, at, getter(), now), m_owner_object->DocumentRuntimeSerialNumber());
+        const std::optional<input::Pointer> pointer = input::pointer_at(*viewport, at, getter(), now);
+        if (std::expected<input::Hold, Refusal> pressed =
+                pointer ? input::press(shown->list, part, *viewport, *pointer, m_owner_object->DocumentRuntimeSerialNumber()) : std::unexpected{Refusal::Missing};
             pressed) {
             held_.push_back(*std::move(pressed));
         }
@@ -216,8 +203,9 @@ private:
             }
             carry();
             for (const DefinedGrip& grip : moved) {
-                if (const auto held = std::ranges::find(held_, std::optional{grip.part()}, &input::Hold::part); held != held_.end()) {
-                    input::move(list, *held, *viewport, grips::pointer_of(*viewport, grip.GripLocation(), getter(), now));
+                const auto held = std::ranges::find(held_, std::optional{grip.part()}, &input::Hold::part);
+                if (const std::optional<input::Pointer> pointer = held == held_.end() ? std::nullopt : input::pointer_at(*viewport, grip.GripLocation(), getter(), now)) {
+                    input::move(list, *held, *viewport, *pointer);
                 }
             }
         }
@@ -372,25 +360,6 @@ auto State::release(unsigned int document, const ON_UUID& object) noexcept -> vo
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto pointer_of(const CRhinoViewport& viewport, const ON_3dPoint& at, std::optional<const CRhinoGetPoint&> getter, display::Clock::time_point now) -> input::Pointer {
-    ON_Xform screen;
-    const ON_3dPoint pixel = viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * at : ON_3dPoint::UnsetPoint;
-    ON_Line ray;
-    static_cast<void>(viewport.VP().GetFrustumLine(pixel.x, pixel.y, ray));
-    double number = 0.0;
-    NSEvent* const event = NSApp.currentEvent;
-    return {
-        .point = at,
-        .ray = ray,
-        .pixel = ON_2dPoint{pixel.x, pixel.y},
-        .snap = getter.and_then([](const CRhinoGetPoint& held) { return held.SnapEvent().m_snap_mode == CRhinoAppSettings::os_none ? std::nullopt : std::optional{held.SnapEvent()}; }),
-        .typed = getter && getter->NumberPreview(&number) ? std::optional{number} : std::nullopt,
-        .pressure = event != nil && std::ranges::contains(pressed_events, event.type) ? std::optional{static_cast<double>(event.pressure)} : std::nullopt,
-        .at = now,
-        .modifiers = static_cast<std::uint32_t>(event == nil ? 0U : event.modifierFlags),
-    };
-}
 
 auto grips_of(std::weak_ptr<display::State> display, RasmRhinoHandle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
     -> std::unique_ptr<CRhinoObjectGrips> {

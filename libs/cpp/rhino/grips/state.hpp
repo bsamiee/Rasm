@@ -54,8 +54,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto pointer_of(const CRhinoViewport& viewport, const ON_3dPoint& at, std::optional<const CRhinoGetPoint&> getter, display::Clock::time_point now) -> input::Pointer;
-
 auto grips_of(std::weak_ptr<display::State> display, RasmRhinoHandle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
     -> std::unique_ptr<CRhinoObjectGrips>;
 

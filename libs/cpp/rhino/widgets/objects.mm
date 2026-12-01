@@ -123,14 +123,14 @@ auto edit_values(const CRhinoDoc& document, const display::ListAccess& shown, st
     display::List& list = *shown.list;
     const RasmRhinoPart& part = list.rows.parts[index];
     const std::optional<const CRhinoDoc&> held_document{document};
-    const CRhinoView* const view = document.ActiveView();
-    std::expected<input::Hold, Refusal> pressed = part.input.kind != RasmRhinoInputKindHold ? input::press(shown.list, std::span{&part.input.component, 1U}, document.RuntimeSerialNumber())
-                                                  : view == nullptr ? std::expected<input::Hold, Refusal>{std::unexpected{Refusal::Missing}}
-                                                                    : input::press(shown.list,
-                                                                                   index,
-                                                                                   view->ActiveViewport(),
-                                                                                   grips::pointer_of(view->ActiveViewport(), display::viewless(list, now).placements[index].origin, std::nullopt, now),
-                                                                                   document.RuntimeSerialNumber());
+    std::expected<input::Hold, Refusal> pressed = part.input.kind != RasmRhinoInputKindHold
+                                                      ? input::press(shown.list, std::span{&part.input.component, 1U}, document.RuntimeSerialNumber())
+                                                      : present(document.ActiveView(), Refusal::Missing).and_then([&](const CRhinoView& view) {
+                                                            const CRhinoViewport& viewport = view.ActiveViewport();
+                                                            const std::optional<input::Pointer> pointer =
+                                                                input::pointer_at(viewport, display::viewless(list, now).placements[index].origin, std::nullopt, now);
+                                                            return pointer ? input::press(shown.list, index, viewport, *pointer, document.RuntimeSerialNumber()) : std::unexpected{Refusal::Missing};
+                                                        });
     if (!pressed) {
         return CRhinoCommand::failure;
     }

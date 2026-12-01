@@ -161,10 +161,8 @@ auto modifiers_of(NSEvent* event) -> std::uint32_t { return static_cast<std::uin
 
 auto pressure_of(NSEvent* event) -> std::optional<double> { return event.type == NSEventTypeLeftMouseDragged ? std::optional{static_cast<double>(event.pressure)} : std::nullopt; }
 
-auto pointer_at(const CRhinoViewport& viewport, ON_2iPoint window, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, display::Clock::time_point now)
+auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint pixel, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, display::Clock::time_point now)
     -> std::optional<Pointer> {
-    const ON_2iPoint port = port_of(viewport, window);
-    const ON_2dPoint pixel{static_cast<double>(port.x), static_cast<double>(port.y)};
     ON_Line ray;
     if (!viewport.VP().GetFrustumLine(pixel.x, pixel.y, ray)) {
         return std::nullopt;
@@ -180,6 +178,12 @@ auto pointer_at(const CRhinoViewport& viewport, ON_2iPoint window, std::optional
         .at = now,
         .modifiers = modifiers_of(event),
     };
+}
+
+auto pointer_in(const CRhinoViewport& viewport, ON_2iPoint window, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, display::Clock::time_point now)
+    -> std::optional<Pointer> {
+    const ON_2iPoint port = port_of(viewport, window);
+    return pointer_through(viewport, ON_2dPoint{static_cast<double>(port.x), static_cast<double>(port.y)}, point, getter, event, now);
 }
 
 auto show(const Pane& pane) -> void {
@@ -215,14 +219,14 @@ auto DefinedDrag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint&
 }
 
 auto DefinedDrag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void {
-    pointer_ = pixel == nullptr ? std::nullopt : pointer_at(viewport, *pixel, point, *this, NSApp.currentEvent, display::Clock::now());
+    pointer_ = pixel == nullptr ? std::nullopt : pointer_in(viewport, *pixel, point, *this, NSApp.currentEvent, display::Clock::now());
     if (const std::optional<const Settings&> settings = pointer_.and_then([&](const Pointer& pointer) { return subject_.on_press(viewport, pointer); })) {
         apply(*settings, *this);
     }
 }
 
 auto DefinedDrag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void {
-    pointer_ = pixel == nullptr ? std::nullopt : pointer_at(viewport, *pixel, point, *this, NSApp.currentEvent, display::Clock::now());
+    pointer_ = pixel == nullptr ? std::nullopt : pointer_in(viewport, *pixel, point, *this, NSApp.currentEvent, display::Clock::now());
     CRhinoGetXform::OnMouseMove(viewport, flags, point, pixel);
     if (const std::optional<Pane> pane = subject_.pane()) {
         show(*pane);
@@ -506,7 +510,7 @@ auto change_by(Gesture& gesture,
                Next next) -> bool {
     if (!gesture.held) {
         const std::optional<ON_2iPoint> window = view.and_then([event](const CRhinoView& shown) { return window_of(shown, event); });
-        const std::optional<Pointer> pointer = window.and_then([&](ON_2iPoint at) { return pointer_at(view->ActiveViewport(), at, std::nullopt, std::nullopt, event, now); });
+        const std::optional<Pointer> pointer = window.and_then([&](ON_2iPoint at) { return pointer_in(view->ActiveViewport(), at, std::nullopt, std::nullopt, event, now); });
         if (std::expected<Hold, Refusal> made = pointer ? press(list, part, view->ActiveViewport(), *pointer, view->ActiveViewport().DocumentRuntimeSerialNumber()) : std::unexpected{Refusal::Missing};
             made) {
             gesture.held.emplace(*std::move(made));
@@ -618,6 +622,11 @@ auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, disp
         .at = now,
         .modifiers = modifiers_of(event),
     };
+}
+
+auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, display::Clock::time_point now) -> std::optional<Pointer> {
+    ON_Xform screen;
+    return viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? pointer_through(viewport, ON_2dPoint{screen * point}, point, getter, NSApp.currentEvent, now) : std::nullopt;
 }
 
 // --- [EVENTS]

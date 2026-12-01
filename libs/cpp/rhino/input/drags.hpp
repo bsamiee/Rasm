@@ -204,6 +204,8 @@ auto modifiers() -> std::uint32_t;
 
 auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, display::Clock::time_point now) -> Pointer;
 
+auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, display::Clock::time_point now) -> std::optional<Pointer>;
+
 // --- [GETTERS]
 
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void;
