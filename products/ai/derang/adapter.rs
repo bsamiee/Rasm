@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::{env, io};
 
+use backon::{ConstantBuilder, Retryable as _};
 use camino::{Utf8Path, Utf8PathBuf};
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
@@ -107,6 +108,7 @@ enum Suspend {
 const BUILD_ROOT: &str = "/_/";
 pub(crate) const CODE: &str = "com.microsoft.VSCode";
 pub(crate) const LOOPBACK: &str = "127.0.0.1";
+const POLL: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(100)).without_max_times();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -506,18 +508,10 @@ impl Target {
         Step::Remote
             .run(&environment.folder, &environment.variables, &[python.as_str(), "-c", "import sys; sys.remote_exec(int(sys.argv[1]), sys.argv[2])", self.pid.to_string().as_str(), script.as_str()])
             .await?;
-        let mut ticks = time::interval(Duration::from_millis(100));
-        let read = time::timeout(INJECTED, async {
-            loop {
-                ticks.tick().await;
-                match fs_err::tokio::read(&answer).await {
-                    Ok(bytes) => return Ok(bytes),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                    Err(source) => return Err(Reason::Unreadable.by(&answer, source)),
-                }
-            }
-        });
-        let bytes = read.await.map_err(|source| Reason::Timeout.by(format_args!("process {} ran no Python in {} s, blocked in a call", self.pid, INJECTED.as_secs()), source))??;
+        let read = (|| fs_err::tokio::read(&answer)).retry(POLL).when(|error| error.kind() == io::ErrorKind::NotFound);
+        let waited = time::timeout(INJECTED, read).await;
+        let written = waited.map_err(|source| Reason::Timeout.by(format_args!("process {} ran no Python in {} s, blocked in a call", self.pid, INJECTED.as_secs()), source))?;
+        let bytes = written.map_err(|source| Reason::Unreadable.by(&answer, source))?;
         let decoded = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(&bytes));
         match decoded.map_err(|source| Reason::Unreadable.by(&answer, source))? {
             Injected::Listening(port) => Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port))),
@@ -547,17 +541,8 @@ impl Target {
     async fn inspector(&self) -> Result<SocketAddr, DerangError> {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 9229));
         signal::kill(unistd::Pid::from_raw(self.pid.cast_signed()), Signal::SIGUSR1).map_err(|source| Reason::Refused.by(format_args!("SIGUSR1 to process {}", self.pid), source))?;
-        let mut ticks = time::interval(Duration::from_millis(100));
-        let accepted = time::timeout(Duration::from_secs(5), async {
-            loop {
-                ticks.tick().await;
-                match TcpStream::connect(address).await {
-                    Ok(_) => return,
-                    Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), %address, "inspector not accepting yet"),
-                }
-            }
-        });
-        accepted.await.map_err(|elapsed| Reason::Timeout.by(format_args!("inspector at {address}"), elapsed))?;
+        let accepted = time::timeout(Duration::from_secs(5), (|| TcpStream::connect(address)).retry(POLL).when(|error| error.kind() == io::ErrorKind::ConnectionRefused)).await;
+        accepted.map_err(|elapsed| Reason::Timeout.by(format_args!("inspector at {address}"), elapsed))?.map_err(|source| Reason::Unreachable.by(address, source))?;
         Ok(address)
     }
 }

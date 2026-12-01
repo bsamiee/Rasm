@@ -905,9 +905,11 @@ impl Session {
     fn output(&self, key: u32, since: u64, hidden: Row) -> (Vec<Row>, u64) {
         const SHOWN_LINES: usize = 40;
         let (lines, next, _) = self.core.printed(since, false);
-        let skipped = lines.len().saturating_sub(SHOWN_LINES);
+        let runs = lines.into_iter().dedup_with_count().collect_vec();
+        let skipped = runs.len().saturating_sub(SHOWN_LINES);
         let earlier = (skipped > 0).then(|| hidden.value(format!("{skipped} earlier output lines")).call(read_call([("session", key.into()), ("of", "output".into()), ("since", since.into())])));
-        (earlier.into_iter().chain(lines.into_iter().skip(skipped).map(|line| Row::new(["output"]).value(line).cut(0))).collect(), next)
+        let shown = runs.into_iter().skip(skipped).map(|(times, line)| Row::new(["output"]).value(line).facts((times > 1).then(|| format!("{times} times"))).cut(0));
+        (earlier.into_iter().chain(shown).collect(), next)
     }
 
     async fn stopped(&self, key: u32, stop: &Stop, held: &Debuggee, seen: &Seen) -> (Vec<Row>, Option<(Locus, Vec<Variable>)>) {
