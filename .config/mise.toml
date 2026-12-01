@@ -14,10 +14,9 @@ status.missing_tools    = "always"
 
 # --- [RESOLUTION]
 
-lockfile_platforms      = ["linux-x64", "macos-arm64", "windows-x64"]
-minimum_release_age     = "0s"
-prereleases             = true
-use_versions_host_track = false
+lockfile_platforms  = ["linux-x64", "macos-arm64", "windows-x64"]
+minimum_release_age = "0s"
+prereleases         = true
 
 # --- [VERIFICATION]
 
@@ -244,8 +243,8 @@ dotnet                              = "latest"
 "dotnet:ClangSharpPInvokeGenerator" = "latest"
 "github:llvm/llvm-project"          = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
 "github:microsoft/vcpkg-tool"       = { additional_asset_patterns = ["vcpkg-standalone-bundle.tar.gz"], bin = "vcpkg", version = "latest" }
-"http:emsdk"                        = { bin_path = "upstream/emscripten", depends = ["uv"], postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}uv run --directory "{{ at }}" emsdk.py install {{ version }} && uv run --directory "{{ at }}" emsdk.py activate {{ version }}''', strip_components = 1, url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/{{ version }}.tar.gz", version = "4.0.13" }
-"http:rhino-sdk-cpp"                = { os = ["macos"], strip_components = 1, url = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{{ version }}.tar.gz", version = "latest", version_expr = 'fromJSON(body) | map({ trimPrefix(#.name, "v") }) | sortVersions()', version_list_url = "https://api.github.com/repos/mcneel/rhino_sdk_cpp/tags" }
+"http:emsdk"                        = { bin_path = "upstream/emscripten", depends = ["uv"], postinstall = { run = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}uv run --directory "{{ at }}" emsdk.py install {{ version }} && uv run --directory "{{ at }}" emsdk.py activate {{ version }}''', when = "always" }, strip_components = 1, url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/{{ version }}.tar.gz", version = "4.0.13" }
+"http:rhino-sdk-cpp"                = { os = ["macos"], strip_components = 1, url = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{{ version }}.tar.gz", version = "latest", version_expr = 'fromJSON(body) | map({ trimPrefix(#.name, "v") }) | sortVersions()', version_list_url = "https://api.github.com/repos/mcneel/rhino_sdk_cpp/tags?per_page=100" }
 "http:rustc-source"                 = { os = ["unix"], postinstall = { run = 'rm -rf "$MISE_TOOL_INSTALL_PATH/src/llvm-project" && ln -sfn "$MISE_TOOL_INSTALL_PATH" "$MISE_CONFIG_ROOT/.cargo/rustc-source"', when = "always" }, strip_components = 1, url = "https://static.rust-lang.org/dist/{{ version }}/rustc-nightly-src.tar.xz", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] | trim_start(pat='nightly-') }}" }
 java                                = "latest"
 make                                = { os = ["windows"], version = "latest" }
@@ -290,7 +289,7 @@ pulumi                                      = "latest"
 
 # --- [HOST_UTILITIES]
 
-"http:blender-ext"       = { url = "https://raw.githubusercontent.com/blender/blender/v{{ version }}/scripts/addons_core/bl_pkg/cli/blender_ext.py", version = "latest", version_list_url = "https://api.github.com/repos/blender/blender/tags", version_order = "semver" }
+"http:blender-ext"       = { url = "https://raw.githubusercontent.com/blender/blender/v{{ version }}/scripts/addons_core/bl_pkg/cli/blender_ext.py", version = "latest", version_list_url = "https://api.github.com/repos/blender/blender/tags?per_page=100", version_order = "semver" }
 "http:yak"               = { bin = "yak", url = 'https://files.mcneel.com/yak/tools/{{ version }}/{{ os(macos="osx", linux="linux", windows="win") }}-{{ arch(x64="x64", arm64="arm64") }}/yak{{ os(macos="", linux="", windows=".exe") }}', version = "latest", version_list_url = "https://s3.amazonaws.com/files.na.mcneel.com/?prefix=yak/tools/", version_regex = "<Key>yak/tools/([^/]+)/osx-arm64/yak</Key>" }
 "npm:@bubblydoo/uxp-cli" = { allow_builds = ["@adobe-fixed-uxp/uxp-devtools-helper"], allow_low_downloads = true, os = ["macos", "windows"], version = "latest" }
 
