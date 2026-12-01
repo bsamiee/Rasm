@@ -76,13 +76,4 @@ auto tell(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, 
     }
 }
 
-template <typename Owner, typename Read, typename Event>
-    requires Reading<Read, Owner, Event>
-auto tell(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, const Event& event) -> void {
-    const std::shared_ptr<Owner> held = owner.lock();
-    if (const auto registration = held == nullptr ? std::nullopt : std::invoke(read, *held, handle)) {
-        registration->tell(event);
-    }
-}
-
 }
