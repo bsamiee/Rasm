@@ -22,12 +22,6 @@ endif()
 
 # --- [TOOLCHAIN]
 
-set(VCPKG_ENV_PASSTHROUGH RASM_SANITIZERS)
 set(VCPKG_ENV_PASSTHROUGH_UNTRACKED PATH)
-set(VCPKG_HASH_ADDITIONAL_FILES
-    "${CMAKE_CURRENT_LIST_DIR}/../toolchain.cmake"
-    "${CMAKE_CURRENT_LIST_DIR}/../hardening.cmake"
-    "${CMAKE_CURRENT_LIST_DIR}/../sanitizers.ignorelist"
-    "${CMAKE_CURRENT_LIST_DIR}/../../xcode.xcconfig"
-)
+set(VCPKG_HASH_ADDITIONAL_FILES "${CMAKE_CURRENT_LIST_DIR}/../toolchain.cmake" "${CMAKE_CURRENT_LIST_DIR}/../hardening.cmake" "${CMAKE_CURRENT_LIST_DIR}/../../xcode.xcconfig")
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/../toolchains/llvm.cmake")

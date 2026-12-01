@@ -101,7 +101,7 @@ function(add_consumer_test name)
         NAME ${name}
         COMMAND
             "${CMAKE_CTEST_COMMAND}" --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/${consumer_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/${name}/build" --build-generator "${CMAKE_GENERATOR}"
-            --build-options "-DCMAKE_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+            --build-options "-DCMAKE_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}" "-DRASM_SANITIZERS=${RASM_SANITIZERS}"
             "-DCMAKE_PREFIX_PATH=${prefix};${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}" --test-command "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error
     )
     set_tests_properties(${name}-empty PROPERTIES FIXTURES_SETUP ${name}-prefix)
