@@ -42,7 +42,7 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
 auto draw_rounded(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, float corner, const Look& look, const ON_Color& fill_color) -> void {
     const float dpi = pipeline.DpiScale();
     const float width = static_cast<float>(look.width) * dpi;
-    const float halo_width = look.row.get().halo_width * dpi;
+    const float halo_width = static_cast<float>(look.halo_width) * dpi;
     const float radius = std::max(0.0F, std::min(corner, std::min(rectangle.Width(), rectangle.Height()) * 0.5F));
     const ON_Color halo = faded(look.halo, look.opacity);
     const ON_Color stroke = faded(look.stroke, look.opacity);

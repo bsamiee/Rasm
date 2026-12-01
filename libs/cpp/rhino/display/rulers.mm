@@ -646,7 +646,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
             return std::span{list.rows.scalars}.subspan(graduation.marks.first, graduation.marks.count) | std::views::transform(value) | std::ranges::to<std::vector>();
         })
         | std::ranges::to<std::vector>();
-    const RasmRhinoStyle& lettering = list.rows.styles[ruler.label_style];
+    const RasmRhinoStyle& lettering = style_of(list, evaluation, ruler.label_style);
     const double from = value(rail.from);
     const double to = value(rail.to);
     const double drawn_from = value(ruler.drawn_from);

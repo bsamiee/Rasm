@@ -385,6 +385,7 @@ typedef struct RasmRhinoSurface {
     RasmRhinoScalar corner;
     RasmRhinoScalar font_size;
     RasmRhinoTransition transition;
+    float halo_width;
     float dash_on;
     float dash_off;
 } RasmRhinoSurface;
@@ -405,13 +406,13 @@ typedef struct RasmRhinoStyle {
     RasmRhinoPaint preview;
     RasmRhinoShadow shadow;
     uint32_t font;
-    float halo_width;
     float inset_x;
     float inset_y;
     float gap;
     float reach;
     float behind;
     float subdued;
+    float subdued_width;
     float ghost;
     float fade_low;
     float fade_high;

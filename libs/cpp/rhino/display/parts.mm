@@ -92,6 +92,7 @@ struct Resolved {
     double inner;
     double corner;
     double font_size;
+    float halo_width;
     float dash_on;
     float dash_off;
 };
@@ -394,10 +395,6 @@ auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
 
 // --- [LOOKS]
 
-auto style_of(const List& list [[clang::lifetimebound]], const Evaluation& evaluation, std::uint32_t style) noexcept -> const RasmRhinoStyle& {
-    return list.rows.styles[evaluation.dark == list.rows.dark || list.rows.alternate == 0U ? style : style + list.rows.alternate];
-}
-
 auto surface_of(const RasmRhinoStyle& row [[clang::lifetimebound]], RasmRhinoStyleState state) noexcept -> const RasmRhinoSurface& { return std::span{row.states}[std::to_underlying(state)]; }
 
 auto resolved_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoSurface& surface) -> Resolved {
@@ -415,6 +412,7 @@ auto resolved_of(const List& list, Evaluation& evaluation, std::uint32_t part, c
         .inner = scalar(surface.inner),
         .corner = scalar(surface.corner),
         .font_size = scalar(surface.font_size),
+        .halo_width = surface.halo_width,
         .dash_on = surface.dash_on,
         .dash_off = surface.dash_off,
     };
@@ -439,6 +437,7 @@ auto blended(const Resolved& from, const Resolved& to, double time) -> Resolved 
         .inner = number(from.inner, to.inner),
         .corner = number(from.corner, to.corner),
         .font_size = number(from.font_size, to.font_size),
+        .halo_width = length(from.halo_width, to.halo_width),
         .dash_on = length(from.dash_on, to.dash_on),
         .dash_off = length(from.dash_off, to.dash_off),
     };
@@ -469,9 +468,9 @@ auto subdued_of(const List& list, std::uint32_t part, const RasmRhinoStyle& row,
         .transform([&](std::uint32_t held) {
             const bool spared =
                 list.rows.parts[held].group == list.rows.parts[part].group || std::ranges::any_of(list.rows.reads[part], [&](std::uint32_t component) { return writes(list.rows, held, component); });
-            return std::lerp(1.0, spared ? 1.0 : static_cast<double>(row.subdued), progress(surface_of(row, RasmRhinoStyleStatePressed).transition, list.changes[held].at, now).value_or(1.0));
+            return spared ? 0.0 : progress(surface_of(row, RasmRhinoStyleStatePressed).transition, list.changes[held].at, now).value_or(1.0);
         })
-        .value_or(1.0);
+        .value_or(0.0);
 }
 
 auto look_with(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t style, RasmRhinoStyleState state, Clock::time_point now) -> Look {
@@ -489,15 +488,17 @@ auto look_with(const List& list, Evaluation& evaluation, std::uint32_t part, std
                                     return pulse;
                                 })
                                 .value_or(current.halo);
+    const double subdued = subdued_of(list, part, row, now);
     return {
         .row = std::cref(row),
         .fill = static_cast<ON_Color>(current.fill),
         .stroke = static_cast<ON_Color>(current.stroke),
         .ink = static_cast<ON_Color>(current.ink),
         .halo = static_cast<ON_Color>(halo),
-        .width = current.width,
+        .width = current.width * std::lerp(1.0, static_cast<double>(row.subdued_width), subdued),
+        .halo_width = current.halo_width,
         .scale = current.scale,
-        .opacity = current.opacity * evaluation.placements[part].shown * facing(list, evaluation, part, row) * subdued_of(list, part, row, now),
+        .opacity = current.opacity * evaluation.placements[part].shown * facing(list, evaluation, part, row) * std::lerp(1.0, static_cast<double>(row.subdued), subdued),
         .extent = current.extent,
         .inner = current.inner,
         .corner = current.corner,

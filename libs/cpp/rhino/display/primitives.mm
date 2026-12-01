@@ -226,9 +226,10 @@ auto digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std
         }
         case RasmRhinoPrimitiveKindLabel: {
             const RasmRhinoStyleState state = evaluation.placements[part].state;
-            return std::ranges::fold_left(std::span{rows.readings}.subspan(row.data.label.readings.first, row.data.label.readings.count),
-                                          read(crc_of(crc_of(filled, static_cast<double>(state)), evaluation.dpi), std::span{rows.styles[rows.parts[part].style].states}[state].font_size),
-                                          [&](ON__UINT32 held, const RasmRhinoReadingRun& reading) { return read(held, reading.value); });
+            return std::ranges::fold_left(
+                std::span{rows.readings}.subspan(row.data.label.readings.first, row.data.label.readings.count),
+                read(crc_of(crc_of(filled, static_cast<double>(state)), evaluation.dpi), std::span{style_of(list, evaluation, rows.parts[part].style).states}[state].font_size),
+                [&](ON__UINT32 held, const RasmRhinoReadingRun& reading) { return read(held, reading.value); });
         }
         }
         std::unreachable();
@@ -729,7 +730,7 @@ auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, c
 }
 
 auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> Built {
-    const RasmRhinoStyle& style = list.rows.styles[list.rows.parts[part].style];
+    const RasmRhinoStyle& style = style_of(list, evaluation, list.rows.parts[part].style);
     const double height = evaluate(list, evaluation, part, std::span{style.states}[evaluation.placements[part].state].font_size) * evaluation.dpi;
     std::vector<Run> runs;
     runs.push_back(measure(reading_of(list, evaluation, part, row.data.label.readings, document_of(evaluation)),
@@ -840,7 +841,7 @@ auto draw_built(List& list, Evaluation& evaluation, std::uint32_t primitive, con
     Built& built = list.built[primitive];
     const float dpi = pipeline.DpiScale();
     const float width = static_cast<float>(look.width) * dpi;
-    const float spread = 2.0F * look.row.get().halo_width * dpi;
+    const float spread = 2.0F * static_cast<float>(look.halo_width) * dpi;
     const ON_Color fill = faded(look.fill, look.opacity);
     const ON_Color halo = faded(look.halo, look.opacity);
     const bool dashed = look.dash_on > 0.0F;
@@ -983,7 +984,7 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
     const float diameter = static_cast<float>(look.extent) * dpi;
     const float width = static_cast<float>(look.width) * dpi;
     const float inner = static_cast<float>(look.inner) * dpi;
-    const float spread = 2.0F * look.row.get().halo_width * dpi;
+    const float spread = 2.0F * static_cast<float>(look.halo_width) * dpi;
     const ON_Color halo = faded(look.halo, look.opacity);
     const ON_Color stroke = faded(look.stroke, look.opacity);
     const ON_Color fill = faded(look.fill, look.opacity);
@@ -1035,7 +1036,7 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     const Built& built = list.built[primitive];
     const ON_Xform& placed = evaluation.placements[part].sized;
-    const double reach = static_cast<double>(list.rows.styles[list.rows.parts[part].style].reach);
+    const double reach = static_cast<double>(style_of(list, evaluation, list.rows.parts[part].style).reach);
     const CRhinoPickContext context = pick_context_of(viewport, pointer, reach * evaluation.dpi, placed);
     const auto scaled = [reach](std::optional<double> normalized) { return normalized.transform([reach](double distance) { return distance * reach; }); };
     const auto reached = [&](const ON_4fRect& box) {

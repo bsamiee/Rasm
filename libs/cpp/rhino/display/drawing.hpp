@@ -250,6 +250,7 @@ struct Look {
     ON_Color ink;
     ON_Color halo;
     double width;
+    double halo_width;
     double scale;
     double opacity;
     double extent;
@@ -308,11 +309,15 @@ inline auto faded(ON_Color color, double opacity) -> ON_Color {
 
 inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha() < 1.0; }
 
+inline auto style_of(const List& list [[clang::lifetimebound]], const Evaluation& evaluation, std::uint32_t style) noexcept -> const RasmRhinoStyle& {
+    return list.rows.styles[evaluation.dark == list.rows.dark || list.rows.alternate == 0U ? style : style + list.rows.alternate];
+}
+
 // --- [DECODING]
 
 auto decode(const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
-auto define(List& list, Rows rows, Clock::time_point now) -> void;
+auto define(List& list, Rows rows) -> void;
 
 auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal>;
 
