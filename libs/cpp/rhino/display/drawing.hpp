@@ -68,11 +68,11 @@ public:
     auto operator=(Host&&) -> Host& = delete("a host owns the SDK object drawing its list");
     virtual ~Host() = default;
 
-    [[nodiscard]] auto list() const noexcept -> RasmRhinoHandle { return list_; }
+    auto list() const noexcept -> RasmRhinoHandle { return list_; }
 
-    [[nodiscard]] virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
+    virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
 
-    [[nodiscard]] virtual auto extends(const CRhinoViewport& viewport) const -> bool = 0;
+    virtual auto extends(const CRhinoViewport& viewport) const -> bool = 0;
 
 private:
     RasmRhinoHandle list_;
@@ -83,27 +83,27 @@ private:
 inline constexpr std::uint32_t plane_components = 9U;
 
 inline constexpr Correspondence point_styles{
-    Row{RasmRhinoPointStyle{0}, RPS_SQUARE},
-    Row{RasmRhinoPointStyle{1}, RPS_CONTROL_POINT},
-    Row{RasmRhinoPointStyle{2}, RPS_ACTIVE_POINT},
-    Row{RasmRhinoPointStyle{3}, RPS_X},
-    Row{RasmRhinoPointStyle{4}, RPS_CIRCLE},
-    Row{RasmRhinoPointStyle{5}, RPS_ROUND_CONTROL_POINT},
-    Row{RasmRhinoPointStyle{6}, RPS_ROUND_ACTIVE_POINT},
-    Row{RasmRhinoPointStyle{7}, RPS_TRIANGLE},
-    Row{RasmRhinoPointStyle{8}, RPS_HEART},
-    Row{RasmRhinoPointStyle{9}, RPS_CHEVRON},
-    Row{RasmRhinoPointStyle{10}, RPS_CLOVER},
-    Row{RasmRhinoPointStyle{11}, RPS_TAG},
-    Row{RasmRhinoPointStyle{12}, RPS_ASTERISK},
-    Row{RasmRhinoPointStyle{13}, RPS_PIN},
-    Row{RasmRhinoPointStyle{14}, RPS_ARROW_TAIL_OFF_POINT},
-    Row{RasmRhinoPointStyle{15}, RPS_ARROW_TIP_OFF_POINT},
-    Row{RasmRhinoPointStyle{16}, RPS_DIAMOND},
-    Row{RasmRhinoPointStyle{17}, RPS_DIAMOND_CONTROL_POINT},
-    Row{RasmRhinoPointStyle{50}, RPS_VARIABLE_DOT},
-    Row{RasmRhinoPointStyle{51}, RPS_ROUND_DOT},
-    Row{RasmRhinoPointStyle{1000}, RPS_SQUARE},
+    Row{.face = RasmRhinoPointStyle{0}, .sdk = RPS_SQUARE},
+    Row{.face = RasmRhinoPointStyle{1}, .sdk = RPS_CONTROL_POINT},
+    Row{.face = RasmRhinoPointStyle{2}, .sdk = RPS_ACTIVE_POINT},
+    Row{.face = RasmRhinoPointStyle{3}, .sdk = RPS_X},
+    Row{.face = RasmRhinoPointStyle{4}, .sdk = RPS_CIRCLE},
+    Row{.face = RasmRhinoPointStyle{5}, .sdk = RPS_ROUND_CONTROL_POINT},
+    Row{.face = RasmRhinoPointStyle{6}, .sdk = RPS_ROUND_ACTIVE_POINT},
+    Row{.face = RasmRhinoPointStyle{7}, .sdk = RPS_TRIANGLE},
+    Row{.face = RasmRhinoPointStyle{8}, .sdk = RPS_HEART},
+    Row{.face = RasmRhinoPointStyle{9}, .sdk = RPS_CHEVRON},
+    Row{.face = RasmRhinoPointStyle{10}, .sdk = RPS_CLOVER},
+    Row{.face = RasmRhinoPointStyle{11}, .sdk = RPS_TAG},
+    Row{.face = RasmRhinoPointStyle{12}, .sdk = RPS_ASTERISK},
+    Row{.face = RasmRhinoPointStyle{13}, .sdk = RPS_PIN},
+    Row{.face = RasmRhinoPointStyle{14}, .sdk = RPS_ARROW_TAIL_OFF_POINT},
+    Row{.face = RasmRhinoPointStyle{15}, .sdk = RPS_ARROW_TIP_OFF_POINT},
+    Row{.face = RasmRhinoPointStyle{16}, .sdk = RPS_DIAMOND},
+    Row{.face = RasmRhinoPointStyle{17}, .sdk = RPS_DIAMOND_CONTROL_POINT},
+    Row{.face = RasmRhinoPointStyle{50}, .sdk = RPS_VARIABLE_DOT},
+    Row{.face = RasmRhinoPointStyle{51}, .sdk = RPS_ROUND_DOT},
+    Row{.face = RasmRhinoPointStyle{1000}, .sdk = RPS_SQUARE},
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -154,12 +154,12 @@ struct Rows {
 // --- [VALUES]
 
 struct Value {
-    double current;
-    double initial;
-    double requested;
-    double from;
+    double current{};
+    double initial{};
+    double requested{};
+    double from{};
     Clock::time_point changed;
-    RasmRhinoTransition transition;
+    RasmRhinoTransition transition{};
 };
 
 struct Press {
@@ -183,8 +183,8 @@ struct Marked {
 
 struct Change {
     Clock::time_point at;
-    RasmRhinoStyleState from;
-    RasmRhinoStyleState to;
+    RasmRhinoStyleState from{};
+    RasmRhinoStyleState to{};
 };
 
 // --- [BUILDS]
@@ -219,7 +219,7 @@ struct Built {
     std::optional<CDisplayPipelineMaterial> material;
     CRhinoCacheHandle filled;
     CRhinoCacheHandle wires;
-    std::uint64_t digest;
+    std::uint64_t digest{};
 };
 
 struct Mark {
@@ -235,8 +235,8 @@ struct Marks {
     std::vector<Run> runs;
     std::vector<Mark> labels;
     std::vector<double> values;
-    std::uint64_t digest;
-    std::uint64_t dashed;
+    std::uint64_t digest{};
+    std::uint64_t dashed{};
 };
 
 // --- [EVALUATIONS]
