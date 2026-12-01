@@ -21,11 +21,13 @@ public sealed record PointRow(Option<Point3d> Value, Func<Edit<Point3d>, IO<Unit
             from measured in NumberFields.Measured(field, doc, first.ModelUnits)
             from digits in Values.Digits(field)
             select field).As()
+        let axes = fields.Map(static field => Values.Numeric(field)).Strict()
         from shows in fields.Map(static (field, axis) => (Field: field, Axis: axis)).TraverseM(held =>
-            Values.Bound(held.Field, Values.Numeric(held.Field), Values.Stepping, None, first.Value.Map(point => point[held.Axis]), edit =>
-                latest.Bind(row => row.Edited(edit.Mapped(value => fields.Map((field, at) => at == held.Axis ? value : field.Value) switch {
-                    var coordinates => new Point3d(coordinates[0], coordinates[1], coordinates[2]),
-                }))))).As()
+            Values.Bound(held.Field, axes[held.Axis], Values.Stepping, None, first.Value.Map(point => point[held.Axis]), edit =>
+                from row in latest
+                from sent in axes.Traverse(static axis => axis.DataValue).As()
+                    .Traverse(at => row.Edited(edit.Mapped(_ => new Point3d(at[0], at[1], at[2])))).As()
+                select unit)).As()
         from line in RowTable.Lined(fields.Map(static field => new TableCell(field, scaleWidth: true)))
         select new RowCells(line, latest.Bind(row => shows.Map((show, axis) => show(row.Value.Map(point => point[axis]))).TraverseM(static shown => shown).As()).Map(unit));
 }

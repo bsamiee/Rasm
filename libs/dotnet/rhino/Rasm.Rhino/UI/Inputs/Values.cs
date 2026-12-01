@@ -87,16 +87,23 @@ public static class Values {
                 ? edited(new Edit<T>.Cancel())
                 : value.Traverse(held => edited(new Edit<T>.Changed(Applies: true, held))).As().Map(unit)).As()
             select unit)).As()
-        select (Func<Option<T>, IO<Unit>>)(value => atomicIO(() => state.Value = (Shown: value, Previewed: Option<T>.None)).Bind(_ => IO.lift(() => dual.Update())));
+        select (Func<Option<T>, IO<Unit>>)(value =>
+            from before in state.Exchange(held => value.IsSome && held.Previewed == value ? held : (Shown: value, Previewed: None))
+            from updated in unless(value.IsSome && before.Previewed == value, IO.lift(() => dual.Update())).As()
+            select unit);
 
     internal static Eto.Forms.BindableBinding<NumericUpDownWithUnitParsing, Option<double>> Numeric(NumericUpDownWithUnitParsing field) =>
-        new(field,
-            static held => Some(held.Value),
-            static (held, value) => value.Match(
-                Some: number => (held.AlternateText, held.Value) = ("", number),
-                None: () => held.AlternateText = LocalText.Of("Varies").Local),
-            static (held, handler) => held.ValueChanged += handler,
-            static (held, handler) => held.ValueChanged -= handler);
+        Atom(Option<(double Exact, double Shown)>.None) switch {
+            var written => new(field,
+                held => held.IsAlternateTextVisible ? None : Some(written.Value.Filter(number => number.Shown == held.Value).Map(static number => number.Exact).IfNone(held.Value)),
+                (held, value) => {
+                    (held.AlternateText, held.IsAlternateTextVisible) = (LocalText.Of("Varies").Local, value.IsNone);
+                    value.Iter(number => held.Value = number);
+                    written.Swap(_ => value.Map(number => (Exact: number, Shown: held.Value)));
+                },
+                static (held, handler) => held.ValueChanged += handler,
+                static (held, handler) => held.ValueChanged -= handler),
+        };
 
     internal static bool Stepping(NumericUpDownWithUnitParsing field) => field.IsStepping || field.IsTextChanging;
 
@@ -221,10 +228,15 @@ public static class Values {
                 static held => Conversions.Present(!held.DisplayVaries && !held.PrintVaries,
                     new ColorPair(new ColorSource(held.DisplaySourceMode, held.DisplayColor.ToSystemDrawing()), new ColorSource(held.PrintSourceMode, held.PrintColor.ToSystemDrawing()))),
                 static (held, value) => value.Match(
-                    Some: pair => (held.DisplaySourceMode, held.DisplayColor, held.PrintSourceMode, held.PrintColor, held.LinkPrintToDisplay) =
-                        (pair.Display.Source, pair.Display.Color.ToEto(), pair.Print.Source, pair.Print.Color.ToEto(), pair.Display == pair.Print),
+                    Some: pair => (held.DisplaySourceMode, held.DisplayColor, held.PrintSourceMode, held.PrintColor, held.LinkPrintToDisplay, held.DisplayVaries, held.PrintVaries) =
+                        (pair.Display.Source, pair.Display.Color.ToEto(), pair.Print.Source, pair.Print.Color.ToEto(), pair.Display == pair.Print, false, false),
                     None: () => (held.DisplayVaries, held.PrintVaries) = (true, true)),
-                (held, handler) => held.PropertyChanged += atomic(() => (adapter.Value = Some<PropertyChangedEventHandler>((sender, _) => handler(sender, EventArgs.Empty))).ValueUnsafe()),
+                (held, handler) => held.PropertyChanged += atomic(() => (adapter.Value = Some<PropertyChangedEventHandler>((sender, args) => {
+                    (held.DisplayVaries, held.PrintVaries) = (
+                        held.DisplayVaries && args.PropertyName is not (nameof(held.DisplaySourceMode) or nameof(held.DisplayColor)),
+                        held.PrintVaries && args.PropertyName is not (nameof(held.PrintSourceMode) or nameof(held.PrintColor)));
+                    handler(sender, EventArgs.Empty);
+                })).ValueUnsafe()),
                 (held, _) => atomic(() => adapter.Value).Iter(handler => held.PropertyChanged -= handler)),
         };
 
