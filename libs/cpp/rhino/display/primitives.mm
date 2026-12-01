@@ -802,34 +802,19 @@ auto head_at(const CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, ON_Ar
     return Head{.xform = placed.Inverse() * ON_Xform{point, size * along, size * across, size * ON_CrossProduct(along, across)}, .trim = base_of(type) * size / stretch};
 }
 
-auto arrowhead_of(ON_Arrowhead::arrow_type type) -> ON_Arrowhead {
-    ON_Arrowhead head;
-    head.SetArrowheadType(type);
-    return head;
+auto shaft_of(const ON_Curve& curve, const std::array<std::optional<Head>, 2>& heads) -> std::optional<ON_Interval> {
+    const double start = heads[0] ? heads[0]->trim : 0.0;
+    const double end = heads[1] ? heads[1]->trim : 0.0;
+    double length = 0.0;
+    if (!curve.GetLength(&length) || length <= start + end) {
+        return std::nullopt;
+    }
+    const std::array<double, 2> fractions{start / length, 1.0 - (end / length)};
+    std::array<double, 2> parameters{};
+    return curve.GetNormalizedArcLengthPoints(static_cast<int>(fractions.size()), fractions.data(), parameters.data()) ? std::optional{ON_Interval{parameters[0], parameters[1]}} : std::nullopt;
 }
 
 // --- [DRAWING]
-
-auto draw_shaft(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const std::array<std::optional<Head>, 2>& heads, ON_Color color, float width) -> void {
-    double length = 0.0;
-    std::array<double, 2> parameters{};
-    const std::array<double, 2> trims{heads[0] ? heads[0]->trim : 0.0, heads[1] ? heads[1]->trim : 0.0};
-    if (!heads[0] && !heads[1]) {
-        pipeline.DrawCurve(*stroke.curve, color, width, &stroke.cache);
-    } else if (stroke.curve->GetLength(&length) && length > trims[0] + trims[1] && stroke.curve->GetNormalizedArcLengthPoint(trims[0] / length, &parameters[0])
-               && stroke.curve->GetNormalizedArcLengthPoint(1.0 - (trims[1] / length), &parameters[1])) {
-        const ON_CurveProxy shaft{stroke.curve.get(), ON_Interval{parameters[0], parameters[1]}};
-        pipeline.DrawCurve(shaft, color, width, nullptr);
-    }
-}
-
-auto draw_tips(CRhinoDisplayPipeline& pipeline, const Stroke& stroke, const std::array<std::optional<Head>, 2>& heads, ON_Color color) -> void {
-    for (const auto& [head, type] : std::views::zip(heads, stroke.heads)) {
-        if (head) {
-            pipeline.DrawAnnotationArrowhead(arrowhead_of(type), head->xform, color, nullptr);
-        }
-    }
-}
 
 auto draw_lines(CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> lines, ON_Color color, float width) -> void {
     if (CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr && !lines.empty() && visible(color)) {
@@ -879,14 +864,27 @@ auto draw_built(List& list, Evaluation& evaluation, std::uint32_t primitive, con
     for (Stroke& stroke : built.strokes) {
         const ON_Color color = faded(stroke.color.IsUnset() ? look.stroke : look.ink, look.opacity);
         const std::array<std::optional<Head>, 2> heads{head_at(pipeline, *stroke.curve, stroke.heads[0], 0U, look.extent), head_at(pipeline, *stroke.curve, stroke.heads[1], 1U, look.extent)};
+        const bool headed = heads[0] || heads[1];
+        const std::optional<ON_Interval> shaft = headed && !dashed ? shaft_of(*stroke.curve, heads) : std::nullopt;
+        const auto line = [&](ON_Color paint, float thickness) {
+            if (!headed) {
+                pipeline.DrawCurve(*stroke.curve, paint, thickness, &stroke.cache);
+            } else if (shaft) {
+                pipeline.DrawCurve(ON_CurveProxy{stroke.curve.get(), *shaft}, paint, thickness, nullptr);
+            }
+        };
         if (!dashed && spread > 0.0F && visible(halo)) {
-            draw_shaft(pipeline, stroke, heads, halo, width + spread);
+            line(halo, width + spread);
         }
         if (!dashed && visible(color)) {
-            draw_shaft(pipeline, stroke, heads, color, width);
+            line(color, width);
         }
-        if (visible(color)) {
-            draw_tips(pipeline, stroke, heads, color);
+        for (const auto [head, type] : std::views::zip(heads, stroke.heads)) {
+            if (head && visible(color)) {
+                ON_Arrowhead arrowhead;
+                arrowhead.SetArrowheadType(type);
+                pipeline.DrawAnnotationArrowhead(arrowhead, head->xform, color, nullptr);
+            }
         }
     }
 }
