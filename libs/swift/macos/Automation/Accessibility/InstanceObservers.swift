@@ -88,7 +88,6 @@ package actor InstanceObservers {
         held[instance.process] = started
         let windowed: Set<WindowNotification> = Set(WindowNotification.allCases).subtracting([.secureInputEnabled, .secureInputDisabled])
         await started.start(windows: notices(of: windowed, from: instance.process.pid)) { await self.remove(instance.process, started) }
-        await started.drive()
         followers.withLock { following in
             for follower in following.values { follower.yield(started) }
         }

@@ -34,7 +34,7 @@ const AutomationRpcs = RpcGroup.make(
     Rpc.make('installations', { payload: { name: Schema.String }, success: Installation.Listing, error: ApplicationFailure.Thrown }),
     Rpc.make('installation', { payload: { url: Schema.URL }, success: Installation, error: ApplicationFailure.Thrown }),
     Rpc.make('pasteboard', { payload: { content: Schema.Boolean }, success: Act.Pasteboard, error: ApplicationFailure.Thrown }),
-    Rpc.make('watch', { payload: { instance }, success: Instance.Watched, error: ApplicationFailure.Thrown }),
+    Rpc.make('watch', { payload: { instance, depth: Instance.Depth }, success: Instance.Watched, error: ApplicationFailure.Thrown }),
     Rpc.make('release', { payload: { instance } }),
     Rpc.make('model', {
         payload: { instance, scope: Element.Scope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(Element.Locator), labels: Schema.Array(Schema.String) })) },

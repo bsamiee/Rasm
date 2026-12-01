@@ -130,7 +130,7 @@ const frames = ({ instance, state, before = state }: Pick<Instance, 'instance' |
         return { line: new Row({ head, facts }), frame, placement };
     });
 };
-const attach = Effect.fnUntraced(function* (drawn: readonly { readonly line: Row; readonly frame?: Pick<typeof Capture.Frame.Type, 'png' | 'presentation'>; readonly placement?: readonly (readonly [window: string, (typeof Viewed)['Service'][string]])[] }[]) {
+const present = Effect.fnUntraced(function* (drawn: readonly { readonly line: Row; readonly frame?: Pick<typeof Capture.Frame.Type, 'png' | 'presentation'>; readonly placement?: readonly (readonly [window: string, (typeof Viewed)['Service'][string]])[] }[]) {
     const [{ add }, handle] = yield* Effect.all([ToolCall, Handle]);
     yield* handle.update(Viewed, (held) => ({ ...held, ...Record.fromEntries(drawn.flatMap(({ placement = [] }) => placement)) }));
     const images = drawn.flatMap(({ frame }) => Array.fromNullishOr(frame));
@@ -201,7 +201,7 @@ const View = {
         const named = Effect.fromNullishOr(id);
         const mode = (instance: Instance['instance']): Capture['mode'] =>
             seconds === undefined ? { _tag: 'still', marks: Option.exists(marked, (held) => held.instance === instance) ? labels : [] } : { _tag: 'recording', keyFrameLimit: limit, duration: Duration.seconds(seconds), ...(into === undefined ? {} : { movie: into }) };
-        const drawn: Parameters<typeof attach>[0] = yield* Match.value(of).pipe(
+        const drawn: Parameters<typeof present>[0] = yield* Match.value(of).pipe(
             Match.when(
                 Match.is('front', 'all'),
                 Effect.fnUntraced(function* (scope: 'front' | 'all') {
@@ -235,7 +235,7 @@ const View = {
                 }),
             ),
         );
-        const lines = yield* attach(drawn);
+        const lines = yield* present(drawn);
         const fronted = drawn.flatMap(({ frame }) => Array.fromNullishOr(frame?.presentation)).some((held) => held._tag === 'forward' || (held._tag === 'restored' && !held.back));
         const subject = of === 'document' ? [] : yield* Effect.flatMap(target, ({ row, live }) => Outline.subject(row.name, live, { facts: fronted ? [Outline.say.front] : [] }));
         return new Report({ rows: [...subject, ...lines] });
@@ -244,7 +244,7 @@ const View = {
     Viewed,
     Render,
     limit: LIMIT,
-    attach,
+    present,
     front,
     frames,
     point,

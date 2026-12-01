@@ -350,7 +350,7 @@ const Act = {
                 { onFailure: (failure) => [unread('clipboard')(failure)], onSuccess: Function.identity },
             ),
         );
-        const frames = yield* View.attach(recordings.flatMap(({ source, before: started, frames: taken }) => Result.match(taken, { onFailure: Array.empty, onSuccess: (held) => View.frames({ instance: live.instance, state, before: started }, source, held) })));
+        const frames = yield* View.present(recordings.flatMap(({ source, before: started, frames: taken }) => Result.match(taken, { onFailure: Array.empty, onSuccess: (held) => View.frames({ instance: live.instance, state, before: started }, source, held) })));
         const written = acted.flatMap((held) => Array.fromNullishOr(held.written));
         const seen = { shown: now, numbered: steps.length > 1, remedies: remedies(row.name) };
         const diagnosed = acted.flatMap(({ diagnosis }) => Array.fromNullishOr(diagnosis).map(Struct.get('faults')));

@@ -60,8 +60,8 @@ const Diagnostics = {
             onUndefined: () => Effect.succeed({ folders: [{ url: pathToFileURL(logFolder), glob: '*.log' }] }),
             onDefined: Effect.fnUntraced(function* (given: string) {
                 const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Handle, Logs]);
-                const [rows, { followed }, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);
-                return { application: { url: row.url, ...Option.getOrUndefined(Option.map(Array.head(Entry.instancesOf(rows, followed)(row).meant), Struct.pick(['instance']))) }, folders };
+                const [rows, target, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);
+                return { application: { url: row.url, ...Option.getOrUndefined(Option.map(Array.head(Entry.instancesOf(rows, target)(row).meant), Struct.pick(['instance']))) }, folders };
             }),
         });
         const { reports, samples, logs, unified, unreadable } = yield* server.diagnostics({ ...query, ...read });

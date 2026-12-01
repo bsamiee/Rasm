@@ -16,7 +16,7 @@ type Standing = HashMap.HashMap<
     Instance['instance'],
     {
         readonly name: Option.Option<string>;
-        readonly followed: boolean;
+        readonly url: Option.Option<URL>;
         readonly unresponsive: Option.Option<(typeof Event.Changed.Type)['at']>;
         readonly secure: readonly (typeof Event.Changed.fields.change.cases.asking.Type)[];
     }
@@ -38,19 +38,20 @@ const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', '
 const notify = <Rest extends object>(push: boolean, lines: readonly Row[], rest?: Rest) => Option.some({ push, ...rest, ...(Array.isReadonlyArrayNonEmpty(lines) ? { text: Report.text(new Report({ rows: lines })) } : {}) });
 const observe = (standing: Standing, { changed, targets }: Pick<Occurrence, 'changed' | 'targets'>): readonly [Standing, readonly Occurrence[]] => {
     const write = (held: Standing, instance: Instance['instance'], change: (each: HashMap.HashMap.Value<Standing>) => HashMap.HashMap.Value<Standing>) =>
-        HashMap.modifyAt(held, instance, (found) => Option.some(change(Option.getOrElse(found, () => ({ name: Option.none(), followed: false, unresponsive: Option.none(), secure: [] })))));
+        HashMap.modifyAt(held, instance, (found) => Option.some(change(Option.getOrElse(found, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none(), secure: [] })))));
     return Option.match(changed, {
-        onNone: () => {
-            const fresh = targets.flatMap(({ followed }) => Array.fromIterable(followed)).filter((instance) => !Option.exists(HashMap.get(standing, instance), ({ followed }) => followed));
-            const prompted = HashMap.keys(HashMap.filter(standing, ({ secure }) => Array.isReadonlyArrayNonEmpty(secure)));
-            const after = fresh.reduce((held, instance) => write(held, instance, (each) => ({ ...each, followed: true })), standing);
-            return [after, Array.dedupe([...fresh, ...prompted]).map((instance) => ({ instance, changed, before: standing, after, targets }))] as const;
-        },
+        onNone: () =>
+            [
+                standing,
+                Iterator.from(HashMap.keys(HashMap.filter(standing, ({ secure }) => Array.isReadonlyArrayNonEmpty(secure))))
+                    .map((instance) => ({ instance, changed, before: standing, after: standing, targets }))
+                    .toArray(),
+            ] as const,
         onSome: ({ instance, at, change }) => {
             const after = Event.Changed.fields.change.matchOrElse(
                 change,
                 {
-                    started: ({ name, identifier }) => write(standing, instance, (each) => ({ ...each, name: Option.orElse(Option.fromUndefinedOr(name ?? identifier), () => each.name) })),
+                    started: ({ name, identifier, url }) => write(standing, instance, (each) => ({ ...each, name: Option.orElse(Option.fromUndefinedOr(name ?? identifier), () => each.name), url: Option.orElse(Option.fromUndefinedOr(url), () => each.url) })),
                     asking: (asked) => (asked.secure === undefined ? standing : write(standing, instance, (each) => ({ ...each, secure: [...each.secure.filter(({ container }) => container !== asked.container), asked] }))),
                     closed: ({ container }) => HashMap.modify(standing, instance, (each) => ({ ...each, secure: each.secure.filter((asked) => asked.container !== container) })),
                     status: ({ status }) => write(standing, instance, (each) => ({ ...each, unresponsive: Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.orElse(each.unresponsive, () => Option.some(at)) : Option.none() })),
@@ -64,7 +65,12 @@ const observe = (standing: Standing, { changed, targets }: Pick<Occurrence, 'cha
 };
 const route = ({ instance, changed, before, after, targets }: Occurrence, state: Context.Context<never>) => {
     const target = Context.get(state, Target);
-    const followed = HashSet.has(target.followed, instance);
+    const known = Option.flatMap(
+        Option.orElse(HashMap.get(after, instance), () => HashMap.get(before, instance)),
+        Struct.get('url'),
+    );
+    const attached = target.attaches({ instance, url: Option.getOrUndefined(known) });
+    const narrated = HashSet.has(target.holding, instance);
     const named = (each: Instance['instance']) => Option.flatMap(HashMap.get(before, each), Struct.get('name'));
     const application = Option.getOrElse(named(instance), () => instance);
     const stalled = Option.flatMap(HashMap.get(before, instance), Struct.get('unresponsive'));
@@ -81,24 +87,24 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
             head: head(asked),
             ...Array.match(asked.text, { onEmpty: () => ({}), onNonEmpty: (lines) => ({ value: Format.quoted(lines.join(' ')) }) }),
             facts: [...answers, ...field, ...Array.fromNullishOr(asked.presentation).flatMap(Instance.Presentation.matchOrElse({ forward: ({ _tag }) => [_tag] }, Array.empty<string>))],
-            ...(asked.secure === undefined ? { call: Option.getOrElse(answer, () => read) } : {}),
+            ...(asked.secure === undefined ? { call: target.targets(instance) ? Option.getOrElse(answer, () => read) : Target.open(application) } : {}),
         });
     };
     const prompt = Option.flatMap(HashMap.get(after, instance), ({ secure }) => Array.last(secure));
-    const row = Option.match(followed ? prompt : Option.none(), { onNone: () => ({ clears: instance }), onSome: (asked) => ({ row: { key: instance, text: Report.text(new Report({ rows: [ask(asked)] })) } }) });
-    const told = Option.filter(changed, () => followed);
+    const row = Option.match(attached ? prompt : Option.none(), { onNone: () => ({ clears: instance }), onSome: (asked) => ({ row: { key: instance, text: Report.text(new Report({ rows: [ask(asked)] })) } }) });
+    const told = Option.filter(changed, () => attached);
     return Option.match(told, {
         onNone: () => (Option.isNone(changed) ? notify(false, [], row) : Option.none()),
         onSome: ({ sequence, at, change }) =>
             Event.Changed.fields.change.matchOrElse(
                 change,
                 {
-                    opened: (opening) => (WINDOWED(opening.kind) && !stated(opening.container, sequence) ? notify(false, [new Row({ head: head(opening) })]) : Option.none()),
+                    opened: (opening) => (narrated && WINDOWED(opening.kind) && !stated(opening.container, sequence) ? notify(false, [new Row({ head: head(opening) })]) : Option.none()),
                     closed: (closing) => {
                         const drives = ({ holds }: Target) => holds.some((hold) => Option.exists(named(hold.instance), (name) => name === closing.front));
                         const fronted = Array.fromNullishOr(closing.front).flatMap((front) => [`front ${Format.quoted(front)}`, ...(Array.countBy(targets, drives) > (drives(target) ? 1 : 0) ? ["another agent's call took the front"] : [])]);
                         const left = Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, Address.Held, Option.some(Address.close(read, sequence, closing.container, [`${closing._tag} ${DateTime.formatIso(at)}`, ...fronted]))) });
-                        const shown = (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
+                        const shown = narrated && (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
                         return notify(false, shown ? [new Row({ head: head(closing), facts: fronted })] : [], { ...row, state: left });
                     },
                     asking: (asked) => notify(true, [ask(asked)], row),
@@ -107,22 +113,23 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
                             onUndefined: () => notify(true, [new Row({ head: [application, _tag], facts: ['person answers it'] })], { row: { key: instance, text: `${application}: Automation consent waits` } }),
                             onDefined: (answered) => notify(true, [new Row({ head: [application, _tag], facts: [answered ? 'granted' : 'denied'] })], { clears: instance }),
                         }),
-                    hidden: ({ _tag, hidden }) => (targets.some(({ holds }) => holds.some((hold) => hold._tag === 'Launching' && hold.instance === instance)) ? Option.none() : notify(false, [new Row({ head: [application, _tag], value: `${hidden}` })])),
+                    hidden: ({ _tag, hidden }) => (!narrated || targets.some(({ holds }) => holds.some((hold) => hold._tag === 'Launching' && hold.instance === instance)) ? Option.none() : notify(false, [new Row({ head: [application, _tag], value: `${hidden}` })])),
                     status: ({ status }) => {
                         const lasted = Option.map(stalled, (began) => `stalled ${Report.format.duration(DateTime.distance(began, at))}`);
                         const facts = [...Instance.State.Status.facts(status), ...Option.toArray(lasted)];
                         return Option.isSome(stalled) === Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.none() : notify(true, [new Row({ head: [application, status._tag], facts })], { key: instance });
                     },
-                    announced: ({ _tag, text, priority }) => notify(false, [new Row({ head: [application, _tag], value: Format.quoted(text), facts: priority === 'high' ? [`priority ${priority}`] : [] })]),
+                    announced: ({ _tag, text, priority }) => (narrated ? notify(false, [new Row({ head: [application, _tag], value: Format.quoted(text), facts: priority === 'high' ? [`priority ${priority}`] : [] })]) : Option.none()),
                     reported: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [new Row({ head: [application, _tag, report.kind], value: Format.path(report.url), facts: Array.fromNullishOr(report.event).map((cause) => `event ${cause}`) })])),
                     sampled: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [new Row({ head: [application, _tag], value: Format.path(report) })])),
                     exited: ({ _tag, termination }) => {
                         const ended = Instance.State.Termination.match(termination, { status: ({ status }) => (status === 0 ? [] : [`status ${status}`]), signal: ({ signal }) => [`signal ${signal}`], unread: ({ failure }) => [failure.message] });
                         const pending = termination.reportPending === true;
                         const report = Array.fromNullishOr(termination.report).map((read) => Result.match(read, { onSuccess: ({ kind, url }) => `${kind} report ${Format.path(url)}`, onFailure: ({ message }) => message }));
-                        const facts = [...ended, ...(termination.detail ?? []).map(String.noCase()), ...(pending ? ['report pending'] : []), ...report, ...(targets.some((each) => each.quitting(instance)) ? ['quit by another agent'] : [])];
+                        const failed = [...ended, ...(termination.detail ?? []).map(String.noCase()), ...(pending ? ['report pending'] : []), ...report];
+                        const facts = [...failed, ...(targets.some((each) => each.quitting(instance)) ? ['quit by another agent'] : [])];
                         const left = { ...row, key: instance, state: pending ? state : Context.add(state, Target, target.without([instance])) };
-                        return target.quitting(instance) ? notify(false, [], left) : notify(true, [new Row({ head: [application, _tag], facts })], left);
+                        return target.quitting(instance) ? notify(false, [], left) : notify(narrated || Array.isReadonlyArrayNonEmpty(failed), [new Row({ head: [application, _tag], facts })], left);
                     },
                 },
                 () => Option.none(),

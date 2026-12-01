@@ -92,10 +92,10 @@ class Installed extends Context.Service<Installed>()('@rasm/macos-automation/app
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const byBundle = Function.memoize((rows: readonly Entry[]) => Record.fromIterableBy(rows, (row) => row.url.href));
-const instancesOf = (rows: readonly Instance[], followed: HashSet.HashSet<Instance['instance']>) => (row: Pick<Entry, 'url' | 'identifier'>) => {
+const instancesOf = (rows: readonly Instance[], holder: { readonly attaches: (instance: Instance) => boolean }) => (row: Pick<Entry, 'url' | 'identifier'>) => {
     const [own, apart] = Array.partition(Option.getOrElse(Record.get(byIdentifier(rows), row.identifier), Array.empty), (each) => (each.url.href === row.url.href ? Result.succeed(each) : Result.fail(each)));
-    const [driven, foreign] = Array.partition(apart, (each) => (HashSet.has(followed, each.instance) ? Result.succeed(each) : Result.fail(each)));
-    return { meant: Array.isReadonlyArrayNonEmpty(own) ? own : driven, apart: foreign };
+    const [held, foreign] = Array.partition(apart, (each) => (holder.attaches(each) ? Result.succeed(each) : Result.fail(each)));
+    return { meant: Array.isReadonlyArrayNonEmpty(own) ? own : held, apart: foreign };
 };
 const lookup = Effect.fnUntraced(function* <E>(rows: readonly Entry[], query: string, further: Effect.Effect<readonly Entry[], E>) {
     const named = (held: readonly Entry[]) => held.filter((row) => Array.containsWith(Unmatched.named)([row.name, row.product, row.identifier, ...row.aliases, row.url.href], query));

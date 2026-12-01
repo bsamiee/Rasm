@@ -1,7 +1,7 @@
 {
     "name": "risman",
     "version": "0.1.5",
-    "description": "Hooks that deliver the events of an application to the agent that drove it through a local MCP server built on @rasm/mcp",
+    "description": "Hooks that deliver the events of an application to each agent attached to it through a local MCP server built on @rasm/mcp",
     "author": {
         "name": "Bardia Samiee"
     }

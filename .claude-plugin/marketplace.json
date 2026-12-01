@@ -127,7 +127,7 @@
                 "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/risman%400.1.5/risman.zip",
                 "sha256": "de1754c7c3e5ca3f2cd1fcd385f8f87ca075a862dce3b846278cd9fd1dac4397"
             },
-            "description": "Claude Code hooks that bind each agent to its handle on every local MCP server built on @rasm/mcp and deliver the events of the applications it drove between tool calls",
+            "description": "Claude Code hooks that bind each agent to its handle on every local MCP server built on @rasm/mcp and deliver the events of the applications it attached between tool calls",
             "author": {
                 "name": "Bardia Samiee"
             }

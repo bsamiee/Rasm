@@ -31,7 +31,7 @@ package struct InstanceEvent: Encodable, Sendable {
             }
         }
 
-        case started(identifier: String?, name: String?)
+        case started(identifier: String?, name: String?, url: URL?)
         case opened(container: Int, kind: Container.Kind, title: String?)
         case closed(container: Int, kind: Container.Kind, title: String?, front: String?)
         case asking(

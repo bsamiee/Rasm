@@ -58,7 +58,7 @@ enum AutomationRequest: Decodable, Sendable {
     case installations(name: String)
     case installation(url: URL)
     case pasteboard(content: Bool)
-    case watch(instance: ProcessInstance)
+    case watch(instance: ProcessInstance, depth: InstanceObserver.Depth)
     case release(instance: ProcessInstance)
     case model(instance: ProcessInstance, scope: InterfaceModel.Scope, known: InterfaceModel.Known?)
     case intern(instance: ProcessInstance, locators: [Locator])
@@ -170,9 +170,13 @@ extension AutomationRequest {
                 return try .value(Installation(at: url, matching: predicate))
             case .pasteboard(let content):
                 return try await .value(Pasteboard(.general, reading: content))
-            case .watch(let process):
+            case .watch(let process, let depth):
                 let instance = try await watches.instance(process, matching: matching)
                 let watch = await watches.watch(instance)
+                switch depth {
+                    case .attended: await watch.attend()
+                    case .driven: await watch.drive()
+                }
                 let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
                 guard let snapshot = InstanceSnapshot(instance, state: await watch.current, language: await watch.language, usage: usage) else {
                     throw ApplicationFailure(subject: "process \(process.pid)", reason: instance.application.bundleURL == nil ? .noPath : .noIdentifier)
