@@ -785,7 +785,12 @@ auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t i
         .state = placement.state,
         .visible = framed.ahead && shown > 0.0 && !has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsHidden),
     };
-    placement.opacity = placement.visible ? look_of(list, evaluation, index, now).opacity : 0.0;
+    if (placement.visible) {
+        const Look look = look_of(list, evaluation, index, now);
+        placement.sized = framed.sized * ON_Xform::DiagonalTransformation(look.scale);
+        placement.inverse = placement.sized.Inverse();
+        placement.opacity = look.opacity;
+    }
 }
 
 auto readout_of(const List& list, Evaluation& evaluation, const View& view, std::uint32_t index, Clock::time_point now) -> std::optional<Run> {
@@ -1331,7 +1336,15 @@ auto draw_part(List& list,
                                                                 : ON_Xform::IdentityTransformation;
     const ON_Xform placed = prefix * evaluation.placements[index].sized;
     if (primary && list.interaction.pressed == index && row.ghost > 0.0F) {
-        draw_primitives(list, state, evaluation, pipeline, index, prefix * framed_of(list, evaluation, view, index, Source::Initial).sized, faint(look, row.ghost), Source::Initial, batch);
+        draw_primitives(list,
+                        state,
+                        evaluation,
+                        pipeline,
+                        index,
+                        prefix * framed_of(list, evaluation, view, index, Source::Initial).sized * ON_Xform::DiagonalTransformation(look.scale),
+                        faint(look, row.ghost),
+                        Source::Initial,
+                        batch);
     }
     if (primary && list.interaction.focused == index) {
         draw_primitives(list, state, evaluation, pipeline, index, placed, look_with(list, evaluation, index, part.style, RasmRhinoStyleStateFocused, now), Source::Current, batch);
