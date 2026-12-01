@@ -13,7 +13,7 @@ const Install = Schema.Struct({ __unparsed__: Words }).annotate({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Install, function* ({ __unparsed__: words = [] }, context) {
-    const { project, outputs, packages, folders } = yield* located(context);
+    const { project, outputs, packages, folders } = yield* located(context, []);
     const loaded = [...packages.filter(({ host, foreign }) => host.install?.unpacked !== true && !foreign), ...folders.filter(({ host }) => host.install?.unpacked === true)].flatMap((found) => Array.fromNullishOr(found.host.install).map((install) => ({ found, install })));
     yield* Effect.forEach(loaded, ({ found, install: { platforms = [platform] } }) => (platforms.includes(platform) ? Effect.void : new Cause.UnknownError(platforms, `${found.at}: ${found.host.technology} installs on ${platforms.join(', ')}, and this machine runs ${platform}`)), { discard: true });
     yield* Array.match(loaded, {

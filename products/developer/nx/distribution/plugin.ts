@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns } from '@nx/devkit/internal';
 import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
-import { run } from '@rasm/nx/runtime';
+import { Folder, run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
@@ -25,9 +25,10 @@ class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         outputPath: Schema.optionalKey(Schema.String),
         storeCredentials: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        nativeSdks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Folder))),
     }).annotate({
         description:
-            'outputPath: workspace folder each host package is written to, {projectName} naming the project, absent writes where the host tool writes in the project. storeCredentials: environment variable holding the store credential per technology, absent naming the variable of the host row (Blender: BLENDER_EXTENSIONS_TOKEN, Yak: YAK_TOKEN, Chrome: CHROME_WEB_STORE_TOKEN, an OAuth access token of scope chromewebstore beside CHROME_WEB_STORE_PUBLISHER naming the publisher), a publish whose variable is unset naming it and succeeding',
+            'outputPath: workspace folder each host package is written to, {projectName} naming the project, absent writes where the host tool writes in the project. storeCredentials: environment variable holding the store credential per technology, absent naming the variable of the host row (Blender: BLENDER_EXTENSIONS_TOKEN, Yak: YAK_TOKEN, Chrome: CHROME_WEB_STORE_TOKEN, an OAuth access token of scope chromewebstore beside CHROME_WEB_STORE_PUBLISHER naming the publisher), a publish whose variable is unset naming it and succeeding. nativeSdks: version header of each C++ SDK per technology whose lib folder stubs list the install names a package can link, a .yak linking one packing under the Rhino release its header states and refusing to publish under an older tag, an unset variable naming no SDK',
     }),
 ) {}
 
@@ -99,7 +100,8 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         const packages = item.fields.packages ?? {};
         const linked = Array.dedupe([...[...declared.filter((other) => other !== item && hosts(other).includes(item)), ...uses(item)].map((other) => other.fields.name), ...Object.values(packages).map(({ project }) => project)]);
         const outputPath = settings.outputPath ?? posix.join('{projectRoot}', output);
-        const options = standalone ? { outputPath, descriptor: item.file, hosts: loading.map((other) => other.file), dependencies: uses(item).map((other) => other.file), ...(Record.isEmptyRecord(packages) ? {} : { packages }) } : { outputPath };
+        const sdks = Array.match(settings.nativeSdks?.[technology] ?? [], { onEmpty: () => ({}), onNonEmpty: (nativeSdks) => ({ nativeSdks }) });
+        const options = standalone ? { outputPath, descriptor: item.file, hosts: loading.map((other) => other.file), dependencies: uses(item).map((other) => other.file), ...(Record.isEmptyRecord(packages) ? {} : { packages }) } : { outputPath, ...sdks };
         const inputs: NonNullable<TargetConfiguration['inputs']> = [
             item.named,
             `^${item.named}`,
@@ -185,7 +187,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
             executor: EXECUTORS['release-publish'],
             dependsOn: [packer, '^nx-release-publish'],
             inputs: RECEIVED,
-            options: { credential: variable },
+            options: { credential: variable, ...sdks },
             metadata: { technologies: [technology], description: `Publishes the ${archive} packages of the project to ${store} with ${command}, under the credential ${variable} holds`, help: { command: ran, example: { options: { dryRun: true } } } },
         }));
         const configuration: ProjectConfiguration = {

@@ -7,6 +7,36 @@
             "type": "string",
             "description": "Folder, relative to the workspace root, receiving the package, each earlier package of the project in it removed first"
         },
+        "nativeSdks": {
+            "type": "array",
+            "description": "Version header of each native SDK the package's native libraries can link, a .yak linking one taking that SDK's Rhino release as its distribution tag",
+            "default": [],
+            "items": {
+                "type": "object",
+                "properties": {
+                    "variable": {
+                        "type": "string",
+                        "description": "Environment variable naming the folder"
+                    },
+                    "home": {
+                        "type": "array",
+                        "description": "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "segments": {
+                        "type": "array",
+                        "description": "Path segments under the folder",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": ["variable"],
+                "additionalProperties": true
+            }
+        },
         "__unparsed__": {
             "type": "array",
             "description": "Words after -- of the run, appended after the configured arguments",
