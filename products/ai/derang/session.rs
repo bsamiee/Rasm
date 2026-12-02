@@ -40,10 +40,10 @@ use tokio_stream::wrappers::{IntervalStream, LinesStream};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::TaskTracker;
 
-use crate::adapter::{Adapter, Feature, GRACE, LOOPBACK, Language, Liveness, Reach, Request, Target};
+use crate::adapter::{Adapter, Feature, GRACE, LOOPBACK, Language, Liveness, Reach, Target};
 use crate::dap::{Connection, Received};
-use crate::tools::{Action, At, Context, Derang, Edit, Evaluate, Form, FunctionSpec, Of, Read, Resume, Spec, followed};
-use crate::{DerangError, Fault, Part, Retry};
+use crate::tools::{Action, At, Attached, Context, Derang, Edit, Evaluate, Form, FunctionSpec, Of, Opened, Read, Resume, Spec, Start, followed};
+use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,19 +54,8 @@ pub(crate) enum Capability {
     HitCounts,
     Logpoints,
     FunctionBreakpoints,
-    Modules,
     SetVariable,
     SetExpression,
-    ExceptionInfo,
-    ConfigurationDone,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-pub(crate) enum Tracer {
-    #[display("compiled")]
-    Compiled,
-    #[display("pure python")]
-    Pure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
@@ -183,7 +172,7 @@ struct Printed {
 pub(crate) struct Debuggee {
     pub(crate) phase: Phase = Phase::Starting,
     pub(crate) registry: Registry,
-    pub(crate) tracer: Option<Tracer> = None,
+    pub(crate) tracer: Option<Pydevd> = None,
     stops: u64 = 0,
     programs: Vec<Program> = Vec::new(),
     progress: Option<String> = None,
@@ -201,8 +190,8 @@ struct Program {
     name: String,
     connection: Connection,
     capabilities: Capabilities,
-    initialized: bool,
-    origins: BTreeMap<u64, BTreeSet<u64>>,
+    initialized: bool = false,
+    origins: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new(),
 }
 
 #[derive(Debug)]
@@ -217,19 +206,6 @@ struct Output {
     lines: VecDeque<Line>,
     next: u64,
     partial: BTreeMap<Option<String>, String>,
-}
-
-#[derive(Debug)]
-struct Core {
-    adapter: Adapter,
-    request: Request,
-    state: watch::Sender<Debuggee>,
-    output: Mutex<Output>,
-    left: OnceCell<Left>,
-    drained: CancellationToken,
-    quit: CancellationToken,
-    gone: CancellationToken,
-    tracker: TaskTracker,
 }
 
 #[derive(Debug, Deserialize)]
@@ -251,10 +227,10 @@ struct SystemInfo {
     pydevd: Pydevd,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Pydevd {
-    using_cython: bool,
+pub(crate) struct Pydevd {
+    pub(crate) using_cython: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -288,34 +264,35 @@ impl requests::Request for Thrown {
 }
 
 impl Place {
-    fn of(language: Language, given: String) -> Result<Self, DerangError> {
+    fn of(language: Language, given: &str) -> Result<Self, DerangError> {
         match (given.starts_with('<') && given.ends_with('>'), language.profile().has(Feature::Named)) {
-            (true, true) => Ok(Self::Named(given)),
-            (true, false) => Err(Retry::Source { name: given, language }.into()),
+            (true, true) => Ok(Self::Named(given.to_owned())),
+            (true, false) => Err(Retry::Source { name: given.to_owned(), language }.into()),
             (false, _) => Ok(Self::File(given.into())),
         }
     }
 }
 
 impl Placed {
-    fn of(language: Language, Spec { file: given, at, condition, hit, log }: Spec) -> Result<Self, DerangError> {
+    fn of(language: Language, Spec { file: given, at, condition, hit, log }: &Spec) -> Result<Self, DerangError> {
         let place = Place::of(language, given)?;
         let line = match (&place, at) {
-            (Place::File(_) | Place::Named(_), At::Line { line }) => line,
+            (Place::File(_) | Place::Named(_), At::Line { line }) => *line,
             (Place::File(file), At::Statement { statement, near }) => {
                 let source = fs_err::read_to_string(file)?;
+                let wanted = statement.trim();
                 let numbered = iter::zip(1_u32.., source.lines().map(str::trim)).collect_vec();
-                let exact = numbered.iter().filter(|(_, line)| *line == statement.trim()).map(|(number, _)| *number).collect_vec();
-                let found = if exact.is_empty() { numbered.iter().filter(|(_, line)| line.contains(statement.trim())).map(|(number, _)| *number).collect_vec() } else { exact };
+                let exact = numbered.iter().filter(|(_, line)| *line == wanted).map(|(number, _)| *number).collect_vec();
+                let found = if exact.is_empty() { numbered.iter().filter(|(_, line)| line.contains(wanted)).map(|(number, _)| *number).collect_vec() } else { exact };
                 match (found.as_slice(), near) {
                     ([only], _) => *only,
-                    ([_, _, ..], Some(near)) => found.iter().copied().min_by_key(|line| line.abs_diff(near)).unwrap_or(near),
-                    ([], _) | ([_, _, ..], None) => return Err(Retry::Statement { statement, file: file.clone(), lines: found }.into()),
+                    ([first, _, ..], Some(near)) => found.iter().copied().min_by_key(|line| line.abs_diff(*near)).unwrap_or(*first),
+                    ([], _) | ([_, _, ..], None) => return Err(Retry::Statement { statement: wanted.to_owned(), file: file.clone(), lines: found }.into()),
                 }
             }
             (Place::Named(name), At::Statement { statement: _, near: _ }) => return Err(Retry::Named { name: name.clone() }.into()),
         };
-        Ok(Self { anchor: Anchor::Line(place, line), condition, hit, log, .. })
+        Ok(Self { anchor: Anchor::Line(place, line), condition: condition.clone(), hit: hit.clone(), log: log.clone(), .. })
     }
 
     const fn line(&self) -> Option<(&Place, u32)> {
@@ -362,9 +339,9 @@ impl From<FunctionSpec> for Placed {
 }
 
 impl Registry {
-    pub(crate) fn of(language: Language, lines: Vec<Spec>, functions: Vec<FunctionSpec>, exceptions: Option<Vec<String>>) -> Result<Self, DerangError> {
-        let lines = lines.into_iter().map(|spec| Placed::of(language, spec)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { placed: iter::chain(lines, functions.into_iter().map(Placed::from)).collect(), exceptions })
+    pub(crate) fn of<T>(start: &Start<T>) -> Result<Self, DerangError> {
+        let lines = start.breakpoints.iter().map(|spec| Placed::of(start.language, spec)).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { placed: iter::chain(lines, start.functions.iter().cloned().map(Placed::from)).collect(), exceptions: start.exceptions.clone() })
     }
 
     #[must_use]
@@ -383,13 +360,6 @@ impl Registry {
     }
 
     pub(crate) fn places(&self) -> Vec<Place> { self.placed.iter().filter_map(Placed::line).map(|(place, _)| place.clone()).unique().collect() }
-
-    fn rows(&self, armed: &[String], filters: &[String]) -> Vec<Row> {
-        let rows = self.placed.iter().map(|placed| placed.row("breakpoint")).collect_vec();
-        let none = rows.is_empty().then(|| Row::new(["breakpoints"]).value("none"));
-        let lists = [("exceptions", armed), ("filters", filters)].into_iter().filter(|(_, listed)| !listed.is_empty()).map(|(label, listed)| Row::new([label]).value(listed.join(", ")));
-        rows.into_iter().chain(none).chain(lists).collect()
-    }
 }
 
 impl Phase {
@@ -433,11 +403,8 @@ impl Program {
             Capability::HitCounts => held.supports_hit_conditional_breakpoints,
             Capability::Logpoints => held.supports_log_points,
             Capability::FunctionBreakpoints => held.supports_function_breakpoints,
-            Capability::Modules => held.supports_modules_request,
             Capability::SetVariable => held.supports_set_variable,
             Capability::SetExpression => held.supports_set_expression,
-            Capability::ExceptionInfo => held.supports_exception_info_request,
-            Capability::ConfigurationDone => held.supports_configuration_done_request,
         };
         declared.unwrap_or_default()
     }
@@ -457,7 +424,7 @@ impl Program {
     async fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> {
         match thread {
             Some(thread) => Ok(thread),
-            None => self.connection.request::<requests::Threads>(ThreadsArgument {}).await?.threads.first().map(|first| first.id).ok_or(DerangError::Absent { part: Part::Thread }),
+            None => self.connection.request::<requests::Threads>(ThreadsArgument {}).await?.threads.first().map(|first| first.id).ok_or(DerangError::Thread),
         }
     }
 
@@ -468,17 +435,45 @@ impl Program {
     }
 }
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub(crate) struct Core {
+    pub(crate) started: Start<Opened>,
+    adapter: Adapter,
+    state: watch::Sender<Debuggee>,
+    output: Mutex<Output>,
+    left: OnceCell<Left>,
+    drained: CancellationToken,
+    quit: CancellationToken,
+    gone: CancellationToken,
+    tracker: TaskTracker,
+}
+
+#[derive(Debug, Clone, derive_more::Deref)]
+pub(crate) struct Session {
+    #[deref]
+    core: Arc<Core>,
+    _closing: Arc<DropGuard>,
+}
+
 impl Core {
-    fn armed(&self, program: &Program, stated: Option<&[String]>) -> Vec<String> {
-        let declared = program.capabilities.exception_breakpoint_filters.iter().flatten();
-        stated.map_or_else(|| declared.filter(|filter| self.adapter.language.arms(self.request, filter)).map(|filter| filter.filter.clone()).collect(), <[String]>::to_vec)
-    }
+    // --- [STATE]
+
+    pub(crate) fn debuggee(&self) -> Debuggee { self.state.borrow().clone() }
+
+    pub(crate) fn stops(&self) -> u64 { self.state.borrow().stops }
 
     fn program(&self, index: usize) -> Result<Program, DerangError> { self.state.borrow().programs.get(index).cloned().ok_or_else(|| Fault::Program { index }.into()) }
 
     fn update(&self, index: usize, change: impl FnOnce(&mut Program)) { self.state.send_modify(|held| held.programs.get_mut(index).map_or((), change)) }
 
     fn shift(&self, next: impl FnOnce(&Debuggee) -> Option<Phase>) -> bool { self.state.send_if_modified(|held| next(held).map(|phase| held.phase = phase).is_some()) }
+
+    fn armed(&self, program: &Program, stated: Option<&[String]>) -> Vec<String> {
+        let declared = program.capabilities.exception_breakpoint_filters.iter().flatten();
+        stated.map_or_else(|| declared.filter(|filter| self.adapter.language.arms(&self.started.target, filter)).map(|filter| filter.filter.clone()).collect(), <[String]>::to_vec)
+    }
 
     fn external(&self, frame: &StackFrame) -> bool {
         let hinted = frame.presentation_hint.is_some_and(|hint| matches!(hint, StackFramePresentationHint::Subtle | StackFramePresentationHint::Label));
@@ -488,7 +483,7 @@ impl Core {
     }
 
     async fn modules(&self, program: &Program) -> Result<Vec<Module>, DerangError> {
-        if program.can(Capability::Modules) {
+        if program.capabilities.supports_modules_request.unwrap_or_default() {
             Ok(program.connection.request::<requests::Modules>(ModulesArguments { start_module: None, module_count: None }).await?.modules)
         } else {
             Ok(self.state.borrow().modules.clone())
@@ -512,9 +507,11 @@ impl Core {
             output.partial.extend((!rest.is_empty()).then_some((key, rest)));
             output.lines.extend(iter::zip(output.next.., finished).map(|(index, line)| Line { index, own, text: line }));
             output.next = output.lines.back().map_or(output.next, |last| last.index.saturating_add(1));
-            output.lines.drain(..output.lines.len().saturating_sub(KEPT)).for_each(drop);
+            output.lines.retain_back(KEPT);
         });
     }
+
+    // --- [EVENTS]
 
     fn noticed(self: &Arc<Self>, index: usize, event: Events) {
         match event {
@@ -593,10 +590,6 @@ impl Core {
                     None => None,
                 };
                 let address = stated.or_else(|| owner.state.borrow().announced).ok_or(Fault::Unaddressed)?;
-                let request = match request {
-                    StartDebuggingRequestArgumentsRequest::Launch => Request::Launch { test: false },
-                    StartDebuggingRequestArgumentsRequest::Attach => Request::Attach { pid: None },
-                };
                 let (connection, received) = dial(address, &owner.tracker).await?;
                 let index = owner.listen(connection, received, name.unwrap_or_else(|| "child".to_owned()));
                 owner.handshake(index, request, configuration).await
@@ -613,7 +606,7 @@ impl Core {
         let mut index = 0;
         self.state.send_modify(|held| {
             index = held.programs.len();
-            held.programs.push(Program { name, connection, capabilities: Capabilities::default(), initialized: false, origins: BTreeMap::new() });
+            held.programs.push(Program { name, connection, capabilities: Capabilities::default(), .. });
         });
         let owner = Arc::clone(self);
         self.tracker.spawn(received.for_each(move |item| {
@@ -630,7 +623,7 @@ impl Core {
             Received::Closed(_) if index > 0 => tracing::debug!(index, "child adapter connection closed"),
             Received::Closed(source) => {
                 let stopped = self.state.borrow().phase.stopped().is_some();
-                let stranded = matches!(self.request, Request::Attach { pid: _ }).then_some(if stopped { Stranded::Held } else { Stranded::Unsure });
+                let stranded = matches!(self.started.target, Opened::Attach(_)).then_some(if stopped { Stranded::Held } else { Stranded::Unsure });
                 self.state.send_modify(|held| held.stranded = stranded);
                 if self.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(Arc::new(DerangError::Died { stranded, source })))) {
                     self.retire();
@@ -639,17 +632,19 @@ impl Core {
         }
     }
 
+    // --- [LIFECYCLE]
+
     fn retire(self: &Arc<Self>) {
         let owner = Arc::clone(self);
         self.tracker.spawn(async move { owner.release(false).await });
     }
 
-    async fn release(&self, terminate: bool) -> Left { self.left.get_or_init(|| self.released(terminate)).await.clone() }
+    pub(crate) async fn release(&self, terminate: bool) -> Left { self.left.get_or_init(|| self.released(terminate)).await.clone() }
 
     async fn released(&self, terminate: bool) -> Left {
-        let before = self.state.borrow().clone();
+        let before = self.debuggee();
         self.shift(|held| (!held.phase.ended()).then_some(Phase::Detached));
-        let (ends, stopped) = (terminate || matches!(self.request, Request::Launch { test: _ }), before.phase.stopped().and_then(|stop| stop.event.thread_id));
+        let (ends, stopped) = (terminate || matches!(self.started.target, Opened::Launch(_)), before.phase.stopped().and_then(|stop| stop.event.thread_id));
         let (cleared, places) = (Registry { placed: Vec::new(), exceptions: Some(Vec::new()) }, before.registry.places());
         for program in before.programs.iter().rev().filter(|_| !before.phase.ended()) {
             settled("clear breakpoints", GRACE, self.apply(slice::from_ref(program), &cleared, &places)).await;
@@ -684,52 +679,6 @@ impl Core {
             (Ok(Some(Liveness::Running | Liveness::Stopped)), Some(stranded)) => Left::Stranded(stranded),
             (Ok(Some(live @ (Liveness::Running | Liveness::Stopped))), None) => Left::Live(live),
         }
-    }
-
-    async fn apply(&self, programs: &[Program], registry: &Registry, places: &[Place]) -> Result<(), DerangError> {
-        let sources = stream::iter(places).then(async |place| match place {
-            Place::File(file) => Ok::<_, DerangError>((place, file.file_name().map(str::to_owned), self.adapter.outward(file).await?)),
-            Place::Named(name) => Ok((place, Some(name.clone()), name.clone())),
-        });
-        let sources = sources.try_collect::<Vec<_>>().await?;
-        let lined = stream::iter(programs.iter().cartesian_product(&sources)).then(async |(program, (place, name, path))| {
-            let breakpoints = registry.placed.iter().filter_map(|placed| {
-                let (_, line) = placed.line().filter(|(at, _)| at == place)?;
-                Some(SourceBreakpoint { line: u64::from(line), column: None, condition: placed.condition.clone(), hit_condition: placed.hit.clone(), log_message: placed.log.clone(), mode: None })
-            });
-            let source = Source { name: name.clone(), path: Some(path.clone()), source_reference: None, presentation_hint: None, origin: None, sources: None, adapter_data: None, checksums: None };
-            let asked = SetBreakpointsArguments { source, breakpoints: Some(breakpoints.collect()), lines: None, source_modified: Some(false) };
-            Ok::<_, DerangError>((*place, program.connection.request::<requests::SetBreakpoints>(asked).await?.breakpoints))
-        });
-        lined
-            .try_for_each(async |(place, bound)| {
-                self.bound(bound, |held| held.line().is_some_and(|(at, _)| at == place));
-                Ok(())
-            })
-            .await?;
-        let functional = stream::iter(programs.iter().filter(|program| program.can(Capability::FunctionBreakpoints))).then(async |program| {
-            let functions = registry.placed.iter().filter_map(|placed| match &placed.anchor {
-                Anchor::Function(name) => Some(FunctionBreakpoint { name: name.clone(), condition: placed.condition.clone(), hit_condition: placed.hit.clone() }),
-                Anchor::Line(_, _) => None,
-            });
-            program.connection.request::<requests::SetFunctionBreakpoints>(SetFunctionBreakpointsArguments { breakpoints: functions.collect() }).await.map(|answer| answer.breakpoints)
-        });
-        let unverified = |answers: Vec<Breakpoint>| answers.into_iter().map(|answer| Breakpoint { verified: false, ..answer }).collect();
-        functional
-            .try_for_each(async |answers| {
-                self.bound(unverified(answers), |held| held.line().is_none());
-                Ok(())
-            })
-            .await?;
-        let filtered = stream::iter(programs.iter().filter(|program| !program.filters().is_empty())).then(async |program| {
-            let filters = self.armed(program, registry.exceptions.as_deref());
-            program.connection.request::<requests::SetExceptionBreakpoints>(SetExceptionBreakpointsArguments { filters, filter_options: None, exception_options: None }).await.map(drop)
-        });
-        filtered.try_collect().await
-    }
-
-    fn bound(&self, answers: Vec<Breakpoint>, holds: impl Fn(&Placed) -> bool) {
-        self.state.send_modify(|held| iter::zip(held.registry.placed.iter_mut().filter(|placed| holds(placed)), answers).for_each(|(placed, answer)| placed.bind(answer)));
     }
 
     async fn connect(self: &Arc<Self>) -> Result<usize, DerangError> {
@@ -789,7 +738,7 @@ impl Core {
         Ok(address)
     }
 
-    async fn handshake(self: &Arc<Self>, index: usize, request: Request, configuration: Value) -> Result<(), DerangError> {
+    async fn handshake(self: &Arc<Self>, index: usize, request: StartDebuggingRequestArgumentsRequest, configuration: Value) -> Result<(), DerangError> {
         let Configured { kind, name: _, connect: _ } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
         let opened = self.program(index)?;
         let initialize = InitializeRequestArguments {
@@ -817,8 +766,8 @@ impl Core {
         let (program, registry) = (self.program(index)?, self.state.borrow().registry.clone());
         program.needs(registry.placed.iter().flat_map(Placed::needs))?;
         let started = match request {
-            Request::Launch { test: _ } => program.connection.request::<requests::Launch>(LaunchRequestArguments { raw: configuration }).boxed(),
-            Request::Attach { pid: _ } => program.connection.request::<requests::Attach>(AttachRequestArguments { raw: configuration }).boxed(),
+            StartDebuggingRequestArgumentsRequest::Launch => program.connection.request::<requests::Launch>(LaunchRequestArguments { raw: configuration }).boxed(),
+            StartDebuggingRequestArgumentsRequest::Attach => program.connection.request::<requests::Attach>(AttachRequestArguments { raw: configuration }).boxed(),
         };
         let configured = async {
             let mut states = self.state.subscribe();
@@ -827,7 +776,7 @@ impl Core {
             let ready = self.program(index)?;
             ready.known(registry.exceptions.as_deref().unwrap_or_default())?;
             self.apply(slice::from_ref(&ready), &registry, &registry.places()).await?;
-            if ready.can(Capability::ConfigurationDone) {
+            if ready.capabilities.supports_configuration_done_request.unwrap_or_default() {
                 ready.connection.request::<requests::ConfigurationDone>(ConfigurationDoneArguments {}).await?;
             }
             Ok::<_, DerangError>(ready)
@@ -846,72 +795,79 @@ impl Core {
         };
         let profile = self.adapter.language.profile();
         self.shift(|held| (matches!(held.phase, Phase::Starting) && (index > 0 || !profile.has(Feature::Delegated))).then_some(Phase::Running));
-        let attached = profile.has(Feature::Native) && matches!(request, Request::Attach { pid: Some(_) });
+        let attached = profile.has(Feature::Native) && index == 0 && matches!(self.started.target, Opened::Attach(Attached::Pid(_)));
         if attached && self.modules(&ready).await?.iter().any(|module| ["libcoreclr", "libmonosgen"].iter().any(|library| module.name.starts_with(library))) {
             let expression = format!("{}process handle SIGUSR1 --pass true --stop false --notify false", profile.console);
             let handled = EvaluateArguments { expression, frame_id: None, line: None, column: None, source: None, context: Some(EvaluateArgumentsContext::Repl), format: None };
             ready.connection.request::<requests::Evaluate>(handled).await?;
         }
         if profile.has(Feature::Tracer) && index == 0 {
-            let SystemInfo { pydevd: Pydevd { using_cython } } = ready.connection.request::<SystemInfo>(()).await?;
-            self.state.send_modify(|held| held.tracer = Some(if using_cython { Tracer::Compiled } else { Tracer::Pure }));
+            let SystemInfo { pydevd } = ready.connection.request::<SystemInfo>(()).await?;
+            self.state.send_modify(|held| held.tracer = Some(pydevd));
         }
         Ok(())
     }
-}
 
-// --- [SERVICES] ------------------------------------------------------------------------
+    // --- [BREAKPOINTS]
 
-#[derive(Debug, Clone)]
-pub(crate) struct Session {
-    core: Arc<Core>,
-    _closing: Arc<DropGuard>,
-}
-
-impl Session {
-    // --- [LIFECYCLE]
-
-    pub(crate) async fn open(adapter: Adapter, request: Request, configuration: Value, registry: Registry, tracker: &TaskTracker) -> Result<Self, DerangError> {
-        let pid = match request {
-            Request::Attach { pid } => pid,
-            Request::Launch { test: _ } => None,
-        };
-        let core = Arc::new(Core {
-            adapter,
-            request,
-            state: watch::Sender::new(Debuggee { registry, pid, .. }),
-            output: Mutex::default(),
-            left: OnceCell::new(),
-            drained: CancellationToken::new(),
-            quit: CancellationToken::new(),
-            gone: CancellationToken::new(),
-            tracker: tracker.clone(),
+    async fn apply(&self, programs: &[Program], registry: &Registry, places: &[Place]) -> Result<(), DerangError> {
+        let sources = stream::iter(places).then(async |place| match place {
+            Place::File(file) => Ok::<_, DerangError>((place, file.file_name().map(str::to_owned), self.adapter.outward(file).await?)),
+            Place::Named(name) => Ok((place, Some(name.clone()), name.clone())),
         });
-        let (closing, supervised) = (CancellationToken::new(), Arc::clone(&core));
-        tracker.spawn(closing.clone().cancelled_owned().then(async move |()| supervised.release(false).await));
-        let session = Self { core: Arc::clone(&core), _closing: Arc::new(closing.drop_guard()) };
-        let started = async {
-            core.handshake(core.connect().await?, request, configuration).await?;
-            let mut states = core.state.subscribe();
-            let running = time::timeout(HANDSHAKE, states.wait_for(|held| !matches!(held.phase, Phase::Starting))).await;
-            running.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })
-        };
-        let failed = started.await.map_err(Arc::new).err().or_else(|| match &core.state.borrow().phase {
-            Phase::Failed(cause) => Some(Arc::clone(cause)),
-            Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Detached => None,
+        let sources = sources.try_collect::<Vec<_>>().await?;
+        let lined = stream::iter(programs.iter().cartesian_product(&sources)).then(async |(program, (place, name, path))| {
+            let breakpoints = registry.placed.iter().filter_map(|placed| {
+                let (_, line) = placed.line().filter(|(at, _)| at == place)?;
+                Some(SourceBreakpoint { line: u64::from(line), column: None, condition: placed.condition.clone(), hit_condition: placed.hit.clone(), log_message: placed.log.clone(), mode: None })
+            });
+            let source = Source { name: name.clone(), path: Some(path.clone()), source_reference: None, presentation_hint: None, origin: None, sources: None, adapter_data: None, checksums: None };
+            let asked = SetBreakpointsArguments { source, breakpoints: Some(breakpoints.collect()), lines: None, source_modified: Some(false) };
+            let answers = program.connection.request::<requests::SetBreakpoints>(asked).await?.breakpoints;
+            self.bound(answers, |held| held.line().is_some_and(|(at, _)| at == *place));
+            Ok::<_, DerangError>(())
         });
-        let Some(cause) = failed else { return Ok(session) };
-        core.quit.cancel();
-        settled("drain adapter output", GRACE, core.drained.cancelled().map(Ok)).await;
-        core.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(Arc::clone(&cause))));
-        Err(Fault::Unstarted { cause, output: core.printed(0, false).lines }.into())
+        lined.try_collect::<()>().await?;
+        let functional = stream::iter(programs.iter().filter(|program| program.can(Capability::FunctionBreakpoints))).then(async |program| {
+            let functions = registry.placed.iter().filter_map(|placed| match &placed.anchor {
+                Anchor::Function(name) => Some(FunctionBreakpoint { name: name.clone(), condition: placed.condition.clone(), hit_condition: placed.hit.clone() }),
+                Anchor::Line(_, _) => None,
+            });
+            let answers = program.connection.request::<requests::SetFunctionBreakpoints>(SetFunctionBreakpointsArguments { breakpoints: functions.collect() }).await?.breakpoints;
+            self.bound(answers.into_iter().map(|answer| Breakpoint { verified: false, ..answer }), |held| held.line().is_none());
+            Ok::<_, DerangError>(())
+        });
+        functional.try_collect::<()>().await?;
+        let filtered = stream::iter(programs.iter().filter(|program| !program.filters().is_empty())).then(async |program| {
+            let filters = self.armed(program, registry.exceptions.as_deref());
+            program.connection.request::<requests::SetExceptionBreakpoints>(SetExceptionBreakpointsArguments { filters, filter_options: None, exception_options: None }).await.map(drop)
+        });
+        filtered.try_collect().await
     }
 
-    pub(crate) async fn release(&self, terminate: bool) -> Left { self.core.release(terminate).await }
+    fn bound(&self, answers: impl IntoIterator<Item = Breakpoint>, holds: impl Fn(&Placed) -> bool) {
+        self.state.send_modify(|held| iter::zip(held.registry.placed.iter_mut().filter(|placed| holds(placed)), answers).for_each(|(placed, answer)| placed.bind(answer)));
+    }
 
-    pub(crate) fn state(&self) -> Debuggee { self.core.state.borrow().clone() }
+    pub(crate) async fn breakpoints(&self, Edit { session: _, add, remove, functions, exceptions, clear }: Edit) -> Result<Vec<Row>, DerangError> {
+        let (program, language) = (self.current(Some(0))?.0, self.adapter.language);
+        let added = add.iter().map(|spec| Placed::of(language, spec)).collect::<Result<Vec<_>, _>>()?;
+        let removed = remove.into_iter().map(|location| Place::of(language, &location.file).map(|place| Anchor::Line(place, location.line))).collect::<Result<Vec<_>, _>>()?;
+        let functions = functions.map(|listed| listed.into_iter().map(Placed::from).collect_vec());
+        program.needs(iter::chain(&added, functions.iter().flatten()).flat_map(Placed::needs))?;
+        program.known(exceptions.as_deref().unwrap_or_default())?;
+        let before = self.state.borrow().registry.places();
+        self.state.send_modify(|held| held.registry = held.registry.clone().edited(clear, &removed, added, functions, exceptions));
+        let state = self.debuggee();
+        self.apply(&state.programs, &state.registry, &iter::chain(before, state.registry.places()).unique().collect_vec()).await?;
+        let registry = self.debuggee().registry;
+        let armed = self.armed(&program, registry.exceptions.as_deref());
+        let lists = [("exceptions", armed), ("filters", program.filters())].into_iter().filter(|(_, listed)| !listed.is_empty()).map(|(label, listed)| Row::new([label]).value(listed.join(", ")));
+        let none = registry.placed.is_empty().then(|| Row::new(["breakpoints"]).value("none"));
+        Ok(registry.placed.iter().map(|placed| placed.row("breakpoint")).chain(none).chain(lists).collect())
+    }
 
-    pub(crate) fn stops(&self) -> u64 { self.core.state.borrow().stops }
+    // --- [ANSWERS]
 
     pub(crate) async fn settle(&self, after: Option<u64>, limit: Duration, report: impl Fn(Duration, Option<String>), cancelled: &CancellationToken) -> Phase {
         let ready = |held: &Debuggee| match (&held.phase, after) {
@@ -919,9 +875,9 @@ impl Session {
             (Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Failed(_) | Phase::Detached, _) => true,
             (Phase::Starting | Phase::Running, _) => false,
         };
-        let (mut states, began) = (self.core.state.subscribe(), time::Instant::now());
+        let (mut states, began) = (self.state.subscribe(), time::Instant::now());
         let reported = IntervalStream::new(time::interval(Duration::from_secs(1))).for_each(|_| {
-            report(began.elapsed(), self.core.state.borrow().progress.clone());
+            report(began.elapsed(), self.state.borrow().progress.clone());
             core::future::ready(())
         });
         tokio::select! {
@@ -929,13 +885,11 @@ impl Session {
             () = reported => {},
             () = cancelled.cancelled() => {},
         }
-        self.core.state.borrow().phase.clone()
+        self.state.borrow().phase.clone()
     }
 
-    // --- [ANSWERS]
-
     pub(crate) async fn snapshot(&self, key: u32) -> Vec<Row> {
-        let held = self.state();
+        let held = self.debuggee();
         let (stop, previous) = match held.phase.stopped() {
             Some(stop) => self.stopped(key, stop, &held).await,
             None => (Vec::new(), held.seen.previous.clone()),
@@ -949,23 +903,23 @@ impl Session {
         });
         let children = held.programs.iter().enumerate().skip(1).map(|(index, program)| Row::new(["child".to_owned(), index.to_string()]).value(&program.name));
         let (output, next) = self.output(key, held.seen.output, Row::new(["output"]));
-        self.core.state.send_modify(|state| state.seen = Seen { stop: held.stops, output: next, ended: held.phase.ended(), previous });
+        self.state.send_modify(|state| state.seen = Seen { stop: held.stops, output: next, ended: held.phase.ended(), previous });
         iter::once(held.phase.row(key)).chain(stop).chain(unhit).chain(children).chain(output).collect()
     }
 
-    pub(crate) fn noticed(&self, key: u32) -> Vec<Row> {
-        let (held, labels) = (self.state(), vec!["session".to_owned(), key.to_string()]);
+    pub(crate) fn notices(&self, key: u32) -> Vec<Row> {
+        let (held, labels) = (self.debuggee(), vec!["session".to_owned(), key.to_string()]);
         let fresh = held.phase.stopped().map_or_else(|| held.phase.ended() && !held.seen.ended, |stop| stop.sequence > held.seen.stop);
         let read = || followed(Derang::read_tool_attr, &Read { session: Some(key), of: Of::Frames { .. }, .. });
         let phase = fresh.then(|| Row { head: labels.clone(), call: held.phase.stopped().and_then(|_| read()), ..held.phase.row(key) });
         let (output, next) = self.output(key, held.seen.output, Row { head: labels, ..Row::default() });
-        self.core.state.send_modify(|state| state.seen = Seen { stop: held.stops, output: next, ended: held.phase.ended(), ..held.seen.clone() });
+        self.state.send_modify(|state| state.seen = Seen { stop: held.stops, output: next, ended: held.phase.ended(), ..held.seen.clone() });
         phase.into_iter().chain(output).collect()
     }
 
     fn output(&self, key: u32, since: u64, hidden: Row) -> (Vec<Row>, u64) {
         const SHOWN_LINES: usize = 40;
-        let Printed { lines, next, dropped: _ } = self.core.printed(since, false);
+        let Printed { lines, next, dropped: _ } = self.printed(since, false);
         let runs = lines.into_iter().dedup_with_count().collect_vec();
         let skipped = runs.len().saturating_sub(SHOWN_LINES);
         let read = || followed(Derang::read_tool_attr, &Read { session: Some(key), of: Of::Output { since }, .. });
@@ -978,10 +932,10 @@ impl Session {
         const SHOWN_LOCALS: usize = 60;
         let seen = &held.seen;
         let Some(program) = held.programs.get(stop.program) else { return (Vec::new(), seen.previous.clone()) };
-        let thrown = stop.event.thread_id.filter(|_| stop.event.reason == StoppedEventReason::Exception && program.can(Capability::ExceptionInfo));
+        let thrown = stop.event.thread_id.filter(|_| stop.event.reason == StoppedEventReason::Exception && program.capabilities.supports_exception_info_request.unwrap_or_default());
         let read = async {
             let (frames, total) = program.frames(stop.event.thread_id, 0).await?;
-            let focus = frames.iter().position(|frame| !self.core.external(frame)).unwrap_or_default();
+            let focus = frames.iter().position(|frame| !self.external(frame)).unwrap_or_default();
             let scopes = OptionFuture::from(frames.get(focus).map(|frame| self.scopes(stop.program, program, frame.id))).await.transpose()?.unwrap_or_default();
             let reference = scopes.into_iter().find(|scope| !scope.expensive).map(|scope| scope.variables_reference).filter(|reference| *reference > 0);
             let locals = OptionFuture::from(reference.map(|reference| self.variables(stop.program, program, reference, None, None))).await.transpose()?.unwrap_or_default();
@@ -1015,10 +969,10 @@ impl Session {
 
     fn framed(&self, key: u32, frames: &[StackFrame], total: Option<u64>, start: u64, shown: usize) -> Vec<Row> {
         let row = |position: usize, index: u64, frame: &StackFrame| {
-            let at = frame.source.as_ref().and_then(|source| source.path.as_deref()).map(|path| format!("{}:{}", self.core.adapter.inward(path), frame.line));
+            let at = frame.source.as_ref().and_then(|source| source.path.as_deref()).map(|path| format!("{}:{}", self.adapter.inward(path), frame.line));
             Row { cut: (position >= SHOWN_FRAMES).then_some(1), ..Row::new(["frame".to_owned(), index.to_string()]).value(&frame.name).facts(at) }
         };
-        let runs = iter::zip(start.., frames.iter().take(shown)).enumerate().chunk_by(|(_, (_, frame))| self.core.external(frame));
+        let runs = iter::zip(start.., frames.iter().take(shown)).enumerate().chunk_by(|(_, (_, frame))| self.external(frame));
         let rows = runs.into_iter().flat_map(|(hidden, run)| match (hidden, run.collect_vec().as_slice()) {
             (true, [(_, (first, _)), .., (_, (last, _))]) => vec![Row::new(["frames".to_owned(), format!("{first}-{last}")]).value("external, no source")],
             (true, listed @ ([] | [_])) | (false, listed) => listed.iter().map(|(position, (index, frame))| row(*position, *index, frame)).collect(),
@@ -1038,7 +992,7 @@ impl Session {
         let current = self.current(target);
         match of {
             Of::Output { since } => {
-                let Printed { lines, next, dropped } = self.core.printed(since, false);
+                let Printed { lines, next, dropped } = self.printed(since, false);
                 let dropped = dropped.then(|| Row::new(["dropped"]).value("older lines left the kept window"));
                 Ok(lines.into_iter().map(|line| Row::new(["output"]).value(line)).chain([Row::new(["next"]).value(next)]).chain(dropped).collect())
             }
@@ -1049,7 +1003,7 @@ impl Session {
             }
             Of::Scopes { thread, frame, scope } => {
                 let (program, index, stopped) = current?;
-                let frame_id = program.frames(thread.or(stopped), 0).await?.0.into_iter().nth(frame).ok_or(DerangError::Absent { part: Part::Frame(frame) })?.id;
+                let frame_id = program.frames(thread.or(stopped), 0).await?.0.into_iter().nth(frame).ok_or(DerangError::Frame { frame })?.id;
                 let scopes = self.scopes(index, &program, frame_id).await?;
                 let chosen = scopes.iter().filter(|held| scope.as_ref().is_none_or(|name| &held.name == name)).collect_vec();
                 if let (Some(name), []) = (scope.as_ref(), chosen.as_slice()) {
@@ -1075,12 +1029,12 @@ impl Session {
             }
             Of::Modules { start, count } => {
                 let (program, _, _) = current?;
-                let listed = self.core.modules(&program).await?;
+                let listed = self.modules(&program).await?;
                 Ok(listed.iter().skip(start.unwrap_or_default().saturating_cast()).take(count.map_or(usize::MAX, u64::saturating_cast)).map(module).collect())
             }
             Of::Exception { thread } => {
                 let (program, _, stopped) = current?;
-                let thread_id = thread.or(stopped).ok_or(DerangError::Absent { part: Part::Thread })?;
+                let thread_id = thread.or(stopped).ok_or(DerangError::Thread)?;
                 Ok(thrown_rows(&program.connection.request::<Thrown>(ExceptionInfoArguments { thread_id }).await?))
             }
         }
@@ -1090,7 +1044,7 @@ impl Session {
         let (program, index, stopped) = self.current(target)?;
         let thread = stopped.ok_or(DerangError::Running)?;
         let frame_id = program.frames(Some(thread), 0).await?.0.into_iter().nth(frame.unwrap_or_default()).map(|held| held.id);
-        let (connection, mark) = (&program.connection, self.core.output.with_mut(|output| output.next));
+        let (connection, mark) = (&program.connection, self.output.with_mut(|output| output.next));
         let (value, kind, reference, memory, console) = match form {
             Form::Set { value, reference: Some(reference) } => {
                 program.needs([Capability::SetVariable])?;
@@ -1105,48 +1059,31 @@ impl Session {
             }
             Form::Evaluated { context } => {
                 let (expression, asked) = match context {
-                    Context::Repl => (format!("{}{expression}", self.core.adapter.language.profile().console), EvaluateArgumentsContext::Repl),
+                    Context::Repl => (format!("{}{expression}", self.adapter.language.profile().console), EvaluateArgumentsContext::Repl),
                     Context::Watch => (expression, EvaluateArgumentsContext::Watch),
                 };
                 let answer = connection.request::<requests::Evaluate>(EvaluateArguments { expression, frame_id, line: None, column: None, source: None, context: Some(asked), format: None }).await?;
-                self.core.update(index, |own| own.origins.entry(answer.variables_reference).or_default().extend(frame_id));
+                self.update(index, |own| own.origins.entry(answer.variables_reference).or_default().extend(frame_id));
                 (answer.result, answer.type_, answer.variables_reference, answer.memory_reference, context == Context::Repl)
             }
         };
-        let printed = self.core.printed(mark, !console).lines.into_iter().map(|line| Row::new(["printed"]).value(line));
+        let printed = self.printed(mark, !console).lines.into_iter().map(|line| Row::new(["printed"]).value(line));
         Ok(iter::once(Row::new(["result"]).value(value).facts(facts(kind.as_deref(), reference, memory.as_deref()))).chain(printed).collect())
-    }
-
-    // --- [BREAKPOINTS]
-
-    pub(crate) async fn breakpoints(&self, Edit { session: _, add, remove, functions, exceptions, clear }: Edit) -> Result<Vec<Row>, DerangError> {
-        let (program, language) = (self.current(Some(0))?.0, self.core.adapter.language);
-        let added = add.into_iter().map(|spec| Placed::of(language, spec)).collect::<Result<Vec<_>, _>>()?;
-        let removed = remove.into_iter().map(|location| Place::of(language, location.file).map(|place| Anchor::Line(place, location.line))).collect::<Result<Vec<_>, _>>()?;
-        let functions = functions.map(|listed| listed.into_iter().map(Placed::from).collect_vec());
-        program.needs(iter::chain(&added, functions.iter().flatten()).flat_map(Placed::needs))?;
-        program.known(exceptions.as_deref().unwrap_or_default())?;
-        let before = self.core.state.borrow().registry.places();
-        self.core.state.send_modify(|held| held.registry = held.registry.clone().edited(clear, &removed, added, functions, exceptions));
-        let state = self.state();
-        self.core.apply(&state.programs, &state.registry, &iter::chain(before, state.registry.places()).unique().collect_vec()).await?;
-        let registry = self.state().registry;
-        Ok(registry.rows(&self.core.armed(&program, registry.exceptions.as_deref()), &program.filters()))
     }
 
     // --- [EXECUTION]
 
     pub(crate) async fn resume(&self, action: &Action, thread: Option<i64>, target: Option<usize>) -> Result<Option<(u64, Option<(Place, u32)>)>, DerangError> {
         let (after, (program, _, stopped)) = (self.stops(), self.current(target)?);
-        let idle = self.core.state.borrow().phase.stopped().is_none();
+        let idle = self.state.borrow().phase.stopped().is_none();
         let until = match (action, idle) {
             (Action::Wait, _) => return Ok(Some((after, None))),
             (Action::Continue | Action::Next | Action::StepIn | Action::StepOut | Action::Until(_), true) => return Ok(None),
-            (Action::Until(location), false) => Some((Place::of(self.core.adapter.language, location.file.clone())?, location.line)),
+            (Action::Until(location), false) => Some((Place::of(self.adapter.language, &location.file)?, location.line)),
             (Action::Continue | Action::Next | Action::StepIn | Action::StepOut, false) | (Action::Pause, _) => None,
         };
         let temporary = until.filter(|(place, line)| {
-            self.core.state.send_if_modified(|held| {
+            self.state.send_if_modified(|held| {
                 let anchor = Anchor::Line(place.clone(), *line);
                 let absent = held.registry.placed.iter().all(|placed| placed.anchor != anchor);
                 held.registry.placed.extend(absent.then_some(Placed { anchor, .. }));
@@ -1154,8 +1091,8 @@ impl Session {
             })
         });
         if let Some((place, _)) = &temporary {
-            let state = self.state();
-            self.core.apply(&state.programs, &state.registry, slice::from_ref(place)).await?;
+            let state = self.debuggee();
+            self.apply(&state.programs, &state.registry, slice::from_ref(place)).await?;
         }
         let (thread_id, connection) = (program.thread(thread.or(stopped)).await?, &program.connection);
         let resumed = match action {
@@ -1166,19 +1103,19 @@ impl Session {
             Action::StepOut => connection.request::<requests::StepOut>(StepOutArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true)?,
             Action::Pause => connection.request::<requests::Pause>(PauseArguments { thread_id }).await.map(|()| false)?,
         };
-        self.core.shift(|held| held.phase.stopped().is_some_and(|stop| resumed && stop.sequence <= after).then_some(Phase::Running));
+        self.shift(|held| held.phase.stopped().is_some_and(|stop| resumed && stop.sequence <= after).then_some(Phase::Running));
         Ok(Some((after, temporary)))
     }
 
     pub(crate) async fn forget(&self, (place, line): (Place, u32)) -> Result<(), DerangError> {
-        self.core.state.send_modify(|held| held.registry.placed.retain(|placed| placed.line() != Some((&place, line))));
-        let state = self.state();
-        self.core.apply(&state.programs, &state.registry, &[place]).await
+        self.state.send_modify(|held| held.registry.placed.retain(|placed| placed.line() != Some((&place, line))));
+        let state = self.debuggee();
+        self.apply(&state.programs, &state.registry, &[place]).await
     }
 
     pub(crate) async fn in_program(&self) -> Result<bool, DerangError> {
-        let held = self.state();
-        let internal = self.core.adapter.language.profile().has(Feature::Internal);
+        let held = self.debuggee();
+        let internal = self.adapter.language.profile().has(Feature::Internal);
         let stopped = held.phase.stopped().filter(|_| internal).and_then(|stop| held.programs.get(stop.program).map(|program| (program, stop.event.thread_id)));
         match stopped {
             Some((program, thread)) => Ok(program.frames(thread, 0).await?.0.first().is_some_and(|top| top.source.as_ref().is_some_and(|source| source.path.is_some()))),
@@ -1189,7 +1126,7 @@ impl Session {
     // --- [PROGRAMS]
 
     fn current(&self, target: Option<usize>) -> Result<(Program, usize, Option<i64>), DerangError> {
-        let held = self.core.state.borrow();
+        let held = self.state.borrow();
         let stop = match &held.phase {
             Phase::Failed(cause) => return Err(DerangError::Failed { source: Arc::clone(cause) }),
             Phase::Exited { code } => return Err(DerangError::Exited { code: *code }),
@@ -1204,13 +1141,13 @@ impl Session {
 
     async fn scopes(&self, index: usize, program: &Program, frame_id: u64) -> Result<Vec<Scope>, DerangError> {
         let scopes = program.connection.request::<requests::Scopes>(ScopesArguments { frame_id }).await?.scopes;
-        self.core.update(index, |own| scopes.iter().for_each(|scope| own.origins.entry(scope.variables_reference).or_default().extend([frame_id])));
+        self.update(index, |own| scopes.iter().for_each(|scope| own.origins.entry(scope.variables_reference).or_default().extend([frame_id])));
         Ok(scopes)
     }
 
     async fn variables(&self, index: usize, program: &Program, reference: u64, start: Option<u64>, count: Option<u64>) -> Result<Vec<Variable>, DerangError> {
         let listed = program.connection.request::<requests::Variables>(VariablesArguments { variables_reference: reference, filter: None, start, count, format: None }).await?.variables;
-        self.core.update(index, |own| {
+        self.update(index, |own| {
             let frames = own.origins.get(&reference).cloned().unwrap_or_default();
             listed.iter().filter(|value| value.variables_reference > 0).for_each(|value| own.origins.entry(value.variables_reference).or_default().extend(&frames));
         });
@@ -1225,6 +1162,48 @@ impl Session {
             [_, _, ..] => return Err(Retry::Shared { reference, frames: frames.len() }.into()),
         };
         self.scopes(index, program, frame_id).await.map(drop)
+    }
+}
+
+impl Session {
+    pub(crate) async fn open(started: Start<Opened>, caller: &Utf8Path, registry: Registry, tracker: &TaskTracker) -> Result<Self, DerangError> {
+        let ((adapter, configuration), request) = match &started.target {
+            Opened::Launch(launch) => (Adapter::launched(&started, launch, caller, &registry.places()).await?, StartDebuggingRequestArgumentsRequest::Launch),
+            Opened::Attach(attached) => (Adapter::attached(&started, attached, caller).await?, StartDebuggingRequestArgumentsRequest::Attach),
+        };
+        let pid = match &started.target {
+            Opened::Attach(Attached::Pid(pid)) => Some(*pid),
+            Opened::Launch(_) | Opened::Attach(Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_)) => None,
+        };
+        let core = Arc::new(Core {
+            started,
+            adapter,
+            state: watch::Sender::new(Debuggee { registry, pid, .. }),
+            output: Mutex::default(),
+            left: OnceCell::new(),
+            drained: CancellationToken::new(),
+            quit: CancellationToken::new(),
+            gone: CancellationToken::new(),
+            tracker: tracker.clone(),
+        });
+        let (closing, supervised) = (CancellationToken::new(), Arc::clone(&core));
+        tracker.spawn(closing.clone().cancelled_owned().then(async move |()| supervised.release(false).await));
+        let session = Self { core: Arc::clone(&core), _closing: Arc::new(closing.drop_guard()) };
+        let connected = async {
+            core.handshake(core.connect().await?, request, configuration).await?;
+            let mut states = core.state.subscribe();
+            let running = time::timeout(HANDSHAKE, states.wait_for(|held| !matches!(held.phase, Phase::Starting))).await;
+            running.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })
+        };
+        let failed = connected.await.map_err(Arc::new).err().or_else(|| match &core.state.borrow().phase {
+            Phase::Failed(cause) => Some(Arc::clone(cause)),
+            Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Detached => None,
+        });
+        let Some(cause) = failed else { return Ok(session) };
+        core.quit.cancel();
+        settled("drain adapter output", GRACE, core.drained.cancelled().map(Ok)).await;
+        core.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(Arc::clone(&cause))));
+        Err(Fault::Unstarted { cause, output: core.printed(0, false).lines }.into())
     }
 }
 

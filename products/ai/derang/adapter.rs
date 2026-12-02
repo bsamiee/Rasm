@@ -37,7 +37,8 @@ use tokio::net::{TcpStream, UnixListener};
 use tokio::process::Command;
 use tokio::time;
 
-use crate::tools::{Attach, Attached, Launch, Launched};
+use crate::session::Place;
+use crate::tools::{Attached, Launch, Launched, Opened, Start};
 use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -60,12 +61,6 @@ pub(crate) enum Language {
     Swift,
     #[schemars(description = "ExtendScript, and JavaScript or TypeScript lowered to it, in an Adobe host, through Adobe's ExtendScript debugger core")]
     Extendscript,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Request {
-    Launch { test: bool },
-    Attach { pid: Option<u32> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,14 +252,14 @@ impl Language {
         }
     }
 
-    pub(crate) fn arms(self, request: Request, filter: &ExceptionBreakpointsFilter) -> bool {
+    pub(crate) fn arms(self, opened: &Opened, filter: &ExceptionBreakpointsFilter) -> bool {
         let named = |implied: &str| filter.default.unwrap_or_default() || filter.filter == implied;
-        match (self, request) {
-            (Self::Python, Request::Attach { pid: _ }) => false,
-            (Self::Python, Request::Launch { test: true }) => named("userUnhandled"),
-            (Self::Rust, Request::Launch { test: _ } | Request::Attach { pid: _ }) => named("rust_panic"),
-            (Self::Python, Request::Launch { test: false })
-            | (Self::Javascript | Self::Dotnet | Self::Cpp | Self::Swift | Self::Extendscript, Request::Launch { test: _ } | Request::Attach { pid: _ }) => filter.default.unwrap_or_default(),
+        match (self, opened) {
+            (Self::Python, Opened::Attach(_)) => false,
+            (Self::Python, Opened::Launch(launch)) if matches!(launch.program, Launched::Test(_)) => named("userUnhandled"),
+            (Self::Rust, Opened::Launch(_) | Opened::Attach(_)) => named("rust_panic"),
+            (Self::Python, Opened::Launch(_)) | (Self::Javascript | Self::Dotnet | Self::Cpp | Self::Swift | Self::Extendscript, Opened::Launch(_) | Opened::Attach(_)) =>
+                filter.default.unwrap_or_default(),
         }
     }
 }
@@ -401,7 +396,7 @@ impl Environment {
         Ok(self.run(Step::Python, &["--script", program.as_str()]).await?.into())
     }
 
-    async fn verified(&self, program: &Utf8Path, arguments: &[String], sources: &[Utf8PathBuf]) -> Result<(), DerangError> {
+    async fn verified(&self, program: &Utf8Path, arguments: &[String], sources: &[Place]) -> Result<(), DerangError> {
         if !fs_err::tokio::metadata(program).await?.is_dir() {
             let mut head = Vec::new();
             fs_err::tokio::File::open(program).await?.take(4096).read_to_end(&mut head).await?;
@@ -422,9 +417,13 @@ impl Environment {
                 Err(error) => Err(error),
             }
         };
+        let files = sources.iter().filter_map(|place| match place {
+            Place::File(file) => Some(file),
+            Place::Named(_) => None,
+        });
         let named = iter::chain([program.to_owned()], arguments.iter().map(|argument| self.folder.join(argument))).filter(|_| !sources.is_empty());
         let modules = stream::iter(named).then(product).try_filter_map(|held| ready(Ok(held))).try_collect::<Vec<_>>().await?;
-        let holders = sources.iter().filter_map(|source| Some((source, modules.iter().find(|(_, _, bytes)| source.file_name().is_some_and(|name| memmem::find(bytes, name.as_bytes()).is_some()))?)));
+        let holders = files.filter_map(|source| Some((source, modules.iter().find(|(_, _, bytes)| source.file_name().is_some_and(|name| memmem::find(bytes, name.as_bytes()).is_some()))?)));
         let stale = stream::iter(holders).then(async |(source, (module, made, _))| {
             let changed = fs_err::tokio::metadata(source).await?.modified()?;
             Ok::<_, io::Error>((changed > *made).then(|| Fault::Stale { changed: source.clone(), module: module.clone() }))
@@ -565,28 +564,25 @@ impl Target {
 }
 
 impl Adapter {
-    pub(crate) async fn launched(launch: &Launch, caller: &Utf8Path, sources: &[Utf8PathBuf]) -> Result<(Self, Value), DerangError> {
-        let Launch { language, target, args, env, python, children, start } = launch;
-        let target = match target {
-            Launched::Test(test) => Launched::Test(start.cwd.as_deref().unwrap_or(caller).join(test).into_string()),
-            Launched::Program(_) | Launched::Module(_) | Launched::Url(_) => target.clone(),
-        };
-        let program = match &target {
+    pub(crate) async fn launched(start: &Start<Opened>, launch: &Launch, caller: &Utf8Path, sources: &[Place]) -> Result<(Self, Value), DerangError> {
+        let Launch { program: target, args, env, python, children } = launch;
+        let program = match target {
             Launched::Program(program) => Some(program),
             Launched::Module(_) | Launched::Test(_) | Launched::Url(_) => None,
         };
         let mut environment = Environment::of(start.cwd.clone().or_else(|| program.and_then(|program| program.parent()).map(Utf8Path::to_owned)), caller).await?;
-        if let Some(program) = program.filter(|_| language.profile().has(Feature::Built)) {
+        if let Some(program) = program.filter(|_| start.language.profile().has(Feature::Built)) {
             environment.verified(program, args, sources).await?;
         }
         let debugpy = json!({ "console": "internalConsole", "redirectOutput": true, "justMyCode": true, "subProcess": children });
-        let (specific, interpreter) = match (language, &target) {
+        let (specific, interpreter) = match (start.language, target) {
             (Language::Javascript, Launched::Url(url)) => (json!({ "type": "pwa-chrome", "url": url, "webRoot": environment.folder }), None),
             (Language::Javascript, Launched::Program(_)) =>
                 (json!({ "runtimeExecutable": environment.find("node")?, "console": "internalConsole", "outputCapture": "std", "sourceMaps": true, "autoAttachChildProcesses": children }), None),
             (Language::Python, Launched::Test(test)) => {
+                let test = start.cwd.as_deref().unwrap_or(caller).join(test).into_string();
                 let arguments = iter::chain([test.clone(), "-x".to_owned()], args.iter().cloned()).collect_vec();
-                (merged(json!({ "module": "pytest", "program": null, "args": arguments }), [debugpy, environment.tested(test).await?]), python.clone())
+                (merged(json!({ "module": "pytest", "program": null, "args": arguments }), [debugpy, environment.tested(&test).await?]), python.clone())
             }
             (Language::Python, Launched::Module(module)) => (merged(json!({ "module": module, "program": null }), [debugpy]), python.clone()),
             (Language::Python, Launched::Program(script)) => (debugpy, Some(environment.interpreter(python.as_deref(), script).await?)),
@@ -596,15 +592,14 @@ impl Adapter {
                 language @ (Language::Javascript | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript),
                 unlaunched @ (Launched::Module(_) | Launched::Test(_) | Launched::Url(_)),
             )
-            | (language @ Language::Python, unlaunched @ Launched::Url(_)) => return Err(Retry::Unsupported { language: *language, target: unlaunched.into() }.into()),
+            | (language @ Language::Python, unlaunched @ Launched::Url(_)) => return Err(Retry::Unsupported { language, target: unlaunched.into() }.into()),
         };
-        let (reach, base) = environment.adapter(*language, None, interpreter).await?;
+        let (reach, base) = environment.adapter(start.language, None, interpreter).await?;
         let launched = json!({ "request": "launch", "program": program, "args": args, "cwd": environment.folder, "env": env, "stopOnEntry": start.stop_on_entry });
-        Ok((Self { language: *language, reach, environment }, merged(launched, [base, specific, Value::Object(start.settings.clone())])))
+        Ok((Self { language: start.language, reach, environment }, merged(launched, [base, specific, Value::Object(start.settings.clone())])))
     }
 
-    pub(crate) async fn attached(attach: &Attach, caller: &Utf8Path) -> Result<(Self, Value), DerangError> {
-        let Attach { language, target, start } = attach;
+    pub(crate) async fn attached(start: &Start<Opened>, target: &Attached, caller: &Utf8Path) -> Result<(Self, Value), DerangError> {
         let target = match target {
             Attached::Pid(pid) => Attached::Pid(Target::read(*pid)?),
             Attached::Address(address) => Attached::Address(*address),
@@ -618,7 +613,7 @@ impl Adapter {
         let mut environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
         let inspected = |address: SocketAddr| json!({ "continueOnAttach": !start.stop_on_entry, "address": address.ip().to_string(), "port": address.port() });
         let connected = |address: SocketAddr| json!({ "connect": { "host": address.ip().to_string(), "port": address.port() }, "justMyCode": false });
-        let (address, specific) = match (language, &target) {
+        let (address, specific) = match (start.language, &target) {
             (Language::Javascript, Attached::Pid(process)) => (None, inspected(process.inspector().await?)),
             (Language::Javascript, Attached::Address(address)) => (None, inspected(*address)),
             (Language::Javascript, Attached::Websocket(websocket)) => (None, json!({ "continueOnAttach": !start.stop_on_entry, "websocketAddress": websocket })),
@@ -639,10 +634,10 @@ impl Adapter {
             | (
                 language @ (Language::Javascript | Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift),
                 unattached @ (Attached::Websocket(_) | Attached::Specifier(_)),
-            ) => return Err(Retry::Unsupported { language: *language, target: unattached.into() }.into()),
+            ) => return Err(Retry::Unsupported { language, target: unattached.into() }.into()),
         };
-        let (reach, base) = environment.adapter(*language, address, None).await?;
-        Ok((Self { language: *language, reach, environment }, merged(json!({ "request": "attach" }), [base, specific, Value::Object(start.settings.clone())])))
+        let (reach, base) = environment.adapter(start.language, address, None).await?;
+        Ok((Self { language: start.language, reach, environment }, merged(json!({ "request": "attach" }), [base, specific, Value::Object(start.settings.clone())])))
     }
 
     pub(crate) async fn outward(&self, file: &Utf8Path) -> Result<String, DerangError> {

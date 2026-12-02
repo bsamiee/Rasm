@@ -20,8 +20,8 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::adapter::{Adapter, Language, Request};
-use crate::session::{Place, Registry, Session};
+use crate::adapter::Language;
+use crate::session::{Pydevd, Registry, Session};
 use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -98,7 +98,10 @@ pub(crate) struct Location {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct Start {
+pub(crate) struct Start<T> {
+    pub(crate) language: Language,
+    #[serde(flatten)]
+    pub(crate) target: T,
     #[schemars(
         with = "Option<String>",
         description = "Working folder whose project gives the environment; launch defaults to the program's folder and runs a test where its Nx test target runs, attach to the target's folder"
@@ -134,6 +137,22 @@ pub(crate) enum Launched {
     Url(String),
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct Launch {
+    #[serde(flatten)]
+    pub(crate) program: Launched,
+    #[serde(default)]
+    pub(crate) args: Vec<String>,
+    #[serde(default)]
+    #[schemars(description = "Variables laid over the project's environment")]
+    pub(crate) env: BTreeMap<String, String>,
+    #[schemars(with = "Option<String>", description = "Python: interpreter to run; uv's choice for the program's folder, or for a script its metadata, when absent")]
+    pub(crate) python: Option<Utf8PathBuf>,
+    #[serde(default)]
+    #[schemars(description = "Follow child processes the program starts")]
+    pub(crate) children: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -148,32 +167,11 @@ pub(crate) enum Attached<P = u32> {
     Specifier(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct Launch {
-    pub(crate) language: Language,
-    #[serde(flatten)]
-    pub(crate) target: Launched,
-    #[serde(default)]
-    pub(crate) args: Vec<String>,
-    #[serde(default)]
-    #[schemars(description = "Variables laid over the project's environment")]
-    pub(crate) env: BTreeMap<String, String>,
-    #[schemars(with = "Option<String>", description = "Python: interpreter to run; uv's choice for the program's folder, or for a script its metadata, when absent")]
-    pub(crate) python: Option<Utf8PathBuf>,
-    #[serde(default)]
-    #[schemars(description = "Follow child processes the program starts")]
-    pub(crate) children: bool,
-    #[serde(flatten)]
-    pub(crate) start: Start,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct Attach {
-    pub(crate) language: Language,
-    #[serde(flatten)]
-    pub(crate) target: Attached,
-    #[serde(flatten)]
-    pub(crate) start: Start,
+#[derive(Debug, Clone, derive_more::Display)]
+pub(crate) enum Opened {
+    #[display("{}", _0.program)]
+    Launch(Launch),
+    Attach(Attached),
 }
 
 #[skip_serializing_none]
@@ -181,12 +179,9 @@ pub(crate) struct Attach {
 #[serde(tag = "action", rename_all = "lowercase")]
 #[schemars(extend("type" = "object"))]
 pub(crate) enum Lifecycle {
-    #[schemars(description = "Sessions and the target")]
     List,
-    #[schemars(description = "Start program, module, test, or url under its language's debugger")]
-    Launch(Launch),
-    #[schemars(description = "Attach to pid, to a debug adapter listening at address, to a CDP websocket, or to an Adobe host by specifier")]
-    Attach(Attach),
+    Launch(Start<Launch>),
+    Attach(Start<Attached>),
     #[schemars(description = "Launch or attach the session again as first started, its breakpoints kept, after a rebuild")]
     Restart { session: Option<u32> = None },
     #[schemars(description = "Clear every breakpoint, then end a launched program or let an attached one run")]
@@ -217,14 +212,12 @@ pub(crate) struct Edit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Action {
-    #[schemars(description = "Answer the stop held, or wait for the next stop or the exit")]
     Wait,
     Continue,
     Next,
     StepIn,
     StepOut,
     Pause,
-    #[schemars(description = "Continue to this line")]
     Until(Location),
 }
 
@@ -255,7 +248,6 @@ pub(crate) enum Of {
         frame: usize = 0,
         scope: Option<String> = None,
     },
-    #[schemars(description = "Children of the value reference names")]
     Value {
         #[schemars(description = "Ref from a stop or an earlier read")]
         reference: u64,
@@ -263,7 +255,6 @@ pub(crate) enum Of {
         count: Option<u64>,
     },
     Threads,
-    #[schemars(description = "Loaded modules with their symbol status")]
     Modules { start: Option<u64>, count: Option<u64> },
     Exception { thread: Option<i64> },
     #[schemars(description = "Program output and adapter lines from line since on")]
@@ -310,39 +301,16 @@ pub(crate) struct Evaluate {
     pub(crate) form: Form,
 }
 
-#[derive(Debug, Clone, derive_more::Display)]
-enum Started {
-    #[display("{}", _0.target)]
-    Launch(Launch),
-    #[display("{}", _0.target)]
-    Attach(Attach),
-}
-
-#[derive(Debug, Clone)]
-struct Held {
-    session: Session,
-    started: Started,
-}
-
 #[derive(Debug, Default)]
 pub(crate) struct Debugging {
-    sessions: BTreeMap<u32, Held>,
+    sessions: BTreeMap<u32, Session>,
     target: Option<u32>,
     opened: u32,
 }
 
-impl Started {
-    const fn parts(&self) -> (Language, &Start) {
-        match self {
-            Self::Launch(launch) => (launch.language, &launch.start),
-            Self::Attach(attach) => (attach.language, &attach.start),
-        }
-    }
-}
-
 impl Debugging {
-    fn held(&self, asked: Option<u32>) -> Result<(u32, Held), DerangError> {
-        let found = asked.or(self.target).and_then(|key| self.sessions.get(&key).map(|held| (key, held.clone())));
+    fn session(&self, asked: Option<u32>) -> Result<(u32, Session), DerangError> {
+        let found = asked.or(self.target).and_then(|key| self.sessions.get(&key).map(|session| (key, session.clone())));
         found.ok_or_else(|| DerangError::Session { asked, held: self.sessions.keys().copied().collect() })
     }
 }
@@ -359,7 +327,7 @@ impl Server for Derang {
     type State = Debugging;
 
     fn notices(&self, state: &watch::Sender<Debugging>) -> impl Future<Output = Vec<Row>> + Send {
-        core::future::ready(state.borrow().sessions.iter().flat_map(|(key, held)| held.session.noticed(*key)).collect())
+        core::future::ready(state.borrow().sessions.iter().flat_map(|(key, session)| session.notices(*key)).collect())
     }
 }
 
@@ -381,27 +349,27 @@ impl Derang {
         match lifecycle {
             Lifecycle::List => {
                 let debugging = state.borrow();
-                let rows = debugging.sessions.iter().map(|(key, held)| {
-                    let facts = [Some(held.started.to_string()), held.session.state().phase.row(*key).value, (debugging.target == Some(*key)).then(|| "target".to_owned())];
-                    Row::new(["session".to_owned(), key.to_string()]).value(held.started.parts().0).facts(facts.into_iter().flatten())
+                let rows = debugging.sessions.iter().map(|(key, session)| {
+                    let facts = [Some(session.started.target.to_string()), session.debuggee().phase.row(*key).value, (debugging.target == Some(*key)).then(|| "target".to_owned())];
+                    Row::new(["session".to_owned(), key.to_string()]).value(session.started.language).facts(facts.into_iter().flatten())
                 });
                 Ok(rows.chain(debugging.sessions.is_empty().then(|| Row::new(["sessions"]).value("none"))).collect())
             }
-            Lifecycle::Launch(launch) => self.started(&state, Started::Launch(launch), None, &progress, &context).await,
-            Lifecycle::Attach(attach) => self.started(&state, Started::Attach(attach), None, &progress, &context).await,
-            Lifecycle::Restart { session } => {
-                let (key, held) = state.borrow().held(session)?;
-                let kept = held.session.state().registry.reset();
-                held.session.release(true).await;
-                self.started(&state, held.started, Some((key, kept)), &progress, &context).await
+            Lifecycle::Launch(start) => self.started(&state, Start { target: Opened::Launch(start.target), ..start }, None, &progress, &context).await,
+            Lifecycle::Attach(start) => self.started(&state, Start { target: Opened::Attach(start.target), ..start }, None, &progress, &context).await,
+            Lifecycle::Restart { session: asked } => {
+                let (key, session) = state.borrow().session(asked)?;
+                let kept = session.debuggee().registry.reset();
+                session.release(true).await;
+                self.started(&state, session.started.clone(), Some((key, kept)), &progress, &context).await
             }
-            Lifecycle::Detach { session, terminate } => {
-                let (key, held) = state.borrow().held(session)?;
+            Lifecycle::Detach { session: asked, terminate } => {
+                let (key, session) = state.borrow().session(asked)?;
                 state.send_modify(|debugging| {
                     debugging.sessions.remove(&key);
                     debugging.target = debugging.target.filter(|target| *target != key).or_else(|| debugging.sessions.keys().last().copied());
                 });
-                let left = held.session.release(terminate).await;
+                let left = session.release(terminate).await;
                 Ok([Row::new(["session".to_owned(), key.to_string()]).value("detached"), Row::new(["program"]).value(left)].into_iter().collect())
             }
         }
@@ -409,80 +377,67 @@ impl Derang {
 
     #[tool(description = BREAKPOINTS, annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false), meta = always_loaded())]
     async fn breakpoints(Parameters(edit): Parameters<Edit>, Extension(state): Extension<watch::Sender<Debugging>>) -> Answer {
-        let (_, held) = state.borrow().held(edit.session)?;
-        Ok(held.session.breakpoints(edit).await?.into_iter().collect())
+        let (_, session) = state.borrow().session(edit.session)?;
+        Ok(session.breakpoints(edit).await?.into_iter().collect())
     }
 
     #[tool(description = RESUME, annotations(destructive_hint = false, open_world_hint = false), meta = always_loaded())]
     async fn resume(
-        Parameters(Resume { action, session, thread, target, wait_seconds }): Parameters<Resume>,
+        Parameters(Resume { action, session: asked, thread, target, wait_seconds }): Parameters<Resume>,
         Extension(state): Extension<watch::Sender<Debugging>>,
         Extension(progress): Extension<Progress>,
         context: RequestContext<RoleServer>,
     ) -> Answer {
-        let (key, held) = state.borrow().held(session)?;
+        let (key, session) = state.borrow().session(asked)?;
         let limit = match action {
             Action::Pause => SETTLE,
             Action::Wait => Duration::from_secs(wait_seconds.unwrap_or(60)),
             Action::Continue | Action::Next | Action::StepIn | Action::StepOut | Action::Until(_) => Duration::from_secs(wait_seconds.unwrap_or(30)),
         };
-        let Some((after, temporary)) = held.session.resume(&action, thread, target).await? else { return Ok(held.session.snapshot(key).await.into_iter().collect()) };
-        let phase = held.session.settle((action != Action::Wait).then_some(after), limit, reporter(&progress, &context, limit), &context.ct).await;
+        let Some((after, temporary)) = session.resume(&action, thread, target).await? else { return Ok(session.snapshot(key).await.into_iter().collect()) };
+        let phase = session.settle((action != Action::Wait).then_some(after), limit, reporter(&progress, &context, limit), &context.ct).await;
         if let Some(temporary) = temporary {
-            held.session.forget(temporary).await?;
+            session.forget(temporary).await?;
         }
-        match (action == Action::Pause, held.session.stops() > after, phase.ended()) {
+        match (action == Action::Pause, session.stops() > after, phase.ended()) {
             (true, false, false) => Err(DerangError::Unpaused { waited: SETTLE }.into()),
-            (true, true, false) if !held.session.in_program().await? => Err(DerangError::from(Fault::AdapterFrame).into()),
-            (true | false, _, _) => Ok(held.session.snapshot(key).await.into_iter().collect()),
+            (true, true, false) if !session.in_program().await? => Err(DerangError::from(Fault::AdapterFrame).into()),
+            (true | false, _, _) => Ok(session.snapshot(key).await.into_iter().collect()),
         }
     }
 
     #[tool(description = READ, annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false), meta = always_loaded())]
     async fn read(Parameters(read): Parameters<Read>, Extension(state): Extension<watch::Sender<Debugging>>) -> Answer {
-        let (key, held) = state.borrow().held(read.session)?;
-        Ok(held.session.read(key, read).await?.into_iter().collect())
+        let (key, session) = state.borrow().session(read.session)?;
+        Ok(session.read(key, read).await?.into_iter().collect())
     }
 
     #[tool(description = EVALUATE, annotations(open_world_hint = false), meta = always_loaded())]
     async fn evaluate(Parameters(evaluate): Parameters<Evaluate>, Extension(state): Extension<watch::Sender<Debugging>>, cancelled: CancellationToken) -> Answer {
-        let (_, held) = state.borrow().held(evaluate.session)?;
-        Ok(cancelled.run_until_cancelled(held.session.evaluate(evaluate)).await.ok_or_else(|| DerangError::from(Retry::Cancelled))??.into_iter().collect())
+        let (_, session) = state.borrow().session(evaluate.session)?;
+        Ok(cancelled.run_until_cancelled(session.evaluate(evaluate)).await.ok_or_else(|| DerangError::from(Retry::Cancelled))??.into_iter().collect())
     }
 
-    async fn started(&self, state: &watch::Sender<Debugging>, started: Started, again: Option<(u32, Registry)>, progress: &Progress, context: &RequestContext<RoleServer>) -> Answer {
+    async fn started(&self, state: &watch::Sender<Debugging>, started: Start<Opened>, again: Option<(u32, Registry)>, progress: &Progress, context: &RequestContext<RoleServer>) -> Answer {
         let root = rasm_mcp::roots(context).await.into_iter().next().map(Utf8PathBuf::try_from).transpose().map_err(DerangError::from)?;
         let caller = root.unwrap_or_else(|| self.folder.clone());
         let (again, kept) = again.unzip();
-        let (language, start) = started.parts();
-        let registry = kept.map_or_else(|| Registry::of(language, start.breakpoints.clone(), start.functions.clone(), start.exceptions.clone()), Ok)?;
-        let ((adapter, configuration), request, waited) = match &started {
-            Started::Launch(launch) => {
-                let files = registry.places().into_iter().filter_map(|place| match place {
-                    Place::File(file) => Some(file),
-                    Place::Named(_) => None,
-                });
-                (Adapter::launched(launch, &caller, &files.collect::<Vec<_>>()).await?, Request::Launch { test: matches!(launch.target, Launched::Test(_)) }, 10)
-            }
-            Started::Attach(attach) => {
-                let pid = match attach.target {
-                    Attached::Pid(pid) => Some(pid),
-                    Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) => None,
-                };
-                (Adapter::attached(attach, &caller).await?, Request::Attach { pid }, 0)
-            }
+        let registry = kept.map_or_else(|| Registry::of(&started), Ok)?;
+        let seconds = match started.target {
+            Opened::Launch(_) => 10,
+            Opened::Attach(_) => 0,
         };
-        let waited = Duration::from_secs(start.wait_seconds.unwrap_or(waited));
-        let session = Session::open(adapter, request, configuration, registry, &self.tracker).await?;
+        let waited = Duration::from_secs(started.wait_seconds.unwrap_or(seconds));
+        let session = Session::open(started, &caller, registry, &self.tracker).await?;
         let mut key = 0;
         state.send_modify(|debugging| {
             key = again.unwrap_or_else(|| debugging.opened.saturating_add(1));
             debugging.opened = debugging.opened.max(key);
-            debugging.sessions.insert(key, Held { session: session.clone(), started: started.clone() });
+            debugging.sessions.insert(key, session.clone());
             debugging.target = Some(key);
         });
         session.settle(None, waited, reporter(progress, context, waited), &context.ct).await;
-        let tracer = session.state().tracer.map(|tracer| Row::new(["tracer"]).value(tracer));
+        let tracer = session.debuggee().tracer.map(|Pydevd { using_cython }| Row::new(["tracer"]).value(if using_cython { "compiled" } else { "pure python" }));
         Ok(iter::once(Row::new(["session"]).value(key)).chain(tracer).chain(session.snapshot(key).await).collect())
     }
 }

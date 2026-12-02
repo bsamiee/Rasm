@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, error_reporter, integer_casts, lock_value_accessors, nonpoison_mutex, sync_nonpoison)]
+#![feature(default_field_values, deref_patterns, error_reporter, integer_casts, lock_value_accessors, nonpoison_mutex, sync_nonpoison, type_changing_struct_update)]
 
 use core::net::SocketAddr;
 use core::time::Duration;
@@ -33,16 +33,6 @@ use crate::adapter::{CODE, Language, Step, Unreachable};
 use crate::session::{Capability, Stranded};
 use crate::tools::{Action, Derang, Lifecycle, Of, Read, Resume};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-enum Part {
-    #[display("frame {_0}")]
-    Frame(usize),
-    #[display("thread")]
-    Thread,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
@@ -56,10 +46,7 @@ struct Arguments {
 
 #[derive(Debug, thiserror::Error)]
 enum DerangError {
-    #[error("session {} unknown, sessions {}", fmt::from_fn(|text| match asked {
-        Some(key) => write!(text, "{key}"),
-        None => text.write_str("target"),
-    }), listed(held))]
+    #[error("session {} unknown, sessions {}", asked.map_or_else(|| "target".to_owned(), |key| key.to_string()), listed(held))]
     Session { asked: Option<u32>, held: Vec<u32> },
     #[error("program exited{}", fmt::from_fn(|text| code.map_or(Ok(()), |code| write!(text, ", code {code}"))))]
     Exited { code: Option<u64> },
@@ -67,8 +54,10 @@ enum DerangError {
     Failed { source: Arc<Self> },
     #[error("session detached")]
     Detached,
-    #[error("{part} absent")]
-    Absent { part: Part },
+    #[error("thread absent")]
+    Thread,
+    #[error("frame {frame} absent")]
+    Frame { frame: usize },
     #[error("ref {reference} read at an earlier stop")]
     Expired { reference: u64 },
     #[error("adapter connection closed{}", fmt::from_fn(|text| stranded.map_or(Ok(()), |stranded| write!(text, ", program {stranded}"))))]
@@ -194,7 +183,7 @@ impl Remedy for DerangError {
         let called = match self {
             Self::Session { asked: _, held: _ } => tools::followed(Derang::session_tool_attr, &Lifecycle::List),
             Self::Exited { code: _ } | Self::Failed { source: _ } | Self::Detached => tools::followed(Derang::session_tool_attr, &Lifecycle::Restart { .. }),
-            Self::Absent { part: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Frames { .. }, .. }),
+            Self::Thread | Self::Frame { frame: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Frames { .. }, .. }),
             Self::Expired { reference: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Scopes { .. }, .. }),
             Self::Died { stranded: _, source: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Output { since: 0 }, .. }),
             Self::Unpaused { waited: _ } => tools::followed(Derang::resume_tool_attr, &Resume { action: Action::Wait, .. }),
