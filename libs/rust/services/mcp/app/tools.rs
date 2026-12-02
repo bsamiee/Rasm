@@ -286,7 +286,15 @@ where A: Send + Sync + 'static {
             let properties = iter::chain(flattened(&branches)?, [(HANDLE.to_owned(), handle.clone())]).collect::<JsonObject>();
             let required = properties.keys().filter(|name| branches.iter().all(|branch| branch.required.contains(*name))).cloned().collect();
             let parameters = properties.keys().cloned().collect_vec();
-            let advertised = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest.clone(), ..Node::default() };
+            let bare = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest.clone(), ..Node::default() };
+            let definitions = jsonschema::dereference(&serde_path_to_error::serialize(&bare, serde_json::value::Serializer)?).map_or_else(
+                |circular| {
+                    tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(&circular), tool = %attr.name, "tool input keeps its definitions for circular references");
+                    node.definitions.clone()
+                },
+                |_| None,
+            );
+            let advertised = Node { definitions, ..bare };
             let exact =
                 Node { properties: iter::chain(node.properties.clone(), [(HANDLE.to_owned(), handle)]).collect(), additional_properties: None, unevaluated_properties: Some(false.into()), ..node };
             attr.input_schema = Arc::new(serde_path_to_error::deserialize(serde_path_to_error::serialize(&advertised, serde_json::value::Serializer)?)?);
