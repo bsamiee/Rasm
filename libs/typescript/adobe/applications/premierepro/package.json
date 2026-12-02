@@ -1,0 +1,58 @@
+{
+    "name": "@rasm/premierepro",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Premiere Pro object model for UXP plugins, with project and sequence containment, script evaluation, sequence frame renders, and project and sequence events",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/adobe/applications/premierepro"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./scripting/application": "./scripting/application.ts",
+        "./scripting/declarations.node": "./scripting/declarations.node.ts",
+        "./events/project": "./events/project.ts",
+        "./export/frame": "./export/frame.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./scripting/application": "./dist/scripting/application.js",
+            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
+            "./events/project": "./dist/events/project.js",
+            "./export/frame": "./dist/export/frame.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/object-model": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/uxp": "workspace:*"
+    },
+    "devDependencies": {
+        "@adobe-uxp-types/uxp": "catalog:",
+        "@adobe/premierepro": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

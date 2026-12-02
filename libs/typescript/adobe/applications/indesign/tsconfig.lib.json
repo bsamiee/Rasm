@@ -1,0 +1,38 @@
+{
+    "extends": "../../platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] }
+    },
+    "exclude": ["dist", "**/*.node.ts", "**/*.shared.ts"],
+    "references": [
+        {
+            "path": "../../platform/uxp/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../graphics/typography"
+        },
+        {
+            "path": "../../../data/search"
+        },
+        {
+            "path": "../../../data/format"
+        },
+        {
+            "path": "../../../macos/automation"
+        },
+        {
+            "path": "../../platform/object-model/tsconfig.lib.json"
+        },
+        {
+            "path": "./tsconfig.shared.json"
+        },
+        {
+            "path": "./tsconfig.node.json"
+        }
+    ],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/adobe-installation"]
+        }
+    }
+}

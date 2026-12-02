@@ -9,7 +9,7 @@ Products sit on one set of libraries:
 | [INDEX] | [PART]   | [WHAT_IT_IS]                                                            | [FOLDER]                                |
 | :-----: | :------- | :---------------------------------------------------------------------- | :-------------------------------------- |
 |  [01]   | Rasad    | MCP server driving every Mac application no other server claims         | `products/macos/rasad`                  |
-|  [02]   | Atelier  | Same MCP server for Adobe applications, with Adobe tools added          | `products/apps/creative-cloud/atelier`  |
+|  [02]   | Atelier  | Same MCP server for Adobe applications, with Adobe tools added          | `products/apps/adobe/atelier`  |
 |  [03]   | `risman` | Claude Code plug-in delivering server events to the agent between calls | `plugins/claude/risman`                 |
 |  [04]   | Libs     | Every piece of logic the products share                                 | `libs/swift/macos`, `libs/typescript/…` |
 
@@ -114,7 +114,7 @@ Products hold what one product knows:
 | :-----: | :--------------------------------------------------- | :---------------------------------------------------------- |
 |  [01]   | `products/macos/rasad/Rasad.swift`                   | One line calling `AutomationServer.main()`                  |
 |  [02]   | `products/macos/rasad/server/main.ts`                | Server name, instructions, and the six tools with no extras |
-|  [03]   | `products/apps/creative-cloud/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries   |
+|  [03]   | `products/apps/adobe/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries   |
 |  [04]   | `.../atelier/server/main.ts`                         | Six tools with Adobe hooks, plugin links, typography tools  |
 |  [05]   | `.../atelier/server/scripts.ts`                      | Script runtimes per Adobe application                       |
 |  [06]   | `.../atelier/server/native.ts`                       | Adobe applications' own MCP servers                         |
@@ -195,7 +195,7 @@ Each kind of change has one place:
 - Tool behavior or text -> `libs/typescript/ai/tools/applications`
 - Which events become notices -> `notices.ts`, and when notices reach an agent -> `libs/typescript/ai/protocol/mcp/server.ts`
 - New request field -> Swift request in `AutomationRequest.swift`, TypeScript request in `client.ts`, and the tool, in one commit
-- Adobe-only behavior -> `products/apps/creative-cloud/atelier/server`
+- Adobe-only behavior -> `products/apps/adobe/atelier/server`
 - Delivery into Claude Code -> `plugins/claude/risman`
 
 Builds and installs:

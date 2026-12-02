@@ -133,7 +133,7 @@ let applications: [Target] = [
     .target(
         name: "Atelier",
         dependencies: ["Automation", "AutomationServer"],
-        path: "products/apps/creative-cloud/atelier",
+        path: "products/apps/adobe/atelier",
         exclude: ["AppIcon.icon", "Atelier.entitlements", "Atelier.xcodeproj", "Info.plist", "server"],
     ),
     .target(

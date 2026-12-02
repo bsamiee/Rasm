@@ -1,0 +1,34 @@
+{
+    "name": "@rasm/acrobat",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Acrobat JavaScript do script envelope for SpiderMonkey 24, its bodies reaching every host object through ES5 stand-ins answering each dialog the reference states as dismissed or refusing it",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/adobe/applications/acrobat"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        "./scripting/dialogs.es5": "./scripting/dialogs.es5.ts",
+        "./scripting/envelope.node": "./scripting/envelope.node.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "exports": {
+            "./scripting/dialogs.es5": "./dist/scripting/dialogs.es5.js",
+            "./scripting/envelope.node": "./dist/scripting/envelope.node.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

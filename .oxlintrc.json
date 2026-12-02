@@ -243,11 +243,11 @@
             }
         },
         {
-            "files": ["**/creative-cloud/*/*/plugin.ts"], // UXP plugin runtime, `UxpHost.evaluate` runs caller source
+            "files": ["**/adobe/*/*/plugin.ts"], // UXP plugin runtime, `UxpHost.evaluate` runs caller source
             "rules": { "typescript/no-implied-eval": "off", "typescript/no-unsafe-call": "off" }
         },
         {
-            "files": ["**/creative-cloud/platform/extendscript/vite.node.ts"], // unplugin-macros calls a macro export with its `MacroContext` as `this`
+            "files": ["**/adobe/platform/extendscript/vite.node.ts"], // unplugin-macros calls a macro export with its `MacroContext` as `this`
             "rules": { "oxc/no-this-in-exported-function": "off" }
         },
         {

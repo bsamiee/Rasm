@@ -1,0 +1,29 @@
+{
+    "extends": "../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "composite": false,
+        "noEmit": true,
+        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] }
+    },
+    "exclude": ["vite.config.ts"],
+    "references": [
+        {
+            "path": "../../../../../libs/typescript/adobe/platform/uxp/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../../../libs/typescript/graphics/typography"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/platform/object-model/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/applications/indesign/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../../../libs/typescript/macos/automation"
+        },
+        {
+            "path": "../../../../../libs/typescript/ai/protocol/mcp"
+        }
+    ]
+}

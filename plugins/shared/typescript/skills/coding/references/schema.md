@@ -20,7 +20,7 @@ class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')
 }
 ```
 
-`Presigned` is an object-storage signature a handler returns as a literal, `Registered` a Creative Cloud registry row its SQL read alone builds, and `Span` a UTF-16 range whose readers call `length`:
+`Presigned` is an object-storage signature a handler returns as a literal, `Registered` an Adobe registry row its SQL read alone builds, and `Span` a UTF-16 range whose readers call `length`:
 - Declaration emit, hovers, and errors print `X` where an inferred struct type prints every field, and `X.make` returns `X`
 - `typeof X.Type` naming a record in a signature marks a `Schema.Struct` constant its class replaces, `X['<field>']` reading each field type after
 - Plain `Schema.Struct` constants stay where inference alone carries their type: a field of another schema, a decoder's return, a module-private codec

@@ -1,0 +1,12 @@
+{
+    "name": "adobe",
+    "description": "Adobe application code, app control through Atelier and Adobe MCP servers, and debugging inside Adobe applications",
+    "author": {
+        "name": "Bardia Samiee"
+    },
+    "interface": {
+        "displayName": "Adobe",
+        "shortDescription": "Adobe application code, app control through Atelier and Adobe MCP servers, and debugging inside Adobe applications",
+        "brandColor": "#090909"
+    }
+}

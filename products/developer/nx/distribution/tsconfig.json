@@ -6,7 +6,7 @@
     "include": ["**/*", "package.json", "executors.json"],
     "references": [
         {
-            "path": "../../../../libs/typescript/creative-cloud/platform/uxp"
+            "path": "../../../../libs/typescript/adobe/platform/uxp"
         },
         {
             "path": "../../../../libs/typescript/developer/nx"

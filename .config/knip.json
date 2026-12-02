@@ -17,7 +17,7 @@
             "entry": [],
             "project": []
         },
-        "libs/typescript/creative-cloud/applications/mediaencoder": {
+        "libs/typescript/adobe/applications/mediaencoder": {
             "ignoreDependencies": ["@rasm/search"]
         },
         "libs/typescript/graphics/harfbuzz": {
@@ -27,10 +27,10 @@
             "entry": ["skills/*/templates/*.ts", "skills/*/scripts/*/hooks/register.js"],
             "ignoreDependencies": ["@rasm/vite", "vite"]
         },
-        "products/apps/creative-cloud/*/atelier": {
+        "products/apps/adobe/*/atelier": {
             "entry": ["main.ts"]
         },
-        "products/apps/creative-cloud/atelier/server": {
+        "products/apps/adobe/atelier/server": {
             "ignoreDependencies": ["es5-shim"]
         },
         "products/web/*": {

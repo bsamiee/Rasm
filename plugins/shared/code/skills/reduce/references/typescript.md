@@ -9,8 +9,8 @@ TypeScript targets hold `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, and `.mjs`
 |  [01]   | Any TypeScript   | `typescript:coding`, `typescript:effect`  | Every target, whatever it imports                         |
 |  [02]   | Tests            | `typescript:testing`                      | `*.test.ts`, test suite                                   |
 |  [03]   | Claude Code mod  | `plugin-authoring`, `sazandeh:mod-ui`     | Module `hooks/hooks.json` lists, host in tsconfig `files` |
-|  [04]   | Adobe UXP plugin | `creative-cloud:coding`                   | Imports `adobe:<host>`, `@adobe/*`, types `@adobe-uxp-*`  |
-|  [05]   | ExtendScript     | `creative-cloud:coding`                   | `tsconfig.extendscript.json` project, its callers         |
+|  [04]   | Adobe UXP plugin | `adobe:coding`                   | Imports `adobe:<host>`, `@adobe/*`, types `@adobe-uxp-*`  |
+|  [05]   | ExtendScript     | `adobe:coding`                   | `tsconfig.extendscript.json` project, its callers         |
 |  [06]   | Chrome extension | `modern-web-guidance:chrome-extensions`   | `manifest.json` holding `manifest_version`                |
 |  [07]   | Browser UI       | `modern-web-guidance:modern-web-guidance` | Runs in a web page or holds `.css`                        |
 
@@ -214,4 +214,4 @@ claude plugin validate <plugin build> --json
 - Manifest: `<paths>` holding `package.json` or `pnpm-lock.yaml` -> repository-wide checks run too
 - Plugin: Claude Code plugin or a library it bundles in `<paths>` -> validator over `<plugin build>`, the plugin's fresh build folder
 - Validate: `.success` holds the result, and each error prints a `message` naming bundle chunk and broken rule
-- Other host -> validator its host skill names (`creative-cloud:coding`)
+- Other host -> validator its host skill names (`adobe:coding`)

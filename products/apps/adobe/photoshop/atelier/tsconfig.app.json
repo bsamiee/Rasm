@@ -1,0 +1,21 @@
+{
+    "extends": "../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true
+    },
+    "exclude": ["vite.config.ts"],
+    "references": [
+        {
+            "path": "../../../../../libs/typescript/adobe/platform/uxp/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/applications/photoshop/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../../../libs/typescript/macos/automation"
+        },
+        {
+            "path": "../../../../../libs/typescript/ai/protocol/mcp"
+        }
+    ]
+}

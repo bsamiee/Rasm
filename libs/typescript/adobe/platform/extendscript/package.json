@@ -1,0 +1,77 @@
+{
+    "name": "@rasm/extendscript",
+    "version": "0.1.0",
+    "private": true,
+    "description": "ExtendScript host script, reply protocol, ES3 lowering, and Vite builds for scripts Adobe hosts run",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/adobe/platform/extendscript"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./completion": "./completion.ts",
+        "./debug-adapter": "./debug-adapter.node.ts",
+        "./host": "./reply.es5.ts",
+        "./lowering": "./lowering.node.ts",
+        "./node": "./declarations.node.ts",
+        "./vite": "./vite.node.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./completion": "./dist/completion.js",
+            "./debug-adapter": "./dist/debug-adapter.node.js",
+            "./host": "./dist/reply.es5.js",
+            "./lowering": "./dist/lowering.node.js",
+            "./node": "./dist/declarations.node.js",
+            "./vite": "./dist/vite.node.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/object-model": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/vite": "workspace:*",
+        "@swc/wasm": "catalog:",
+        "@vscode/debugadapter": "catalog:",
+        "acorn": "catalog:",
+        "acorn-loose": "catalog:",
+        "acorn-walk": "catalog:",
+        "fast-xml-parser": "catalog:"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "@vscode/debugprotocol": "catalog:",
+        "effect": "catalog:",
+        "unplugin-macros": "catalog:",
+        "vite": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "vite": {
+            "optional": true
+        }
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

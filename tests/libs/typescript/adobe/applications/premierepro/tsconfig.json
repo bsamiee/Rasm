@@ -1,0 +1,21 @@
+{
+    "extends": "../../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node", "@adobe-uxp-types/uxp/with-protocol"]
+    },
+    "references": [
+        {
+            "path": "../../../../../../libs/typescript/adobe/applications/premierepro"
+        },
+        {
+            "path": "../../../../../../libs/typescript/adobe/platform/object-model"
+        },
+        {
+            "path": "../../../../../../libs/typescript/data/search"
+        },
+        {
+            "path": "../../../../../../libs/typescript/adobe/platform/uxp"
+        }
+    ]
+}
