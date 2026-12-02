@@ -231,14 +231,17 @@ where S: ServerHandler + Subscribe
         (!requests.is_closed()).then_some(held).ok_or_else(|| McpError::Stopping.into())
     }
 
-    fn owned(&self, task: &str) -> Result<(), ErrorData> { self.tasks.lock().contains(task).ok_or_else(|| McpError::Task { task: task.to_owned() }.into()) }
+    fn owned(&self, task: &str, context: &RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        let stateless = context.protocol_version().is_some_and(|version| !version.has_initialize());
+        (stateless || self.tasks.lock().contains(task)).ok_or_else(|| McpError::Task { task: task.to_owned() }.into())
+    }
 }
 
 macro_rules! served {
     ($($method:ident($request:ty $(, $task:ident)?) -> $result:ty;)*) => {$(
         async fn $method(&self, request: $request, mut context: RequestContext<RoleServer>) -> Result<$result, ErrorData> {
             let _held = self.admitted(&mut context)?;
-            $(self.owned(&request.$task)?;)?
+            $(self.owned(&request.$task, &context)?;)?
             self.subscriptions.shared.service.$method(request, context).await
         }
     )*};
