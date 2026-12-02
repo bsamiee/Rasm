@@ -69,8 +69,8 @@ struct Node {
     any_of: Vec<Self>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     all_of: Vec<Self>,
-    #[serde(rename = "$ref", skip_serializing_if = "Option::is_none")]
-    reference: Option<String>,
+    #[serde(rename = "$defs", skip_serializing_if = "Option::is_none")]
+    definitions: Option<JsonObject>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -230,7 +230,7 @@ where A: Send + Sync + 'static {
             _ => vec![(error.instance_path().clone(), Broken::Invalid(error))],
         }
     }
-    fn branches(node: &Node, root: &Value) -> Result<Vec<Branch>, Undecoded> {
+    fn branches(node: &Node) -> Result<Vec<Branch>, Undecoded> {
         let lone = node.properties.len() == 1;
         let described = node.properties.iter().map(|(name, schema)| {
             let schema = serde_path_to_error::deserialize::<_, Described>(schema)?;
@@ -241,9 +241,8 @@ where A: Send + Sync + 'static {
             properties.iter().filter_map(|(name, schema)| Some((name.clone(), Described { description: node.description.clone(), constant: Some(schema.constant.clone()?), rest: JsonObject::new() })));
         let tags = tags.collect();
         let own = Branch { properties, required: node.required.clone(), tags };
-        let referenced = node.reference.as_deref().and_then(|reference| root.pointer(reference.strip_prefix('#')?)).map(serde_path_to_error::deserialize::<_, Node>).transpose()?;
-        let parts = iter::chain(&referenced, &node.all_of).map(|part| branches(part, root));
-        let unions = [&node.one_of, &node.any_of].into_iter().filter(|union| !union.is_empty()).map(|union| union.iter().map(|branch| branches(branch, root)).flatten_ok().collect());
+        let unions = [&node.one_of, &node.any_of].into_iter().filter(|union| !union.is_empty()).map(|union| union.iter().map(branches).flatten_ok().collect());
+        let parts = node.all_of.iter().map(branches);
         let factors = iter::once(Ok(vec![own])).chain(parts).chain(unions).collect::<Result<Vec<Vec<_>>, Undecoded>>()?;
         let merged = |held: Branch, part: Branch| Branch {
             properties: iter::chain(held.properties, part.properties).collect(),
@@ -280,18 +279,21 @@ where A: Send + Sync + 'static {
     }
     let ToolRoute { call, mut attr, .. } = route;
     let handle = Value::from(SchemaGenerator::default().subschema_for::<Handle>());
-    let root = Value::Object(JsonObject::clone(&attr.input_schema));
-    let declared = serde_path_to_error::deserialize::<_, Node>(&root).and_then(|node| {
-        let branches = branches(&node, &root)?;
-        let properties = iter::chain(flattened(&branches)?, [(HANDLE.to_owned(), handle.clone())]).collect::<JsonObject>();
-        let required = properties.keys().filter(|name| branches.iter().all(|branch| branch.required.contains(*name))).cloned().collect();
-        let parameters = properties.keys().cloned().collect_vec();
-        let advertised = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest.clone(), ..Node::default() };
-        let exact = Node { properties: iter::chain(node.properties.clone(), [(HANDLE.to_owned(), handle)]).collect(), additional_properties: None, unevaluated_properties: Some(false.into()), ..node };
-        attr.input_schema = Arc::new(serde_path_to_error::deserialize(serde_path_to_error::serialize(&advertised, serde_json::value::Serializer)?)?);
-        Ok((parameters, serde_path_to_error::serialize(&exact, serde_json::value::Serializer)?))
+    let root = jsonschema::dereference(&Value::Object(JsonObject::clone(&attr.input_schema))).map_err(|source| McpError::Schema { tool: attr.name.clone(), source: source.into() });
+    let declared = root.and_then(|root| {
+        let declared = serde_path_to_error::deserialize::<_, Node>(&root).and_then(|node| {
+            let branches = branches(&node)?;
+            let properties = iter::chain(flattened(&branches)?, [(HANDLE.to_owned(), handle.clone())]).collect::<JsonObject>();
+            let required = properties.keys().filter(|name| branches.iter().all(|branch| branch.required.contains(*name))).cloned().collect();
+            let parameters = properties.keys().cloned().collect_vec();
+            let advertised = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest.clone(), ..Node::default() };
+            let exact =
+                Node { properties: iter::chain(node.properties.clone(), [(HANDLE.to_owned(), handle)]).collect(), additional_properties: None, unevaluated_properties: Some(false.into()), ..node };
+            attr.input_schema = Arc::new(serde_path_to_error::deserialize(serde_path_to_error::serialize(&advertised, serde_json::value::Serializer)?)?);
+            Ok((parameters, serde_path_to_error::serialize(&exact, serde_json::value::Serializer)?))
+        });
+        declared.map_err(|source| McpError::Properties { tool: attr.name.clone(), source })
     });
-    let declared = declared.map_err(|source| McpError::Properties { tool: attr.name.clone(), source });
     let compiled = declared.and_then(|(parameters, exact)| validator_for(&exact).map(|validator| (parameters, validator)).map_err(|source| McpError::Schema { tool: attr.name.clone(), source }));
     let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| McpError::ToolName { tool: attr.name.clone() });
     Validated::from(compiled).map2(Validated::from(named), |(parameters, validator), ()| {
