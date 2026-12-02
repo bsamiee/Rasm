@@ -143,7 +143,7 @@ struct Daemon {
 }
 
 impl Daemon {
-    async fn instance(&self, command: &Command) -> Arc<Instance> {
+    async fn instance(&self, command: &Command) -> (Arc<Instance>, bool) {
         let created = async {
             let proxy = Proxy::new(Policy { root: command.directory.clone(), ..self.policy.clone() }).await;
             let launch = Arc::<Mutex<Launch>>::default();
@@ -154,12 +154,14 @@ impl Daemon {
             let http = proxy.http(self.bound, StreamableHttpServerConfig::default());
             Arc::new(Instance { proxy, http, launch })
         };
-        let instance = self.instances.get_with_by_ref(command, created).await;
+        let entry = self.instances.entry_by_ref(command).or_insert_with(created).await;
+        let fresh = entry.is_fresh();
+        let instance = entry.into_value();
         if self.tasks.is_closed() {
             let proxy = instance.proxy.clone();
             drop(self.tasks.spawn(async move { proxy.stop().await }));
         }
-        instance
+        (instance, fresh)
     }
 
     fn check(self: &Arc<Self>) {
@@ -220,10 +222,14 @@ impl rasm_http::Service for Daemon {
             Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
         };
         let forward = async |State(Routes { daemon, stopping: closing }): State<Routes>, command: Command, request: Request| {
-            let instance = daemon.instance(&command).await;
+            let (instance, fresh) = daemon.instance(&command).await;
             daemon.check();
             let method = request.method().clone();
             let response = instance.http.handle(request).await.map(Body::new);
+            if fresh && response.status().is_client_error() && instance.proxy.status().starts == 0 {
+                daemon.instances.invalidate(&command).await;
+                instance.proxy.stop().await;
+            }
             match method {
                 Method::GET => response.map(|stream| Body::from_stream(stream.into_data_stream().take_until(closing.cancelled_owned()))),
                 _ => response,
