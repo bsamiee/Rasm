@@ -67,8 +67,8 @@
             "name": "function-hooks",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/function-hooks%400.2.9/function-hooks.zip",
-                "sha256": "ff288d5327f04f3b81753d1b0e7f4078011906d27a1657fad472f378f38b1544"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/function-hooks%400.3.2/function-hooks.zip",
+                "sha256": "c439f5d28cc8b540b4a76f1818758ffec3cb71cd869cee71014134538b6f22a7"
             },
             "description": "Claude Code hooks that rewrite or reject tool calls",
             "author": {
