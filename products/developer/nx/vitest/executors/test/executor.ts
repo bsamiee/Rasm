@@ -26,15 +26,16 @@ const Outcome = Schema.toCodecJson(Schema.Exit(Schema.Array(Schema.Struct({ task
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const run = Effect.gen(function* () {
-    const [message] = yield* Effect.promise((): Promise<readonly unknown[]> => once(process, 'message'));
-    const { root, group } = yield* Schema.decodeUnknownEffect(Run)(message);
+    const { root, group } = yield* Effect.promise((): Promise<readonly unknown[]> => once(process, 'message')).pipe(Effect.flatMap(([message]) => Schema.decodeUnknownEffect(Run)(message)));
     const { config, attachmentsDir, __unparsed__: words } = Array.headNonEmpty(group).options;
     const entry = resolve(root, config);
     const node = yield* imported<{ readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError }>('vitest/node', entry);
     const { filter, options } = node.parseCLI(['vitest', 'run', ...words]);
     const alone = group.length === 1;
-    const stated: CliOptions = { allowOnly: false, update: 'none', ...options, config: entry, watch: false, project: group.flatMap((task) => task.options.projects), ...(alone && attachmentsDir !== undefined && { attachmentsDir: resolve(root, attachmentsDir) }) };
-    const vitest = yield* Effect.tryPromise({ try: () => node.createVitest(stated), catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`) });
+    const vitest = yield* Effect.tryPromise({
+        try: () => node.createVitest({ allowOnly: false, update: 'none', ...options, config: entry, watch: false, project: group.flatMap((task) => task.options.projects), ...(alone && attachmentsDir !== undefined && { attachmentsDir: resolve(root, attachmentsDir) }) }),
+        catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`),
+    });
     const homes = new Map(group.map(({ id, project }) => [alone ? '.' : project.data.root, id]));
     const owner = (at: string) => findProjectForPath(relative(root, at), homes);
     const owners = new Map(vitest.projects.map((project) => [project.name, owner(project.config.root)]));
@@ -47,7 +48,7 @@ const run = Effect.gen(function* () {
         Effect.ensuring(Effect.promise(() => vitest.close())),
     );
     const reports = [
-        ...[...vitest.state.idMap.values()].flatMap(({ file, fullName, result }) => (result?.state === 'fail' ? (result.errors ?? []) : []).map(({ stack, message: text }) => ({ by: owners.get(file.projectName ?? ''), said: `FAIL ${file.projectName} ${fullName}\n${stack ?? text}` }))),
+        ...[...vitest.state.idMap.values()].flatMap(({ file, fullName, result }) => (result?.state === 'fail' ? (result.errors ?? []) : []).map(({ stack, message }) => ({ by: owners.get(file.projectName ?? ''), said: `FAIL ${file.projectName} ${fullName}\n${stack ?? message}` }))),
         ...(vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : vitest.state.getUnhandledErrors()).map((error) => ({ by: Predicate.hasProperty(error, 'VITEST_TEST_PATH') && Predicate.isString(error.VITEST_TEST_PATH) ? owner(error.VITEST_TEST_PATH) : null, said: `unhandled error: ${Formatter.format(error)}` })),
     ];
     const exited = reports.length === 0 && Predicate.isTruthy(process.exitCode) ? [{ by: null, said: `vitest run over ${config} sets exit code ${process.exitCode} with no test failing, as a run-level check such as the import duration limit failed` }] : [];
