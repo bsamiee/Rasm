@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
@@ -52,7 +52,8 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
     }
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Object.values(config.environments);
     const library = config.build.lib !== false;
-    const entry = existsSync(join(config.root, 'index.html'));
+    const page = join(config.root, 'index.html');
+    const entry = existsSync(page);
     const buildable = library || entry || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
     const signals = config.plugins.some(({ name }) => name === nxReadySignal().name);
     const implied = (!library && (entry || signals)) || MutableRef.get(stated);
@@ -65,13 +66,13 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
             ),
     );
     return {
-        root: config.root,
+        page,
         cache: config.cacheDir,
         library,
         buildable,
         signals,
         served: buildable && implied,
-        written: [...built.map(({ build }) => build.outDir), ...emitted],
+        written: [...built.map(({ build }) => build.outDir), ...emitted].map((to) => resolve(config.root, to)),
         env,
         dependencies,
     };

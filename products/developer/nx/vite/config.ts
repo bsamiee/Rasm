@@ -1,5 +1,5 @@
 import { findPackageJSON } from 'node:module';
-import { join, relative, resolve } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { normalizePath } from '@nx/devkit';
@@ -15,7 +15,7 @@ const WORKER = fileURLToPath(import.meta.resolve('#/worker'));
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Loaded = Schema.Struct({
-    root: Schema.String,
+    page: Schema.String,
     cache: Schema.String,
     library: Schema.Boolean,
     buildable: Schema.Boolean,
@@ -40,7 +40,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
     const resolutions = [resolution, ...Option.toArray(serve)];
     const loaded = Array.dedupe([file, ...resolutions.flatMap(({ dependencies }) => dependencies).map(local)]).filter(within);
     const { packages, installed } = yield* required([['vite', at], ...(yield* parsed(vite.parseSync, workspaceRoot, loaded))]);
-    const folders = Array.dedupe(resolution.written.map((to) => local(resolve(resolution.root, to))));
+    const folders = Array.dedupe(resolution.written.map(local));
     return {
         type: resolution.library ? ('library' as const) : ('application' as const),
         signals: resolution.signals,
@@ -54,7 +54,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
             files: Array.dedupe(resolutions.flatMap(({ env }) => env.files).map(local)).filter(within),
             prefixes: resolution.env.prefixes,
         },
-        sources: [...loaded, local(join(resolution.root, 'index.html')), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(at))).map(local)],
+        sources: [...loaded, local(resolution.page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(at))).map(local)],
         ...(resolution.buildable && { folders: folders.filter((to) => !folders.some((other) => below(other)(to))) }),
     };
 });
