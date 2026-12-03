@@ -12,10 +12,6 @@ import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Laye
 import { Toml } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Run<R> = <A, E>(effect: Effect.Effect<A, E, R | NodeServices | Scope.Scope>) => Promise<A>;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Words = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
@@ -85,12 +81,9 @@ const labeled = (fields: object): readonly string[] =>
 
 const reported = Logger.withConsoleLog(Logger.make(({ message, cause, fiber }) => [...Array.ensure<unknown>(message).map(formatted), labeled(fiber.getRef(References.CurrentLogAnnotations)).join(', '), ...(cause.reasons.length > 0 ? [Cause.pretty(cause)] : [])].filter(String.isNonEmpty).join(' ')));
 
-const runner = <R>(services: Layer.Layer<R>): Run<R> => {
-    const runtime = ManagedRuntime.make(Layer.mergeAll(services, hosted, Logger.layer([reported])));
-    return <A, E>(effect: Effect.Effect<A, E, R | NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(legible), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
-};
+const runtime = ManagedRuntime.make(Layer.mergeAll(hosted, Logger.layer([reported])));
 
-const run = runner(Layer.empty);
+const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(legible), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
 
 const dried = (dryRun = false) => Effect.map(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false)), (stated) => dryRun || stated);
 
@@ -144,4 +137,4 @@ const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, dried, executor, Folder, imported, legible, located, NxError, request, type Run, run, runner, spawned, toml, Words };
+export { batched, dried, executor, Folder, imported, legible, located, NxError, request, run, spawned, toml, Words };

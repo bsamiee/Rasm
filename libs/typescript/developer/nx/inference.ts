@@ -289,15 +289,13 @@ const filled = (verbs: Verbs, technology: string, exec: string): Verbs => {
     };
 };
 
-const resolveProviders = ({ workspaceRoot, held }: Anchor, provider: string): Option.Option<readonly string[]> =>
-    Option.map(held(provider, workspaceRoot), ({ packageJson, folder }) => [packageJson.name, ...pipe(Record.keys(packageJson.dependencies ?? {}), Array.filterMap(Filter.fromPredicateOption((name: string) => Option.map(held(name, folder), (linked) => linked.packageJson.name))))]);
-
 const aggregated = (verbs: Verbs, stated: Stated, technology: string, anchor: Anchor, own: Readonly<Record<string, TargetConfiguration>> = {}): Record<string, TargetConfiguration> => {
     const unstated = ['default', '^default'];
     const provided = (target: TargetConfiguration): TargetConfiguration =>
         Option.fromUndefinedOr(target.executor).pipe(
             Option.map(parseExecutor),
-            Option.flatMap(([provider]) => resolveProviders(anchor, provider)),
+            Option.flatMap(([provider]) => anchor.held(provider, anchor.workspaceRoot)),
+            Option.map(({ packageJson, folder }) => [packageJson.name, ...pipe(Record.keys(packageJson.dependencies ?? {}), Array.filterMap(Filter.fromPredicateOption((name: string) => Option.map(anchor.held(name, folder), (linked) => linked.packageJson.name))))]),
             Option.match({ onNone: () => target, onSome: (projects) => ({ ...target, inputs: [...(target.inputs ?? unstated), { input: 'default', projects }] }) }),
         );
     const rows = Record.collect(filled(verbs, technology, anchor.exec), (verb, tools) =>
@@ -366,7 +364,6 @@ export {
     joined,
     line,
     linking,
-    LISTED,
     manifested,
     Named,
     namedInput,
@@ -376,7 +373,6 @@ export {
     PLATFORM,
     projected,
     required,
-    resolveProviders,
     Root,
     Stated,
     tagged,
