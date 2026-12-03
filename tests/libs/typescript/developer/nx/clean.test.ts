@@ -73,6 +73,14 @@ describe('clean executor', () => {
         expect(['.artifacts/distribution/lib', '.artifacts/release/lib', '.artifacts'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['.artifacts']);
     });
 
+    it('removes each file an extglob output matches and keeps the other files of its folder', async ({ workspace }) => {
+        const graph = await workspace.write({ ...lib, '.gitignore': `${lib['.gitignore']}out\n`, 'lib/out/a.txt': 'a', 'lib/out/b.txt': 'b', 'lib/out/c.txt': 'c', 'lib/project.json': JSON.stringify({ name: 'lib', targets: { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out/@(a|b).txt'] } } }) }).graph({});
+
+        await execute({ targets: ['emit'], commands: [], cwd: '.', folders: [] }, workspace.context(graph, 'lib', 'clean'));
+
+        expect(['lib/out/a.txt', 'lib/out/b.txt', 'lib/out/c.txt'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/out/c.txt']);
+    });
+
     it('attempts every removal and fails naming the task where one removal fails', async ({ workspace }) => {
         const graph = await workspace.write(lib).graph({});
         const packed = join(workspace.root, 'lib/packed');
