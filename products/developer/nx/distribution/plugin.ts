@@ -1,10 +1,10 @@
 import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns } from '@nx/devkit/internal';
+import { combineGlobPatterns, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, linking, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
-import { Folder, run } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Function, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Folder, NxError, run } from '@rasm/nx/runtime';
+import { Array, Effect, FileSystem, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
 import plugin from '#/package.json' with { type: 'json' };
@@ -12,8 +12,7 @@ import plugin from '#/package.json' with { type: 'json' };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EXECUTORS = executors(plugin.name, collection.executors);
-const PACKAGE = 'package.json';
-const FILES = combineGlobPatterns(Array.dedupe([...HOSTS.map(({ manifest }) => `**/${manifest}`), `**/${PACKAGE}`]));
+const FILES = combineGlobPatterns(Array.dedupe(HOSTS.map(({ manifest }) => `**/${manifest}`)));
 const UPSTREAM = { dependentTasksOutputFiles: '**/*' } as const;
 const RECEIVED: NonNullable<TargetConfiguration['inputs']> = [UPSTREAM, { externalDependencies: [] }];
 const DONE = { typegen: 'Writes the compile database of', check: 'Checks', test: 'Tests', pack: 'Packs', install: 'Installs' } as const satisfies Record<keyof NonNullable<Host['operations']>, string>;
@@ -34,10 +33,10 @@ const Member = Schema.fromJsonString(Schema.Struct({ name: Schema.String, depend
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* (files: readonly string[], anchor: Anchor, context: CreateNodesContext) {
+const read = Effect.fnUntraced(function* (manifests: readonly string[], anchor: Anchor, context: CreateNodesContext) {
     const fs = yield* FileSystem.FileSystem;
     const { workspaceRoot } = context;
-    const [packages, manifests] = Array.partition(files, (file) => Result.liftPredicate(file, (at) => posix.basename(at) === PACKAGE, Function.identity));
+    const packages = yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(workspaceRoot, ['**/package.json']), catch: NxError.of({ _tag: 'Failed', step: 'glob' }, workspaceRoot) });
     const [members, undecoded] = yield* Effect.partition(
         packages.filter((file) => anchor.holds(posix.dirname(file))),
         (file) =>
