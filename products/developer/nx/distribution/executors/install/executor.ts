@@ -12,7 +12,7 @@ const execute = executor(
     function* ({ __unparsed__: words }, context) {
         const loaded = yield* find(context, ({ host: { install }, packed, foreign }) => (foreign === true || packed === (install?.unpacked === true) ? undefined : install));
         yield* Effect.forEach(loaded, ([{ at, host }, { platforms = [platform] }]) => (platforms.includes(platform) ? Effect.void : new Cause.UnknownError(platforms, `${at}: ${host.technology} installs on ${platforms.join(', ')}, and this machine runs ${platform}`)), { discard: true });
-        yield* Effect.forEach(loaded, ([found, { command, run }]) => Effect.andThen(run(found, words), Console.log(`Installed ${found.at} through ${command}, which its host loads at its next start`)), { discard: true });
+        yield* Effect.forEach(loaded, ([found, { command, run }]) => Effect.andThen(run(found, words), Console.log(`Installed ${found.at} through ${command}`)), { discard: true });
     },
 );
 

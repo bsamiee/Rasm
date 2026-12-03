@@ -84,6 +84,8 @@ const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors
 const Distributions = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
 const Stub = Schema.fromJsonString(Schema.Struct({ main_library: Schema.Struct({ install_names: Schema.Array(Schema.Struct({ name: Schema.String })) }) }));
 const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, key: Schema.optionalKey(Schema.Uint8ArrayFromBase64) }));
+const Unpacked = Schema.fromJsonString(Schema.Struct({ extensions: Schema.Array(Schema.Struct({ id: Schema.String, path: Schema.String })) }));
+const Opened = Schema.fromJsonString(Schema.Struct({ extensionPages: Schema.Array(Schema.Struct({ id: Schema.Int, url: Schema.String })) }));
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
 const Revision = Schema.Struct({ distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Status = Schema.Struct({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, lastAsyncUploadState: Schema.optionalKey(Schema.String) });
@@ -177,7 +179,7 @@ const HOSTS: readonly Host[] = [
         build: { executor: 'extension-build', command: 'blender_ext.py build', help: `uv ${BUILDER.map(quoteShellArg).join(' ')} build --help`, options: (manifest) => ({ manifest, builder: BUILDER }) },
         check: { command: 'blender_ext.py validate', help: `uv ${BUILDER.map(quoteShellArg).join(' ')} validate --help`, argv: ['uv', ...BUILDER, 'validate'] },
         install: {
-            command: 'blender --command extension install-file',
+            command: 'blender --command extension install-file, loaded at the next start',
             help: 'blender --command extension install-file --help',
             run: ({ at, name }, words) =>
                 Effect.flatMap(spawn(['blender', '--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', at, ...words], { stdout: 'pipe' }), (stdout) =>
@@ -254,7 +256,7 @@ const HOSTS: readonly Host[] = [
             const retag = (name: string) => name.replace(/(?<=-)(?:any|rh\d+_\d+)(?=-(?:mac|win|any)\.yak$)/iu, (built) => (built.localeCompare(tag, 'en', { numeric: true }) < 0 ? tag : built));
             yield* Effect.forEach(yield* fs.glob('*.yak', { root: stage }), (name) => fs.copyFile(join(stage, name), join(dirname(file), retag(name))), { discard: true });
         }),
-        install: { command: 'yak install', help: 'yak install --help', platforms: Struct.keys(YAK), run: ({ at, name }, words) => Effect.asVoid(Effect.andThen(spawn(['yak', 'uninstall', name]), spawn(['yak', 'install', at, ...words]))) },
+        install: { command: 'yak install, loaded at the next start', help: 'yak install --help', platforms: Struct.keys(YAK), run: ({ at, name }, words) => Effect.asVoid(Effect.andThen(spawn(['yak', 'uninstall', name]), spawn(['yak', 'install', at, ...words]))) },
         publish: {
             store: 'https://yak.rhino3d.com',
             command: 'yak push',
@@ -278,7 +280,7 @@ const HOSTS: readonly Host[] = [
         build: { executor: 'package', command: 'a .ccx zip' },
         pack: zip,
         install: {
-            command: "a copy swapped into the per-user UXP plug-in folder, with the plug-in's row swapped into the PluginsInfo registry of a host that reads one, then the removal of its earlier folders and CEP extension",
+            command: "a copy swapped into the per-user UXP plug-in folder, with the plug-in's row swapped into the PluginsInfo registry of a host that reads one, then the removal of its earlier folders and CEP extension, loaded at the next start",
             platforms: UxpPackage.platforms,
             unpacked: true,
             run: Effect.fnUntraced(function* (found) {
@@ -302,6 +304,23 @@ const HOSTS: readonly Host[] = [
         write: setVersion,
         build: { executor: 'package', command: 'a zip of the extension folder' },
         pack: zip,
+        install: {
+            command: 'chrome.runtime.reload() on a page of the unpacked build the running Chrome holds, loaded at once',
+            help: 'chrome-devtools --help',
+            unpacked: true,
+            run: Effect.fnUntraced(function* ({ at }) {
+                const fs = yield* FileSystem.FileSystem;
+                const detached = Effect.map(spawn(['chrome-devtools', 'status']), (status) => !status.includes('--auto-connect'));
+                yield* Effect.when(spawn(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']), detached);
+                const { extensions } = yield* Effect.flatMap(spawn(['chrome-devtools', 'list_extensions', '--output-format', 'json']), Schema.decodeEffect(Unpacked));
+                const folder = yield* fs.realPath(at);
+                const { id } = yield* Effect.mapError(Effect.fromNullishOr(extensions.find(({ path }) => path === folder)), (cause) => new Cause.UnknownError(cause, `${folder}: the running Chrome holds no unpacked extension of this folder, which Load unpacked on chrome://extensions takes once`));
+                const url = `chrome-extension://${id}/manifest.json`;
+                const { extensionPages } = yield* Effect.flatMap(spawn(['chrome-devtools', 'new_page', url, '--background', '--output-format', 'json']), Schema.decodeEffect(Opened));
+                const page = yield* Effect.fromNullishOr(extensionPages.find((opened) => opened.url === url));
+                yield* spawn(['chrome-devtools', 'evaluate_script', '() => chrome.runtime.reload()', '--pageId', `${page.id}`, '--waitForStableDom', 'false']);
+            }),
+        },
         publish: {
             store: 'https://chrome.google.com/webstore/devconsole',
             command: 'the Chrome Web Store API upload, then publish',
