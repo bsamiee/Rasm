@@ -25,12 +25,41 @@ steps {
     diagnostic_format = "gcc"
   }
   ["check-symlinks"] = Builtins.check_symlinks
+  local function everyFile(step: String): Step = new Step {
+    depends = step
+    check = new CommandSpec {
+      command = new Command { argv = List("hk", "check", "--all", "--step", step) }
+      effect = "read"
+    }
+    fix = new CommandSpec {
+      command = new Command { argv = List("hk", "fix", "--all", "--step", step) }
+      effect = "write"
+    }
+  }
   ["clang-format"] = (Builtins.clang_format) {
     glob = "**/*.{c,cpp,cppm,ixx,cc,cxx,m,mm,hpp,hh,hxx,h,ipp,inl,tpp,metal}"
-    batch = true
-    check { command { argv = List("clang-format", "--dry-run", "-Werror", "--fail-on-incomplete-format", "{{files}}") } }
-    fix { command { argv = List("clang-format", "-i", "--fail-on-incomplete-format", "{{files}}") } }
+    check_diff = new CommandSpec {
+      command = new Command {
+        argv =
+          List(
+            "hk",
+            "util",
+            "format-diff",
+            "{{files}}",
+            "--",
+            "clang-format",
+            "--fail-on-incomplete-format",
+            "--assume-filename={}",
+          )
+      }
+      effect = "read"
+    }
+    check_failed_files = true
+    fix {
+      command { argv = List("clang-format", "-i", "--fail-on-incomplete-format", "{{files}}") }
+    }
   }
+  ["clang-format-config"] = (everyFile("clang-format")) { glob = "**/.clang-format" }
   ["cmake-presets"] {
     glob = "**/CMakePresets.json"
     workspace_indicator = "CMakePresets.json"
@@ -81,10 +110,10 @@ steps {
     diagnostic_format = "gcc"
   }
   ["gersemi"] {
-    glob = List("**/CMakeLists.txt", "**/*.cmake")
+    glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
     local gersemi =
       List("gersemi", "--config", ".config/gersemi.yaml", "--warnings-as-errors", "--no-cache")
-    check_diff = new CommandSpec {
+    check = new CommandSpec {
       command = new Command { argv = gersemi + List("--check", "--diff", "{{files}}") }
       effect = "read"
     }
@@ -93,6 +122,7 @@ steps {
       effect = "write"
     }
   }
+  ["gersemi-config"] = (everyFile("gersemi")) { glob = ".config/gersemi.yaml" }
   ["google-java-format"] = (Builtins.google_java_format) {
     local formatter = List("google-java-format", "--aosp")
     check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
