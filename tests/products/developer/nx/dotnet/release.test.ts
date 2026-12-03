@@ -97,8 +97,8 @@ describe('readCurrentVersionFromRegistry', () => {
             dotnet: `case " $* " in *" --prerelease "*) feed='{ "id": "Lib", "version": "1.10.0-alpha.10" }, { "id": "Lib", "version": "1.10.0-alpha.2" }' ;; esac\necho '{ "version": 2, "problems": [], "searchResult": [{ "sourceName": "feed", "packages": ['"$feed"'] }, { "sourceName": "nuget.org", "packages": [{ "id": "Lib", "version": "1.2.0" }, { "id": "Lib", "version": "1.9.0" }] }] }'`,
         });
 
-        const { currentVersion } = await actions.readCurrentVersionFromRegistry(tree);
+        const read = await actions.readCurrentVersionFromRegistry(tree);
 
-        expect(currentVersion).toBe('1.10.0-alpha.10');
+        expect(read?.currentVersion).toBe('1.10.0-alpha.10');
     });
 });
