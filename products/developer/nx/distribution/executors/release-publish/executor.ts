@@ -23,10 +23,10 @@ const execute = deliver(
         const [token, stored] = yield* Effect.all([Config.option(Config.String(stated.credential)), find(context, ({ host, packed }) => (packed ? host.publish : undefined))]);
         yield* Effect.forEach(
             stored,
-            Effect.fnUntraced(function* ([found, { store, command, held, push }]) {
+            Effect.fnUntraced(function* ([found, { store, command, holds, push }]) {
                 const skipped = Option.match(token, {
                     onNone: () => Effect.succeedSome(`${stated.credential} is not set`),
-                    onSome: (key) => Effect.flatMap(held(found, store, key), (kept) => (kept ? Effect.succeedSome('the store holds that version') : push(found, store, key, stated))),
+                    onSome: (key) => Effect.flatMap(holds(found, store, key), (kept) => (kept ? Effect.succeedSome('the store holds that version') : push(found, store, key, stated))),
                 });
                 const line = stated.dryRun ? `Would publish ${found.at} to ${store} through ${command}` : Option.match(yield* skipped, { onNone: () => `Published ${found.at} to ${store} with ${command}`, onSome: (reason) => `Skipped ${found.at} for ${store}: ${reason}` });
                 yield* Console.log(line);

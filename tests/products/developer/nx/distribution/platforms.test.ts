@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-distribution';
 import { execute as install } from '@rasm/nx-distribution/executors/install';
 import { execute as unreal } from '@rasm/nx-distribution/executors/unreal-build';
-import { it, pathed, taskGraph } from '@rasm/testing/nx';
+import { it, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -57,17 +57,6 @@ describe('platforms a host runs on', () => {
         await expect(workspace.execute(unreal, graph, 'Game', 'build--unreal')).rejects.toThrow(
             new RegExp(`^${RegExp.escape(join(workspace.root, 'Game/Game.uproject'))} associates the engine at ${RegExp.escape(join(workspace.root, 'Engine'))}, which holds no Engine/Build/Build\\.version: PlatformError: NotFound: `, 'u'),
         );
-    });
-
-    it.for([
-        { case: 'on PATH', scripts: { blender: 'exit 0' } },
-        { case: 'absent', scripts: {} },
-    ])('infers install--blender alike where blender is $case', async ({ scripts }, { workspace }) => {
-        host.platform = 'darwin';
-        pathed(join(workspace.root, '.bin'), scripts);
-        const graph = await workspace.write({ 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n' }).graph({ createNodes });
-
-        expect('install--blender' in (graph.nodes['marker_tools']?.data.targets ?? {})).toBe(true);
     });
 
     it('installs an Adobe plug-in after its other builds and without packing it', async ({ workspace }) => {

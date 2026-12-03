@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { argv, platform } from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Array, Cause, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, Stream, String } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { Ini } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
@@ -34,7 +34,7 @@ const UNREAL: Partial<Record<NodeJS.Platform, { readonly name: string; readonly 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const engine = Effect.fnUntraced(function* (descriptor: string) {
+const findEngine = Effect.fnUntraced(function* (descriptor: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const host = yield* Effect.mapError(Effect.fromNullishOr(UNREAL[platform]), (cause) => new Cause.UnknownError(cause, `${platform} is no supported Unreal Engine host; supported: ${Object.keys(UNREAL).join(', ')}`));
     const settings = path.join(homedir(), ...host.settings);
@@ -66,23 +66,20 @@ const engine = Effect.fnUntraced(function* (descriptor: string) {
     const version = `${MajorVersion}.${MinorVersion}`;
     const installed = yield* fs.exists(path.join(root, 'Engine', 'Build', 'InstalledBuild.txt'));
     const user = installed ? path.join(settings, 'UnrealEngine', version) : path.join(root, 'Engine');
-    return { root, stamp, platform: host.name, version, saved: path.join(user, 'Saved'), binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles'), compiler: host.compiler(root) };
-});
-
-const identity = Effect.fnUntraced(function* ({ stamp, compiler }: Effect.Success<ReturnType<typeof engine>>) {
-    const [spawner, command] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, Effect.map(compiler, Array.append('--version'))]);
-    const reported = yield* Effect.flatMap(
-        Stream.runHead(spawner.streamLines(ChildProcess.make(Array.headNonEmpty(command), Array.tailNonEmpty(command)))),
-        Effect.fromOption(() => new Cause.UnknownError(command, `${CommandLine.display(command)} printed no line`)),
-    );
-    return `${stamp}${reported}`;
+    const identity = Effect.gen(function* () {
+        const [spawner, compiler] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, host.compiler(root)]);
+        const command = Array.append(compiler, '--version');
+        const reported = yield* Stream.runHead(spawner.streamLines(ChildProcess.make(Array.headNonEmpty(command), Array.tailNonEmpty(command))));
+        return `${stamp}${yield* Effect.fromOption(reported, () => new Cause.UnknownError(command, `${CommandLine.display(command)} printed no line`))}`;
+    });
+    return { root, identity, platform: host.name, version, saved: path.join(user, 'Saved'), binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles') };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (import.meta.main) {
     runMain(
-        Effect.flatMap(engine(resolve(argv[2] ?? '')), identity).pipe(
+        Effect.flatMap(findEngine(resolve(argv[2] ?? '')), Struct.get('identity')).pipe(
             Effect.orElseSucceed(() => 'absent'),
             Effect.flatMap(Console.log),
             Effect.provide(layer),
@@ -92,4 +89,4 @@ if (import.meta.main) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Association, engine, identity, UNREAL };
+export { Association, findEngine, UNREAL };

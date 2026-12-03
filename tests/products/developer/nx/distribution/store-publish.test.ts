@@ -98,6 +98,14 @@ describe('nx-release-publish to the Blender extensions platform', () => {
 
         await expect(publish()).rejects.toThrow(/^marker_tools:nx-release-publish depends on \S+, which wrote no file its dependentTasksOutputFiles inputs match$/u);
     });
+
+    it('refuses an archive whose manifest does not decode, naming it', async ({ workspace, published }) => {
+        const publish = await published(extension, ['tools', 'marker_tools-1.2.3.zip', 'blender_manifest.toml'], ['marker_tools@1.2.3']);
+        workspace.write({ 'tools/blender_manifest.toml': 'id = "torn\n' });
+        execFileSync(...workspace.spawned('zip', ['--quiet', 'marker_tools-1.2.3.zip', 'blender_manifest.toml'], { cwd: `${workspace.root}/tools` }));
+
+        await expect(publish()).rejects.toThrow(/marker_tools-1\.2\.3\.zip\S* does not decode/u);
+    });
 });
 
 describe('nx-release-publish to the Chrome Web Store', () => {

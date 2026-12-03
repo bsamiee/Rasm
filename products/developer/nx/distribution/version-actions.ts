@@ -1,28 +1,23 @@
 import { versionActions } from '@rasm/nx/versioning';
-import { Cause, Effect, Option } from 'effect';
+import { Cause, Effect, Option, Struct } from 'effect';
 import { route } from '#/host-packages';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hosted = (text: string, at: string) =>
-    Effect.flatMap(
-        route(at, text),
-        Effect.fromOption(() => new Cause.UnknownError(text, `${at} is no host manifest`)),
-    );
-
-const stated = (text: string, at: string) => Effect.flatMap(hosted(text, at), ({ fields }) => Effect.fromOption(Option.fromUndefinedOr(fields.version), () => new Cause.UnknownError(at, `${at} states no version`)));
-
-const restated = Effect.fnUntraced(function* (before: string, version: string, at: string) {
-    const { host } = yield* hosted(before, at);
-    const writer = yield* Effect.mapError(Effect.fromNullishOr(host.write), (cause) => new Cause.UnknownError(cause, `${at} takes its version from its build, not from nx release`));
-    const text = yield* writer(before, version, at);
-    const written = Option.flatMap(yield* host.read(text, at), (fields) => Option.fromUndefinedOr(fields.version));
-    return Option.contains(written, version) ? text : yield* new Cause.UnknownError(written, `Cannot update ${at}: its version resolves to ${Option.getOrElse(written, () => 'nothing')} instead of ${version}`);
-});
+const locate = (text: string, at: string) =>
+    route(text, at).pipe(Effect.map(Option.flatMap(({ version, host: { write } }) => Option.all({ version: Option.fromUndefinedOr(version), write: Option.fromUndefinedOr(write) }))), Effect.flatMap(Effect.fromOption(() => new Cause.UnknownError(text, `${at} is no host manifest stating a version nx release writes`))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class HostVersionActions extends versionActions({ read: stated, write: restated }) {}
+class HostVersionActions extends versionActions({
+    read: (text, at) => Effect.map(locate(text, at), Struct.get('version')),
+    write: Effect.fnUntraced(function* (before, next, at) {
+        const { write } = yield* locate(before, at);
+        const text = yield* write(before, next, at);
+        const { version } = yield* locate(text, at);
+        return version === next ? text : yield* new Cause.UnknownError(version, `Cannot update ${at}: its version resolves to ${version} instead of ${next}`);
+    }),
+}) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

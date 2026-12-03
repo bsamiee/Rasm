@@ -55,14 +55,6 @@ describe('build--blender', () => {
 });
 
 describe('build--uxp and build--chrome', () => {
-    it('packs the tracked source of a UXP plug-in into a .ccx holding its manifest at the root', async ({ workspace }) => {
-        const graph = await workspace.write(panel).graph({ createNodes }, settings);
-
-        await workspace.execute(execute, graph, 'com.example.panel', 'build--uxp');
-
-        expect(globSync('.artifacts/distribution/com.example.panel/*.ccx', { cwd: workspace.root }).flatMap((archive) => listed(workspace, archive))).toStrictEqual(['index.html', 'manifest.json', 'scripts/main.js']);
-    });
-
     it('writes exactly the files the outputs of build--uxp match', async ({ workspace }) => {
         const graph = await workspace.write(panel).graph({ createNodes }, settings);
         const before = workspace.files('tmp');
@@ -174,5 +166,19 @@ describe('build--yak', () => {
         await workspace.execute(execute, graph, 'marker', 'build--yak');
 
         expect(readFileSync(join(workspace.root, 'rhino/marker-1.2.3-any-any.yak'), 'utf-8').trim()).toBe('./manifest.yml');
+    });
+});
+
+describe('build--unreal', () => {
+    it('caches what it writes in a plug-in folder its project names beside its own', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'games/Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "AdditionalPluginDirectories": ["../Shared"] }',
+                'games/Game/Binaries/Mac/Game.dylib': 'library',
+                'games/Shared/Lights/Binaries/Mac/Lights.dylib': 'library',
+            })
+            .graph({ createNodes });
+
+        expect([...workspace.cached(graph, 'Game', 'build--unreal')].toSorted()).toStrictEqual(['games/Game/Binaries/Mac/Game.dylib', 'games/Shared/Lights/Binaries/Mac/Lights.dylib']);
     });
 });

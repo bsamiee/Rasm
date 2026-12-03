@@ -10,14 +10,14 @@ import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Console, Effect, FileSystem, Glob, Path, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
-import { engine, identity } from '#/engine';
+import { findEngine } from '#/engine';
 import { copy, Linked, zip } from '#/host-packages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
 const Platforms = Schema.String.pipe(Schema.Array, Schema.optionalKey);
-const Listed = Schema.Struct({ FabURL: Schema.optionalKey(Schema.String), Modules: Schema.Array(Schema.Struct({ Name: Schema.String, PlatformAllowList: Platforms, PlatformDenyList: Platforms })) });
+const Listed = Schema.fromJsonString(Schema.Struct({ FabURL: Schema.optionalKey(Schema.String), Modules: Schema.Array(Schema.Struct({ Name: Schema.String, PlatformAllowList: Platforms, PlatformDenyList: Platforms })) }));
 const Filter = Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -70,7 +70,7 @@ const execute = executor(
     function* ({ descriptor, hosts, dependencies, packages, arguments: stated, databases, package: packaged, report, archive, builds, users, __unparsed__: words }, { root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const [plugin, folder, name] = [path.resolve(root, descriptor), path.resolve(root, path.dirname(descriptor)), path.basename(descriptor, path.extname(descriptor))];
-        const locate = (at: string) => Effect.map(engine(path.resolve(root, at)), (found) => ({ ...found, project: path.resolve(root, at) }));
+        const locate = (at: string) => Effect.map(findEngine(path.resolve(root, at)), (found) => ({ ...found, project: path.resolve(root, at) }));
         const [loading, absent] = yield* Effect.partition(hosts, (at) => Effect.mapError(locate(at), (error) => ({ at, error })));
         yield* Effect.forEach(absent, ({ at, error }) => (loading.length === 0 ? Effect.fail(error) : Console.log(`Skipped ${at}: ${error.message}`)), { discard: true });
         const engines = Array.dedupeWith(loading, (one, other) => one.root === other.root);
@@ -84,7 +84,7 @@ const execute = executor(
             yield* Effect.forEach(
                 engines,
                 Effect.fnUntraced(function* (each) {
-                    const variables = { UNREAL_ENGINE_ROOT: each.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', yield* identity(each)].join('\n')) };
+                    const variables = { UNREAL_ENGINE_ROOT: each.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', yield* each.identity].join('\n')) };
                     const nx = (args: readonly string[]) => spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...args], { cwd: root, env: variables, stdout: 'inherit', stderr: 'inherit' });
                     yield* Effect.forEach(
                         Record.toEntries(packages),
@@ -131,7 +131,7 @@ const execute = executor(
         if (archive !== undefined) {
             const [output, text] = [path.resolve(root, archive), yield* fs.readFileString(plugin)];
             const owned = (yield* globbed(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')])).map((file) => path.relative(path.dirname(descriptor), file));
-            const listed = yield* Effect.mapError(Schema.decodeEffect(Schema.fromJsonString(Listed))(text), (cause) => new Cause.UnknownError(cause, `${descriptor} lists no Modules`));
+            const listed = yield* Effect.mapError(Schema.decodeEffect(Listed)(text), (cause) => new Cause.UnknownError(cause, `${descriptor} lists no Modules`));
             const code = yield* Effect.forEach(
                 owned.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
                 (file) => Effect.map(fs.readFileString(path.join(folder, file)), (held) => ({ file: path.join(path.dirname(descriptor), file), text: held })),

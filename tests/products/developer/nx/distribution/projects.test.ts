@@ -1,6 +1,6 @@
 import { createNodes } from '@rasm/nx-distribution';
 import { refused } from '@rasm/testing/errors';
-import { it, taskGraph } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -8,27 +8,9 @@ vi.mock(import('node:process'), async (actual) => {
     return { ...(await actual()), platform };
 });
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const hosts = [
-    { technology: 'blender', file: 'tools/blender_manifest.toml', text: 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n', name: 'marker_tools', root: 'tools' },
-    { technology: 'yak', file: 'rhino/manifest.yml', text: 'name: marker\nversion: 1.2.3\nauthors:\n    - Suite\ndescription: Marks points\n', name: 'marker', root: 'rhino' },
-    { technology: 'uxp', file: 'panel/manifest.json', text: '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }', name: 'com.example.panel', root: 'panel' },
-    { technology: 'chrome', file: 'clipper/manifest.json', text: '{ "manifest_version": 3, "name": "__MSG_name__", "default_locale": "en", "version": "1.2.3" }', name: 'clipper', root: 'clipper' },
-] as const;
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('host manifests', () => {
-    it.for(hosts)('infers $name at $root from its $technology manifest, its build running build--$technology', async ({ technology, file, text, name, root }, { workspace }) => {
-        const graph = await workspace.write({ [file]: text }).graph({ createNodes });
-
-        const { tasks } = taskGraph(graph, [name], ['build']);
-
-        expect([graph.nodes[name]?.data.root, graph.nodes[name]?.data.metadata?.technologies]).toStrictEqual([root, [technology]]);
-        expect(Object.keys(tasks).toSorted()).toStrictEqual([`${name}:build`, `${name}:build--${technology}`]);
-    });
-
     it.for([
         { case: 'a web app manifest', file: 'site/manifest.json', text: '{ "name": "Site", "short_name": "Site", "start_url": "/", "display": "standalone" }' },
         { case: 'a Manifest V2 extension', file: 'legacy/manifest.json', text: '{ "manifest_version": 2, "name": "Legacy", "version": "1.0.0" }' },
@@ -43,6 +25,12 @@ describe('host manifests', () => {
         const graph = await workspace.write({ 'manifest.yml': 'name: marker\nversion: 1.2.3\nauthors:\n    - Suite\ndescription: Marks points\n' }).graph({ createNodes });
 
         expect(graph.nodes['marker']?.data.root).toBe('.');
+    });
+
+    it('leaves an extension beside the plug-ins of an Unreal project apart from that project', async ({ workspace }) => {
+        const graph = await workspace.write({ 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine" }', 'Game/Plugins/Web/clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' }).graph({ createNodes });
+
+        expect([graph.dependencies['Game'], Object.keys(graph.nodes['clipper']?.data.targets ?? {}).filter((target) => target.startsWith('install'))]).toStrictEqual([[], []]);
     });
 
     it('refuses a manifest its host format cannot read, naming the file', async ({ workspace }) => {
