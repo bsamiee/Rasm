@@ -14,8 +14,8 @@ const Serve = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Serve, function* (options, context) {
-    const { project, outputs, folders } = yield* built(context, []);
+const execute = executor(Serve, function* (options, context, node) {
+    const { project, outputs, folders } = yield* built(context, node, []);
     const served = folders.flatMap((found) => Array.fromNullishOr(found.host.serve).map((serve) => ({ found, serve })));
     const stopped = Effect.callback<void>((resume) => {
         const stop = () => resume(Effect.void);

@@ -3,7 +3,7 @@ import { constants, openAsBlob } from 'node:fs';
 import { basename, dirname, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
-import type { ExecutorContext } from '@nx/devkit';
+import type { ExecutorContext, ProjectGraphProjectNode } from '@nx/devkit';
 import { createProjectRootMappings, findProjectForPath, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { below, line, PLATFORM } from '@rasm/nx/inference';
 import { installed, packaged } from '@rasm/nx/release';
@@ -250,10 +250,9 @@ const stated = (host: Host, at: string, text: string, file: string, names: reado
         }),
     );
 
-const built = Effect.fnUntraced(function* (context: ExecutorContext, sdks: readonly (typeof Folder.Type)[]) {
+const built = Effect.fnUntraced(function* (context: ExecutorContext, node: ProjectGraphProjectNode, sdks: readonly (typeof Folder.Type)[]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { project, target, outputs, files: listed } = yield* packaged(context);
-    const node = yield* Effect.fromNullishOr(context.projectGraph.nodes[project]);
     const placed = { sdks: Array.getSomes(yield* Effect.forEach(sdks, located)), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
     const files = listed.map((file) => path.join(context.root, file));
     const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);

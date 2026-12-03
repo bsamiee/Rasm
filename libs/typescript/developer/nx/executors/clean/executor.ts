@@ -47,12 +47,11 @@ const reset = Effect.fnUntraced(function* ({ workspaceRoot, nxJsonConfiguration,
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Clean, function* ({ targets, commands, cwd, folders, patterns = [], __unparsed__: words = [] }, context) {
-    const [fs, path, project, targetName] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.fromNullishOr(context.projectName), Effect.fromNullishOr(context.targetName)]);
-    const node = yield* Effect.fromNullishOr(context.projectGraph.nodes[project]);
+const execute = executor(Clean, function* ({ targets, commands, cwd, folders, patterns = [], __unparsed__: words = [] }, context, node) {
+    const [fs, path, targetName] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.fromNullishOr(context.targetName)]);
     const selections = targets.flatMap((target) => [{ target }, ...Record.keys(node.data.targets?.[target]?.configurations ?? {}).map((configuration) => ({ target, configuration }))]);
     const [negated, outputs] = Array.partition(
-        Array.dedupe(selections.flatMap((selected) => getOutputsForTargetAndConfiguration({ project, ...selected }, {}, node))),
+        Array.dedupe(selections.flatMap((selected) => getOutputsForTargetAndConfiguration({ project: node.name, ...selected }, {}, node))),
         Filter.fromPredicate((output: string) => output.startsWith('!')),
     );
     yield* Effect.forEach(commands, (command) => spawned(Array.appendAll(command, words), { cwd: path.join(context.root, cwd) }), { discard: true });
@@ -87,7 +86,7 @@ const execute = executor(Clean, function* ({ targets, commands, cwd, folders, pa
         }),
     );
     const failed = [...undeclared, ...unemptied, ...unmatched, ...unremoved, ...unpruned];
-    return Array.isReadonlyArrayNonEmpty(failed) ? yield* NxError.of({ _tag: 'Failed', step: 'remove' }, createTaskId(project, targetName, context.configurationName))(failed) : { success: true };
+    return Array.isReadonlyArrayNonEmpty(failed) ? yield* NxError.of({ _tag: 'Failed', step: 'remove' }, createTaskId(node.name, targetName, context.configurationName))(failed) : { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

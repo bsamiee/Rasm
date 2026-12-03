@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
-import { AggregateCreateNodesError, type ExecutorContext, type TaskGraph } from '@nx/devkit';
+import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { killChildOnHostExit } from '@nx/devkit/internal';
 import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, type PlatformError, Predicate, References, Schema, Scope, type Sink, Stream, String, Struct, Tuple } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -85,9 +85,15 @@ const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => r
 
 const dried = (dryRun = false) => Effect.map(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false)), (stated) => dryRun || stated);
 
-const executor = <S extends Schema.Decoder<unknown>, A>(options: S, body: (stated: S['Type'], context: ExecutorContext) => Effect.fn.Return<A, Error, NodeServices | Scope.Scope>) => {
+const executor = <S extends Schema.Decoder<unknown>, A>(options: S, body: (stated: S['Type'], context: ExecutorContext, project: ProjectGraphProjectNode) => Effect.fn.Return<A, Error, NodeServices | Scope.Scope>) => {
     const stated = Effect.fnUntraced(body);
-    return (raw: unknown, context: ExecutorContext) => run(Effect.flatMap(Schema.decodeUnknownEffect(options)(raw), (decoded) => stated(decoded, context)));
+    return (raw: unknown, context: ExecutorContext) =>
+        run(
+            Effect.gen(function* () {
+                const [decoded, project] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Effect.fromOption(Option.flatMapNullishOr(Option.fromNullishOr(context.projectName), (name) => context.projectGraph.nodes[name]))]);
+                return yield* stated(decoded, context, project);
+            }),
+        );
 };
 
 const batched = <S extends Schema.Decoder<unknown>, A, E>(options: S, body: (graph: TaskGraph, inputs: Readonly<Record<string, S['Type']>>, context: ExecutorContext) => Stream.Stream<A, E, NodeServices>) => {

@@ -111,9 +111,7 @@ const forked = (root: string, group: Array.NonEmptyReadonlyArray<Planned>) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Test, function* (options, context) {
-    const task = yield* Effect.fromNullishOr(context.projectName);
-    const { data } = yield* Effect.fromNullishOr(context.projectGraph.nodes[task]);
+const execute = executor(Test, function* (options, context, { name: task, data }) {
     const [{ result }] = yield* forked(context.root, [{ task, options, home: data.root }]);
     yield* Effect.when(Console.log(result.terminalOutput), Effect.succeed(String.isNonEmpty(result.terminalOutput)));
     return { success: result.success };

@@ -24,8 +24,8 @@ const Publish = Dry.mapFields(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ dryRun, cwd: root, package: named, packages = [], registry, __unparsed__: words = [] }, context) {
-    const [path, dry, node] = yield* Effect.all([Path.Path, dried(dryRun), Effect.flatMap(Effect.fromNullishOr(context.projectName), (project) => Effect.fromNullishOr(context.projectGraph.nodes[project]))]);
+const execute = executor(Publish, function* ({ dryRun, cwd: root, package: named, packages = [], registry, __unparsed__: words = [] }, context, node) {
+    const [path, dry] = yield* Effect.all([Path.Path, dried(dryRun)]);
     const cwd = path.resolve(context.root, root);
     const members = [{ root: node.data.root, name: named }, ...(dry ? packages : [])];
     const selected = members.flatMap((member) => ['--package', `path+${pathToFileURL(path.resolve(context.root, member.root)).href}#${member.name}`]);

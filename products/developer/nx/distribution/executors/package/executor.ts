@@ -15,9 +15,9 @@ const Package = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __unparsed__: words = [] }, context) {
+const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __unparsed__: words = [] }, context, node) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const { project, folders } = yield* built(context, nativeSdks);
+    const { project, folders } = yield* built(context, node, nativeSdks);
     const destination = path.join(context.root, outputPath);
     const packed = Array.getSomes(folders.map((found) => Option.zipWith(Option.fromUndefinedOr(found.host.build?.pack), Option.fromUndefinedOr(found.host.archive), (pack, archive) => ({ found, pack, file: path.join(destination, `${found.name}${archive}`) }))));
     yield* fs.makeDirectory(destination, { recursive: true });

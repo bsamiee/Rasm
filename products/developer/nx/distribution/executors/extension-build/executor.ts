@@ -132,9 +132,8 @@ const staged = Effect.fnUntraced(function* (context: ExecutorContext, root: stri
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Build, function* ({ outputPath: folder, operation, __unparsed__: words = [] }, context) {
+const execute = executor(Build, function* ({ outputPath: folder, operation, __unparsed__: words = [] }, context, { data: { root } }) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const { root } = (yield* Effect.flatMap(Effect.fromNullishOr(context.projectName), (project) => Effect.fromNullishOr(context.projectGraph.nodes[project]))).data;
     yield* {
         check: uv([...BUILDER, 'validate', root, ...words], context.root, { stdout: 'inherit' }),
         build: Effect.gen(function* () {

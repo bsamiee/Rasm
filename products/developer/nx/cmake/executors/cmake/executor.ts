@@ -44,9 +44,8 @@ const Cmake = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Cmake, function* ({ tree, configure: preset, build, test, install, package: packed, fixes, __unparsed__: words = [] }, context) {
+const execute = executor(Cmake, function* ({ tree, configure: preset, build, test, install, package: packed, fixes, __unparsed__: words = [] }, context, { data: { root } }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const { root } = (yield* Effect.flatMap(Effect.fromNullishOr(context.projectName), (project) => Effect.fromNullishOr(context.projectGraph.nodes[project]))).data;
     const cwd = path.join(context.root, tree);
     const ran = (argv: Array.NonEmptyReadonlyArray<string>, last: boolean) => spawned(Array.appendAll(argv, last ? words : []), { cwd, stdout: 'inherit', stderr: 'inherit' });
     yield* Effect.forEach(Array.fromNullishOr(packed), ({ archives }) => fs.remove(path.join(context.root, archives), { recursive: true, force: true }), { discard: true });

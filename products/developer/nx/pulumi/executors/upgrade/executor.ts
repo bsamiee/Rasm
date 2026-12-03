@@ -75,9 +75,8 @@ const provided = Effect.fnUntraced(function* (address: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ dryRun }, context) {
+const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root } }) {
     const [fs, dry] = yield* Effect.all([FileSystem.FileSystem, dried(dryRun)]);
-    const { root } = (yield* Effect.flatMap(Effect.fromNullishOr(context.projectName), (project) => Effect.fromNullishOr(context.projectGraph.nodes[project]))).data;
     const file = join(root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
     const { nx } = yield* Schema.decodeEffect(Manifest)(text);

@@ -133,8 +133,8 @@ const scheduled = (judged: Judged, context: ExecutorContext, inputs: Readonly<Re
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const decides = (judged: Judged) => ({
-    execute: executor(Cargo, function* (cargo, context) {
-        const [project, target] = yield* Effect.all([Effect.fromNullishOr(context.projectName), Effect.fromNullishOr(context.targetName)]);
+    execute: executor(Cargo, function* (cargo, context, { name: project }) {
+        const target = yield* Effect.fromNullishOr(context.targetName);
         const id = `${project}:${target}`;
         const results = yield* Stream.runCollect(scheduled(judged, context, { [id]: cargo }, [{ id, target: { project, target } }]));
         return { success: results.every(({ result }) => result.success) };
