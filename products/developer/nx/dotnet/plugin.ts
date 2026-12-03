@@ -1,16 +1,15 @@
 import { hash } from 'node:crypto';
-import { basename, dirname, extname, format, join, parse, posix, relative } from 'node:path';
+import { basename, dirname, extname, format, join, parse, posix, relative, resolve } from 'node:path';
 import { env, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, emitPluginWorkerLog, hashFile, isCI } from '@nx/devkit/internal';
+import { type CreateNodesResultArray, DependencyType, hashArray, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
+import { combineGlobPatterns, emitPluginWorkerLog, hashFile, isCI, type PackageJson } from '@nx/devkit/internal';
 import { globbed, within } from '@rasm/nx/files';
-import { aggregated, type Anchor, anchored, caching, EXECUTORS, inferring, linking, Named } from '@rasm/nx/inference';
-import { line, run, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, Tuple } from 'effect';
+import { infer } from '@rasm/nx/inference';
+import { line, spawned } from '@rasm/nx/runtime';
+import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import which from 'which';
-import plugin from '#/package.json' with { type: 'json' };
 import { ANALYZER, Node, targets } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -41,42 +40,34 @@ const Timeout = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_
 
 const external = ({ id, version }: Node['packages'][number]) => `nuget:${id}@${version}`;
 
-const limited = (node: Node): Option.Option<readonly NodeJS.Platform[]> => {
+const restricted = (node: Node): readonly NodeJS.Platform[] => {
     const mapped = Array.getSomes(node.platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase())));
     const supported = Array.dedupe(mapped);
-    return Option.liftPredicate(supported, () => mapped.length > 0 && mapped.length === node.platforms.length && supported.length < Array.dedupe(Record.values(PLATFORMS)).length);
+    return mapped.length === node.platforms.length && supported.length < Array.dedupe(Record.values(PLATFORMS)).length ? supported : [];
 };
 
-const hosted = (node: Node) => Option.match(limited(node), { onNone: Function.constTrue, onSome: (supported) => supported.includes(platform) });
+const hosted = (node: Node) => Array.isReadonlyArrayEmpty(restricted(node)) || restricted(node).includes(platform);
 
 const republish = (workspaceRoot: string) => `${line(['dotnet', 'publish', relative(workspaceRoot, SOURCE), '--output', relative(workspaceRoot, dirname(ANALYZER))])} builds it`;
 
 const ready = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
-    const [host, present, sourced, sums] = yield* Effect.all([Effect.promise(() => which('dotnet', { nothrow: true })), fs.exists(ANALYZER), fs.exists(SOURCE), Effect.option(fs.readFileString(SUMS))], { concurrency: 'unbounded' });
+    const [host, present, sourced] = yield* Effect.all([Effect.promise(() => which('dotnet', { nothrow: true })), fs.exists(ANALYZER), fs.exists(SOURCE)], { concurrency: 'unbounded' });
     const resolved = Result.fromNullishOr(host, () => 'no folder of PATH holds dotnet').pipe(Result.filterOrFail(Function.constant(present), () => `${relative(workspaceRoot, ANALYZER)} is absent, ${republish(workspaceRoot)}`));
     yield* Result.getFailure(resolved).pipe(
         Option.filter(() => matched.some((file) => PROJECTS.includes(extname(file)))),
         Option.map((reason) => Effect.sync(() => emitPluginWorkerLog('warn', `No MSBuild project of the workspace enters the graph, as ${reason}`))),
         Effect.transposeOption,
     );
-    const compiled = Effect.map(
-        globbed(workspaceRoot, [posix.join(normalizePath(relative(workspaceRoot, dirname(SOURCE))), '**/*.cs')]),
-        Array.map((at) => join(workspaceRoot, at)),
-    );
-    const changed = Effect.fromOption(sums).pipe(
-        Effect.map((text) => Array.map(text.split('\n').filter(String.isNonEmpty), (row) => [join(dirname(SOURCE), row.slice(row.indexOf(' ')).trim()), row.slice(0, row.indexOf(' ')).toLowerCase()] as const)),
-        Effect.flatMap((rows) =>
-            Effect.zipWith(
-                Effect.filter(rows, ([file, digest]) => Effect.match(fs.readFile(file), { onFailure: () => true, onSuccess: (bytes) => hash('sha256', bytes) !== digest }), { concurrency: 'unbounded' }),
-                compiled,
-                (differing, found) => [...differing.map(Tuple.get(0)), ...Array.difference(found, rows.map(Tuple.get(0)))],
-            ),
-        ),
-        Effect.orElseSucceed(() => [SUMS]),
-    );
-    const newer = Result.isSuccess(resolved) && sourced ? yield* changed : [];
-    return newer.length === 0 ? Result.getSuccess(resolved) : yield* new Cause.UnknownError(newer, `${relative(workspaceRoot, ANALYZER)} predates ${newer.map((file) => relative(workspaceRoot, file)).join(', ')}, ${republish(workspaceRoot)}`);
+    const changed = Effect.gen(function* () {
+        const folder = normalizePath(relative(workspaceRoot, dirname(SOURCE)));
+        const [text, compiled] = yield* Effect.all([fs.readFileString(SUMS), globbed(workspaceRoot, [posix.join(folder, '**/*.cs')])], { concurrency: 'unbounded' });
+        const sums = text.split(/\r?\n/u).filter(String.isNonEmpty);
+        const sources = Array.dedupe([...sums.map((row) => row.slice(row.indexOf(' ')).trim()), ...compiled.map((at) => posix.relative(folder, at))]);
+        return yield* Effect.filter(sources, (at) => Effect.match(fs.readFile(join(dirname(SOURCE), at)), { onFailure: Function.constTrue, onSuccess: (bytes) => !sums.includes(`${hash('sha256', bytes).toUpperCase()}  ${at}`) }), { concurrency: 'unbounded' });
+    });
+    const newer = Result.isSuccess(resolved) && sourced ? yield* Effect.orElseSucceed(changed, () => [SUMS]) : [];
+    return newer.length === 0 ? Result.getSuccess(resolved) : yield* new Cause.UnknownError(newer, `${relative(workspaceRoot, ANALYZER)} predates ${newer.map((at) => relative(workspaceRoot, resolve(dirname(SOURCE), at))).join(', ')}, ${republish(workspaceRoot)}`);
 });
 
 const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
@@ -90,9 +81,11 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
     );
     const known = new Set(yield* globbed(workspaceRoot, Array.dedupe([...report.nodes.flatMap(({ inputs, loaded }) => [...inputs, ...loaded]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])])));
     const placed = Record.fromIterableWith(report.nodes, (node) => [dirname(node.file), node] as const);
+    const solutions = Record.map(report.solutions, ({ members, inputs, upgrade }) => ({ members: members.filter(within), inputs: inputs.filter((input) => known.has(input)), upgrade: upgrade.filter((input) => known.has(input)) }));
     return {
         ...report,
-        solutions: Record.map(report.solutions, ({ members, inputs, upgrade }) => ({ members, inputs: inputs.filter((input) => known.has(input)), upgrade: upgrade.filter((input) => known.has(input)) })),
+        sources: Array.dedupe([...matched, SIDES, ...report.evaluated, ...report.nodes.flatMap(({ locks }) => locks), ...Record.values(solutions).flatMap(({ members, inputs, upgrade }) => [...members, ...inputs, ...upgrade])]),
+        solutions,
         nodes: report.nodes.map((node) => ({
             ...node,
             inputs: node.inputs.filter((input) => known.has(input)),
@@ -102,14 +95,13 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
     };
 });
 
-const relate = (nodes: readonly Node[], projects: Readonly<Record<string, ProjectConfiguration>>): readonly RawProjectGraphDependency[] =>
+const relate = (nodes: readonly Node[]): readonly RawProjectGraphDependency[] =>
     nodes.flatMap(({ file, references, packages, implicit }) => {
         const source = dirname(file);
         const pinned = Record.fromIterableWith(packages, (reference) => [reference.id, reference] as const);
         return [
             ...references.map((reference): RawProjectGraphDependency => ({ source, target: reference.root, ...(reference.declared === file && reference.linked ? { type: DependencyType.static, sourceFile: file } : { type: DependencyType.implicit }) })),
-            ...Array.getSomes(implicit.map((name) => Record.get(projects, name))).map(({ root }): RawProjectGraphDependency => ({ source, target: root, type: DependencyType.implicit })),
-            ...packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source, target: external(reference), type: DependencyType.implicit })),
+            ...[...implicit, ...packages.filter(({ direct }) => direct).map(external)].map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
             ...packages.flatMap((reference) => Array.getSomes(reference.dependencies.map((dependency) => Record.get(pinned, dependency))).map((target): RawProjectGraphDependency => ({ source: external(reference), target: external(target), type: DependencyType.static }))),
         ];
     });
@@ -118,7 +110,7 @@ const releasable = (node: Node) => node.versioned && (node.packable || node.publ
 
 const listing = (workspaceRoot: string, node: Node) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'dotnet-external', `${hashArray([node.file])}.txt`);
 
-const define = (nodes: readonly Node[], anchor: Anchor) => {
+const define = (nodes: readonly Node[], workspaceRoot: string) => {
     const placed = Record.fromEntries(nodes.map((node, index) => [dirname(node.file), { index, released: releasable(node) }] as const));
     const referenced = Graph.fromSnapshot({
         type: 'directed',
@@ -130,58 +122,50 @@ const define = (nodes: readonly Node[], anchor: Anchor) => {
     });
     const reached = (graph: typeof referenced, node: Node): readonly Node[] => graph.pipe(Graph.dfs({ start: Option.toArray(Option.map(Record.get(placed, dirname(node.file)), Struct.get('index'))) }), Graph.values, Array.fromIterable);
     const carried = (node: Node) => reached(unreleased, node).flatMap(({ releases }) => Array.fromNullishOr(releases));
-    return nodes.map((node): [string, CreateNodesResult] => {
+    return nodes.map((node): CreateNodesResultArray[number] => {
         const closure = reached(referenced, node);
-        const tags = [...(releasable(node) ? ['release'] : []), ...Option.match(limited(node), { onNone: () => [], onSome: (supported) => supported.map((held) => `os:${held}`) }), ...node.tags];
-        const listed = Option.liftPredicate(relative(anchor.workspaceRoot, listing(anchor.workspaceRoot, node)), () => node.external.length > 0);
+        const tags = [...restricted(node).map((supported) => `os:${supported}`), ...node.tags];
+        const listed = Option.liftPredicate(relative(workspaceRoot, listing(workspaceRoot, node)), () => node.external.length > 0);
         const project = {
-            root: dirname(node.file),
             name: node.name,
             metadata: { technologies: ['dotnet', node.language] },
-            targets: targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && hosted(node) }, closure, listed, anchor),
-            ...(releasable(node) && { release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { manifest: basename(node.file), releases: Array.dedupeWith(carried(node), Equivalence.mapInput(Equivalence.String, Struct.get('unshipped'))) } } } }),
+            targets: targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && hosted(node) }, closure, listed),
+            ...(releasable(node) && { release: { version: { versionActionsOptions: { manifest: basename(node.file), releases: Array.dedupeWith(carried(node), Equivalence.mapInput(Equivalence.String, Struct.get('unshipped'))) } } } }),
             ...(tags.length > 0 && { tags }),
         };
         const externalNodes = Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [external(reference), { type: 'nuget', name: external(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } }]);
-        return [node.file, { projects: { [project.root]: project }, externalNodes }];
+        return [node.file, { projects: { [dirname(node.file)]: project }, externalNodes }];
     });
 };
 
-const infer = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArray<string>, { workspaceRoot }: CreateNodesContext) {
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const { createNodes, createDependencies } = infer(import.meta.url, FILES, Schema.Struct({}), function* (files, _, workspace) {
+    if (Array.isReadonlyArrayEmpty(files)) {
+        return [];
+    }
+    const { workspaceRoot } = workspace;
     const fs = yield* FileSystem.FileSystem;
-    const host = yield* ready(workspaceRoot, matched);
+    const host = yield* ready(workspaceRoot, files);
     const sdks = Effect.fromOption(host).pipe(
         Effect.flatMap(fs.realPath),
         Effect.flatMap((real) => Effect.map(fs.readDirectory(join(dirname(real), 'sdk')), (versions) => [real, ...versions.toSorted()])),
         Effect.orElseSucceed(Array.empty<string>),
     );
-    const pass = yield* caching<{ readonly sources: readonly string[]; readonly report: typeof Report.Type }, PlatformError.PlatformError>({
-        name: 'dotnet.hash',
+    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof analyze>>, PlatformError.PlatformError>({
         modules: [import.meta.url, import.meta.resolve('#/targets')],
-        depth: 2,
-        keep: ({ report }) => report.failures.length === 0,
-        extra: Effect.fnUntraced(function* ({ report: { nodes, probed, variables } }: { readonly report: typeof Report.Type }) {
+        keep: ({ failures }) => failures.length === 0,
+        extra: Effect.fnUntraced(function* ({ nodes, probed, variables }) {
             const [installed, present] = yield* Effect.all([sdks, Effect.forEach(probed, fs.exists, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
-            const files = Array.dedupe([ANALYZER, ...Array.cartesianWith([workspaceRoot], nodes.flatMap(Struct.get('restored')), join), ...nodes.flatMap(Struct.get('external'))]);
+            const read = Array.dedupe([ANALYZER, ...Array.cartesianWith([workspaceRoot], nodes.flatMap(Struct.get('restored')), join), ...nodes.flatMap(Struct.get('external'))]);
             const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
-            return [...installed, ...files.flatMap((file) => [relative(workspaceRoot, file), ...Array.fromNullishOr(hashFile(file))]), ...Array.zipWith(probed, present, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
+            return [...installed, ...read.flatMap((file) => [relative(workspaceRoot, file), ...Array.fromNullishOr(hashFile(file))]), ...Array.zipWith(probed, present, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
         }),
     });
-    const read = yield* host.pipe(
-        Option.as(
-            pass.recall(
-                hashArray([...matched]),
-                Effect.map(analyze(workspaceRoot, matched), (report) => ({
-                    sources: Array.dedupe([...matched, SIDES, ...report.evaluated, ...report.nodes.flatMap(({ locks }) => locks), ...Record.values(report.solutions).flatMap(({ members, inputs, upgrade }) => [...members.filter(within), ...inputs, ...upgrade])]),
-                    report,
-                })),
-            ),
-        ),
-        Effect.transposeOption,
-        Effect.result,
-    );
-    const { nodes, solutions, failures } = read.pipe(Result.getSuccess, Option.flatten, Option.match({ onNone: (): Pick<typeof Report.Type, 'nodes' | 'solutions' | 'failures'> => ({ nodes: [], solutions: {}, failures: [] }), onSome: Struct.get('report') }));
-    yield* link(workspaceRoot, ({ projects }) => relate(nodes, projects));
+    const reports = yield* workspace.forEach(Option.toArray(host), () => pass.recall(hashArray([...files]), analyze(workspaceRoot, files)));
+    const nodes = reports.flatMap(([, report]) => report.nodes);
+    workspace.failures.push(...reports.flatMap(([, { failures }]) => failures).map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)]));
+    yield* workspace.link(() => relate(nodes));
     yield* Effect.forEach(
         nodes.filter((node) => node.external.length > 0),
         (node) => {
@@ -190,74 +174,54 @@ const infer = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArray<
         },
         { discard: true },
     );
-    const anchor = anchored(workspaceRoot);
-    const upgradable = yield* Effect.forEach(
-        Record.toEntries(solutions),
-        Effect.fnUntraced(function* ([file, { members, inputs, upgrade: feeds }]: readonly [string, (typeof solutions)[string]]) {
+    const solutions = reports
+        .flatMap(([, report]) => Record.toEntries(report.solutions))
+        .map(([file, { members, inputs, upgrade }]): CreateNodesResultArray[number] => {
             const root = dirname(file);
-            const named = yield* Effect.isSuccess(Effect.flatMap(fs.readFileString(join(workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named)));
-            const declared = Array.dedupe([file, ...inputs, ...members.filter(within)]).map((at) => posix.join('{workspaceRoot}', at));
-            const moved = ['dotnet', relative(join(workspaceRoot, root), ANALYZER), 'upgrade', basename(file)] as const;
-            const locked = ['dotnet', 'restore', basename(file), '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
-            const upgrade: TargetConfiguration = {
-                executor: EXECUTORS.upgrade,
-                options: { cwd: root, commands: [{ apply: moved, preview: [...moved, '--dry-run'], env: ENVIRONMENT }, { apply: locked }] },
-                inputs: [...Array.dedupe([...declared, ...feeds.map((at) => posix.join('{workspaceRoot}', at))]), { externalDependencies: [] }],
-                metadata: {
-                    description: `Moves each central package version ${basename(file)} projects read to the newest release its version range admits and its consumers' frameworks support with ${line(moved)}, then rewrites lock files with ${line(locked)}`,
-                    help: { command: 'dotnet restore --help', example: { options: { dryRun: true } } },
-                },
-            };
-            const restored = line(['dotnet', 'restore', basename(file), '--locked-mode']);
-            const restore: TargetConfiguration = {
-                executor: 'nx:run-commands',
-                options: { cwd: root, command: restored },
-                cache: true,
-                inputs: [...declared, { runtime: 'dotnet --version' }, { externalDependencies: [] }],
-                metadata: {
-                    description: `Fails where a lock file of ${basename(file)} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${restored}, as task hashes reach a version change through lock files alone`,
-                    help: { command: 'dotnet restore --help', example: { args: ['--verbosity', 'detailed'] } },
-                },
-            };
+            const solution = basename(file);
+            const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => posix.join('{workspaceRoot}', at));
+            const moved = ['dotnet', relative(join(workspaceRoot, root), ANALYZER), 'upgrade', solution] as const;
+            const locked = ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
+            const command = line(['dotnet', 'restore', solution, '--locked-mode']);
             const purged = ['dotnet', 'nuget', 'locals', 'all', '--clear'] as const;
-            const clean: TargetConfiguration = {
-                configurations: { cache: { commands: [purged], cwd: root } },
-                metadata: { description: `Under configuration cache, empties every NuGet local folder ${basename(file)} reads, the global packages, HTTP cache, temp, and plugin cache, with ${line(purged)}`, help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
-            };
             return [
                 file,
                 {
                     projects: {
                         [root]: {
-                            root,
-                            ...(!named && { name: basename(file, extname(file)) }),
+                            ...(UndefinedOr.liftThrowable(readJsonFile<PackageJson>)(join(workspaceRoot, root, 'package.json'))?.name === undefined && { name: basename(file, extname(file)) }),
                             metadata: { technologies: ['dotnet'] },
-                            targets: aggregated({ upgrade: { dotnet: upgrade }, check: { 'dotnet-restore': restore }, clean: { nuget: clean } }, 'dotnet', anchor),
+                            targets: {
+                                'upgrade--dotnet': {
+                                    options: { cwd: root, commands: [{ apply: moved, preview: [...moved, '--dry-run'], env: ENVIRONMENT }, { apply: locked }] },
+                                    inputs: Array.dedupe([...declared, ...upgrade.map((at) => posix.join('{workspaceRoot}', at))]),
+                                    metadata: {
+                                        description: `Moves each central package version ${solution} projects read to the newest release its version range admits and its consumers' frameworks support with ${line(moved)}, then rewrites lock files with ${line(locked)}`,
+                                        help: { command: 'dotnet restore --help', example: { options: { dryRun: true } } },
+                                    },
+                                },
+                                'check--dotnet-restore': {
+                                    command,
+                                    options: { cwd: root },
+                                    cache: true,
+                                    inputs: [...declared, { runtime: 'dotnet --version' }],
+                                    metadata: {
+                                        description: `Fails where a lock file of ${solution} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${command}, as task hashes reach a version change through lock files alone`,
+                                        help: { command: 'dotnet restore --help', example: { args: ['--verbosity', 'detailed'] } },
+                                    },
+                                },
+                                'clean--nuget': {
+                                    configurations: { cache: { commands: [purged], cwd: root } },
+                                    metadata: { description: `Under configuration cache, empties every NuGet local folder ${solution} reads, the global packages, HTTP cache, temp, and plugin cache, with ${line(purged)}`, help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
+                                },
+                            },
                         },
                     },
                 },
-            ] satisfies [string, CreateNodesResult];
-        }),
-        { concurrency: 'unbounded' },
-    );
-    const results = [...define(nodes, anchor), ...upgradable];
-    const refused = [...read.pipe(Result.getFailure, Option.toArray).map((error): [null, Error] => [null, error]), ...failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)])];
-    return yield* refused.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(refused, results));
-});
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const { link, createDependencies } = linking();
-
-const createNodes: CreateNodes = [
-    FILES,
-    inferring(Schema.Struct({}), run, function* (matched, _, context) {
-        return yield* Array.match(matched, {
-            onEmpty: () => Effect.as(link(context.workspaceRoot, Function.constant([])), []),
-            onNonEmpty: (files) => infer(files, context),
+            ];
         });
-    }),
-];
+    return [...define(nodes, workspaceRoot), ...solutions];
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

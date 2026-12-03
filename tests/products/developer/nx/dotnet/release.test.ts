@@ -44,12 +44,10 @@ describe('release of a packable project stating its Version', () => {
 
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8');
         expect({
-            tags: graph.nodes['Lib']?.data.tags,
             version: evaluated(workspace),
             shipped: [read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Rules/AnalyzerReleases.Shipped.md')],
             unshipped: [read('libs/Lib/AnalyzerReleases.Unshipped.md'), read('libs/Rules/AnalyzerReleases.Unshipped.md')],
         }).toStrictEqual({
-            tags: ['release'],
             version: '1.3.0',
             shipped: [
                 '; Shipped analyzer releases\n\n## Release 1.3.0\n\n### New Rules\n\nRule ID | Category | Severity | Notes\n--------|----------|----------|-------\nLIB0001 | Usage | Warning | Lib rule\n',
