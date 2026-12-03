@@ -111,10 +111,9 @@ jobs:
                       runner: windows-2025
                       mise: ci,ci-llvm
                       targets: check,test
-                      cmake: true
                       configuration: headless
                       host: tag:host:rhino
-                      exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:win32,tag:technology:rust,tag:host:claude-code'
+                      exclude: '*,tag:os:*,!tag:os:win32,tag:technology:rust,tag:host:claude-code'
         runs-on: ${{ matrix.runner }}
         timeout-minutes: 120
         env:
