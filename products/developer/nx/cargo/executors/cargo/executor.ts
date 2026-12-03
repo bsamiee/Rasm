@@ -74,9 +74,9 @@ const ran = Effect.fnUntraced(
 const decided = Effect.fnUntraced(function* (judged: Judged, context: ExecutorContext, inputs: Readonly<Record<string, Cargo>>, command: Command, tasks: Array.NonEmptyReadonlyArray<Planned>, earlier: Readonly<Record<string, TaskResult>>) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { nodes } = context.projectGraph;
-    const root = (project: string) => path.resolve(context.root, nodes[project]?.data.root ?? '.');
+    const placed = yield* Effect.forEach(tasks, (task) => Effect.map(Effect.fromNullishOr(nodes[task.target.project]), ({ data }) => ({ ...task, at: path.resolve(context.root, data.root), crate: Option.fromUndefinedOr(inputs[task.id]?.package) })));
     const options = inputs[Array.headNonEmpty(tasks).id];
-    const chosen = [...tasks.flatMap(({ id, target: { project } }) => Option.toArray(Option.fromUndefinedOr(inputs[id]?.package)).map((name) => ({ at: root(project), name }))), ...(command.packages ?? []).map(({ root: at, name }) => ({ at: path.resolve(context.root, at), name }))];
+    const chosen = [...placed.flatMap(({ at, crate }) => Option.toArray(crate).map((name) => ({ at, name }))), ...(command.packages ?? []).map(({ root: at, name }) => ({ at: path.resolve(context.root, at), name }))];
     const modules = yield* Effect.forEach(
         chosen,
         ({ at, name }) =>
@@ -100,10 +100,9 @@ const decided = Effect.fnUntraced(function* (judged: Judged, context: ExecutorCo
     const diagnostics = Array.filter(messages, Schema.is(Diagnostic)).map((diagnostic) => ({ ...diagnostic, root: path.dirname(diagnostic.manifest_path) }));
     const errored = new Set(diagnostics.filter(({ message: { level } }) => level.startsWith('error')).map(({ root: at }) => at));
     const built = new Set(Array.filterMap(messages, (message) => (Schema.is(Artifact)(message) && !message.target.kind.includes('custom-build') ? Result.succeed(path.dirname(message.manifest_path)) : Result.failVoid)));
-    const broken = new Set(Record.keys(Record.filter(nodes, (_, project) => errored.has(root(project)))));
+    const broken = new Set(Record.keys(Record.filter(nodes, ({ data }) => errored.has(path.resolve(context.root, data.root)))));
     const halted = Array.filter(messages, Schema.is(Finished)).some(({ success }) => !success);
-    const results = tasks.map(({ id, target: { project } }) => {
-        const [at, crate] = [root(project), Option.fromUndefinedOr(inputs[id]?.package)];
+    const results = placed.map(({ id, at, crate, target: { project } }) => {
         const { failed, proven, said } = judged({ messages, compiled: completed.passed || (halted && built.has(at)), crate });
         const rendered = Array.getSomes(diagnostics.filter(({ root: held }) => held === at).map(({ message }) => message.rendered));
         const last = Array.findLast(completed.stamped, ({ message }) => (Schema.is(Compiled)(message) && path.dirname(message.manifest_path) === at) || (Schema.is(Suited)(message) && Option.contains(crate, message.nextest.crate)));
