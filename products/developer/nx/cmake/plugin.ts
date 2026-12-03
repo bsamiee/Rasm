@@ -4,10 +4,10 @@ import { AggregateCreateNodesError, type CreateNodes } from '@nx/devkit';
 import { emitPluginWorkerLog, hashObject } from '@nx/devkit/internal';
 import { anchored, caching, inferring, linking } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, type Cause, Effect, FileSystem, Function, type PlatformError, Record, Schema } from 'effect';
+import { Array, type Cause, Effect, FileSystem, Function, type PlatformError, Schema, Struct } from 'effect';
 import { findReply } from '#/file-api';
 import plugin from '#/package.json' with { type: 'json' };
-import { memberProject } from '#/targets';
+import { inferProjects } from '#/targets';
 import { type Entry, evaluate, MANIFEST } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,7 +24,6 @@ const createNodes: CreateNodes = [
         const pass = yield* caching<Entry, PlatformError.PlatformError | Cause.UnknownError>({
             name: 'cmake.hash',
             modules: [import.meta.resolve('#/workspace'), import.meta.resolve('#/file-api')],
-            depth: 2,
             extra: Effect.fnUntraced(
                 function* ({ tree, configures, variables }) {
                     const replies = yield* Effect.forEach(configures, (preset) => Effect.catchNoSuchElement(findReply(workspaceRoot, tree, preset)));
@@ -39,8 +38,9 @@ const createNodes: CreateNodes = [
             (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)),
             { discard: true },
         );
-        const results = entries.map(({ file, entry }) => [file, { projects: Record.getSomes(Record.fromIterableWith(entry.roots, (root) => [root, memberProject(entry, root, outputPath, context, anchor)] as const)) }] as const);
-        yield* link(workspaceRoot, Function.constant(entries.flatMap(({ entry }) => entry.edges)));
+        const results = entries.map(({ file, entry }) => [file, { projects: inferProjects(entry, outputPath, context, anchor) }] as const);
+        const edges = entries.flatMap(({ entry }) => entry.readings).flatMap(Struct.get('edges'));
+        yield* link(workspaceRoot, Function.constant(Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target)));
         return yield* Array.match(failures, { onEmpty: () => Effect.succeed(results), onNonEmpty: (errors) => Effect.fail(new AggregateCreateNodesError(errors, results)) });
     }),
 ];

@@ -2,17 +2,14 @@ import { type as system } from 'node:os';
 import { basename, delimiter, dirname, join, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
 import { DependencyType, normalizePath, type RawProjectGraphDependency } from '@nx/devkit';
-import { findProjectForPath } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/files';
 import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, FileSystem, Option, Record, Schema, SemVer, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, Record, Schema, String, Struct } from 'effect';
 import { Backtraced, decode, load, readReply } from '#/file-api';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Entry = Effect.Success<ReturnType<typeof evaluate>>;
-type Configuration = Entry['configurations'][number];
-type Member = Configuration['members'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -114,15 +111,6 @@ const findVersion = (text: string, at: string) =>
         Effect.fromOption,
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} states no VERSION in a project() call, which nx release reads and writes`)),
     );
-
-const writeVersion = Effect.fnUntraced(function* (text: string, version: string, at: string) {
-    yield* Effect.fromResult(SemVer.parse(version)).pipe(
-        Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} takes a major.minor.patch version alone in project(VERSION), which ${version} is not`)),
-    );
-    const { start, end } = yield* findVersion(text, at);
-    return `${text.slice(0, start)}${version}${text.slice(end)}`;
-});
 
 const readTree = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string) {
     const { folder, failed, projects, targets, files, source, built, variable, tidy } = yield* readReply(workspaceRoot, tree, preset);
@@ -236,16 +224,14 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: strin
     const answered = yield* Effect.forEach(configures, (preset) => Effect.catchNoSuchElement(readTree(workspaceRoot, tree, preset)), { concurrency: 'unbounded' });
     const readings = Array.getSomes(answered);
     const presets = read.map(Struct.get('file'));
-    const listed = readings.flatMap(Struct.get('members'));
-    const roots = new Map([tree, ...listed.map(Struct.get('root'))].map((at) => [at, at] as const));
     const top = Option.flatMap(findCall(yield* fs.readFileString(join(workspaceRoot, manifest))), Array.head);
     return {
         tree,
-        roots: [...roots.keys()],
         name: Option.getOrUndefined(Option.filter(top, ({ value }) => !REFERENCE.test(value)))?.value,
         presets,
         planned,
         configures,
+        readings,
         warnings: [
             ...Array.match(Array.difference(configures, readings.map(Struct.get('preset'))), {
                 onEmpty: () => [],
@@ -253,20 +239,12 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: strin
             }),
             ...readings.flatMap(({ preset, name, failed }) => Array.fromNullishOr(failed).map((error) => `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run ${name}:typegen--cmake configures it again and prints the failure`)),
         ],
-        sources: Array.dedupe([...tracked, manifest, ...listed.filter(Struct.get('packed')).map(({ root }) => posix.join(root, MANIFEST))]),
+        sources: Array.dedupe([...tracked, manifest, ...readings.flatMap(({ members }) => members.filter(Struct.get('packed'))).map(({ root }) => posix.join(root, MANIFEST))]),
         installed: Array.difference(Array.dedupe([user, ...local.map(Struct.get('file'))]), tracked).map((at) => join(workspaceRoot, at)),
         variables: Array.dedupe([...read.flatMap(({ text }) => [...text.matchAll(ENVIRONMENT)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name']))), ...readings.flatMap(Struct.get('variables'))]),
-        edges: Array.dedupeWith(readings.flatMap(Struct.get('edges')), (left, right) => left.source === right.source && left.target === right.target),
-        configurations: planned.flatMap((plan) => {
-            const reading = readings.find(({ preset }) => preset === plan.configure);
-            const owner = reading?.manifest === undefined ? undefined : findProjectForPath(reading.manifest, roots);
-            const shared = (reading?.inputs ?? []).filter((input) => (findProjectForPath(input, roots) ?? tree) === tree);
-            const members = (reading?.members ?? []).map((member) => ({ ...member, tested: member.tested && plan.test !== undefined }));
-            return Array.fromNullishOr(reading).map(({ folder, tidy, inputs, globs, manifest: registry }) => ({ ...plan, folder, tidy, inputs, globs, manifest: registry, owner, shared, members }));
-        }),
     };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Configuration, type Entry, evaluate, findVersion, MANIFEST, type Member, writeVersion };
+export { type Entry, evaluate, findVersion, MANIFEST };
