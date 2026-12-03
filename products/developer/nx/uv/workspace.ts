@@ -115,14 +115,15 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
                 ).filter((at) => at !== member.root),
                 locals: names(reach(new Set([member.id]))),
                 configuration: (tool: string) => ancestors.map((folder) => posix.join(folder, MANIFEST)).find((file) => read(file, ['tool', tool]) !== undefined),
-                environment: (tool: string, loads: Predicate.Predicate<string>) => {
+                environment: (tool: string) => {
                     const providers = new Set(Record.keys(Record.filter(resolution, ({ name }, id) => name === tool && !(id in locals))));
                     const included = !closure.isDisjointFrom(providers);
                     const direct = groups.values().filter(({ id }) => !providers.isDisjointFrom(new Set(dependencies(id))));
                     const indirect = (included ? [] : groups).values().filter(({ id }) => !reach(new Set([id])).isDisjointFrom(providers));
                     const { value: group } = Iterator.concat(direct, indirect).next();
                     const shadowed = own.some(({ name, id }) => name === group?.name && id !== group.id);
-                    const plugins = (group === undefined ? [] : dependencies(group.id)).filter((id) => Array.match(Record.keys(project(id)?.['entry-points'] ?? {}), { onEmpty: () => true, onNonEmpty: Array.some(loads) }));
+                    const loaded = Array.some<string>((kind) => !kind.endsWith('.plugins') || kind === `${tool}.plugins`);
+                    const plugins = (group === undefined ? [] : dependencies(group.id)).filter((id) => Array.match(Record.keys(project(id)?.['entry-points'] ?? {}), { onEmpty: () => true, onNonEmpty: loaded }));
                     return included || group !== undefined ? Result.succeed({ group: group?.name, selection: owner || shadowed ? ['--all-packages'] : ['--package', member.name], projects: names(plugins).filter((name) => name !== member.name) }) : Result.failVoid;
                 },
             };

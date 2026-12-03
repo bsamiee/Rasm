@@ -220,7 +220,6 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
         const scope = root === '.' ? 'the files no other project folder holding a TypeScript program contains' : 'the files of the project folder';
         const help = { command: `${exec} oxlint --help`, example: { args: ['--type-check'] } };
         const row = {
-            executor: 'nx:run-commands',
             options: { command, cwd: root },
             dependsOn,
             inputs: [
@@ -233,7 +232,6 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
         return {
             'check--oxlint': {
                 ...row,
-                cache: true,
                 metadata: { technologies: ['oxlint'], description: `Lints ${scope} with oxlint under the rules and options its configuration states, typeAware reading the programs of each file's tsconfig.json and denyWarnings failing on a warning`, help },
             },
             'fix--oxlint': { ...row, options: { ...row.options, command: [...command, '--fix'] }, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } },
@@ -295,14 +293,12 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             inputs: [...hashed.map((at) => (ignored.includes(at) ? { fileset: posix.join('{workspaceRoot}', at), includeIgnored: true } : posix.join('{workspaceRoot}', at))), `^{projectRoot}/${MANIFEST}`, { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true }],
         } satisfies TargetConfiguration;
         const tsc = {
-            executor: 'nx:run-commands',
             options: {
                 commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: ['node', '--eval', 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })', ...stale.map((at) => posix.relative(root, at))], forwardAllArgs: false }, ...commands] }),
                 cwd: root,
                 parallel: false,
             },
             dependsOn: typed.dependsOn,
-            cache: true,
             inputs: [...typed.inputs, { externalDependencies: [compiler, ...patches] }],
             outputs: Array.dedupe([...outputs, ...informed]).map((at) => posix.join('{workspaceRoot}', at)),
             ...synced,
@@ -317,7 +313,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                           help: help('--listEmittedFiles'),
                       },
                   },
-                  'check--tsc': { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: help('--extendedDiagnostics') } },
+                  'check--tsc': { dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: help('--extendedDiagnostics') } },
               };
         const project = { metadata: { technologies: ['typescript'] }, targets: { ...targets, ...Option.getOrUndefined(Option.map(oxlint, (lint) => lint(root, typed))) } };
         return [config, { projects: { [root]: project } }] as const;
@@ -332,7 +328,6 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
     const argv = [manager, ...pack];
     const packing = {
         dependsOn: ['codegen--*', 'build--*'],
-        cache: true,
         inputs: ['default', `^{projectRoot}/${MANIFEST}`, ...(catalogs?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: posix.join('{workspaceRoot}', file), fields: ['catalog', 'catalogs', 'workspaces'] } : posix.join('{workspaceRoot}', file))), { dependentTasksOutputFiles: '**/*' }],
     } satisfies TargetConfiguration;
     const packages = manifests
@@ -341,7 +336,6 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const root = posix.dirname(file);
             const targets: Readonly<Record<string, TargetConfiguration>> = {
                 [`pack--${manager}`]: {
-                    executor: 'nx:run-commands',
                     options: {
                         commands: UndefinedOr.match(
                             UndefinedOr.map(workspace.options.outputPath, (at) => posix.relative(root, at)),
@@ -394,14 +388,11 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                 }),
                 'check--jscpd': Option.zipWith(config, jscpd, (at, { inputs }) => ({
                     command: 'jscpd .',
-                    cache: true,
                     inputs: [...inputs, { runtime: 'jscpd --version' }],
                     metadata: { technologies: ['jscpd'], description: `Reports code duplicated across the workspace files ${at} selects with jscpd`, help: { command: 'jscpd --help', example: { args: ['--changed'] } } },
                 })),
                 'check--knip': Option.map(knip, ({ inputs }) => ({
-                    executor: 'nx:run-commands',
                     options: { command },
-                    cache: true,
                     inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...inputs, posix.join('{workspaceRoot}', getLockFileName(manager)), { externalDependencies: ['knip'] }],
                     metadata: { technologies: ['knip'], description: `Reports unused files, exports, and dependencies of every workspace package with ${CommandLine.display(command)}`, help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
                 })),
@@ -418,7 +409,6 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const target = {
                 command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
                 options: { cwd: root },
-                cache: true,
                 inputs: [...inputs, { externalDependencies: ['cf'] }],
                 outputs: ['{projectRoot}/.cloudflare/types'],
                 metadata: {

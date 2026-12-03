@@ -165,7 +165,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
         ...buildFiles.flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]),
         { runtime: 'xcodebuild -version' },
     ];
-    const ran = { executor: 'run', cache: true, parallelism: false, inputs: read, ...(schemes.some((scheme) => scheme.containers.every(isPackage)) && { syncGenerators: Struct.keys(generated.generators).map((generator) => `${plugin.name}:${generator}`) }) };
+    const ran = { executor: 'run', parallelism: false, inputs: read, ...(schemes.some((scheme) => scheme.containers.every(isPackage)) && { syncGenerators: Struct.keys(generated.generators).map((generator) => `${plugin.name}:${generator}`) }) };
     const targets: Record<string, TargetConfiguration> = {
         ...(schemes.length > 0 && {
             'build--xcodebuild': {
@@ -179,7 +179,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                     help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
                 },
             },
-            'check--xcodebuild': { executor: 'nx:noop', dependsOn: ['build--xcodebuild'], inputs: read, metadata: { description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } },
+            'check--xcodebuild': { dependsOn: ['build--xcodebuild'], inputs: read, metadata: { description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } },
             'upgrade--xcodebuild': {
                 executor: `${nx.name}:upgrade`,
                 inputs: read,
@@ -227,6 +227,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
             ...(others.length > 0 && {
                 'test--xcodebuild-plans': {
                     executor: 'run',
+                    cache: false,
                     parallelism: false,
                     dependsOn: ['build--xcodebuild'],
                     inputs: read,
@@ -259,7 +260,6 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
         ...(archived.length > 0 && {
             'pack--ditto': {
                 executor: 'package',
-                cache: true,
                 parallelism: false,
                 dependsOn: ['...', '^build--*'],
                 inputs: ['...', ...read, { env: 'ASC_API_KEY_ID' }],

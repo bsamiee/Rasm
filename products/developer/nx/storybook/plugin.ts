@@ -48,10 +48,8 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
             const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };
             const targets = {
                 'build--storybook': {
-                    executor: 'nx:run-commands',
                     ...needs,
                     options: { ...needs.options, command: [storybook.name, 'build', ...(workspace.options.outputPath === undefined ? [] : ['--output-dir', posix.relative(root, workspace.options.outputPath)])] },
-                    cache: true,
                     outputs: [posix.join('{workspaceRoot}', written), ...['output-dir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
                     metadata: { description: `Builds the static Storybook of the project stories with ${storybook.name} build`, help: { command: `${workspace.exec} ${storybook.name} build --help`, example: { args: ['--test'] } } },
                 },

@@ -155,7 +155,7 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
         ...Option.toArray(paths).map((at) => ({ runtime: `git hash-object --no-filters --stdin-paths < ${quoteShellArg(at)}` })),
     ];
     const configure = (options: (mode: Node['evaluated']) => object) => ({ options: options(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), options(mode)] as const) });
-    const compile = (sources: string, run: (mode: Node['evaluated']) => object) => ({ executor: 'build', ...configure((mode) => ({ project, ...run(mode) })), cache: true, inputs: readInputs(inputs, sources, '^default', 'platform') });
+    const compile = (sources: string, run: (mode: Node['evaluated']) => object) => ({ executor: 'build', ...configure((mode) => ({ project, ...run(mode) })), inputs: readInputs(inputs, sources, '^default', 'platform') });
     const restyle = (...commands: readonly (readonly string[])[]) => ({ executor: 'format', options: { project, commands, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) }, dependsOn: ['build--dotnet'], inputs: readInputs(inputs, 'default', '^default') });
     return {
         'build--dotnet': {
@@ -171,14 +171,12 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
             metadata: metadata(verb, `${node.publishable ? 'Builds and publishes' : 'Builds'} ${node.name} and its references in one MSBuild run with dotnet ${verb}, in configuration ${node.evaluated.configuration} unless the run names another the project declares`),
         },
         'check--dotnet-build': {
-            executor: 'nx:noop',
             dependsOn: ['build--dotnet'],
             inputs: readInputs(inputs, 'default', '^default', 'platform'),
             metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
         },
         'check--dotnet-format': {
             ...restyle(['format', 'style', '--verify-no-changes']),
-            cache: true,
             metadata: metadata('format', `Fails on each IDE code style finding of warning severity or higher in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes run once per target framework, as no build runs IDE rules`),
         },
         'fix--dotnet-format': {
@@ -188,7 +186,6 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
         },
         ...(node.test && {
             'test--dotnet': {
-                executor: 'nx:run-commands',
                 ...configure(({ configuration }) => ({
                     parallel: false,
                     cwd: '{projectRoot}',
@@ -199,7 +196,6 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
                     ],
                 })),
                 dependsOn: ['build--dotnet'],
-                cache: true,
                 inputs: readInputs(node.loaded, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, 'platform'),
                 outputs: [...node.results.map((at) => posix.join('{workspaceRoot}', at)), posix.join('{projectRoot}', '{options.results-directory}')],
                 metadata: metadata(
@@ -313,9 +309,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
                                 },
                             },
                             'check--dotnet-restore': {
-                                executor: 'nx:run-commands',
                                 options: { command, cwd: root },
-                                cache: true,
                                 inputs: [...declared, { runtime: 'dotnet --version' }],
                                 metadata: {
                                     description: `Fails where a lock file of ${solution} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${CommandLine.display(command)}, as task hashes reach a version change through lock files alone`,

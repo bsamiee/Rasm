@@ -52,7 +52,6 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
                 },
                 ...(!Record.isEmptyRecord(packages) && {
                     'codegen--pulumi': {
-                        executor: 'nx:run-commands',
                         options: {
                             commands: Record.toEntries(packages).flatMap(([name, { source, version, parameters }]) => [
                                 ['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', 'nodejs', '--local', '--out', posix.join('sdks', name), '--', ...parameters],
@@ -61,7 +60,6 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
                             cwd: root,
                             parallel: false,
                         },
-                        cache: true,
                         inputs: [table, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compilers] }],
                         outputs: ['{projectRoot}/sdks'],
                         metadata: { description: 'Generates the Node SDK of each package nx.metadata.pulumi.packages names into sdks/<name>/nodejs with pulumi package gen-sdk --local, then compiles it with the scripts/postinstall.js it holds' },
@@ -88,7 +86,6 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             const run = (args: readonly string[], dependsOn: ReturnType<typeof order> = []): TargetConfiguration => {
                 const command = ['node', posix.relative(root, entry), ...args];
                 return {
-                    executor: 'nx:run-commands',
                     options: { command, cwd: root },
                     dependsOn: [hosted ? { projects, target: 'codegen--*' } : 'codegen--*', ...dependsOn],
                     parallelism: false,
