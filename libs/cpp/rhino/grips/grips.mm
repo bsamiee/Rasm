@@ -174,12 +174,12 @@ private:
 
     auto document() const -> std::optional<const CRhinoDoc&> {
         const CRhinoDoc* const found = m_owner_object == nullptr ? nullptr : m_owner_object->Document();
-        return found == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*found};
+        return borrowed<const CRhinoDoc>(found);
     }
 
     auto viewport_of(std::optional<const CRhinoGetPoint&> getter) const -> std::optional<const CRhinoViewport&> {
         const CRhinoView* const view = getter && getter->View() != nullptr ? getter->View() : document().transform(&CRhinoDoc::ActiveView).value_or(nullptr);
-        return view == nullptr ? std::nullopt : std::optional<const CRhinoViewport&>{view->ActiveViewport()};
+        return borrowed<const CRhinoViewport>(view == nullptr ? nullptr : &view->ActiveViewport());
     }
 
     auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const std::optional<input::Pointer>& pointer) -> void {
@@ -195,7 +195,7 @@ private:
 
     auto follow(const std::shared_ptr<display::List>& list, display::Clock::time_point now) -> void {
         const CRhinoGetPoint* const running = document().transform(&CRhinoDoc::InGetPoint).value_or(nullptr);
-        const std::optional<const CRhinoGetPoint&> getter = running == nullptr ? std::nullopt : std::optional<const CRhinoGetPoint&>{*running};
+        const std::optional<const CRhinoGetPoint&> getter = borrowed<const CRhinoGetPoint>(running);
         const std::optional<const CRhinoViewport&> viewport = viewport_of(getter);
         if (!viewport) {
             return;

@@ -439,7 +439,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
                        && viewport.GetXform(ON::screen_cs, ON::world_cs, local) && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
     return known ? std::optional{View{
                        .viewport = viewport,
-                       .document = document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document},
+                       .document = borrowed<const CRhinoDoc>(document),
                        .camera = camera,
                        .device = device,
                        .local = local,
@@ -448,7 +448,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
                        .dpi = static_cast<double>(pipeline.DpiScale()),
                        .point_size = static_cast<double>(attributes->m_nPointSize),
                        .serial = rhino->RuntimeSerialNumber(),
-                       .dark = dark_of(ground_of(*attributes, window == nullptr ? std::nullopt : std::optional<const CRhinoView&>{*window})),
+                       .dark = dark_of(ground_of(*attributes, borrowed<const CRhinoView>(window))),
                    }}
                  : std::nullopt;
 }

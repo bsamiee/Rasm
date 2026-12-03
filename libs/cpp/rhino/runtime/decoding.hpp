@@ -67,6 +67,11 @@ constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Refusal 
     return found == nullptr ? std::unexpected{refusal} : std::expected<std::reference_wrapper<Value>, Refusal>{*found};
 }
 
+template <typename Value>
+constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcept -> std::optional<Value&> {
+    return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
+}
+
 constexpr auto require(bool holds, Refusal refusal) noexcept -> std::expected<void, Refusal> { return holds ? std::expected<void, Refusal>{} : std::unexpected{refusal}; }
 
 // --- [ELEMENTS]

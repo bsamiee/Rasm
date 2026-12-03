@@ -167,7 +167,7 @@ rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, 
                              return require(!saves || attributes != nullptr, Refusal::Declined)
                                  .and_then([&] {
                                      return push(target,
-                                                 projection == nullptr ? std::nullopt : std::optional<const ON_Viewport&>{*static_cast<const ON_Viewport*>(projection)},
+                                                 borrowed(static_cast<const ON_Viewport*>(projection)),
                                                  listed.transform([](const std::vector<ON_Light>& list) { return std::span<const ON_Light>{list}; }),
                                                  has_flag(held, RasmRhinoFramePushFlagBitsClearsDepth));
                                  })

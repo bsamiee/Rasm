@@ -27,28 +27,11 @@ namespace rasm::rhino::display {
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Record = auto (*)(const CRhinoWidgetGeometry& source, IRhWidgetDrawCache& cache, bool capped, CRhinoWidgetGeometry::eDrawNormal normal, std::optional<const CRhinoWidgetGeometry::CSweep&> sweep)
-    -> void;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::array<std::array<CRhinoWidgetGeometry::eDrawNormal, 2>, 2> normals{
-    {
-        {CRhinoWidgetGeometry::dn_none, CRhinoWidgetGeometry::dn_backward},
-        {CRhinoWidgetGeometry::dn_forward, CRhinoWidgetGeometry::dn_both},
-    },
-};
 
 static_assert(sizeof(RasmRhinoSweep) == sizeof(std::array<std::uint64_t, 6>));
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct ShapeRow {
-    std::array<eRhSnapGeom, 2> snaps;
-    Record record;
-};
 
 struct Head {
     ON_Xform xform;
@@ -173,14 +156,11 @@ auto samples_of(const List& list, Evaluation& evaluation, std::uint32_t part, co
 
 auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&> {
     const CRhinoViewport* const viewport = CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport);
-    const CRhinoView* const view = viewport == nullptr ? nullptr : viewport->ParentView();
-    const CRhinoDoc* const document = view == nullptr ? nullptr : view->GetDocument();
-    return document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document};
+    return borrowed<const CRhinoDoc>(viewport == nullptr ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(viewport->DocumentRuntimeSerialNumber()));
 }
 
 auto object_of(std::optional<const CRhinoDoc&> document, const RasmRhinoUuid& id) -> std::optional<const CRhinoObject&> {
-    const CRhinoObject* const object = document ? CRhinoObject::FromId(document->RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id)) : nullptr;
-    return object == nullptr ? std::nullopt : std::optional<const CRhinoObject&>{*object};
+    return document.and_then([&id](const CRhinoDoc& found) { return borrowed(CRhinoObject::FromId(found.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id))); });
 }
 
 // --- [DIGESTS]
@@ -315,46 +295,24 @@ auto grade(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhi
 
 // --- [SHAPES]
 
-constexpr auto shape_of(RasmRhinoShapeKind kind) noexcept -> ShapeRow {
-    switch (kind) {
-    case RasmRhinoShapeKindBox:
-        return {
-            .snaps = {sng_box, sng_box},
-            .record =
-                [](const CRhinoWidgetGeometry& source, IRhWidgetDrawCache& cache, bool, CRhinoWidgetGeometry::eDrawNormal, std::optional<const CRhinoWidgetGeometry::CSweep&>) {
-                    source.AddBoxToDrawCache(cache, ON_Xform::IdentityTransformation, ON_nil_uuid);
-                },
-        };
-    case RasmRhinoShapeKindPlane:
-        return {
-            .snaps = {sng_plane_uv, sng_plane_uvw},
-            .record =
-                [](const CRhinoWidgetGeometry& source, IRhWidgetDrawCache& cache, bool capped, CRhinoWidgetGeometry::eDrawNormal normal, std::optional<const CRhinoWidgetGeometry::CSweep&>) {
-                    source.AddPlaneToDrawCache(cache, ON_Xform::IdentityTransformation, ON_nil_uuid, capped, normal);
-                },
-        };
-    case RasmRhinoShapeKindEllipsoid:
-        return {
-            .snaps = {sng_sphere, sng_sphere},
-            .record =
-                [](const CRhinoWidgetGeometry& source, IRhWidgetDrawCache& cache, bool, CRhinoWidgetGeometry::eDrawNormal, std::optional<const CRhinoWidgetGeometry::CSweep&> sweep) {
-                    source.AddEllipsoidToDrawCache(cache, ON_Xform::IdentityTransformation, ON_nil_uuid, sweep ? &*sweep : nullptr);
-                },
-        };
-    case RasmRhinoShapeKindCylinder:
-        return {
-            .snaps = {sng_cylinder, sng_cylinder},
-            .record =
-                [](const CRhinoWidgetGeometry& source, IRhWidgetDrawCache& cache, bool capped, CRhinoWidgetGeometry::eDrawNormal, std::optional<const CRhinoWidgetGeometry::CSweep&> sweep) {
-                    source.AddCylinderToDrawCache(cache, ON_Xform::IdentityTransformation, ON_nil_uuid, capped, sweep ? &*sweep : nullptr);
-                },
-        };
-    }
-    unreachable_enumerator();
+auto normal_of(const RasmRhinoShape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
+    const bool backward = has_flag(shape.flags, RasmRhinoShapeFlagBitsNormalBackward);
+    return has_flag(shape.flags, RasmRhinoShapeFlagBitsNormalForward) ? (backward ? CRhinoWidgetGeometry::dn_both : CRhinoWidgetGeometry::dn_forward)
+                                                                      : (backward ? CRhinoWidgetGeometry::dn_backward : CRhinoWidgetGeometry::dn_none);
 }
 
-auto normal_of(const RasmRhinoShape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
-    return normals[has_flag(shape.flags, RasmRhinoShapeFlagBitsNormalForward) ? 1U : 0U][has_flag(shape.flags, RasmRhinoShapeFlagBitsNormalBackward) ? 1U : 0U];
+auto snaps_of(const RasmRhinoShape& shape) noexcept -> eRhSnapGeom {
+    switch (shape.kind) {
+    case RasmRhinoShapeKindBox:
+        return sng_box;
+    case RasmRhinoShapeKindPlane:
+        return normal_of(shape) == CRhinoWidgetGeometry::dn_none ? sng_plane_uv : sng_plane_uvw;
+    case RasmRhinoShapeKindEllipsoid:
+        return sng_sphere;
+    case RasmRhinoShapeKindCylinder:
+        return sng_cylinder;
+    }
+    unreachable_enumerator();
 }
 
 auto sweep_of(const RasmRhinoSweep& sweep) -> std::optional<CRhinoWidgetGeometry::CSweep> {
@@ -374,8 +332,22 @@ auto record_shape(const RasmRhinoShape& shape) -> std::vector<Stroke> {
     const ShapeSource source;
     Recorder recorder;
     const std::optional<CRhinoWidgetGeometry::CSweep> sweep = sweep_of(shape.sweep);
-    shape_of(shape.kind)
-        .record(source, recorder, has_flag(shape.flags, RasmRhinoShapeFlagBitsCapped), normal_of(shape), sweep ? std::optional<const CRhinoWidgetGeometry::CSweep&>{*sweep} : std::nullopt);
+    const CRhinoWidgetGeometry::CSweep* const swept = sweep ? &*sweep : nullptr;
+    const bool capped = has_flag(shape.flags, RasmRhinoShapeFlagBitsCapped);
+    switch (shape.kind) {
+    case RasmRhinoShapeKindBox:
+        source.AddBoxToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid);
+        break;
+    case RasmRhinoShapeKindPlane:
+        source.AddPlaneToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, capped, normal_of(shape));
+        break;
+    case RasmRhinoShapeKindEllipsoid:
+        source.AddEllipsoidToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, swept);
+        break;
+    case RasmRhinoShapeKindCylinder:
+        source.AddCylinderToDrawCache(recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, capped, swept);
+        break;
+    }
     const auto unit = std::bit_cast<ON_Xform>(shape.unit);
     std::vector<Stroke> strokes = std::move(recorder).take() | std::views::as_rvalue | std::views::transform([&unit, similar = unit.IsSimilarity() != 0](Stroke stroke) {
                                       std::unique_ptr<ON_Curve> curve = similar ? std::move(stroke.curve) : std::unique_ptr<ON_Curve>{stroke.curve->NurbsCurve()};
@@ -988,15 +960,13 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
                  look);
         }
         return;
-    case RasmRhinoPrimitiveKindObject: {
-        const CRhinoDoc* const document = pipeline.GeometrySource();
-        if (const std::optional<const CRhinoObject&> object = object_of(document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document}, row.data.object)) {
+    case RasmRhinoPrimitiveKindObject:
+        if (const std::optional<const CRhinoObject&> object = object_of(borrowed<const CRhinoDoc>(pipeline.GeometrySource()), row.data.object)) {
             const ON_Xform placed = pipeline.ModelTransform();
             const ON_Color stroke = with_opacity(look.stroke, look.opacity);
             pipeline.DrawObject(&*object, &placed, visible(stroke) ? stroke : ON_Color::UnsetColor);
         }
         return;
-    }
     }
     unreachable_enumerator();
 }
@@ -1118,8 +1088,7 @@ auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     };
     switch (row.kind) {
     case RasmRhinoPrimitiveKindShape:
-        return RhCheckObjectSnapPoints(
-            shape_of(row.data.shape.kind).snaps[normal_of(row.data.shape) == CRhinoWidgetGeometry::dn_none ? 0U : 1U], context, event, placed * std::bit_cast<ON_Xform>(row.data.shape.unit));
+        return RhCheckObjectSnapPoints(snaps_of(row.data.shape), context, event, placed * std::bit_cast<ON_Xform>(row.data.shape.unit));
     case RasmRhinoPrimitiveKindPoint:
         return snap_point(object, context, placed * place_of(list, evaluation, part, row.data.point, Source::Current), event);
     case RasmRhinoPrimitiveKindGeometry: {

@@ -185,7 +185,7 @@ public:
 
     auto BoundingBox(const CRhinoViewport* viewport) const -> ON_BoundingBox override {
         const std::optional<display::ListAccess> shown = access();
-        return shown ? display::bounds_of(*shown->list, viewport == nullptr ? std::nullopt : std::optional<const CRhinoViewport&>{*viewport}, display::Clock::now()) : ON_BoundingBox::EmptyBoundingBox;
+        return shown ? display::bounds_of(*shown->list, borrowed(viewport), display::Clock::now()) : ON_BoundingBox::EmptyBoundingBox;
     }
 
     // --- [SELECTION]
