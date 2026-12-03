@@ -42,9 +42,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
     const { packages, installed } = yield* required([['vite', at], ...(yield* parsed(vite.parseSync, workspaceRoot, loaded))]);
     const folders = Array.dedupe(resolution.written.map(local));
     return {
-        type: resolution.library ? ('library' as const) : ('application' as const),
         signals: resolution.signals,
-        served: resolution.served || Option.exists(serve, ({ stated }) => stated),
         loaded,
         packages,
         cache: Option.getOrUndefined(Option.liftPredicate(local(resolution.cache), inside('.'))),
@@ -55,7 +53,13 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
             prefixes: resolution.env.prefixes,
         },
         sources: [...loaded, local(resolution.page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(at))).map(local)],
-        ...(resolution.buildable && { folders: folders.filter((to) => !folders.some((other) => below(other)(to))) }),
+        ...(resolution.buildable && {
+            built: {
+                type: resolution.library ? ('library' as const) : ('application' as const),
+                folders: folders.filter((to) => !folders.some((other) => below(other)(to))),
+                served: resolution.served || Option.exists(serve, ({ stated }) => stated),
+            },
+        }),
     };
 });
 

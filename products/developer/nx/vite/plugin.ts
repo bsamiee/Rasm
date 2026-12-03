@@ -1,6 +1,6 @@
 import { join, posix } from 'node:path';
 import process from 'node:process';
-import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
+import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, getReadyCheckReadyWhen, hashFile, hashObject } from '@nx/devkit/internal';
 import { type Anchor, child, extended, inferringFiles, line, manifested, namedInput, type Pass, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
@@ -16,7 +16,7 @@ const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })
 const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Success<ReturnType<typeof read>>>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
     const root = posix.dirname(file);
     const outDir = UndefinedOr.map(outputPath, (folder) => posix.relative(root, folder));
-    const { type, folders, signals, served, loaded, packages, env, cache } = yield* pass.recall(file, read(context.workspaceRoot, file, outDir));
+    const { built, signals, loaded, packages, env, cache } = yield* pass.recall(file, read(context.workspaceRoot, file, outDir));
     const stated = yield* manifested(context.workspaceRoot, root);
     const named = namedInput(root, context);
     const needs = {
@@ -38,36 +38,37 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
     };
     const server = { ...needs, continuous: true };
     const ready = (command: 'serve' | 'preview') => (signals ? { signal: true as const } : getReadyCheckReadyWhen('@nx/vite/ready-check', posix.basename(file), command));
-    const build = Record.getSomes<string, TargetConfiguration>({
-        vite: Option.map(Option.fromUndefinedOr(folders), (written) => ({
-            command: line(['vite', 'build', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at, '--emptyOutDir'])]),
-            ...needs,
-            dependsOn: [...needs.dependsOn, '^build--vite'],
-            cache: true,
-            outputs: written.map(templated(root)),
-            metadata: { description: 'Builds every environment of the Vite config with vite build', help: { command: `${anchor.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
-        })),
-    });
     const verbs = {
-        build,
+        ...(built !== undefined && {
+            build: {
+                vite: {
+                    command: line(['vite', 'build', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at, '--emptyOutDir'])]),
+                    ...needs,
+                    dependsOn: [...needs.dependsOn, '^build--vite'],
+                    cache: true,
+                    outputs: built.folders.map(templated(root)),
+                    metadata: { description: 'Builds every environment of the Vite config with vite build', help: { command: `${anchor.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
+                },
+            },
+            ...(built.served && {
+                serve: { vite: { ...server, readyWhen: ready('serve'), command: 'vite', metadata: { description: 'Serves every environment of the Vite config with vite', help: { command: `${anchor.exec} vite --help`, example: { args: ['--port', '<port>'] } } } } },
+                preview: {
+                    vite: {
+                        ...server,
+                        readyWhen: ready('preview'),
+                        command: line(['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])]),
+                        dependsOn: ['build--vite'],
+                        metadata: { description: 'Serves the build output of the Vite config with vite preview', help: { command: `${anchor.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
+                    },
+                },
+            }),
+        }),
         clean: Option.match(Option.fromUndefinedOr(cache), {
             onNone: () => ({}),
             onSome: (at) => ({ vite: { configurations: { cache: { patterns: [Glob.escape(at)] } }, metadata: { description: `Under configuration cache, removes ${at}, the cacheDir Vite writes its dependency pre-bundling to` } } }),
         }),
-        ...(served && {
-            serve: { vite: { ...server, readyWhen: ready('serve'), command: 'vite', metadata: { description: 'Serves every environment of the Vite config with vite', help: { command: `${anchor.exec} vite --help`, example: { args: ['--port', '<port>'] } } } } },
-            preview: {
-                vite: {
-                    ...server,
-                    readyWhen: ready('preview'),
-                    command: line(['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])]),
-                    dependsOn: Record.collect(build, (tool) => `build--${tool}`),
-                    metadata: { description: 'Serves the build output of the Vite config with vite preview', help: { command: `${anchor.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
-                },
-            },
-        }),
     };
-    return { projects: { [root]: projected(root, 'vite', verbs, stated, anchor, folders === undefined ? {} : { projectType: type }) } };
+    return { projects: { [root]: projected(root, 'vite', verbs, stated, anchor, built === undefined ? {} : { projectType: built.type }) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
