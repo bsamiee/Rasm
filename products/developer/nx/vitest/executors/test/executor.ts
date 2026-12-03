@@ -6,7 +6,7 @@ import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@nx/devkit/internal';
 import { batched, executor, imported, legible, NxError, request, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Clock, Effect, Exit, Formatter, Function, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Clock, Console, Effect, Exit, Formatter, Function, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
 import { primed } from '#/config';
 
@@ -114,6 +114,7 @@ const forked = (root: string, group: Array.NonEmptyReadonlyArray<Planned>) => {
 const execute = executor(Test, function* (options, context) {
     const task = yield* Effect.fromNullishOr(context.projectName);
     const [{ result }] = yield* forked(context.root, [{ task, options, home: context.projectGraph.nodes[task]?.data.root ?? '.' }]);
+    yield* Effect.when(Console.log(result.terminalOutput), Effect.succeed(String.isNonEmpty(result.terminalOutput)));
     return { success: result.success };
 });
 
