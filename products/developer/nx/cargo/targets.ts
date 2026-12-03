@@ -124,15 +124,15 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
 const workspaceTargets = (workspace: Workspace): Verbs => {
     const graph = [...[...Array.dedupe([...workspace.members.map((member) => member.manifest), posix.join(workspace.root, MANIFEST)]), workspace.lock].map(templated('.')), ...workspace.configs];
     const check = Record.fromIterableWith(
-        workspace.deny.flatMap(({ files, tables }) => DENIED.map((row) => ({ ...row, files, selected: Array.intersection(row.checks, tables) }))).filter(({ selected }) => selected.length > 0),
-        ({ tool, files, selected }): readonly [string, TargetConfiguration] => [
+        Option.toArray(workspace.deny).flatMap((files) => DENIED.map((row) => ({ ...row, files }))),
+        ({ tool, files, checks }): readonly [string, TargetConfiguration] => [
             tool,
             {
                 cache: true,
                 executor: 'nx:run-commands',
-                options: { cwd: workspace.root, command: ['cargo', 'deny', LOCKED, '--workspace', 'check', '--deny', 'warnings', ...selected].join(' ') },
+                options: { cwd: workspace.root, command: ['cargo', 'deny', LOCKED, '--workspace', 'check', '--deny', 'warnings', ...checks] },
                 inputs: [...graph, ...files.map(templated('.')), version('deny'), { externalDependencies: [] }],
-                metadata: { description: `Reports the cargo-deny ${selected.join(', ')} findings of the workspace graph with cargo deny check, failing on any warning, outside the Cargo batch as it reads the whole graph once`, help: { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } },
+                metadata: { description: `Reports the cargo-deny ${checks.join(', ')} findings of the workspace graph with cargo deny check, failing on any warning, outside the Cargo batch as it reads the whole graph once`, help: { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } },
             },
         ],
     );
@@ -147,12 +147,12 @@ const workspaceTargets = (workspace: Workspace): Verbs => {
                     'cargo-shear': {
                         cache: true,
                         executor: 'nx:run-commands',
-                        options: { cwd: workspace.root, command: shear.join(' ') },
+                        options: { cwd: workspace.root, command: shear },
                         inputs: read,
                         metadata: { description: 'Reports the dependencies no source of a workspace member names and the source files no module tree links, with cargo shear over every member, failing on any warning', help },
                     },
                 },
-                fix: { 'cargo-shear': { executor: 'nx:run-commands', options: { cwd: workspace.root, command: [...shear, '--fix'].join(' ') }, inputs: read, metadata: { description: 'Removes the dependencies no source of a workspace member names with cargo shear --fix over every member', help } } },
+                fix: { 'cargo-shear': { executor: 'nx:run-commands', options: { cwd: workspace.root, command: [...shear, '--fix'] }, inputs: read, metadata: { description: 'Removes the dependencies no source of a workspace member names with cargo shear --fix over every member', help } } },
             };
         },
     });

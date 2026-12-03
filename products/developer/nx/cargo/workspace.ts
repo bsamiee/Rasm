@@ -114,12 +114,11 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     const types = Array.difference(Array.dedupe(metadata.packages.flatMap(({ targets }) => targets.flatMap((target) => target.crate_types))), ['lib', 'rlib']);
     const found = (stems: readonly string[]) => above(root).flatMap((at) => stems.map((stem) => posix.join(at, stem)).filter((file) => files.has(file)));
     const settings = found(SETTINGS);
-    const [{ profile, workspace }, host, toolchain, denied, layers, exported, resolving, gated, directed, relocated] = yield* Effect.all(
+    const [{ profile, workspace }, host, toolchain, layers, exported, resolving, gated, directed, relocated] = yield* Effect.all(
         [
             decoded(RootManifest, join(metadata.workspace_root, MANIFEST)),
             Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd: metadata.workspace_root }), String.trim),
             pinned(metadata.workspace_root, found(TOOLCHAIN)),
-            Effect.transposeOption(Option.map(nearest(files, root, DENY.config), (file) => Effect.map(decoded(Table, join(workspaceRoot, file)), (tables) => ({ files: [file, ...Option.toArray(nearest(files, root, DENY.exceptions))], tables: Record.keys(tables) })))),
             Effect.forEach(settings, (file) => decoded(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }),
             Config.option(Config.String('CARGO_BUILD_TARGET')),
             Config.option(Config.Literals(Unification.literals, 'CARGO_RESOLVER_FEATURE_UNIFICATION')),
@@ -162,7 +161,6 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
             Option.getOrElse((): typeof Unification.Type => 'selected'),
         ),
         layouts,
-        deny: Option.toArray(denied),
     };
 });
 
@@ -185,7 +183,7 @@ const placed = (workspaceRoot: string) => ({ stored: (reading: Reading) => moved
 
 const variable = (key: string) => key.toUpperCase().replaceAll(/[-.]/gu, '_');
 
-const resolved = (workspaceRoot: string, { metadata, profile, inheritable, host, toolchain, configs, lock, clippy, unstable, unification, layouts, deny }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
+const resolved = (workspaceRoot: string, { metadata, profile, inheritable, host, toolchain, configs, lock, clippy, unstable, unification, layouts }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
     const within = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const root = within(metadata.workspace_root);
     const profiles = Record.keys(Record.filter(profile, ({ inherits }) => inherits !== undefined));
@@ -238,7 +236,7 @@ const resolved = (workspaceRoot: string, { metadata, profile, inheritable, host,
         ],
         nextest: Option.liftPredicate(posix.join(root, NEXTEST), (file) => files.has(file)),
         profiles,
-        deny,
+        deny: Option.map(nearest(files, root, DENY.config), (file) => [file, ...Option.toArray(nearest(files, root, DENY.exceptions))]),
         placed: Option.map(Option.liftPredicate(metadata.target_directory, inside(workspaceRoot)), within),
         uplifted: (target: Target) => layouts.flatMap(({ folder, uplifted }) => Array.filterMap(target.crate_types, (type) => Result.map(Result.fromNullishOr(uplifted[type], Function.constVoid), (file) => ({ folder, file: file.replace(CRATE, target.name) })))),
     };
