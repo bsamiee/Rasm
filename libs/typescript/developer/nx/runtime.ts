@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
-import { type BatchExecutorTaskResult, createTaskId, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
-import { Array, Boolean, Cause, Config, ConfigProvider, Console, Effect, Formatter, Layer, ManagedRuntime, Option, type PlatformError, Predicate, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
+import { type BatchExecutorTaskResult, createTaskId, emitPluginWorkerLog, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
+import { Array, Boolean, Cause, Config, ConfigProvider, Console, Effect, Formatter, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -51,7 +51,7 @@ const services = Layer.provideMerge(
             );
         }),
     ),
-    layer,
+    Layer.merge(layer, Logger.layer([Logger.make(({ logLevel, message }) => emitPluginWorkerLog(logLevel === 'Warn' ? 'warn' : 'log', Array.ensure(message).join(' ')))])),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

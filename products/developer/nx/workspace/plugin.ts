@@ -1,7 +1,7 @@
 import { join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { type CreateNodesResultArray, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { emitPluginWorkerLog, type PackageJson } from '@nx/devkit/internal';
+import type { PackageJson } from '@nx/devkit/internal';
 import { globFiles, inside } from '@rasm/nx/files';
 import { aggregates, infer } from '@rasm/nx/inference';
 import { joinShellArgs, run } from '@rasm/nx/runtime';
@@ -154,10 +154,10 @@ const preTasksExecution: PreTasksExecution = (options, { id, argv, nxJsonConfigu
                 .pipe(
                     Effect.timeout(remoteCacheTimeout),
                     Effect.catch((error) =>
-                        Effect.map(ANNOTATED, (annotated) => {
+                        Effect.flatMap(ANNOTATED, (annotated) => {
                             const warning = `Remote cache ${server.value} serves no read, so this run uses the local cache alone: ${Formatter.format(error)}`;
                             Object.assign(process.env, { [SERVER]: '' });
-                            emitPluginWorkerLog('warn', annotated ? `::warning title=Nx remote cache::${warning}` : warning);
+                            return Effect.logWarning(annotated ? `::warning title=Nx remote cache::${warning}` : warning);
                         }),
                     ),
                 );
@@ -169,7 +169,7 @@ const postTasksExecution: PostTasksExecution = (_, { taskResults }) =>
         Effect.gen(function* () {
             const results = Object.values(taskResults);
             const unsuccessful = (yield* ANNOTATED) ? results.filter(({ status }) => status === 'failure' || status === 'stopped') : [];
-            unsuccessful.forEach(({ task: { id }, status, code }) => emitPluginWorkerLog('log', `::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`));
+            yield* Effect.forEach(unsuccessful, ({ task: { id }, status, code }) => Effect.log(`::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`), { discard: true });
             yield* Effect.when(
                 Effect.promise(() => resetHandler({})),
                 Effect.succeed(results.some(({ status, task: { target } }) => status === 'success' && target.target === 'clean--nx' && target.configuration === 'cache')),

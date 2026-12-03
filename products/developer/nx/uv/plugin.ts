@@ -1,6 +1,5 @@
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
-import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
 import { Array, Effect, FileSystem, Option, Order, Record, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -33,7 +32,6 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', Options, function* 
               Order.mapInput(Order.Number, (lock: string) => ancestorDirectories(lock).length),
           )
         : '';
-    yield* Effect.sync(() => workspaces.flatMap(([, { warnings }]) => warnings).forEach((warning) => emitPluginWorkerLog('warn', warning)));
     return members.map(({ lock, name, root, dependencies, checks, patterns, targets }) => {
         const applicable = Record.filter(checks, (check) => !populated.isDisjointFrom(new Set(check.patterns)));
         const folders = Record.isEmptyRecord(applicable) ? [] : Array.fromNullishOr(settings.environmentPath).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));

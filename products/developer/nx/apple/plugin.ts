@@ -54,7 +54,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, Schema
     if (platform !== 'darwin') {
         return [];
     }
-    const { workspaceRoot, failures, link } = workspace;
+    const { workspaceRoot, forEach, link } = workspace;
     const fs = yield* FileSystem.FileSystem;
     const manifests = (yield* globFiles(workspaceRoot, ['**/Package.swift'])).toSorted();
     const selected = Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), fs.readLink('/var/db/xcode_select_link'), Effect.map(spawn(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]);
@@ -63,7 +63,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, Schema
     const packages = yield* swiftPackages(workspace, manifests, developer, containers, outputPath);
     const parts = [...packages.parts, ...containers.map((container) => xcodePart(workspaceRoot, container, packages, outputPath))];
     const [named, conflicts] = Array.partition(Record.toEntries(Array.groupBy(parts, Struct.get('root'))), (group) => (group[1].every(({ name }) => name === group[1][0].name) ? Result.succeed(group) : Result.fail(group)));
-    failures.push(...conflicts.map(([root, [first, ...rest]]): [string, Error] => [first.file, new Cause.UnknownError(root, `${root} holds projects named ${[first, ...rest].map(({ name }) => name).join(' and ')}`)]));
+    yield* Effect.forEach(conflicts, ([root, group]) => forEach([group[0].file], () => Effect.fail(new Cause.UnknownError(root, `${root} holds projects named ${group.map(({ name }) => name).join(' and ')}`))), { discard: true });
     const buildFiles = containers.flatMap(({ root, buildFiles: built }) => built.map((at) => ({ source: root, at })));
     yield* link((context) => (buildFiles.length === 0 ? packages.edges : [...packages.edges, ...findProducers(context.projects, buildFiles)]));
     return named.map(assemble);

@@ -120,7 +120,7 @@ describe('graph cache', () => {
         swift.shim('upgraded');
         const upgraded = await workspace.graph({ createNodes, createDependencies });
         const afterUpgrade = swift.described().length;
-        const { entries } = Effect.runSync(Schema.decodeEffect(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'nx-apple-packages.hash'), 'utf-8')));
+        const { entries } = Effect.runSync(Schema.decodeEffect(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'nx-apple.hash'), 'utf-8')));
 
         expect({ afterCold, afterWarm, afterEdit, afterUpgrade, cold: Record.keys(cold.nodes).toSorted(), warm: Record.keys(warm.nodes).toSorted(), upgraded: Record.keys(upgraded.nodes).toSorted(), stored: Record.size(entries) }).toStrictEqual({
             afterCold: 1,

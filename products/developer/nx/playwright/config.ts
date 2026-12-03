@@ -1,6 +1,5 @@
 import { createRequire } from 'node:module';
 import { posix } from 'node:path';
-import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Result, Schema, Struct } from 'effect';
@@ -32,8 +31,6 @@ const read = Effect.fnUntraced(function* ({ load, relativize, findPackages }: Wo
     const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load(require.resolve('#/worker'), file, Config, { outputPath });
     const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
     const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
-    const unread = unparsed.filter((command) => NX_COMMAND.test(command));
-    yield* Effect.forEach(unread, (command) => Effect.sync(() => emitPluginWorkerLog('warn', `${plugin.name} reads no Nx task from webServer command "${command}" in ${file}, so test--playwright waits on no server task`)), { discard: true });
     return {
         packages,
         installed,
@@ -44,6 +41,7 @@ const read = Effect.fnUntraced(function* ({ load, relativize, findPackages }: Wo
         reported: Array.dedupe(reported.map(relativize)),
         suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: relativize(suite.outputDir) })),
         routes,
+        warnings: unparsed.filter((command) => NX_COMMAND.test(command)).map((command) => `${plugin.name} reads no Nx task from webServer command "${command}" in ${file}, so test--playwright waits on no server task`),
         sources: loaded,
     };
 });

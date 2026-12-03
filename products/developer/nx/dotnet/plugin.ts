@@ -3,7 +3,7 @@ import { basename, dirname, extname, format, join, parse, posix, relative, resol
 import { env, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesResultArray, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
-import { emitPluginWorkerLog, isCI, type PackageJson } from '@nx/devkit/internal';
+import { isCI, type PackageJson } from '@nx/devkit/internal';
 import { globFiles, isWorkspacePath } from '@rasm/nx/files';
 import { infer } from '@rasm/nx/inference';
 import { joinShellArgs, spawn } from '@rasm/nx/runtime';
@@ -53,8 +53,7 @@ const locateHost = Effect.fnUntraced(function* (workspaceRoot: string, matched: 
     const [host, published, editable] = yield* Effect.all([Effect.promise(() => which('dotnet', { nothrow: true })), fs.exists(ANALYZER), fs.exists(SOURCE)], { concurrency: 'unbounded' });
     if (host === null || !published) {
         const reason = host === null ? 'no folder of PATH holds dotnet' : `${relative(workspaceRoot, ANALYZER)} is absent, ${describePublish(workspaceRoot)}`;
-        const warning = Effect.sync(() => emitPluginWorkerLog('warn', `No MSBuild project of the workspace enters the graph, as ${reason}`));
-        yield* Effect.when(warning, Effect.succeed(matched.some((file) => PROJECTS.includes(extname(file)))));
+        yield* Effect.when(Effect.logWarning(`No MSBuild project of the workspace enters the graph, as ${reason}`), Effect.succeed(matched.some((file) => PROJECTS.includes(extname(file)))));
         return Option.none<string>();
     }
     const folder = normalizePath(relative(workspaceRoot, dirname(SOURCE)));

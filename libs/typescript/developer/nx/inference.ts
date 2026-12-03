@@ -36,8 +36,8 @@ import { request, run } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Workspace = Effect.Success<ReturnType<typeof openWorkspace>>;
-type Entry = Readonly<Record<'sources', readonly string[]> & Partial<Record<'installed', readonly string[]> & Record<'failures', readonly [file: string, error: Error][]>>>;
+type Workspace = Effect.Success<ReturnType<typeof openWorkspace>>['workspace'];
+type Entry = Readonly<Record<'sources', readonly string[]> & Partial<Record<'installed' | 'warnings', readonly string[]> & Record<'failures', readonly [file: string, error: Error][]>>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -76,11 +76,11 @@ const aggregates = (targets: Readonly<Record<string, TargetConfiguration>>): Rec
 
 const openWorkspace = Effect.fnUntraced(function* (module: string, context: CreateNodesContext, owner: PackageJson, options: unknown, links: Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>) {
     const { workspaceRoot } = context;
+    const failures: [file: string | null, error: Error][] = [];
     const relativize = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const hashKey = (key: string) => hashObject({ key, options, workspaceRoot });
     const member = buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file))));
     const jsonCache: RawTsconfigJsonCache = new Map();
-    const failures: [file: string | null, error: Error][] = [];
     const [stored, environment] = [MutableRef.make(false), getDaemonClientEnvGeneration()];
     const cache = yield* Effect.acquireRelease(
         Effect.sync(() => new PluginCache<readonly { readonly key: string; readonly code: string; readonly stamp: string; readonly entry: unknown }[]>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), `${posix.basename(owner.name)}.hash`))),
@@ -117,12 +117,17 @@ const openWorkspace = Effect.fnUntraced(function* (module: string, context: Crea
             cache.set(hashKey(key), [{ key, code, stamp: now, entry }, ...Array.take(cache.get(hashKey(key)) ?? [], 1)]);
             MutableRef.set(stored, true);
         });
-        return { ...found, ...read };
+        const recalled = { ...found, ...read };
+        yield* Effect.forEach(
+            Object.values(Record.getSuccesses(recalled)).flatMap(({ warnings = [] }) => warnings),
+            (warning) => Effect.logWarning(warning),
+            { discard: true },
+        );
+        return recalled;
     });
-    return {
+    const workspace = {
         ...context,
         exec: { npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bun' }[detectPackageManager(workspaceRoot)],
-        failures,
         isProject: (root: string) => existsSync(join(workspaceRoot, root, 'project.json')) || (member(posix.join(root, 'package.json')) && existsSync(join(workspaceRoot, root, 'package.json'))),
         input: (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default'),
         recallAll,
@@ -177,6 +182,7 @@ const openWorkspace = Effect.fnUntraced(function* (module: string, context: Crea
                 }),
             ),
     };
+    return { failures, workspace };
 });
 
 const findExecutorModules = ({ workspaceRoot, isProject, relativize }: Workspace) => {
@@ -248,12 +254,12 @@ const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: strin
                 const owner = readJsonFile<PackageJson>(manifest);
                 const own: Readonly<Record<string, { readonly description: string }>> = owner.executors === undefined ? {} : readJsonFile<typeof collection>(join(dirname(manifest), owner.executors)).executors;
                 const executors = Record.map({ ...collection.executors, ...own }, ({ description }, name) => ({ description, executor: `${name in own ? owner.name : plugin.name}:${name}` }));
-                const workspace = yield* openWorkspace(module, context, owner, settings, links);
+                const { failures, workspace } = yield* openWorkspace(module, context, owner, settings, links);
                 yield* workspace.link(Array.empty);
                 const inputs = yield* inferProjects(files, settings, workspace);
                 const complete = completeProject(workspace, findExecutorModules(workspace), owner, executors);
                 const results = inputs.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [file, { ...result, projects: Record.map(projects, complete) }]);
-                return workspace.failures.length === 0 ? results : yield* Effect.fail(new AggregateCreateNodesError(workspace.failures, results));
+                return failures.length === 0 ? results : yield* Effect.fail(new AggregateCreateNodesError(failures, results));
             }),
         );
     const createDependencies: CreateDependencies = (_, context) => {

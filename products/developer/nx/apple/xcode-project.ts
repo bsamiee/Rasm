@@ -3,7 +3,7 @@ import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { emitPluginWorkerLog, hashFile } from '@nx/devkit/internal';
+import { hashFile } from '@nx/devkit/internal';
 import { globFiles, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import nx from '@rasm/nx/package.json' with { type: 'json' };
@@ -62,7 +62,7 @@ const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CO
 
 const isPackage = (at: string) => extname(at) !== '.xcodeproj';
 
-const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, failures, forEach, recall }: Workspace, files: readonly string[], manifests: readonly string[], developer: Option.Option<string>) {
+const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, recall }: Workspace, files: readonly string[], manifests: readonly string[], developer: Option.Option<string>) {
     const [fs, xcconfig] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('XCODE_XCCONFIG_FILE'))]);
     const legacy = files.filter((file) => basename(file) === 'project.pbxproj' && !files.includes(join(dirname(file), 'project.xcproj')));
     const containers = files.filter((file) => basename(file) === 'project.xcproj' || (basename(file) !== 'project.pbxproj' && isPackage(dirname(dirname(file))))).toSorted();
@@ -86,13 +86,8 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, failures, 
         );
         return (yield* recall(FILES, analysis, () => Effect.succeed(manifests))).found;
     });
-    const analyzed = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) =>
-        Effect.sync(() => {
-            emitPluginWorkerLog('warn', `No Xcode target is inferred from ${containers.join(', ')}: ${message}`);
-            return [];
-        }),
-    );
-    failures.push(...legacy.map((file): [string, Error] => [file, new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)]));
+    const analyzed = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) => Effect.as(Effect.logWarning(`No Xcode target is inferred from ${containers.join(', ')}: ${message}`), []));
+    yield* forEach(legacy, (file) => Effect.fail(new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)));
     const found = (yield* forEach(Array.take(containers, 1), () => analyzed)).flatMap(([, each]) => each);
     const building = (path: string) => {
         const workspaces = found.filter((container) => extname(container.path) === '.xcworkspace' && container.projects.includes(path));

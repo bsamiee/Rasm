@@ -1,6 +1,6 @@
 import { join, posix } from 'node:path';
 import { env, platform } from 'node:process';
-import { emitPluginWorkerLog, hashObject } from '@nx/devkit/internal';
+import { hashObject } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
 import { Array, Effect, FileSystem, Schema, Struct } from 'effect';
 import { findReply } from '#/file-api';
@@ -17,11 +17,6 @@ const { createNodes, createDependencies } = infer(import.meta.url, '**/CMakePres
     });
     const trees = yield* Effect.filter(files, (file) => fs.exists(join(workspace.workspaceRoot, posix.dirname(file), MANIFEST)), { concurrency: 'unbounded' });
     const entries = yield* workspace.forEach(trees, (file) => workspace.recall(file, evaluate(workspace.workspaceRoot, file), readReplies));
-    yield* Effect.forEach(
-        entries.flatMap(([, { warnings }]) => warnings),
-        (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)),
-        { discard: true },
-    );
     const edges = entries.flatMap(([, { readings }]) => readings).flatMap(Struct.get('edges'));
     yield* workspace.link(() => Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target));
     return entries.map(([file, entry]) => [file, { projects: inferProjects(entry, outputPath, workspace) }]);
