@@ -49,6 +49,9 @@ function(set_member_options)
         -Wnrvo
         -Wctad-maybe-unsupported
         -Wstrict-prototypes
+        -Wheader-hygiene
+        -Wshift-sign-overflow
+        -Wundefined-reinterpret-cast
         "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-nullability-extension>"
         "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler;-Wobjc-interface-ivars;-Wdirect-ivar-access;-Wobjc-messaging-id>"
     )

@@ -11,6 +11,7 @@ project(rasm-rhino VERSION 0.1.0 SPDX_LICENSE MIT DESCRIPTION "Rhino SDK capabil
 find_package(rhino_sdk_cpp CONFIG REQUIRED)
 find_package(magic_enum CONFIG REQUIRED)
 find_package(boost_scope CONFIG REQUIRED)
+find_library(appkit AppKit REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -32,9 +33,8 @@ set_source_files_properties(runtime/library.mm PROPERTIES COMPILE_DEFINITIONS "R
 target_compile_definitions(rasm-rhino INTERFACE "RASM_RHINO_INTERFACE_DIGEST=0x${digest}ULL")
 target_link_libraries(
     rasm-rhino
-    PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope
+    PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope "${appkit}"
 )
-target_link_options(rasm-rhino PRIVATE "LINKER:-framework,AppKit")
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
