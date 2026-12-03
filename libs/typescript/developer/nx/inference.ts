@@ -12,6 +12,7 @@ import {
     createNodesFromFiles,
     DependencyType,
     detectPackageManager,
+    escapeGlob,
     hashArray,
     normalizePath,
     type NxJsonConfiguration,
@@ -99,6 +100,8 @@ const contains = (folder: string) => {
 const within = (at: string) => inside('.')(at) && !at.split('/').includes('node_modules');
 
 const child = (root: string) => (at: string) => posix.relative(root, posix.dirname(at)) === '';
+
+const based = (output: string) => Array.takeWhile(output.split('/'), (segment) => escapeGlob(segment) === segment).join('/');
 
 const joined: { (that: Verbs): (self: Verbs) => Verbs; (self: Verbs, that: Verbs): Verbs } = Function.dual(2, (self: Verbs, that: Verbs): Verbs => Record.union(self, that, (base, stated) => Record.union(base, stated, (held, over) => mergeTargetConfigurations(over, held))));
 
@@ -352,6 +355,7 @@ export {
     aggregated,
     type Anchor,
     anchored,
+    based,
     below,
     caching,
     contains,

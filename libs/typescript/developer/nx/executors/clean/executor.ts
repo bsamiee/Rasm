@@ -1,12 +1,12 @@
 import { posix } from 'node:path';
 import { type ExecutorContext, getOutputsForTargetAndConfiguration, type PostTasksExecutionContext, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, globWithWorkspaceContext, workspaceDataDirectory } from '@nx/devkit/internal';
-import { Array, Effect, FileSystem, Filter, Glob, Option, Order, Path, Record, Schema } from 'effect';
+import { Array, Effect, FileSystem, Filter, Option, Order, Path, Record, Schema } from 'effect';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { getFilesForOutputsBatch } from 'nx/src/native';
 import { readProjectGraphCache } from 'nx/src/project-graph/nx-deps-cache';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
-import { above, below, EXECUTORS, inside } from '#/inference';
+import { above, based, below, EXECUTORS, inside } from '#/inference';
 import { executor, Folder, located, NxError, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -61,7 +61,7 @@ const execute = executor(Clean, function* ({ targets, commands, cwd, folders, pa
     const [declared, undeclared] = yield* Effect.partition(
         outputs,
         Effect.fnUntraced(function* (output) {
-            const base = Array.takeWhile(output.split('/'), (segment) => Glob.escape(segment) === segment).join('/') || '.';
+            const base = based(output) || '.';
             const [matched = [], held = []] = getFilesForOutputsBatch(context.root, [[output, ...negated], [base]]);
             const [kept, removable] = Array.partition(
                 matched,

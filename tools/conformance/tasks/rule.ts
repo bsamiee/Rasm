@@ -5,12 +5,11 @@ import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Clean } from '@rasm/nx/executors/clean';
-import { above, below, EXECUTORS, inside } from '@rasm/nx/inference';
+import { above, based, below, EXECUTORS, inside } from '@rasm/nx/inference';
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { isGlobPattern } from 'nx/src/utils/globs';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
@@ -49,7 +48,7 @@ export default createConformanceRule({
             const bases = configured.flatMap(({ node, target, label, options }) =>
                 getOutputsForTargetAndConfiguration({ project: node.name, target }, options, node)
                     .filter((output) => !output.startsWith('!'))
-                    .map((output) => ({ owner: `${node.name}:${target}`, project: node.name, label, base: posix.normalize(Array.takeWhile(output.split('/'), Predicate.not(isGlobPattern)).join('/')) })),
+                    .map((output) => ({ owner: `${node.name}:${target}`, project: node.name, label, base: posix.normalize(based(output)) })),
             );
             const writers = Array.groupBy(bases, Struct.get('base'));
             const removed = new Set(
