@@ -44,7 +44,7 @@ UXP Developer Tools (UDT) runs the UXP developer service on `127.0.0.1:<port>`, 
 - Service sends `didCompleteConnection`, then `didAddRuntimeClient {id, app}` per host, `app` holding `appId` (the manifest `host.app` value), `appName`, `appVersion`, `uxpVersion`, and `supportedFeatures`
 - Clients send `{"command": "proxy", "clientId": <id>, "requestId": <n>, "message": {"command": "Plugin", "action": "<action>"}}` with the action's fields in `message`
 - Replies carry `{"command": "reply", "requestId": <n>}` with result fields or an `error`
-- `load` with `"params": {"provider": {"type": "disk", "path": "<build>"}}` and `"breakOnStart": false` answers `pluginSessionId`, as a host held in its start-up frame crashes
+- `load` with `"params": {"provider": {"type": "disk", "path": "<build>"}}` and `"breakOnStart": false` answers `pluginSessionId`, as a load held at start-up hangs Media Encoder
 - `debug`, `reload`, and `unload` take `pluginSessionId`, and `debug` answers `wsdebugUrl` as `ws=127.0.0.1:<port>/socket/cdt/<session>`
 - Service sends `hostAppLog {details: {level, message, appInfo}}` per UXP log line of each host, `didPluginUnloaded {plugin}` when a host drops a plug-in, and `didRemoveRuntimeClient` when a host leaves
 
@@ -53,7 +53,8 @@ Service rules:
 - UDT reads `app_prefs.json` at launch and writes it at quit, so a `port` edit made while UDT runs is lost
 - One debugger holds a session, and a second one (an editor, Chrome DevTools, another agent) replaces the first
 - Hosts keep a departed debugger's inspector session, where a later pause holds the plug-in thread and every load
-- Debuggers send `Debugger.disable` before closing their session socket
+- Debuggers send `Debugger.disable` before closing their session socket, after a failed start too
+- `reload` keeps the session of `debug` with its enabled debugger and breakpoints, so load-time code stops in the reloaded run
 - Development loads stay after their client leaves, and `unload` refuses a session the running UDT did not load, so a load of that id clears one
 - `Target.setDiscoverTargets` on `/socket/browser_cdt/?adobe-uxp-app-id=<appId>` announces each development load as a `page` target, installed plug-ins none
 - UDT's executable run with `--cdtDebugWsUrl=<wsdebugUrl> --details='{"plugin":{"name":"<id>"},"app":{"name":"<host>","version":"<version>"}}'` opens Adobe's UXP DevTools on one session for a person
@@ -67,6 +68,7 @@ Sessions run in order:
 4. `resume` `wait` answers a stop on the TypeScript line
 
 Session facts:
+- Sessions hold load-time code until its breakpoints are set, and reload a plug-in that ran it sooner, so that code can run twice
 - Hosts report no script parsed while no debugger was attached, so a plug-in another client loaded binds breakpoints after its next reload
 - Stopped plug-ins hold their host's JavaScript thread, so a tool call that reached the breakpoint answers after `resume`
 - `evaluate` runs at a stop alone, as UXP finds no execution context outside one
@@ -85,7 +87,8 @@ Development loads run new code with no relaunch, and installed plug-ins at the n
 UXP scripts take a debugger where `supportedFeatures.debugScripts` is true, and elsewhere `execute_script` of server `atelier` answers their failure line:
 - `session` `attach` with `uxp` `<folder>/<script>.idjs` or `.psjs` runs the script to its breakpoints, and its end reads `state: detached`
 - Other clients send `runScript` with `"params": {"provider": {"type": "disk", "path": "<folder>"}, "fileName": "<script>", "userArgs": []}`, its `pluginSessionId` taken by `debug`
-- Hosts hold the script and answer no CDP request until a debugger sends `Runtime.runIfWaitingForDebugger`, then report its context and pause at line 1
+- Hosts hold the script until a debugger sends `Debugger.enable`, then `Runtime.runIfWaitingForDebugger`, and pause it with reason `Break on start`
+- `Runtime.evaluate` waits for that pause, as one sent sooner takes the pause inside its own code
 
 ## [06]-[LOGS]
 
@@ -121,6 +124,7 @@ Host facts beside the crash method of `tool:debugging`:
 - Another process on `<port>` at UDT's launch -> `appLogs-<date>.log` holds `Port <port> is already in use`, and UDT serves nothing until it quits and relaunches with the port free
 - `load` answered with an `error` -> host refused the manifest, named in its UXP log
 - `load` unanswered within seconds -> a modal dialog, an earlier instance of the id held paused, or Illustrator's entry point refusal
+- `runScript` refused with `Plugin run script timed out` -> busy host: `act` of server `atelier` cancels the script dialog, then attach again
 - Illustrator's entry point refusal logs `no supported entry points in plugin` to `AIGeneral.log` and never answers the load
 
 ## [09]-[PROOF]
