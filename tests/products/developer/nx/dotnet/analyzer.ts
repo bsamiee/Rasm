@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
+import type { Node } from '@rasm/nx-dotnet/targets';
 import { shimmed, it as workspaced } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { vi } from 'vitest';
@@ -10,11 +11,11 @@ const SERVERLESS = { UseSharedCompilation: 'false' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mode = (configuration: string, stated: Record.ReadonlyRecord<string, unknown> = {}) => ({ configuration, outputs: [], published: [], documents: [], packed: '', ...stated });
+const mode = (configuration: string, stated: Partial<(typeof Node.Encoded)['evaluated']> = {}): (typeof Node.Encoded)['evaluated'] => ({ configuration, outputs: [], published: [], documents: [], packed: '', ...stated });
 
-const node = (file: string, stated: Record.ReadonlyRecord<string, unknown> = {}) => ({
+const node = (file: string, stated: Partial<typeof Node.Encoded> = {}): typeof Node.Encoded => ({
     file,
-    name: file.slice(file.lastIndexOf('/') + 1, file.lastIndexOf('.')),
+    name: parse(file).name,
     language: 'C#',
     platform: 'AnyCPU',
     frameworks: [],
@@ -28,7 +29,6 @@ const node = (file: string, stated: Record.ReadonlyRecord<string, unknown> = {})
     references: [],
     inputs: [],
     loaded: [],
-    catalogs: [],
     bases: [],
     packages: [],
     locks: [],
@@ -44,7 +44,7 @@ const node = (file: string, stated: Record.ReadonlyRecord<string, unknown> = {})
     ...stated,
 });
 
-const report = (nodes: readonly Record.ReadonlyRecord<string, unknown>[]) => ({ [STUB.report]: JSON.stringify({ nodes, solutions: {}, failures: [], evaluated: [], probed: [], variables: [] }) });
+const report = (nodes: readonly (typeof Node.Encoded)[]) => ({ [STUB.report]: JSON.stringify({ nodes, solutions: {}, failures: [], evaluated: [], probed: [], variables: [] }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

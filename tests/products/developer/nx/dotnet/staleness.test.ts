@@ -10,7 +10,7 @@ import { node, report, it as serverless } from '#/analyzer';
 
 const { analyzer, targets } = await vi.hoisted(async () => {
     const [fs, os, path, url] = await Promise.all([import('node:fs'), import('node:os'), import('node:path'), import('node:url')]);
-    return { analyzer: fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-package-')), targets: url.fileURLToPath(new URL('targets.ts', import.meta.resolve('@rasm/nx-dotnet/package.json'))) };
+    return { analyzer: fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-package-')), targets: url.fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/targets')) };
 });
 
 vi.mock(targets, async (actual) => ({ ...(await actual<Record<string, unknown>>()), ANALYZER: join(analyzer, 'analyzer', 'dist', 'MsbuildAnalyzer.dll') }));

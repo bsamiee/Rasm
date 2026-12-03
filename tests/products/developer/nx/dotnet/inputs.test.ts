@@ -14,7 +14,7 @@ import { mode, node, report, reported as it } from '#/analyzer';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECT = '<Project Sdk="Microsoft.NET.Sdk" />\n';
-const TARGETS = fileURLToPath(new URL('targets.ts', import.meta.resolve('@rasm/nx-dotnet/package.json')));
+const TARGETS = fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/targets'));
 const PLUGIN = 'products/developer/nx/dotnet';
 const SUITE = 'tests/products/developer/nx/dotnet';
 const TESTED = {
