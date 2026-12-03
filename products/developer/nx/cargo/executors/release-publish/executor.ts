@@ -24,7 +24,7 @@ const Publish = Dry.mapFields(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = deliver(Publish, function* ({ dryRun, cwd: at, package: named, packages = [], registry, __unparsed__: words }, { project, root, tag }) {
+const execute = deliver(Publish, function* ({ dryRun, cwd: at, package: named, packages = [], registry, tag, __unparsed__: words }, { project, root }) {
     const path = yield* Path.Path;
     const cwd = path.resolve(root, at);
     const selected = [{ root: project.data.root, name: named }, ...(dryRun ? packages : [])].flatMap((crate) => ['--package', `path+${pathToFileURL(path.resolve(root, crate.root)).href}#${crate.name}`]);

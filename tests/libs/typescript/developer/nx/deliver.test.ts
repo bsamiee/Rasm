@@ -63,15 +63,12 @@ describe('attach executor', () => {
         expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'marker@1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak']);
     });
 
-    it.for([
-        { case: 'has a release', answer: 'marker@1.2.4', ran: ['release', 'upload', 'marker@1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak'] },
-        { case: 'has no release', answer: '', ran: ['release', 'create', 'marker@1.2.4', '--verify-tag', 'rhino/marker-1.2.4-rh8-any.yak'] },
-    ])('runs $ran where GitHub answers that the tag $case', async ({ answer, ran }, { workspace, released }) => {
-        const { graph, recorded } = await released(rhino, ['marker@1.2.4'], undefined, `echo ${answer}`);
+    it('creates the release of the tag with the packed files where GitHub answers that the tag has none', async ({ workspace, released }) => {
+        const { graph, recorded } = await released(rhino, ['marker@1.2.4'], undefined, 'echo');
 
         await attach({}, workspace.context(graph, 'marker', 'attach'));
 
-        expect(recorded('gh.txt')).toStrictEqual(ran);
+        expect(recorded('gh.txt')).toStrictEqual(['release', 'create', 'marker@1.2.4', '--verify-tag', 'rhino/marker-1.2.4-rh8-any.yak']);
     });
 
     it('fails where gh cannot read the release of the tag, and creates and uploads nothing', async ({ workspace, released }) => {

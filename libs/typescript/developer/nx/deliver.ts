@@ -1,25 +1,24 @@
-import { Cause, Console, Effect, Function, Option, Record, type Schema } from 'effect';
+import { Array, Cause, Console, Effect, Function, Option, Predicate, Record, type Schema } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
-import { getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
+import { type GitTagAndVersion, getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
 import { executor, spawned } from '#/runtime';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const deliver = <S extends Schema.Decoder<unknown> & { readonly Type: { readonly dryRun: boolean; readonly __unparsed__: readonly string[] } }>(
-    options: S,
-    body: (stated: S['Type'], context: Parameters<Parameters<typeof executor>[1]>[1] & { readonly tag: Option.Option<NonNullable<Awaited<ReturnType<typeof getLatestGitTagForPattern>>>> }) => ReturnType<Parameters<typeof executor>[1]>,
-) => {
-    const delivered = Effect.fnUntraced(body);
-    return executor(options, function* (stated, context) {
+const deliver = <S extends Schema.Decoder<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[] }>>(options: S, body: Parameters<typeof executor<Schema.Decoder<S['Type'] & { readonly tag: Option.Option<GitTagAndVersion> }>>>[1]) =>
+    executor(options, function* (stated, context) {
         const { project, projectGraph, nxJsonConfiguration, root } = context;
         const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(projectGraph, {}, nxJsonConfiguration.release));
-        const group = error === null ? Record.findFirst(nxReleaseConfig?.groups ?? {}, ({ projects }) => projects.includes(project.name)) : yield* new Cause.UnknownError(error, `nx.json release does not read: ${error.code}`);
+        const groups = error === null ? Record.toEntries(nxReleaseConfig?.groups ?? {}) : yield* new Cause.UnknownError(error, `nx.json release does not read: ${error.code}`);
         const tags = yield* spawned(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: root });
-        const latest = Option.map(group, ([releaseGroupName, { releaseTag }]) => Effect.promise(() => getLatestGitTagForPattern(releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project.name), releaseGroupName }, Function.constant(Promise.resolve(tags.split('\n'))), releaseTag)));
-        const tag = Option.flatMap(yield* Effect.transposeOption(latest), Option.fromNullishOr);
-        yield* stated.dryRun || Option.isSome(tag) ? delivered({ ...stated, __unparsed__: stated.__unparsed__.filter((word) => !/^--(?:no-)?dry-?run(?:=|$)/iu.test(word)) }, { ...context, tag }) : Console.log(`Skipped ${project.name}: HEAD holds no tag of it`);
+        const latest = yield* Effect.forEach(
+            groups.filter(([, { projects }]) => projects.includes(project.name)),
+            ([releaseGroupName, { releaseTag }]) => Effect.promise(() => getLatestGitTagForPattern(releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project.name), releaseGroupName }, Function.constant(Promise.resolve(tags.split('\n'))), releaseTag)),
+        );
+        const tag = Array.findFirst(latest, Predicate.isNotNull);
+        const words = stated.__unparsed__.filter((word) => !/^--(?:no-)?dry-?run(?:=|$)/iu.test(word));
+        yield* stated.dryRun || Option.isSome(tag) ? Effect.fnUntraced(body)({ ...stated, __unparsed__: words, tag }, context) : Console.log(`Skipped ${project.name}: HEAD holds no tag of it`);
     });
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

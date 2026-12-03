@@ -1,11 +1,13 @@
-import { Console, Effect, Option, Path, Schema, Struct } from 'effect';
+import { join } from 'node:path';
+import { Console, Effect, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { Dry, executor, spawned } from '#/runtime';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Upgrade = Dry.mapFields(
-    Struct.assign({
+const execute = executor(
+    Schema.Struct({
+        ...Dry.fields,
         commands: Schema.NonEmptyArray(
             Schema.Struct({
                 apply: Schema.NonEmptyArray(Schema.String).annotate({ description: "The tool's argument list moving requirements and locks" }),
@@ -14,23 +16,18 @@ const Upgrade = Dry.mapFields(
             }),
         ).annotate({ description: 'Commands run in order, stopping at the first failure' }),
         cwd: Schema.String.annotate({ description: 'Folder the commands run in, relative to the workspace root', default: '.' }),
-    }),
-).annotate({ title: 'Upgrade', description: "Runs a tool's upgrade commands in order, and under a dry run each command's own dry run in its place, printing a command without one" });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const execute = executor(Upgrade, function* ({ commands, cwd, dryRun: dry }, context) {
-    const path = yield* Path.Path;
-    yield* Effect.forEach(
-        commands,
-        ({ apply, preview, env = {} }) =>
-            Option.match(dry ? Option.fromUndefinedOr(preview) : Option.some(apply), {
-                onNone: () => Console.log(`Would run ${CommandLine.display(apply)}`),
-                onSome: (argv) => spawned(argv, { cwd: path.join(context.root, cwd), env, stdout: 'inherit', stderr: 'inherit' }),
-            }),
-        { discard: true },
-    );
-});
+    }).annotate({ title: 'Upgrade', description: "Runs a tool's upgrade commands in order, and under a dry run each command's own dry run in its place, printing a command without one" }),
+    function* ({ commands, cwd, dryRun }, { root }) {
+        yield* Effect.forEach(
+            commands,
+            ({ apply, preview, env }) => {
+                const argv = dryRun ? preview : apply;
+                return argv === undefined ? Console.log(`Would run ${CommandLine.display(apply)}`) : spawned(argv, { cwd: join(root, cwd), env, stdout: 'inherit', stderr: 'inherit' });
+            },
+            { discard: true },
+        );
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

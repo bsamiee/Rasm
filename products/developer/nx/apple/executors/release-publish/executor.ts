@@ -26,7 +26,7 @@ const Assets = Schema.fromJsonString(Schema.Struct({ assets: Schema.Array(Schema
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = deliver(Publish, function* ({ exports, dryRun, __unparsed__: words }, { files, project, root: cwd, tag: latest }) {
+const execute = deliver(Publish, function* ({ exports, dryRun, tag: latest, __unparsed__: words }, { files, project, root: cwd }) {
     const [fs, path, packed, held] = yield* Effect.all([FileSystem.FileSystem, Path.Path, files, Effect.all(Record.map(APPCAST, (variable) => Effect.map(Config.option(Config.String(variable)), Result.fromOption(Function.constant(variable)))))]);
     const tag = Option.match(latest, { onNone: () => `<tag nx release makes for ${project.name}>`, onSome: Struct.get('tag') });
     const uploaded = Effect.fnUntraced(function* (archive: string, names: Array.NonEmptyReadonlyArray<string>, { key, bucket }: Readonly<Record<keyof typeof APPCAST, string>>) {
