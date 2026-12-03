@@ -12,6 +12,7 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Task = Schema.Struct({ at: Schema.String, outDir: Schema.optional(Schema.String), command: Schema.Literals(['build', 'serve']) }).annotate({ description: 'The absolute path of a Vite config, the outDir vite build takes on its command line, and the command whose default mode the config resolves in' });
+const Emitted = Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,6 +56,14 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
     const buildable = library || entry || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
     const signals = config.plugins.some(({ name }) => name === nxReadySignal().name);
     const implied = (!library && (entry || signals)) || MutableRef.get(stated);
+    const emitted = yield* Effect.forEach(
+        imported.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils'),
+        ([url]) =>
+            Effect.tryPromise({ try: (): Promise<unknown> => import(url), catch: (cause) => new Cause.UnknownError(cause, `${at} loads no ${url}`) }).pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(Emitted)),
+                Effect.map(({ BUILD_OUTPUT_ROOT: folder }) => folder),
+            ),
+    );
     return {
         root: config.root,
         cache: config.cacheDir,
@@ -62,7 +71,7 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
         buildable,
         signals,
         served: buildable && implied,
-        written: built.map(({ build }) => build.outDir),
+        written: [...built.map(({ build }) => build.outDir), ...emitted],
         env,
         dependencies,
     };
