@@ -30,9 +30,7 @@ class Build extends Schema.Opaque<Build>()(
         description: "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log",
     }),
 ) {}
-const Outcomes = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ succeeded: Schema.Boolean, started: Schema.DateTimeUtcFromString, finished: Schema.DateTimeUtcFromString, lines: Schema.Array(Schema.String) }))).annotate({
-    description: 'Success, first start, last finish, and diagnostics per project file the binary log of a run records, which MsbuildAnalyzer results prints',
-});
+const Outcomes = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ succeeded: Schema.Boolean, started: Schema.DateTimeUtcFromString, finished: Schema.DateTimeUtcFromString, lines: Schema.Array(Schema.String) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
