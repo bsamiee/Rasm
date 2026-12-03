@@ -8,7 +8,7 @@ namespace MsbuildAnalyzer;
 
 // --- [MODELS] ---------------------------------------------------------------------------
 
-internal sealed record Outcome(bool Succeeded, DateTimeOffset Started, DateTimeOffset Finished, ImmutableArray<string> Lines);
+internal sealed record Outcome(bool Success, string TerminalOutput, long StartTime, long EndTime);
 
 // --- [COMPOSITION] ----------------------------------------------------------------------
 
@@ -51,14 +51,14 @@ internal static class Program {
     private static int Results(string log) {
         using BuildEventArgsReader reader = BinaryLogReplayEventSource.OpenBuildEventsReader(log);
         Seq<BuildEventArgs> raised = toSeq(LanguageExt.List.unfold(reader, static held => Optional(held.Read()).Map(read => (read, held)))).Strict();
-        ILookup<string, string> lines = raised
+        ILookup<string, (bool Error, string Text)> lines = raised
             .Choose(static read => read switch {
-                BuildErrorEventArgs { ProjectFile: { } project } error => Some((Project: project, Line: string.Create(CultureInfo.InvariantCulture, $"{error.File}({error.LineNumber},{error.ColumnNumber}): error {error.Code}: {error.Message}"))),
-                BuildWarningEventArgs { ProjectFile: { } project } warning => Some((Project: project, Line: string.Create(CultureInfo.InvariantCulture, $"{warning.File}({warning.LineNumber},{warning.ColumnNumber}): warning {warning.Code}: {warning.Message}"))),
+                BuildErrorEventArgs { ProjectFile: { } project } error => Some((Project: project, Line: (Error: true, Text: string.Create(CultureInfo.InvariantCulture, $"{error.File}({error.LineNumber},{error.ColumnNumber}): error {error.Code}: {error.Message}")))),
+                BuildWarningEventArgs { ProjectFile: { } project } warning => Some((Project: project, Line: (Error: false, Text: string.Create(CultureInfo.InvariantCulture, $"{warning.File}({warning.LineNumber},{warning.ColumnNumber}): warning {warning.Code}: {warning.Message}")))),
                 _ => None,
             })
             .AsEnumerable()
-            .ToLookup(static line => line.Project, static line => line.Line, StringComparer.Ordinal);
+            .ToLookup(static said => said.Project, static said => said.Line, StringComparer.Ordinal);
         ILookup<string, DateTime> started = raised
             .Choose(static read => read is ProjectStartedEventArgs { ProjectFile: { } project } begun ? Some((Project: project, begun.Timestamp)) : None)
             .AsEnumerable()
@@ -81,10 +81,15 @@ internal static class Program {
             .AsEnumerable()
             .ToFrozenSet();
         Console.Out.Write(JsonSerializer.Serialize(
-            raised.Choose(read => read is ProjectFinishedEventArgs { ProjectFile: { } project, BuildEventContext: { } at } finished && requested.Contains(at.ProjectContextId) ? Some((Project: project, finished.Succeeded, finished.Timestamp)) : None).AsEnumerable().GroupBy(static finished => finished.Project, StringComparer.Ordinal).ToDictionary(
-                static finished => finished.Key,
-                finished => new Outcome(finished.All(static each => each.Succeeded), new DateTimeOffset(started[finished.Key].Min()), new DateTimeOffset(finished.Max(static each => each.Timestamp)), [.. lines[finished.Key].Distinct(StringComparer.Ordinal)]),
-                StringComparer.Ordinal),
+            raised
+                .Choose(read => read is ProjectFinishedEventArgs { ProjectFile: { } project, BuildEventContext: { } at } finished && requested.Contains(at.ProjectContextId) ? Some((Project: project, finished.Succeeded, finished.Timestamp)) : None)
+                .AsEnumerable()
+                .GroupBy(static finished => finished.Project, StringComparer.Ordinal)
+                .Where(finished => finished.All(static each => each.Succeeded) || lines[finished.Key].Any(static line => line.Error))
+                .ToDictionary(
+                    static finished => finished.Key,
+                    finished => new Outcome(finished.All(static each => each.Succeeded), string.Join('\n', lines[finished.Key].Select(static line => line.Text).Distinct(StringComparer.Ordinal)), new DateTimeOffset(started[finished.Key].Min()).ToUnixTimeMilliseconds(), new DateTimeOffset(finished.Max(static each => each.Timestamp)).ToUnixTimeMilliseconds()),
+                    StringComparer.Ordinal),
             Json));
         return 0;
     }

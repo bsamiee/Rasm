@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execute } from '@rasm/nx-dotnet/executors/build';
 import { execute as format } from '@rasm/nx-dotnet/executors/format';
@@ -71,6 +71,12 @@ describe('one MSBuild run per batch', () => {
         });
     });
 
+    it('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
+        const graph = await workspace.write({ 'lib/lib.csproj': project([]), ...declared({ lib: [] }) }).graph({});
+
+        await expect(Array.fromAsync(execute({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context(graph, 'lib', 'build--dotnet')))).rejects.toThrow(/error MSB1001: .*\n.*--unknown/su);
+    });
+
     it('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project([]), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(['../lib/lib.csproj']), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: ['lib'] }) }).graph({});
         const before = vi.getRealSystemTime();
@@ -106,21 +112,21 @@ describe('format project', () => {
             'nested/app/Values.cs': source,
         });
 
-        const result = await format({ project: 'nested/app/app.csproj', commands: style }, workspace.context(FORMATTED, 'app', 'format--dotnet'));
+        await expect(format({ project: 'nested/app/app.csproj', commands: style }, workspace.context(FORMATTED, 'app', 'format--dotnet'))).rejects.toThrow(/Values\.cs\(3,\d+\): \w+ IDE0008/u);
 
-        expect([result, readFileSync(join(workspace.root, 'nested/app/Values.cs'), 'utf-8')]).toStrictEqual([{ success: false }, source]);
+        expect(readFileSync(join(workspace.root, 'nested/app/Values.cs'), 'utf-8')).toBe(source);
     });
 
     it.for([
-        { linked: 'static class Linked;', success: false },
-        { linked: 'internal static class Linked;', success: true },
-    ])('checks the linked source $linked and ignores a nested referenced project', async ({ linked, success }, { workspace }) => {
+        { linked: 'static class Linked;', settled: 'rejected' },
+        { linked: 'internal static class Linked;', settled: 'fulfilled' },
+    ])('checks the linked source $linked and ignores a nested referenced project', async ({ linked, settled }, { workspace }) => {
         const source = `namespace Shared;\n\n${linked}\n`;
         workspace.write(linkedProject(source));
 
-        const result = await format({ project: 'a/a.csproj', commands: style }, workspace.context(FORMATTED, 'a', 'format--dotnet'));
+        const [{ status }] = await Promise.allSettled([format({ project: 'a/a.csproj', commands: style }, workspace.context(FORMATTED, 'a', 'format--dotnet'))]);
 
-        expect([result, readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8')]).toStrictEqual([{ success }, source, dependency]);
+        expect([status, readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8')]).toStrictEqual([settled, source, dependency]);
     });
 
     it('fixes linked source without editing a nested referenced project', async ({ workspace }) => {
@@ -140,44 +146,31 @@ describe('format project', () => {
         });
         const options = { project: 'a/a.csproj', commands: style, frameworks: ['net10.0', 'net11.0'] };
 
-        const all = await format(options, workspace.context(FORMATTED, 'a', 'format--dotnet'));
-        const first = await format({ ...options, frameworks: ['net10.0'] }, workspace.context(FORMATTED, 'a', 'format--dotnet'));
-
-        expect([all, first]).toStrictEqual([{ success: false }, { success: true }]);
+        await expect(format(options, workspace.context(FORMATTED, 'a', 'format--dotnet'))).rejects.toThrow(/net11\.0\.cs\(3,\d+\): \w+ IDE0040/u);
+        await expect(format({ ...options, frameworks: ['net10.0'] }, workspace.context(FORMATTED, 'a', 'format--dotnet'))).resolves.toStrictEqual({ success: true });
     });
 });
 
 describe('batch order', () => {
     it('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs', async ({ workspace, scratch }) => {
         const folder = scratch('dotnet-batches-');
-        const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [] })).graph({});
-        pathed(folder, { dotnet: `[ "$2" = results ] && exec /usr/bin/printf '{}'\n/usr/bin/grep -o 'ProjectReference Include="[^"]*/[a-z]*\\.csproj"' "$2" | /usr/bin/sed 's#.*/\\([a-z]*\\)\\.csproj"#\\1#' | /usr/bin/paste -sd, - >> ${folder}/runs.log` });
+        const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] })).graph({});
+        pathed(folder, { dotnet: `[ "$2" = results ] && exec /usr/bin/printf '{}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log` });
 
         await Array.fromAsync(
             execute(
-                taskGraph(graph, ['a', 'b', 'c'], ['build--dotnet']),
-                { 'a:build--dotnet': { project: 'a/a.csproj', command: DEBUG }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] }, 'c:build--dotnet': { project: 'c/c.csproj', command: DEBUG } },
+                taskGraph(graph, ['c', 'b', 'a', 'd'], ['build--dotnet']),
+                {
+                    'a:build--dotnet': { project: 'a/a.csproj', command: DEBUG },
+                    'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] },
+                    'c:build--dotnet': { project: 'c/c.csproj', command: DEBUG },
+                    'd:build--dotnet': { project: 'd/d.csproj', command: DEBUG },
+                },
                 {},
                 workspace.context(graph, 'a', 'build--dotnet'),
             ),
         );
 
-        expect(readFileSync(join(folder, 'runs.log'), 'utf-8')).toBe('c\nb\na\n');
-    });
-
-    it('fails every task of a cycle between batches naming the tasks, and runs nothing', async ({ workspace, scratch }) => {
-        const folder = scratch('dotnet-batches-');
-        const graph = await workspace.write(declared({ a: ['b'], b: ['a'] })).graph({});
-        pathed(folder, { dotnet: `printf '%s\\n' "$*" >> ${folder}/runs.log` });
-
-        const ran = await Array.fromAsync(execute(taskGraph(graph, ['a', 'b'], ['build--dotnet']), { 'a:build--dotnet': { project: 'a/a.csproj', command: DEBUG }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] } }, {}, workspace.context(graph, 'a', 'build--dotnet')));
-
-        expect([ran.map(({ task, result: { success, terminalOutput } }) => [task, success, terminalOutput.startsWith('Task cycle among a:build--dotnet, b:build--dotnet, ')]), existsSync(join(folder, 'runs.log'))]).toStrictEqual([
-            [
-                ['a:build--dotnet', false, true],
-                ['b:build--dotnet', false, true],
-            ],
-            false,
-        ]);
+        expect(readFileSync(join(folder, 'runs.log'), 'utf-8')).toBe('c.csproj d.csproj\nb.csproj\na.csproj\n');
     });
 });

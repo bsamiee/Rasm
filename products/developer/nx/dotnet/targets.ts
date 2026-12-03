@@ -3,19 +3,16 @@ import { fileURLToPath } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/files';
-import { EXECUTORS, executors, PLATFORM, templated, type Verbs } from '@rasm/nx/inference';
+import { aggregated, type Anchor, EXECUTORS, executors, PLATFORM, templated } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
-import { Array, Config, Effect, FileSystem, Option, Record, Schema } from 'effect';
+import { Array, Option, Record, Schema } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DOTNET = executors(plugin.name, collection.executors);
-const CREDENTIAL = 'NUGET_API_KEY';
 const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll'));
-const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1' } as const;
-const dumping = Effect.flatMap(Effect.all([FileSystem.FileSystem, Config.option(Config.String('DOTNET_DbgMiniDumpName'))]), ([fs, named]) => Option.match(named, { onNone: () => Effect.void, onSome: (at) => fs.makeDirectory(dirname(at), { recursive: true }) }));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -57,134 +54,127 @@ class Node extends Schema.Opaque<Node>()(
 
 const metadata = (verb: string, description: string) => ({ description, help: { command: `dotnet ${verb} --help`, example: { args: ['--verbosity', 'detailed'] } } });
 
-const written = (...modes: readonly { readonly outputs: readonly string[] }[]) => Array.makeBy(Math.max(0, ...modes.map(({ outputs }) => outputs.length)), (index) => `{options.outputs.${index}}`);
-
-const targets = (node: Node, solution: (configuration: string) => Readonly<Record<string, string>>, listed: Option.Option<string>): Verbs => {
+const targets = (node: Node, closure: readonly Node[], listed: Option.Option<string>, anchor: Anchor) => {
     const root = dirname(node.file);
     const project = posix.join('{projectRoot}', basename(node.file));
-    const hashed = (upstream: NonNullable<TargetConfiguration['inputs']>[number], files: readonly string[], ...hosts: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
+    const verb = node.publishable ? 'publish' : 'build';
+    const hash = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
         'default',
-        upstream,
+        ...rows,
         ...node.bases.filter((base) => root !== '.' && inside(root)(base) && posix.relative(root, base) !== '').map((base) => `!${posix.join('{projectRoot}', posix.relative(root, base), '**')}`),
         { runtime: 'dotnet --version' },
         ...node.environment.map((env) => ({ env })),
         ...node.runtime.map((runtime) => ({ runtime })),
-        ...hosts,
         { externalDependencies: [] },
         ...files.map((input) => posix.join('{workspaceRoot}', input)),
         ...Option.toArray(listed).map((at) => ({ runtime: `git hash-object --no-filters --stdin-paths < ${quoteShellArg(at)}` })),
     ];
-    const [inputs, compiled, executed] = [hashed('^default', node.inputs), hashed('^default', node.inputs, PLATFORM), hashed({ dependentTasksOutputFiles: '**/*', transitive: true }, node.loaded, PLATFORM)];
-    const moded = <A extends object>(each: (mode: Node['evaluated']) => A) => ({ options: each(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), each(mode)] as const) });
-    const verb = node.publishable ? 'publish' : 'build';
-    const built = moded(({ configuration, outputs, published, documents }) => ({
-        project,
-        command: [verb, '--configuration', configuration],
-        outputs: [...outputs, ...published, ...documents],
-        solution: solution(configuration),
-    }));
-    const packed = moded(({ configuration, packed: folder }) => ({ project, command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(folder, '*.nupkg')] }));
-    const tested = moded(({ configuration }) => ({
-        commands: [
-            { command: line(['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`]), forwardAllArgs: false },
-            ...node.results.map((at) => ({ command: line(['node', '--eval', `const d = process.argv[1]; fs.existsSync(d) && fs.globSync('**/*.trx', { cwd: d }).forEach((f) => fs.rmSync(path.join(d, f)))`, posix.relative(root, at)]), forwardAllArgs: false })),
-            line(['dotnet', 'test', '--no-build', '--configuration', configuration]),
-        ],
-    }));
-    const formatted = (commands: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<string>>, description: string): TargetConfiguration => ({
-        executor: DOTNET.format,
-        options: { commands, project, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) },
-        dependsOn: ['build--dotnet'],
-        inputs,
-        metadata: metadata(Array.headNonEmpty(Array.headNonEmpty(commands)), description),
-    });
-    return {
-        build: {
-            dotnet: {
-                executor: DOTNET.build,
-                ...built,
-                outputs: written(built.options, ...Object.values(built.configurations)),
-                dependsOn: ['^build--dotnet', ...Array.match(node.implicit, { onEmpty: () => [], onNonEmpty: (projects) => [{ projects: [...projects], target: 'build--*' }] })],
-                cache: true,
-                inputs: compiled,
-                metadata: metadata(verb, `${node.publishable ? 'Builds and publishes' : 'Builds'} ${node.name} and its references in one MSBuild run with dotnet ${verb}, in configuration ${node.evaluated.configuration} unless the run names another the project declares`),
-            },
-        },
-        pack: {
-            ...(node.packable && {
-                dotnet: {
-                    executor: DOTNET.build,
-                    ...packed,
-                    outputs: written(packed.options, ...Object.values(packed.configurations)),
-                    dependsOn: ['build--dotnet'],
-                    cache: true,
-                    inputs: compiled,
-                    metadata: metadata('pack', `Packs the build build--dotnet wrote for ${node.name} into its PackageOutputPath with dotnet pack --no-build, which compiles nothing`),
-                },
-            }),
-        },
-        check: {
-            'dotnet-build': {
-                executor: 'nx:noop',
-                dependsOn: ['build--dotnet'],
-                inputs: compiled,
-                metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
-            },
-            'dotnet-format': {
-                ...formatted([['format', 'style', '--verify-no-changes']], `Fails on each IDE code style finding of warning severity or higher in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes run once per target framework, as no build runs IDE rules`),
-                cache: true,
-            },
-        },
-        test: {
-            ...(node.test && {
-                dotnet: {
-                    executor: 'nx:run-commands',
-                    options: { parallel: false, cwd: '{projectRoot}', ...tested.options },
-                    configurations: tested.configurations,
-                    dependsOn: ['build--dotnet'],
-                    cache: true,
-                    inputs: executed,
-                    outputs: [...node.results.map(templated(root)), posix.join('{projectRoot}', '{options.results-directory}')],
-                    metadata: metadata(
-                        'test',
-                        `Tests the build build--dotnet wrote for ${node.name} with dotnet test --no-build, after a locked restore of the project alone that fetches only packages the machine lacks and writes no lock file and after removing the TRX reports of the last run, which the test platform warns on overwriting, keeping its dumps, crash reports, and logs, cached under the binaries the builds wrote and the files loading the project reads, as sources and compiler settings reach the tests through those binaries alone`,
-                    ),
-                },
-            }),
-        },
-        fix: {
-            'dotnet-format': {
-                ...formatted(
-                    [
-                        ['format', 'style'],
-                        ['format', 'analyzers'],
-                    ],
-                    `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers, one task at a time, as concurrent runs editing a source file two projects compile keep the edits of one run alone`,
-                ),
-                parallelism: false,
-            },
-        },
-        attach: { ...(node.packable && { gh: { dependsOn: ['pack--dotnet'] } }) },
+    const configure = <A extends object>(state: (mode: Node['evaluated']) => A) => ({ options: state(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), state(mode)] as const) });
+    const compile = <A extends { readonly outputs: readonly string[] }>(state: (mode: Node['evaluated']) => A) => {
+        const { options, configurations } = configure((mode) => ({ project, ...state(mode) }));
+        return { executor: DOTNET.build, options, configurations, outputs: Array.makeBy(Math.max(...[options, ...Object.values(configurations)].map(({ outputs }) => outputs.length)), (index) => `{options.outputs.${index}}`), cache: true, inputs: hash(node.inputs, '^default', PLATFORM) };
     };
+    const format = { executor: DOTNET.format, options: { project, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) }, dependsOn: ['build--dotnet'], inputs: hash(node.inputs, '^default') };
+    return aggregated(
+        {
+            build: {
+                dotnet: {
+                    ...compile(({ configuration, outputs, published, documents }) => {
+                        const assigned = closure.map((each) => [each.file, Array.findFirst(each.declared, (mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()).pipe(Option.getOrElse(() => each.evaluated)).configuration, each.platform] as const);
+                        return {
+                            command: [verb, '--configuration', configuration],
+                            outputs: [...outputs, ...published, ...documents],
+                            solution: assigned.every(([, held]) => held === configuration) ? {} : Record.fromIterableWith(assigned, ([file, held, platform]) => [file, `${held}|${platform}`] as const),
+                        };
+                    }),
+                    dependsOn: ['^build--dotnet', ...Array.match(node.implicit, { onEmpty: () => [], onNonEmpty: (projects) => [{ projects: [...projects], target: 'build--*' }] })],
+                    metadata: metadata(verb, `${node.publishable ? 'Builds and publishes' : 'Builds'} ${node.name} and its references in one MSBuild run with dotnet ${verb}, in configuration ${node.evaluated.configuration} unless the run names another the project declares`),
+                },
+            },
+            pack: {
+                ...(node.packable && {
+                    dotnet: {
+                        ...compile(({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(packed, '*.nupkg')] })),
+                        dependsOn: ['build--dotnet'],
+                        metadata: metadata('pack', `Packs the build build--dotnet wrote for ${node.name} into its PackageOutputPath with dotnet pack --no-build, which compiles nothing`),
+                    },
+                }),
+            },
+            check: {
+                'dotnet-build': {
+                    executor: 'nx:noop',
+                    dependsOn: ['build--dotnet'],
+                    inputs: hash(node.inputs, '^default', PLATFORM),
+                    metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
+                },
+                'dotnet-format': {
+                    ...format,
+                    options: { ...format.options, commands: [['format', 'style', '--verify-no-changes']] },
+                    cache: true,
+                    metadata: metadata('format', `Fails on each IDE code style finding of warning severity or higher in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes run once per target framework, as no build runs IDE rules`),
+                },
+            },
+            test: {
+                ...(node.test && {
+                    dotnet: {
+                        executor: 'nx:run-commands',
+                        ...configure(({ configuration }) => ({
+                            parallel: false,
+                            cwd: '{projectRoot}',
+                            commands: [
+                                { command: line(['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`]), forwardAllArgs: false },
+                                ...node.results.map((at) => ({ command: line(['node', '--eval', `const d = process.argv[1]; fs.existsSync(d) && fs.globSync('**/*.trx', { cwd: d }).forEach((f) => fs.rmSync(path.join(d, f)))`, posix.relative(root, at)]), forwardAllArgs: false })),
+                                line(['dotnet', 'test', '--no-build', '--configuration', configuration]),
+                            ],
+                        })),
+                        dependsOn: ['build--dotnet'],
+                        cache: true,
+                        inputs: hash(node.loaded, { dependentTasksOutputFiles: '**/*', transitive: true }, PLATFORM),
+                        outputs: [...node.results.map(templated(root)), posix.join('{projectRoot}', '{options.results-directory}')],
+                        metadata: metadata(
+                            'test',
+                            `Tests the build build--dotnet wrote for ${node.name} with dotnet test --no-build, after a locked restore of the project alone that fetches only packages the machine lacks and writes no lock file and after removing the TRX reports of the last run, which the test platform warns on overwriting, keeping its dumps, crash reports, and logs, cached under the binaries the builds wrote and the files loading the project reads, as sources and compiler settings reach the tests through those binaries alone`,
+                        ),
+                    },
+                }),
+            },
+            fix: {
+                'dotnet-format': {
+                    ...format,
+                    options: {
+                        ...format.options,
+                        commands: [
+                            ['format', 'style'],
+                            ['format', 'analyzers'],
+                        ],
+                    },
+                    parallelism: false,
+                    metadata: metadata('format', `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers, one task at a time, as concurrent runs editing a source file two projects compile keep the edits of one run alone`),
+                },
+            },
+            attach: { ...(node.packable && { gh: { dependsOn: ['pack--dotnet'] } }) },
+        },
+        'dotnet',
+        anchor,
+        {
+            ...(node.packable &&
+                node.pushed && {
+                    'nx-release-publish': {
+                        executor: EXECUTORS.publish,
+                        options: { publish: ['dotnet', 'nuget', 'push', '--skip-duplicate'], credential: 'NUGET_API_KEY', flag: '--api-key' },
+                        dependsOn: ['pack--dotnet', '^nx-release-publish'],
+                        inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
+                        metadata: {
+                            technologies: ['dotnet', node.language],
+                            description: `Pushes the package pack--dotnet wrote for ${node.name} to the default push source NuGet resolves under the key NUGET_API_KEY holds with dotnet nuget push --skip-duplicate, and names NUGET_API_KEY and pushes nothing where it is unset`,
+                            help: { command: 'dotnet nuget push --help', example: { options: { dryRun: true } } },
+                        },
+                    },
+                }),
+        },
+    );
 };
-
-const publishing = (node: Node): Readonly<Record<string, TargetConfiguration>> =>
-    node.packable && node.pushed
-        ? {
-              'nx-release-publish': {
-                  executor: EXECUTORS.publish,
-                  options: { publish: ['dotnet', 'nuget', 'push', '--skip-duplicate'], credential: CREDENTIAL, flag: '--api-key' },
-                  dependsOn: ['pack--dotnet', '^nx-release-publish'],
-                  inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
-                  metadata: {
-                      technologies: ['dotnet', node.language],
-                      description: `Pushes the package pack--dotnet wrote for ${node.name} to the default push source NuGet resolves under the key ${CREDENTIAL} holds with dotnet nuget push --skip-duplicate, and names ${CREDENTIAL} and pushes nothing where it is unset`,
-                      help: { command: 'dotnet nuget push --help', example: { options: { dryRun: true } } },
-                  },
-              },
-          }
-        : {};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets, Tracking };
+export { ANALYZER, Node, targets, Tracking };

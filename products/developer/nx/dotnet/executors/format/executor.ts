@@ -1,10 +1,9 @@
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
-import plugin from '#/package.json' with { type: 'json' };
+import { Array, Config, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-class Format extends Schema.Opaque<Format>()(
+const execute = executor(
     Schema.Struct({
         commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray).annotate({ description: 'dotnet format subcommands and their switches, run in order, which the plugin infers' }),
         project: Schema.String.annotate({ description: 'Project file the commands run on' }),
@@ -17,21 +16,14 @@ class Format extends Schema.Opaque<Format>()(
         description:
             'Runs dotnet format commands in order on one project, once per target framework the options name, formatting the files of that project alone, linked files included, under a TMPDIR in CACHE_DIR where that is set, as .NET reads TMPDIR on Unix and the MSBuild build host of Roslyn leaves the socket of its named pipe there',
     }),
-) {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const execute = executor(Format, function* ({ commands, project, frameworks = [], __unparsed__: words }, { root }) {
-    const [path, fs, cache] = yield* Effect.all([Path.Path, FileSystem.FileSystem, Config.option(Config.String('CACHE_DIR'))]);
-    const tmpdir = Option.map(cache, (folder) => path.join(folder, plugin.name));
-    yield* Effect.forEach(Option.toArray(tmpdir), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
-    const env = Option.match(tmpdir, { onNone: () => ({}), onSome: (TMPDIR) => ({ TMPDIR }) });
-    const selected = Array.match(frameworks, { onEmpty: () => [[]], onNonEmpty: (named) => named.map((framework) => ['--framework', framework]) });
-    const invocations = Array.cartesianWith(commands, selected, (command, selection) => ['dotnet', ...command, path.resolve(root, project), ...selection, ...words] as const);
-    const [, failed] = yield* Effect.partition(invocations, (argv) => spawned(argv, { cwd: root, env }));
-    yield* Effect.forEach(failed, ({ message }) => Console.log(message), { discard: true });
-    return Array.isReadonlyArrayEmpty(failed);
-});
+    function* ({ commands, project, frameworks = [], __unparsed__: words }, { root }) {
+        const [path, fs, cache] = yield* Effect.all([Path.Path, FileSystem.FileSystem, Config.option(Config.String('CACHE_DIR'))]);
+        const env = Option.match(cache, { onNone: () => ({}), onSome: (folder) => ({ TMPDIR: path.join(folder, 'dotnet-format') }) });
+        yield* Effect.forEach(Object.values(env), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
+        const selections = frameworks.length === 0 ? [[]] : frameworks.map((framework) => ['--framework', framework]);
+        yield* Effect.validate(Array.cartesian(commands, selections), ([command, selection]) => spawned(['dotnet', ...command, project, ...selection, ...words], { cwd: root, env }), { discard: true });
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

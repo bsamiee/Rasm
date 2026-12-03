@@ -11,7 +11,7 @@ import { CommandLine } from 'effect/process';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
-import { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets } from '#/targets';
+import { ANALYZER, Node, targets } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,6 +19,7 @@ const PROJECTS = ['.csproj', '.fsproj', '.vbproj'];
 const FILES = `**/*{${[...PROJECTS, '.slnx', '.sln'].join(',')}}`;
 const SIDES = combineGlobPatterns(['*{.props,.targets}', 'global.json', 'Directory.Build.rsp', 'nuget.config', 'NuGet.config', 'NuGet.Config'].map((file) => `**/${file}`));
 const PLATFORMS: Readonly<Record<string, NodeJS.Platform>> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
+const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1' } as const;
 const SOURCE = format({ dir: dirname(dirname(ANALYZER)), name: parse(ANALYZER).name, ext: '.csproj' });
 const SUMS = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '.sha256' });
 
@@ -84,8 +85,8 @@ const ready = Effect.fnUntraced(function* (workspaceRoot: string, matched: reado
 
 const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
     const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
-    const seconds = yield* Timeout;
-    yield* dumping;
+    const [fs, seconds, dumps] = yield* Effect.all([FileSystem.FileSystem, Timeout, Config.option(Config.String('DOTNET_DbgMiniDumpName'))]);
+    yield* Effect.forEach(Option.toArray(dumps), (at) => fs.makeDirectory(dirname(at), { recursive: true }), { discard: true });
     const report = yield* spawned(argv, { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(matched.join('\n'))), detached: undefined, forceKillAfter: '100 millis' }).pipe(
         Effect.timeoutOrElse({ duration: Duration.seconds(seconds), orElse: () => new Cause.UnknownError(seconds, `${CommandLine.display(argv)} ran past ${Duration.format(Duration.seconds(seconds))}, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds`) }),
         Effect.flatMap(Schema.decodeEffect(Reported)),
@@ -120,11 +121,6 @@ const releasable = (node: Node) => node.versioned && (node.packable || node.publ
 
 const listing = (workspaceRoot: string, node: Node) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'dotnet-external', `${hashArray([node.file])}.txt`);
 
-const solution = (closure: readonly Node[]) => (configuration: string) => {
-    const assigned = closure.map((each) => [each.file, [each.evaluated, ...each.declared].find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase())?.configuration ?? each.evaluated.configuration, each.platform] as const);
-    return assigned.every(([, held]) => held === configuration) ? {} : Record.fromIterableWith(assigned, ([file, held, pair]) => [file, `${held}|${pair}`] as const);
-};
-
 const projected = (nodes: readonly Node[], anchor: Anchor) => {
     const placed = Record.fromEntries(nodes.map((node, index) => [dirname(node.file), { index, released: releasable(node) }] as const));
     const referenced = Graph.fromSnapshot({
@@ -145,7 +141,7 @@ const projected = (nodes: readonly Node[], anchor: Anchor) => {
             root: dirname(node.file),
             name: node.name,
             metadata: { technologies: ['dotnet', node.language] },
-            targets: aggregated(targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && hosted(node) }, solution(closure), listed), 'dotnet', anchor, publishing(node)),
+            targets: targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && hosted(node) }, closure, listed, anchor),
             ...(releasable(node) && { release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { manifest: basename(node.file), releases: Array.dedupeWith(carried(node), Equivalence.mapInput(Equivalence.String, Struct.get('unshipped'))) } } } }),
             ...(tags.length > 0 && { tags }),
         };
