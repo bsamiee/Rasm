@@ -20,6 +20,11 @@
                 "type": "string"
             }
         },
+        "graphed": {
+            "type": "boolean",
+            "enum": [true],
+            "description": "Fails where a configure lists a project the graph of the run lacks, as the run selected none of its tasks"
+        },
         "__unparsed__": {
             "type": "array",
             "description": "Words after -- of the run, appended after the configured arguments",

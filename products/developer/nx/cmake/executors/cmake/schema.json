@@ -77,11 +77,6 @@
             "additionalProperties": true,
             "description": "Packs the built project with cpack"
         },
-        "fixes": {
-            "type": "boolean",
-            "enum": [true],
-            "description": "Builds the targets in a tree of their own under clang-tidy-fixes of the build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format"
-        },
         "__unparsed__": {
             "type": "array",
             "description": "Words after -- of the run, appended after the configured arguments",
@@ -98,5 +93,5 @@
     "required": ["tree", "configure"],
     "additionalProperties": true,
     "title": "Cmake",
-    "description": "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build, runs the project's tests with ctest, installs it with cmake --install, or packs it with cpack under a package preset, or builds the targets in a tree of its own under clang-tidy-fixes with clang-tidy fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command"
+    "description": "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build, runs the project's tests with ctest, installs it with cmake --install, or packs it with cpack under a package preset, words after -- reaching the last command"
 }

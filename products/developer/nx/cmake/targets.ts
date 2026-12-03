@@ -47,13 +47,28 @@ const edges = ({ configurations }: Entry) =>
 
 const varied = <R extends Row, A>(rows: readonly R[], each: (row: R) => A) => Option.map(Array.head(rows), (first) => ({ options: each(first), configurations: Record.fromIterableWith(rows, (row) => [row.configuration.name, each(row)] as const), defaultConfiguration: first.configuration.name }));
 
-const memberProject = ({ tree, presets, planned, configures, configurations }: Entry, { name, root }: { readonly name: string | undefined; readonly root: string }, rows: readonly Row[], { outputPath }: Options, declared: Stated, context: CreateNodesContext, anchor: Anchor): Option.Option<ProjectConfiguration> => {
+const lintPresets = ({ configure, build }: Configuration) => ({ configure, ...(build !== undefined && { build }) });
+
+const tasked = ({ configurations }: Entry, root: string, rows: readonly Row[]) => {
     const contained = rows.filter(({ configuration }) => inside('.')(configuration.folder));
-    const building = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayEmpty(configuration.tidy) && (Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts))));
+    return {
+        building: preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayEmpty(configuration.tidy) && (Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts)))),
+        linted: contained.filter(({ member, configuration }) => configuration.tidy.some(({ language }) => member.languages.includes(language))),
+        tested: contained.flatMap((row) => Array.fromNullishOr(row.member.tested ? row.configuration.test : undefined).map((preset) => ({ ...row, preset }))),
+        manifests: Array.dedupe(configurations.flatMap(({ manifest, owner }) => Array.fromNullishOr(owner === root ? manifest : undefined))),
+    };
+};
+
+const listed = (entry: Entry) =>
+    grouped(entry)
+        .filter((rows) => rows.some(({ member }) => member.hasAbstractTargets) || Object.values(tasked(entry, Array.headNonEmpty(rows).member.root, rows)).some(Array.isReadonlyArrayNonEmpty<unknown>))
+        .map((rows) => Array.headNonEmpty(rows).member.root);
+
+const memberProject = (entry: Entry, { name, root }: { readonly name: string | undefined; readonly root: string }, rows: readonly Row[], { outputPath }: Options, declared: Stated, context: CreateNodesContext, anchor: Anchor): Option.Option<ProjectConfiguration> => {
+    const { tree, presets, planned, configures, configurations } = entry;
+    const { building, linted, tested, manifests } = tasked(entry, root, rows);
     const configured = (row: Row) => ({ tree, configure: row.configuration.configure });
     const built = (row: Row) => ({ ...configured(row), ...(Array.isReadonlyArrayNonEmpty(row.member.targets) && { build: row.configuration.build === undefined ? {} : { preset: row.configuration.build } }) });
-    const linted = preferred(contained.filter(({ member, configuration }) => configuration.tidy.some(({ language }) => member.languages.includes(language))));
-    const manifests = Array.dedupe(configurations.flatMap(({ manifest, owner }) => Array.fromNullishOr(owner === root ? manifest : undefined)));
     const packing = Array.dedupeWith(
         building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))),
         (left, right) => left.preset === right.preset,
@@ -70,7 +85,11 @@ const memberProject = ({ tree, presets, planned, configures, configurations }: E
             ),
         ),
     );
-    const tested = contained.flatMap((row) => Array.fromNullishOr(row.member.tested ? row.configuration.test : undefined).map((preset) => ({ ...row, preset })));
+    const tidied = Option.map(Option.liftPredicate(linted, Array.isArrayNonEmpty), (held) => ({
+        options: { tree, presets: held.map(({ configuration }) => lintPresets(configuration)) },
+        configurations: Record.fromIterableWith(held, ({ configuration }) => [configuration.name, { presets: [lintPresets(configuration)] }] as const),
+    }));
+    const configuring = root === tree ? configures : [];
     const tools: Verbs = {
         build: Record.getSomes({
             cmake: Option.map(
@@ -89,29 +108,37 @@ const memberProject = ({ tree, presets, planned, configures, configurations }: E
             ),
         }),
         check: Record.getSomes({
-            'clang-tidy': Option.map(varied(linted, built), (row): TargetConfiguration => ({
-                executor: CMAKE.cmake,
-                ...row,
+            cmake: Option.map(Option.liftPredicate(configuring, Array.isReadonlyArrayNonEmpty), (held): TargetConfiguration => ({
+                executor: CMAKE.configure,
+                options: { tree, presets: held, graphed: true },
+                parallelism: false,
+                inputs: [...Array.dedupe([...presets, ...configurations.flatMap(({ inputs, globs }) => [...inputs, ...globs])]).map(templated('.')), { externalDependencies: [] }],
+                metadata: { description: 'Configures the tree of each available configure preset in turn with cmake --preset, and fails where one lists a project the graph of the run lacks, as the run selected none of its tasks', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
+            })),
+            'clang-tidy': Option.map(tidied, (varying): TargetConfiguration => ({
+                executor: CMAKE['clang-tidy'],
+                ...varying,
                 cache: true,
                 parallelism: false,
                 inputs: [...SOURCES, ...configs.map(templated('.')), ...programs.map((program) => ({ runtime: line([program, '--version']) }))],
-                metadata: { description: `Configures the tree of a configure preset setting CMAKE_<LANG>_CLANG_TIDY with cmake --preset, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } },
+                metadata: {
+                    description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`,
+                    help: { command: 'cmake --build', example: { args: ['--verbose'] } },
+                },
             })),
         }),
         fix: Record.getSomes({
-            'clang-tidy': Option.map(
-                varied(linted, (row) => ({ ...built(row), fixes: true })),
-                (row): TargetConfiguration => ({
-                    executor: CMAKE.cmake,
-                    ...row,
-                    parallelism: false,
-                    inputs: SOURCES,
-                    metadata: {
-                        description: `Configures the tree of a configure preset setting CMAKE_<LANG>_CLANG_TIDY with cmake --preset, then a tree of its own under its build folder, with clang-tidy findings as warnings and fixes exported through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, builds the targets of ${name} there, and applies the fixes with clang-apply-replacements --format`,
-                        help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } },
-                    },
-                }),
-            ),
+            'clang-tidy': Option.map(tidied, ({ options, configurations: varying }): TargetConfiguration => ({
+                executor: CMAKE['clang-tidy'],
+                options: { ...options, fixes: true },
+                configurations: varying,
+                parallelism: false,
+                inputs: SOURCES,
+                metadata: {
+                    description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then a tree of its own under its build folder, with clang-tidy findings as warnings and fixes exported through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, builds the targets of ${name} there, and applies the fixes with clang-apply-replacements --format`,
+                    help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } },
+                },
+            })),
         }),
         test: Record.getSomes({
             ctest: Option.map(
@@ -166,7 +193,7 @@ const memberProject = ({ tree, presets, planned, configures, configurations }: E
                 }),
             ),
         }),
-        typegen: Array.match(root === tree ? configures : [], {
+        typegen: Array.match(configuring, {
             onEmpty: () => ({}),
             onNonEmpty: (held) => ({
                 cmake: {
@@ -211,4 +238,4 @@ const memberProject = ({ tree, presets, planned, configures, configurations }: E
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { edges, grouped, memberProject, Options };
+export { edges, grouped, listed, memberProject, Options };

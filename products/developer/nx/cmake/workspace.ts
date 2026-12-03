@@ -84,7 +84,12 @@ const Target = Schema.fromJsonString(
         interfaceSources: Sourced,
     }),
 );
-const Inputs = Schema.fromJsonString(Schema.Struct({ inputs: Schema.Array(Schema.Struct({ path: Schema.String, isGenerated: Schema.optionalKey(Schema.Boolean), isCMake: Schema.optionalKey(Schema.Boolean) })) }));
+const Inputs = Schema.fromJsonString(
+    Schema.Struct({
+        inputs: Schema.Array(Schema.Struct({ path: Schema.String, isGenerated: Schema.optionalKey(Schema.Boolean), isCMake: Schema.optionalKey(Schema.Boolean) })),
+        globsDependent: Schema.Struct({ expression: Schema.String, recurse: Schema.optionalKey(Schema.Boolean), relative: Schema.optionalKey(Schema.String), paths: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+    }),
+);
 const Toolchains = Schema.fromJsonString(Schema.Struct({ toolchains: Schema.Array(Schema.Struct({ language: Schema.String })) }));
 const Cache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })) }));
 const Tests = Schema.fromJsonString(Schema.Struct({ backtraceGraph: Backtraced, tests: Schema.Array(Schema.Struct({ backtrace: Schema.optionalKey(Schema.Int) })) }));
@@ -439,6 +444,11 @@ const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { r
         yield* Effect.filter(members.filter(({ directory }) => packed.has(directory)).map(Struct.get('root')), (root) => Effect.flatMap(fs.readFileString(join(workspaceRoot, root, MANIFEST)), (text) => Effect.isSuccess(findVersion(text, posix.join(root, MANIFEST)))), { concurrency: 'unbounded' }),
     );
     const inputs = Array.dedupe(reading.files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned);
+    const globs = Array.dedupe(
+        (reading.files.globsDependent ?? [])
+            .filter(({ relative: base, paths }) => Array.isReadonlyArrayEmpty(paths) || paths.some((path) => inputs.includes(scope.source(join(...Array.fromNullishOr(base), path)))))
+            .map(({ expression, recurse }) => scope.source(recurse === true ? join(dirname(expression), '**', basename(expression)) : expression)),
+    ).filter(scope.owned);
     const ports = Option.toArray(reading.vcpkg).flatMap(({ installed, ports: listed }) =>
         listed.map(({ name, root, artifacts }) => ({
             name,
@@ -461,6 +471,7 @@ const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { r
         folder: scope.folder,
         tidy: reading.tidy,
         inputs,
+        globs,
         manifest: Option.getOrUndefined(
             Option.filter(
                 Option.map(reading.manifest, (folder) => scope.source(join(folder, REGISTRY.manifest))),

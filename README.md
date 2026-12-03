@@ -188,7 +188,7 @@ Suites sit in `tests/` except where their tool fixes the place:
 - Projects needing no host run on every platform, and tags `os:<platform>` and `host:<host>` mark projects a toolchain, framework, or host limits, C++ aside
 - C++ projects take an Nx configuration per available workflow preset holding them (`nx test <project> -c asan`) and no `os:` tag
 - Preset conditions decide each OS's available workflows, and `xcode` configures on macOS alone
-- C++ targets default to their first workflow holding the project's tests, else their first
+- C++ targets default to their first workflow holding the project's tests, else their first, and clang-tidy targets to every lint workflow holding it
 
 Rhino suites boot Rhino once per test process, one run per machine, as concurrent processes opening views on one Cloud Zoo license each raise a prompt:
 - Local runs on a machine with Rhino open views, or none under `nx test <project> -c headless`, in a scratch profile seeded with license files

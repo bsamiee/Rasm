@@ -1,10 +1,6 @@
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Option, Path, Predicate, Schema } from 'effect';
-import { configure, flag, launched, targeted } from '#/workspace';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const FIXES = 'clang-tidy-fixes';
+import { Array, Effect, FileSystem, Path, Predicate, Schema } from 'effect';
+import { configure, targeted } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,23 +31,20 @@ const Cmake = Schema.Struct({
             archives: Schema.String.annotate({ description: 'Folder the archives go to, relative to the workspace root, emptied before cpack runs' }),
         }),
     ).annotate({ description: 'Packs the built project with cpack' }),
-    fixes: Schema.optionalKey(Schema.Literal(true)).annotate({
-        description: `Builds the targets in a tree of their own under ${FIXES} of the build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format`,
-    }),
     __unparsed__: Words,
 }).annotate({
     title: 'Cmake',
-    description: `Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build, runs the project's tests with ctest, installs it with cmake --install, or packs it with cpack under a package preset, or builds the targets in a tree of its own under ${FIXES} with clang-tidy fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command`,
+    description: "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build, runs the project's tests with ctest, installs it with cmake --install, or packs it with cpack under a package preset, words after -- reaching the last command",
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Cmake, function* ({ tree, configure: preset, build, test, install, package: packed, fixes, __unparsed__: words }, context) {
+const execute = executor(Cmake, function* ({ tree, configure: preset, build, test, install, package: packed, __unparsed__: words }, context) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const cwd = path.join(context.root, tree);
     const ran = (argv: Array.NonEmptyReadonlyArray<string>, last: boolean) => spawned(Array.appendAll(argv, last ? words : []), { cwd, stdout: 'inherit', stderr: 'inherit' });
     yield* Effect.forEach(Array.fromNullishOr(packed), ({ archives }) => fs.remove(path.join(context.root, archives), { recursive: true, force: true }), { discard: true });
-    const folder = yield* configure(context.root, tree, preset, [build, test, install, packed, fixes].every(Predicate.isUndefined) ? words : []);
+    const folder = yield* configure(context.root, tree, preset, [build, test, install, packed].every(Predicate.isUndefined) ? words : []);
     const targets = build === undefined ? [] : yield* targeted(context.root, folder, context.project.data.root);
     const steps: readonly Array.NonEmptyReadonlyArray<string>[] = [
         ...Array.match(targets, { onEmpty: () => [], onNonEmpty: (named) => [['cmake', '--build', ...(build?.preset === undefined ? [folder] : ['--preset', build.preset]), '--target', ...named] as const] }),
@@ -59,16 +52,7 @@ const execute = executor(Cmake, function* ({ tree, configure: preset, build, tes
         ...Array.fromNullishOr(install).map(({ directory }) => ['cmake', '--install', path.join(context.root, directory)] as const),
         ...Array.fromNullishOr(packed).map(({ preset: named, config, archives }) => ['cpack', '--preset', named, '--config', path.join(context.root, config), '-B', path.dirname(path.join(context.root, config)), '-D', `CPACK_OUTPUT_FILE_PREFIX=${path.join(context.root, archives)}`] as const),
     ];
-    yield* fixes === undefined
-        ? Effect.forEach(steps, (argv, index) => ran(argv, index === steps.length - 1), { discard: true })
-        : Effect.gen(function* () {
-              const [fixing, exported] = [path.join(folder, FIXES), path.join(folder, FIXES, 'fixes')];
-              const launchers = yield* launched(folder);
-              yield* ran(['cmake', '--preset', preset, '-B', fixing, ...launchers.flatMap(({ variable, launcher }) => [`-D${variable}=${launcher.join(';')};--warnings-as-errors=-*`, `-D${variable}_EXPORT_FIXES_DIR=${exported}`])], false);
-              yield* Effect.when(ran(['cmake', '--build', fixing, '--target', ...targets], false), Effect.succeed(Array.isReadonlyArrayNonEmpty(targets)));
-              yield* fs.makeDirectory(exported, { recursive: true });
-              yield* ran(['clang-apply-replacements', '--format', ...Option.toArray(Array.findFirst(launchers, ({ launcher }) => flag(launcher, 'format-style'))).map((style) => `--style=${style}`), '--remove-change-desc-files', exported], true);
-          });
+    yield* Effect.forEach(steps, (argv, index) => ran(argv, index === steps.length - 1), { discard: true });
     return { success: true };
 });
 

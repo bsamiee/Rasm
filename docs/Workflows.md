@@ -43,7 +43,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, as `rust-toolchain.toml` names no `targets` and no other machine compiles a `cfg(windows)` branch
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
 - Plugin `@rasm/nx-cmake` tags each C++ project with a build or clang-tidy target `technology:cmake` and none by OS, and rows `macOS` and `Windows` add each tagged project their graph holds
-- Row `macOS` alone holds `xcode` family projects, and builds and tests them under default configuration `xcode` and checks them under `xcode-lint`
+- Row `macOS` alone holds `xcode` family projects, and target `check` lints each C++ project under every lint workflow holding it
 - Rows setting `cmake` run `build--cmake` and `test--ctest` again per configuration a C++ project of their graph holds beside its default
 - Row `Windows` configures the `llvm` family and holds no C++ project, as `rasm-rhino` builds on macOS and its runtime headers write through POSIX
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
