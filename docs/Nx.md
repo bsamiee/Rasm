@@ -38,8 +38,7 @@ Task hash contents:
 - Plugins name files a tool loads from below a project folder by `{workspaceRoot}`, as no plugin sees projects another plugin infers there
 - Each task hashes its project's root, tags, named inputs, and each target's name, executor, outputs, options, configurations, and parallelism
 - Dependency and executor projects whose inputs a task hashes add their root, tags, named inputs, and targets to its hash
-- Tasks hash executor project files for `@nx/` and `@nrwl/` executors alone, and other workspace executors through an input naming their project
-- Tasks hash their executor's workspace package and that package's direct workspace dependencies
+- Tasks hash executor packages for `@nx/` and `@nrwl/` executors alone, and `infer` adds each module other executors load to their targets' inputs
 - Target `dependsOn` and inputs stay out of other tasks' hashes
 - Inputs belong to a target and never to a configuration, and a task hash holds its configuration name and overrides
 - Runtime inputs hash a command's stdout and stderr whatever its exit code, so a probe a host cannot run hashes its refusal
