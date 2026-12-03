@@ -66,6 +66,11 @@ public sealed class MacGuardTests : CSharpCodeFixVerifier<MacGuardAnalyzer, Empt
                 return mac ? [] : Environment.GetCommandLineArgs();
             }
 
+            internal static string[] Negated() {
+                bool other = !OperatingSystem.IsMacOS();
+                return other ? Environment.GetCommandLineArgs() : [];
+            }
+
             internal static Action? Deferred(RhinoView view) => HostUtils.RunningOnWindows ? () => view.Floating = false : null;
 
             internal static void Floated(RhinoView view, bool floating) {

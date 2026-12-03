@@ -34,10 +34,14 @@ public sealed class NullForgivingTests : CSharpCodeFixVerifier<NullForgivingAnal
     }
 
     [Fact]
-    public Task StaysSilentWhenHostSignatureTakesResultOrResultIsNotNullable() => VerifyAnalyzerAsync(
+    public Task ReportsValueParameterOfAHostSignatureButNotItsReturnOrOutParameterOrAResultThatIsNotNullable() => VerifyAnalyzerAsync(
         """
         internal interface INamed {
             string Name();
+
+            bool Find(out string name);
+
+            string Rename(string name);
         }
 
         internal sealed class Named : INamed {
@@ -48,6 +52,16 @@ public sealed class NullForgivingTests : CSharpCodeFixVerifier<NullForgivingAnal
             public string Name() => Found()!;
 
             public override string ToString() => Found()!;
+
+            public bool Find(out string name) {
+                name = Found()!;
+                return true;
+            }
+
+            public string Rename(string name) {
+                name = {|RASM3105:Found()!|};
+                return name;
+            }
 
             internal static string Read() => Known()!;
         }

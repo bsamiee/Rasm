@@ -62,6 +62,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
                     && Unlifted(operation.Syntax) is { } value
                     && operation.SemanticModel?.ClassifyConversion(value, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { Parameters: { Length: 1 } sources } conversion }
                     && SymbolEqualityComparer.Default.Equals(sources[0].Type, parameter.Type)
+                    && !Inferred(operation)
                     && Scope(operation.Syntax) is { } scope
                     ? (operation, target, conversion, value, scope)
                     : null;
@@ -92,6 +93,21 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
             CastExpressionSyntax cast => cast.Expression,
             _ => null,
         };
+
+    private static bool Inferred(IOperation lift) {
+        IOperation? consumer = Consumer(lift);
+        if (consumer is IReturnOperation { Parent: IBlockOperation { Parent: IAnonymousFunctionOperation function } } && Sole(function.Body) == lift)
+            consumer = Consumer(function) is IDelegateCreationOperation creation ? Consumer(creation) : null;
+        return consumer switch {
+            IVariableInitializerOperation { Parent.Syntax: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Type.IsVar: true } } } => true,
+            IArgumentOperation { Parent: IInvocationOperation { TargetMethod: { IsGenericMethod: true } method } call, Parameter: { } parameter }
+                when call.Syntax is InvocationExpressionSyntax { Expression: not (GenericNameSyntax or MemberAccessExpressionSyntax { Name: GenericNameSyntax }) }
+                && (method.ReducedFrom ?? method).OriginalDefinition is { } definition
+                && definition.Parameters[parameter.Ordinal + (method.ReducedFrom is null ? 0 : 1)] is var held =>
+                definition.TypeParameters.Any(type => Mentions(held.Type, type) && !definition.Parameters.Any(other => !SymbolEqualityComparer.Default.Equals(other, held) && Mentions(other.Type, type))),
+            _ => false,
+        };
+    }
 
     private static SyntaxNode? Scope(SyntaxNode node) {
         while (node.Ancestors().FirstOrDefault(static held => held is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or MemberDeclarationSyntax or AttributeSyntax) is AnonymousFunctionExpressionSyntax callback) node = callback;
