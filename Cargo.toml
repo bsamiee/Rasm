@@ -605,7 +605,7 @@ plotly = "0.14.1"                                                               
 
 # --- [DOCUMENTS]
 
-calamine         = "0.38.0"                                                                                                    # XLSX, XLSB, XLS, and ODS reading, `dates` adds chrono beside jiff, and ODS writing waits on a spreadsheet-ods release linking the catalog's zip, the newest linking an older zip and naming chrono `TimeDelta` in its cell values
+calamine         = "0.39.0"                                                                                                    # XLSX, XLSB, XLS, and ODS reading, `dates` adds chrono beside jiff, and ODS writing waits on a spreadsheet-ods release linking the catalog's zip, the newest linking an older zip and naming chrono `TimeDelta` in its cell values
 chromiumoxide    = "0.9.1"                                                                                                     # HTML printed to PDF through Chromium
 docx-rs          = "0.4.22"                                                                                                    # DOCX reading and writing
 hayro            = "0.9.0"                                                                                                     # PDF pages rasterized into caller render contexts
