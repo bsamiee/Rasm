@@ -75,7 +75,11 @@ Answers lead with rows of what any session did since the previous call, then row
 
 ## [04]-[BREAKPOINTS]
 
-Give a source `file` and either `line` or `statement` when launching, attaching, or adding a line breakpoint. Call `breakpoints` with no edits to list states and armed exception filters.
+Call `breakpoints` with no edits to list states, stop counts, and declared exception filters. Give one form per breakpoint:
+- `file` with `line` or `statement` -> source line, `column` picking one function of a line holding more in JavaScript and C#
+- `function` -> entry of a named function, where the adapter declares function breakpoints
+- `watch` with the `reference` of its scope or value -> write or read of a variable in native code, its watch dropped once the process ends
+- `exceptions` with a `condition` -> exception type in Python, expression where the adapter takes one
 
 Breakpoint states and the next action:
 - `bound` -> adapter accepted the line, no proof that a loaded copy of the code runs it

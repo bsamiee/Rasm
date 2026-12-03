@@ -113,7 +113,7 @@ Value facts:
 
 - `hit` takes an integer alone: `"3"` stops at the third hit and every later one, and another form stops at every hit
 - `log` prints its `{<expression>}` values as `[console]` output lines with no stop
-- Repl `watchpoint set variable <name>` stops as `data breakpoint` at the next write, and `watchpoint delete` removes it
+- `breakpoints` `add` `{"watch": "<name>", "reference": <n>, "access": "write"}` stops at each write to a variable of the scope or value ref names
 - Repl `image lookup -n <function>` names the binary, file, and line holding a symbol
 - Locals take a new value through `value` with `reference` of the `Locals` scope `read {"of": "scopes"}` lists, or repl `expression <name> = <value>`
 

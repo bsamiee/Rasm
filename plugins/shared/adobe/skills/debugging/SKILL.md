@@ -18,7 +18,7 @@ Each question takes one route:
 | [INDEX] | [QUESTION]                                    | [ROUTE]                                 |
 | :-----: | :-------------------------------------------- | :-------------------------------------- |
 |  [01]   | Wrong value or exception in a UXP plug-in     | Plug-in session on the TypeScript line  |
-|  [02]   | Wrong value in a UXP script                   | `runScript` session, its hold released  |
+|  [02]   | Wrong value in a UXP script                   | Script session on its source line       |
 |  [03]   | Fixed source not running in the host          | Reload, then a stop on the fixed line   |
 |  [04]   | Plug-in silent, no stop, no answer            | Host logs before any theory             |
 |  [05]   | Host hangs, crashes, or quits                 | Sample or crash report, then host facts |
@@ -44,7 +44,7 @@ UXP Developer Tools (UDT) runs the UXP developer service on `127.0.0.1:<port>`, 
 - Service sends `didCompleteConnection`, then `didAddRuntimeClient {id, app}` per host, `app` holding `appId` (the manifest `host.app` value), `appName`, `appVersion`, `uxpVersion`, and `supportedFeatures`
 - Clients send `{"command": "proxy", "clientId": <id>, "requestId": <n>, "message": {"command": "Plugin", "action": "<action>"}}` with the action's fields in `message`
 - Replies carry `{"command": "reply", "requestId": <n>}` with result fields or an `error`
-- `load` with `"params": {"provider": {"type": "disk", "path": "<build>"}}` and `"breakOnStart": false` answers `pluginSessionId`
+- `load` with `"params": {"provider": {"type": "disk", "path": "<build>"}}` and `"breakOnStart": false` answers `pluginSessionId`, as a host held in its start-up frame crashes
 - `debug`, `reload`, and `unload` take `pluginSessionId`, and `debug` answers `wsdebugUrl` as `ws=127.0.0.1:<port>/socket/cdt/<session>`
 - Service sends `hostAppLog {details: {level, message, appInfo}}` per UXP log line of each host, `didPluginUnloaded {plugin}` when a host drops a plug-in, and `didRemoveRuntimeClient` when a host leaves
 
@@ -61,19 +61,17 @@ Service rules:
 ## [04]-[UXP_SESSION]
 
 Sessions run in order:
-1. Send `load`, then `debug`, over `/socket/cli`, and take `wsdebugUrl` with `ws=` replaced by `ws://` as the debugger URL
-2. `session` `attach` with language `javascript`, `websocket` set to the debugger URL, breakpoints in the `.ts` sources, and `settings` `{"cwd": "<build>"}`, where js-debug resolves relative map sources
-3. Breakpoints read `bound` on their TypeScript line. Rebuild to reload a plug-in with `pending` breakpoints
-4. Trigger the code by its real entry: a menu command, a panel action, a tool call reaching the plug-in, or a host event
-5. `resume` `wait` answers a stop on the TypeScript line
+1. `session` `attach` with `uxp` `<build>` and breakpoints in the `.ts` sources loads the plug-in, and the session's end unloads it
+2. Breakpoints read `bound` on their TypeScript line, and a load failure prints as `[stderr] Uncaught Error` output
+3. Trigger the code by its real entry: a menu command, a panel action, a tool call reaching the plug-in, or a host event
+4. `resume` `wait` answers a stop on the TypeScript line
 
 Session facts:
-- Hosts report no script parsed while no debugger was attached, so a plug-in loaded with none binds breakpoints after its next reload
+- Hosts report no script parsed while no debugger was attached, so a plug-in another client loaded binds breakpoints after its next reload
 - Stopped plug-ins hold their host's JavaScript thread, so a tool call that reached the breakpoint answers after `resume`
 - `evaluate` runs at a stop alone, as UXP finds no execution context outside one
 - Stops read named scalars and plain variables: InDesign crashes on a listing of `app` prototype getters, After Effects on an expanded `selectedProperties`
 - Development loads replace every instance of one id, installed or loaded earlier, logging `Devtools: Removing existing plugin with id <id>`
-- Direct loads take `breakOnStart` false, as js-debug's start-up probes crash a host held in its start-up frame
 - Installed plug-ins take no debugger session and bind none of their map sources, so debugging runs a development load of the build
 - InDesign closes debugger sessions before it calls panel unload handlers, so a breakpoint in `hide` or `destroy` never pauses
 
@@ -81,14 +79,13 @@ Session facts:
 
 Development loads run new code with no relaunch, and installed plug-ins at the next host launch alone. Reloads run in order:
 1. Rebuild, then `rg -c '<changed text>' <build>/main.js` counts the changed source
-2. Send `reload` with the session's `pluginSessionId`, as a reload can close the debugger session or answer a new `pluginSessionId`
+2. `session` `restart` loads the new build under the same session id, its breakpoints kept
 3. Rerun the failing operation, and a stop on its fixed line shows its new value
 
 UXP scripts take a debugger where `supportedFeatures.debugScripts` is true, and elsewhere `execute_script` of server `atelier` answers their failure line:
-- `runScript` takes `"params": {"provider": {"type": "disk", "path": "<folder>"}, "fileName": "<script>", "userArgs": []}` and answers a `pluginSessionId` that `debug` takes
+- `session` `attach` with `uxp` `<folder>/<script>.idjs` or `.psjs` runs the script to its breakpoints, and its end reads `state: detached`
+- Other clients send `runScript` with `"params": {"provider": {"type": "disk", "path": "<folder>"}, "fileName": "<script>", "userArgs": []}`, its `pluginSessionId` taken by `debug`
 - Hosts hold the script and answer no CDP request until a debugger sends `Runtime.runIfWaitingForDebugger`, then report its context and pause at line 1
-- Attaches of js-debug to a held script wait forever, as js-debug sends `Runtime.runIfWaitingForDebugger` only after `Runtime.enable` answers
-- `resume` at the line 1 pause runs the script
 
 ## [06]-[LOGS]
 
@@ -115,9 +112,9 @@ Host facts beside the crash method of `tool:debugging`:
 
 ## [08]-[BRANCHES]
 
-- Breakpoint `pending` after a reload -> map sources fail from `cwd`: fix `<build>` or its map, never debug a copy elsewhere
+- Breakpoint `pending` after a load -> map sources fail from `<build>`: fix its map, never debug a copy elsewhere
 - Breakpoint `bound` and no stop after the trigger -> code not reached: read host logs, then move the breakpoint up its call path
-- Session `detached` or changed `pluginSessionId` after reload -> `debug` with the `pluginSessionId` the reload answered, then attach to its URL
+- Session `detached` after a reload by another client -> `session` `restart`
 - Host crash during a stop -> keep its report, relaunch, and stop again reading named scalars alone
 - `require("<host>")` throwing in the plug-in console -> a host gate missing
 - No `didAddRuntimeClient` for the manifest's `host.app` -> host closed, its gate off, or its UXP log dialing another port
