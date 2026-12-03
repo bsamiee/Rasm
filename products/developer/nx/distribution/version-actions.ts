@@ -1,5 +1,5 @@
 import { versionActions } from '@rasm/nx/versioning';
-import { Cause, Effect, Option, Struct } from 'effect';
+import { Cause, Effect, Option } from 'effect';
 import { route } from '#/host-packages';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -9,15 +9,15 @@ const locate = (text: string, at: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class HostVersionActions extends versionActions({
-    read: (text, at) => Effect.map(locate(text, at), Struct.get('version')),
-    write: Effect.fnUntraced(function* (before, next, at) {
-        const { write } = yield* locate(before, at);
-        const text = yield* write(before, next, at);
-        const { version } = yield* locate(text, at);
-        return version === next ? text : yield* new Cause.UnknownError(version, `Cannot update ${at}: its version resolves to ${version} instead of ${next}`);
+const HostVersionActions = versionActions(import.meta.url, {
+    read: ({ text, file }) => Effect.map(locate(text, file), ({ version: currentVersion }) => ({ currentVersion })),
+    write: Effect.fnUntraced(function* ({ text, file }, next) {
+        const { write } = yield* locate(text, file);
+        const written = yield* write(text, next, file);
+        const { version } = yield* locate(written, file);
+        return version === next ? { [file]: written } : yield* new Cause.UnknownError(version, `Cannot update ${file}: its version resolves to ${version} instead of ${next}`);
     }),
-}) {}
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

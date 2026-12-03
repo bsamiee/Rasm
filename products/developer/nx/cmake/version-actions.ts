@@ -1,21 +1,21 @@
 import { versionActions } from '@rasm/nx/versioning';
-import { Cause, Effect, SemVer, Struct } from 'effect';
+import { Cause, Effect, SemVer } from 'effect';
 import { findVersion, MANIFEST } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class CmakeVersionActions extends versionActions({
+const CmakeVersionActions = versionActions(import.meta.url, {
     manifest: MANIFEST,
-    read: (text, at) => Effect.map(findVersion(text, at), Struct.get('value')),
-    write: Effect.fnUntraced(function* (text, version, at) {
+    read: ({ text, file }) => Effect.map(findVersion(text, file), ({ value: currentVersion }) => ({ currentVersion })),
+    write: Effect.fnUntraced(function* ({ text, file }, version) {
         yield* Effect.fromResult(SemVer.parse(version)).pipe(
             Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} takes a major.minor.patch version alone in project(VERSION), which ${version} is not`)),
+            Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} takes a major.minor.patch version alone in project(VERSION), which ${version} is not`)),
         );
-        const { start, end } = yield* findVersion(text, at);
-        return `${text.slice(0, start)}${version}${text.slice(end)}`;
+        const { start, end } = yield* findVersion(text, file);
+        return { [file]: `${text.slice(0, start)}${version}${text.slice(end)}` };
     }),
-}) {}
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

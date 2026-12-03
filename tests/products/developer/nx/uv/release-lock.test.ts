@@ -56,9 +56,9 @@ describe('readCurrentVersionFromRegistry', () => {
         const tree = new FsTree(workspace.root, false);
         const actions = await versionActions(UvVersionActions, tree, { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'nested/proj/packages/my-lib', release: { version: { versionActionsOptions: { lock: 'nested/proj/uv.lock' } } } } } }, dependencies: {} }, 'my-lib');
 
-        const { currentVersion } = await actions.readCurrentVersionFromRegistry(tree);
+        const read = await actions.readCurrentVersionFromRegistry(tree);
 
-        expect(currentVersion).toBe('1.2.3-rc.1');
+        expect(read?.currentVersion).toBe('1.2.3-rc.1');
     });
 });
 

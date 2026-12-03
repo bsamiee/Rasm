@@ -16,6 +16,8 @@ import {
     DependencyType,
     detectPackageManager,
     normalizePath,
+    type PostTasksExecution,
+    type PreTasksExecution,
     type RawProjectGraphDependency,
     readJsonFile,
     type TargetConfiguration,
@@ -262,7 +264,12 @@ const completeProject =
         };
     };
 
-const infer = (module: string, pattern: string, body: (files: readonly string[], workspace: Workspace) => Effect.fn.Return<CreateNodesResultArray, Error, NodeServices | Scope.Scope>) => {
+const infer = (
+    module: string,
+    pattern: string,
+    body: (files: readonly string[], workspace: Workspace) => Effect.fn.Return<CreateNodesResultArray, Error, NodeServices | Scope.Scope>,
+    { before, after }: { readonly before?: (...call: Parameters<PreTasksExecution>) => Effect.Effect<void, Error, NodeServices | Scope.Scope>; readonly after?: (...call: Parameters<PostTasksExecution>) => Effect.Effect<void, Error, NodeServices | Scope.Scope> } = {},
+) => {
     const inferProjects = Effect.fnUntraced(body);
     const worker = Array.fromNullishOr(UndefinedOr.liftThrowable(createRequire(module).resolve)('#/worker'));
     const links: Parameters<typeof openWorkspace>[4] = new Map();
@@ -292,7 +299,9 @@ const infer = (module: string, pattern: string, body: (files: readonly string[],
             ),
         );
     };
-    return { createNodes: [pattern, nodes] satisfies CreateNodes, createDependencies };
+    const preTasksExecution: PreTasksExecution = (...call) => run(before?.(...call) ?? Effect.void);
+    const postTasksExecution: PostTasksExecution = (...call) => run(after?.(...call) ?? Effect.void);
+    return { createNodes: [pattern, nodes] satisfies CreateNodes, createDependencies, preTasksExecution, postTasksExecution };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

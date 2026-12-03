@@ -20,20 +20,22 @@ const readVersion = (text: string, marketing: readonly string[]) => Effect.flatM
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class AppleVersionActions extends versionActions({
+const AppleVersionActions = versionActions(import.meta.url, {
     read: Effect.fnUntraced(
-        function* (text: string, at: string) {
-            return extname(at) === '.plist' ? (yield* spawnWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text)).trim() : yield* Effect.mapError(Effect.fromNullishOr((yield* readVersion(text, [])).version), (cause) => new Cause.UnknownError(cause, 'it states no MARKETING_VERSION'));
+        function* ({ text, file }) {
+            const currentVersion =
+                extname(file) === '.plist' ? (yield* spawnWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text)).trim() : yield* Effect.mapError(Effect.fromNullishOr((yield* readVersion(text, [])).version), (cause) => new Cause.UnknownError(cause, 'it states no MARKETING_VERSION'));
+            return { currentVersion };
         },
-        (effect, _, at) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${at}`)),
+        (effect, { file }) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}`)),
     ),
     write: Effect.fnUntraced(
-        function* (text: string, version: string, at: string) {
-            return extname(at) === '.plist' ? yield* spawnWithInput(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text) : (yield* readVersion(text, ['--marketing-version', version])).project;
+        function* ({ text, file }, version) {
+            return { [file]: extname(file) === '.plist' ? yield* spawnWithInput(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text) : (yield* readVersion(text, ['--marketing-version', version])).project };
         },
-        (effect, _, __, at) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot update ${at}`)),
+        (effect, { file }) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot update ${file}`)),
     ),
-}) {}
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

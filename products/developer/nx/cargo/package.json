@@ -16,8 +16,7 @@
     ],
     "type": "module",
     "imports": {
-        "#/*": "./*.ts",
-        "#/*.json": "./*.json"
+        "#/*": "./*.ts"
     },
     "exports": {
         ".": "./plugin.ts",
@@ -28,8 +27,7 @@
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.json": "./*.json"
+            "#/*": "./dist/*.js"
         },
         "exports": {
             ".": "./dist/plugin.js",
