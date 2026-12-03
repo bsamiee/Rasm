@@ -35,10 +35,9 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const under = Option.map(Option.fromUndefinedOr(outputPath), contains);
     const holding = routed.held.map(contains);
     const unheld = (at: string) => !holding.some(Function.apply(at));
-    const media = suites.filter(({ outputDir, found }) => found && unheld(outputDir) && Option.exists(under, Function.apply(outputDir)));
-    const packaged = new Set(media.flatMap(Struct.get('closure')));
-    const packed = suites.filter(({ id }) => packaged.has(id));
-    const tested = packaged.size === 0 ? suites : suites.filter(({ id, default: enabled, found }) => enabled && found && !packaged.has(id));
+    const packed = suites.filter(({ outputDir, found }) => found && unheld(outputDir) && Option.exists(under, Function.apply(outputDir)));
+    const reached = new Set(packed.flatMap(Struct.get('closure')));
+    const tested = Array.isReadonlyArrayNonEmpty(packed) ? suites.filter(({ name, default: selectable, found }) => selectable && found && !reached.has(name)) : suites;
     const selected = (chosen: typeof suites) => chosen.map(({ name }) => `--project=${name}`);
     const outside = Record.filter(
         { ...Record.fromIterableWith(extended(anchor, home), (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions', 'extends'] }]), ...Record.fromIterableWith([...loaded, ...scanned], (at) => [at, posix.join('{workspaceRoot}', at)]) },
@@ -51,7 +50,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
             'default',
             ...(namedInput(home, context) === 'production' ? ['^production', '^{projectRoot}/tsconfig*.json'] : ['^default']),
             ...Object.values(outside),
-            ...environment.map((name) => ({ env: name })),
+            ...environment.filter((name) => name !== 'CI').map((name) => ({ env: name })),
             { dependentTasksOutputFiles: '**/*', transitive: true },
             { externalDependencies: Array.dedupe(['@playwright/test', ...packages]) },
         ],
@@ -64,7 +63,11 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                   options: { cwd: home, ...(Record.isEmptyRecord(routed.env) ? {} : { env: routed.env }) },
                   ...needs,
                   outputs: Array.dedupe([...routed.held, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter(unheld)]).map(templated(home)),
-                  metadata: { description: 'Runs Playwright test projects with their dependencies and teardowns after the required Vite builds and once the reused web servers are ready', help },
+                  metadata: {
+                      description:
+                          'Runs with playwright test every Playwright project of the config that a run without --project selects and pack--playwright does not run, with the projects each depends on and its teardown, after the Vite build of each project the suite depends on and once the Nx task each reused webServer row runs is ready',
+                      help,
+                  },
               },
           }
         : {};
@@ -76,8 +79,11 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                   ...needs,
                   inputs: [...needs.inputs, PLATFORM],
                   dependsOn: Array.isReadonlyArrayNonEmpty(tested) ? [...needs.dependsOn, 'test--playwright'] : needs.dependsOn,
-                  outputs: Array.dedupe(packed.map(({ outputDir }) => templated(home)(outputDir))),
-                  metadata: { description: `Runs the Playwright projects ${packed.map(({ name }) => name).join(', ')} in dependency order after test--playwright where present and writes to each project's outputDir`, help },
+                  outputs: Array.dedupe(suites.filter(({ name }) => reached.has(name)).map(({ outputDir }) => templated(home)(outputDir))),
+                  metadata: {
+                      description: `Writes the files of the Playwright projects ${packed.map(({ name }) => name).join(', ')} into each one's own outputDir under outputPath, which playwright test empties first, running the projects each depends on and its teardown into their own outputDir, once test--playwright passes where the config holds other projects`,
+                      help,
+                  },
               },
           }
         : {};

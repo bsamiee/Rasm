@@ -114,15 +114,20 @@ describe('what test--playwright hashes', () => {
         expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
     });
 
-    it('hashes a config environment read that changes the test base URL', async ({ workspace, onTestFinished }) => {
+    it('hashes a variable the config reads, and neither CI, which --forbid-only pins, nor a variable it never reads', async ({ workspace, onTestFinished }) => {
         vi.stubEnv('PW_BASE_URL', 'http://one.example');
         onTestFinished(() => {
             vi.unstubAllEnvs();
         });
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': 'module.exports = { use: { baseURL: process.env.PW_BASE_URL } };\n' }).graph({ createNodes });
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': 'module.exports = { forbidOnly: !!process.env.CI, use: { baseURL: process.env.PW_BASE_URL } };\n' }).graph({ createNodes });
 
-        const [before, after, unread] = await Promise.all([hashed(workspace, graph, { env: { PW_BASE_URL: 'http://one.example' } }), hashed(workspace, graph, { env: { PW_BASE_URL: 'http://two.example' } }), hashed(workspace, graph, { env: { PW_BASE_URL: 'http://one.example', PW_UNREAD: 'changed' } })]);
+        const [before, after, outside, unread] = await Promise.all([
+            hashed(workspace, graph, { env: { CI: 'true', PW_BASE_URL: 'http://one.example' } }),
+            hashed(workspace, graph, { env: { CI: 'true', PW_BASE_URL: 'http://two.example' } }),
+            hashed(workspace, graph, { env: { PW_BASE_URL: 'http://one.example' } }),
+            hashed(workspace, graph, { env: { CI: 'true', PW_BASE_URL: 'http://one.example', PW_UNREAD: 'changed' } }),
+        ]);
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after, unread: before !== unread }).toStrictEqual({ planned: true, changed: true, unread: false });
+        expect({ planned: before !== undefined && after !== undefined, changed: before !== after, outside: before !== outside, unread: before !== unread }).toStrictEqual({ planned: true, changed: true, outside: false, unread: false });
     });
 });

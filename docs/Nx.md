@@ -80,7 +80,7 @@ Remote cache clients and the inputs deciding which machines share a result:
 - .NET targets hash no `CI`, as every build writes `/_/` in place of the repository root and restores in locked mode
 - Vitest targets hash no `CI`, as their executor refuses `.only` and writes no missing snapshot on every machine
 - Vitest targets hash platform, as suites read host shells and file systems, and no Mac result of theirs serves a Linux or Windows job
-- Playwright test and pack targets hash environment variables their config reads during inference
+- Playwright targets hash environment variables their config reads except `CI`, as each one runs `playwright test --forbid-only`
 - `pack--playwright` hashes the platform its images render on
 - Swift targets hash compiler version, SDK build, and platform, as `swift --version` adds its host's macOS version, which a runner and a Mac differ in
 - Xcode targets add `xcodebuild -version` and `XCODE_XCCONFIG_FILE` content to those inputs
