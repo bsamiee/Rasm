@@ -37,7 +37,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, lock: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes = infer(import.meta.url, `**/${LOCK}`, Options, function* (locks, settings, workspace) {
+const { createNodes } = infer(import.meta.url, `**/${LOCK}`, Options, function* (locks, settings, workspace) {
     const fs = yield* FileSystem.FileSystem;
     const found = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
     const stats = yield* Effect.forEach(found, (at) => fs.stat(at));

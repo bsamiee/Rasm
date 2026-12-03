@@ -103,7 +103,7 @@
     },
     "targetDefaults": {
         "@nx/js:release-publish": {
-            "executor": "@rasm/nx:publish",
+            "executor": "@rasm/nx:release-publish",
             "dependsOn": ["pack--*"],
             "inputs": [{ "dependentTasksOutputFiles": "**/*.tgz" }, { "externalDependencies": [] }],
             "options": {

@@ -36,25 +36,24 @@ const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
         return files.map((file) => [file, { projects: { app: { root: 'app', metadata: { technologies: ['fixture'] }, targets: { ...targets } } } }]);
     });
 
-const executing = (executor: string) => ({ createNodes: stating({ 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } }) });
+const executing = (executor: string) => stating({ 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } });
 
-const reading = (sources: readonly string[], modules: readonly string[]) => ({
-    createNodes: infer(import.meta.url, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot }) {
+const reading = (sources: readonly string[], modules: readonly string[]) =>
+    infer(import.meta.url, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot }) {
         const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: string }>({ modules: modules.map((at) => pathToFileURL(join(workspaceRoot, at)).href) });
         const { read } = yield* pass.recall(
             'tool.lock',
             Effect.sync(() => ({ sources, read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
         );
         return files.map((file) => [file, { projects: { lib: { root: 'lib', name: 'lib', metadata: { description: read } } } }]);
-    }),
-});
+    });
 
-const inferred = async ([, nodes]: ReturnType<typeof stating>, workspaceRoot: string) => {
+const inferred = async ({ createNodes: [, nodes] }: ReturnType<typeof stating>, workspaceRoot: string) => {
     const [[, { projects }] = ['', {}]] = await nodes(['app/package.json'], {}, { workspaceRoot, nxJsonConfiguration: {} });
     return projects?.['app']?.targets ?? {};
 };
 
-const refusing = infer(import.meta.url, '**/project.json', Schema.Struct({}), function* (files, _, workspace) {
+const { createNodes: refusing } = infer(import.meta.url, '**/project.json', Schema.Struct({}), function* (files, _, workspace) {
     return yield* workspace.forEach(files, (file) => (file.startsWith('refused/') ? new Cause.NoSuchElementError(file) : Effect.succeed({ projects: { [dirname(file)]: { metadata: { description: workspace.input(dirname(file)) } } } })));
 });
 

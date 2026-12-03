@@ -310,13 +310,19 @@ const projected = (root: string, technology: string, verbs: Verbs, anchor: Ancho
 
 const opened = (context: CreateNodesContext) => {
     const anchor = anchored(context.workspaceRoot);
+    const linked: ((context: CreateDependenciesContext) => readonly RawProjectGraphDependency[])[] = [];
     const failures: [file: string | null, error: Error][] = [];
     return {
         ...context,
         ...Struct.pick(anchor, ['exec', 'holds', 'executed']),
         failures,
+        linked,
         platform: PLATFORM,
         input: (root: string) => namedInput(root, context),
+        link: (edges: (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]) =>
+            Effect.sync(() => {
+                linked.push(edges);
+            }),
         compilerOptions: (root: string, folders?: readonly string[]) => extended(anchor, root, folders),
         forEach: <A, E extends Error, R>(files: readonly string[], infer: (file: string) => Effect.Effect<A, E, R>) =>
             Effect.partition(files, (file) => Effect.mapBoth(infer(file), { onFailure: (error): [string, Error] => [file, error], onSuccess: (value): readonly [string, A] => [file, value] }), { concurrency: 'unbounded' }).pipe(
@@ -329,25 +335,23 @@ const opened = (context: CreateNodesContext) => {
 };
 
 const completed =
-    (workspace: Workspace, { name: owner, exports }: PackageJson) =>
+    (workspace: Workspace, { name: owner, exports }: PackageJson, collections: Readonly<Record<string, { readonly executor: string; readonly description: string }>>) =>
     ({ targets: stated = {}, release, ...project }: NonNullable<CreateNodesResult['projects']>[string]) => {
         const written = Record.keys(Record.filter(stated, ({ outputs = [] }) => outputs.length > 0));
         const tools = Array.dedupe(written.map((target) => target.slice(target.indexOf('--') + '--'.length)));
         const [technology = tools[0]] = project.metadata?.technologies ?? [];
         const derived: Record<string, TargetConfiguration> = written.length === 0 || Record.keys(stated).some((target) => target.startsWith('clean--')) ? {} : { [`clean--${Predicate.isTupleOf(tools, 1) ? tools[0] : technology}`]: {} };
-        const defaults = Match.type<string>().pipe(
-            Match.when('clean', (): TargetConfiguration => ({ options: { ...(written.length > 0 && { targets: written }) }, inputs: [], metadata: { description: 'Removes the outputs of the targets its options name', help: { command: `${workspace.exec} nx run --help`, example: {} } } })),
-            Match.when('attach', (): TargetConfiguration => ({
-                inputs: [{ dependentTasksOutputFiles: '**/*' }],
-                metadata: { description: "Uploads the files its dependencies wrote to the GitHub release of the project's tag at the checked-out commit", help: { command: 'gh release upload --help', example: { options: { dryRun: true } } } },
-            })),
-            Match.when('nx-release-publish', (): TargetConfiguration => ({ inputs: [{ dependentTasksOutputFiles: '**/*' }] })),
-            Match.orElse((): TargetConfiguration => ({})),
-        );
-        const rows = Record.filter({ ...stated, ...derived }, ({ executor }, name) => executor !== undefined || name.includes('--'));
+        const rows = Record.filter({ ...stated, ...derived }, ({ executor }, name) => executor !== undefined || /--|^nx-/u.test(name));
         const targets = Record.map(rows, (target, name): TargetConfiguration => {
-            const [verb = name] = name.split('--');
-            const held = mergeTargetConfigurations(target, { ...(target.command === undefined && Object.hasOwn(collection.executors, verb) && { executor: `${plugin.name}:${verb}` }), ...defaults(verb) });
+            const verb = name.replaceAll(/^nx-|--.*$/gu, '');
+            const { executor = target.command === undefined ? verb : undefined } = target;
+            const owned = executor === undefined ? undefined : collections[executor];
+            const row = Match.value(verb).pipe(
+                Match.when('clean', (): TargetConfiguration => ({ inputs: [], options: { ...(written.length > 0 && { targets: written }) } })),
+                Match.whenOr('attach', 'release-publish', (): TargetConfiguration => ({ inputs: [{ dependentTasksOutputFiles: '**/*' }] })),
+                Match.orElse((): TargetConfiguration => ({})),
+            );
+            const held = mergeTargetConfigurations({ ...target, ...(owned !== undefined && { executor: owned.executor }) }, { ...row, ...(owned !== undefined && { executor: owned.executor, metadata: { description: owned.description, help: { command: `${workspace.exec} nx run --help`, example: {} } } }) });
             const modules = UndefinedOr.match(held.executor, { onUndefined: Array.empty<string>, onDefined: workspace.executed });
             const inputs = held.inputs === undefined || held.inputs.some(Predicate.hasProperty('externalDependencies')) ? held.inputs : [...held.inputs, { externalDependencies: [] }];
             return {
@@ -362,23 +366,42 @@ const completed =
                 tags: [...(project.tags ?? []), ...tagged(workspace.nxJsonConfiguration)],
                 release: Predicate.hasProperty(exports, './release/version-actions') ? { ...release, version: { versionActions: `${owner}/release/version-actions`, ...release.version } } : release,
             }),
-            targets: { ...stated, ...aggregates(targets), ...targets },
+            targets: { ...aggregates(targets), ...stated, ...targets },
         };
     };
 
 const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: string, options: S, body: (files: readonly string[], settings: S['Type'], workspace: Workspace) => Effect.fn.Return<CreateNodesResultArray, Error, NodeServices | Scope.Scope>) => {
     const inferred = Effect.fnUntraced(body);
+    const passes = new Map<string, Workspace['linked']>();
     const nodes: CreateNodesFunction = (files, raw, context) =>
         run(
             Effect.gen(function* () {
                 const [manifest, settings] = yield* Effect.all([Effect.fromNullishOr(findPackageJSON(module)), Schema.decodeEffect(options)(raw ?? {})]);
                 const [workspace, owner] = [opened(context), readJsonFile<PackageJson>(manifest)];
+                passes.set(context.workspaceRoot, workspace.linked);
+                const own: Readonly<Record<string, { readonly description: string }>> = owner.executors === undefined ? {} : readJsonFile<typeof collection>(join(dirname(manifest), owner.executors)).executors;
+                const collections = Record.fromEntries(
+                    [[plugin.name, collection.executors] as const, [owner.name, own] as const].flatMap(([name, entries]) => Record.collect(entries, (executor, { description }): [string, { readonly executor: string; readonly description: string }] => [executor, { executor: `${name}:${executor}`, description }])),
+                );
                 const inputs = yield* inferred(files, settings, workspace).pipe(Effect.provideService(Root, context.workspaceRoot), Effect.provideService(Plugin, { name: owner.name, settings }));
-                const results = inputs.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [file, { ...result, projects: Record.map(projects, completed(workspace, owner)) }]);
+                const results = inputs.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [file, { ...result, projects: Record.map(projects, completed(workspace, owner, collections)) }]);
                 return workspace.failures.length === 0 ? results : yield* Effect.fail(new AggregateCreateNodesError(workspace.failures, results));
             }),
         );
-    return [pattern, nodes] satisfies CreateNodes;
+    const createDependencies: CreateDependencies = (_, context) => {
+        const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
+        const named = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
+        return Array.getSomes(
+            (passes.get(context.workspaceRoot) ?? [])
+                .flatMap((edges) => edges(context))
+                .map((edge) =>
+                    Option.map(Option.all({ source: named(edge.source), target: named(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
+                        edge.type === DependencyType.static && edge.sourceFile !== undefined && findProjectForPath(edge.sourceFile, names) !== source ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
+                    ),
+                ),
+        );
+    };
+    return { createNodes: [pattern, nodes] satisfies CreateNodes, createDependencies };
 };
 
 const linking = () => {

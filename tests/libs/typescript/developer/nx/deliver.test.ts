@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { execute as attach } from '@rasm/nx/executors/attach';
-import { execute as publish } from '@rasm/nx/executors/publish';
+import { execute as publish } from '@rasm/nx/executors/release-publish';
 import { EXECUTORS } from '@rasm/nx/inference';
 import { shimmed, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
@@ -20,7 +20,7 @@ const registry = {
         name: 'lib',
         targets: {
             pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] },
-            'nx-release-publish': { executor: EXECUTORS.publish, dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] },
+            'nx-release-publish': { executor: EXECUTORS['release-publish'], dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] },
         },
     }),
 };

@@ -8,7 +8,7 @@ import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
     const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({
         modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
         extra: ({ env: { files: held, prefixes } }, root) =>

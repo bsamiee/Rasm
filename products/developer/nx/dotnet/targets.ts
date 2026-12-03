@@ -160,7 +160,7 @@ const targets = (node: Node, closure: readonly Node[], listed: Option.Option<str
             ...(node.packable &&
                 node.pushed && {
                     'nx-release-publish': {
-                        executor: EXECUTORS.publish,
+                        executor: EXECUTORS['release-publish'],
                         options: { publish: ['dotnet', 'nuget', 'push', '--skip-duplicate'], credential: 'NUGET_API_KEY', flag: '--api-key' },
                         dependsOn: ['pack--dotnet', '^nx-release-publish'],
                         inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],

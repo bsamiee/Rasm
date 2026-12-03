@@ -10,7 +10,7 @@ import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
     const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({
         modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
         extra: ({ environment, scanned }, root) => globbed(root, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),

@@ -120,7 +120,7 @@ const targets = (environments: readonly string[], manifests: Array.NonEmptyReado
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, settings, context) {
+const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, settings, context) {
     const { workspaceRoot } = context;
     const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), globbed(workspaceRoot, [posix.join(posix.dirname(MISE), 'mise.*.lock')])]);
     const manifests = Option.match(manifest, { onNone: () => Array.make('pixi.toml', 'pyproject.toml'), onSome: (at) => Array.of(normalizePath(relative(workspaceRoot, resolve(workspaceRoot, at)))) });

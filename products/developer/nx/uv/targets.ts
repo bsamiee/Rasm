@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import { EXECUTORS, type Workspace } from '@rasm/nx/inference';
+import type { Workspace } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Glob, identity, Option, Record, Schema, UndefinedOr } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -242,7 +242,6 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, platf
         }),
         ...(member.published && {
             'nx-release-publish': {
-                executor: EXECUTORS.publish,
                 options: { publish: ['uv', 'publish', ...flagged('--index', member.index)], preview: ['--dry-run'], credential: 'ACTIONS_ID_TOKEN_REQUEST_URL' },
                 dependsOn: ['build--uv', '^nx-release-publish'],
                 metadata: { description: 'Publishes the distributions build--uv wrote with uv publish through trusted publishing, where GitHub Actions grants an OIDC token', help: { command: 'uv publish --help', example: { options: { dryRun: true } } } },

@@ -9,7 +9,7 @@ import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes = infer(import.meta.url, `**/.storybook/main{${supportedExtensions.join(',')}}`, Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedExtensions.join(',')}}`, Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
     const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')] });
     return yield* workspace.forEach(
         files.filter((file) => workspace.holds(dirname(dirname(file)))),
