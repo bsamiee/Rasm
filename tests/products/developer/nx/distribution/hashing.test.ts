@@ -49,6 +49,8 @@ describe('task hashes', () => {
         { project: 'Marker', target: 'test--unreal', edited: { 'Game/Source/Game/Game.cpp': '#include "Game.h"\n' }, changes: true },
     ])('$project:$target hash changes ($changes) after editing $edited', async ({ project, target, base = {}, edited, changes }, { workspace }) => {
         shimmed(join(workspace.root, '.bin'), { uv: 'echo 0f1e2d' });
+        shimmed(join(workspace.root, 'sdk', 'x86_64-unknown-linux-gnu', 'bin'), { clang: 'echo clang version 1' });
+        vi.stubEnv('LINUX_MULTIARCH_ROOT', join(workspace.root, 'sdk'));
         const before = await workspace.hashed(await workspace.write({ ...files, ...base }).graph({ createNodes }), project, target);
 
         const after = await workspace.hashed(await workspace.write(edited).graph({ createNodes }), project, target);
