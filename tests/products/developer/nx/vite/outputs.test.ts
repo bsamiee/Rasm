@@ -44,11 +44,24 @@ describe('declared outputs of build--vite', () => {
     });
 
     it.for([
-        { case: 'in the default outDir', options: {}, config: `export default { build: { ${lib} } };\n` },
-        { case: 'in the outDir a plugin sets for the environment', options: {}, config: `export default { build: { ${lib} }, plugins: [{ name: 'routes', configEnvironment: () => ({ build: { outDir: '.output/client' } }) }] };\n` },
-        { case: 'under an outputPath outside the project', options: { outputPath: '.artifacts/vite/{projectName}' }, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
-    ])('hold every file vite build writes $case', async ({ options, config }, { workspace }) => {
-        const graph = await workspace.write({ 'apps/web/vite.config.ts': config }).graph({ createNodes }, options);
+        { case: 'in the default outDir', options: {}, files: {}, config: `export default { build: { ${lib} } };\n` },
+        { case: 'in the outDir a plugin sets for the environment', options: {}, files: {}, config: `export default { build: { ${lib} }, plugins: [{ name: 'routes', configEnvironment: () => ({ build: { outDir: '.output/client' } }) }] };\n` },
+        { case: 'under an outputPath outside the project', options: { outputPath: '.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${lib}, outDir: 'lib' } };\n` },
+        { case: 'for a config stating build.ssr as empty text', options: {}, files: {}, config: `export default { build: { ${lib}, ssr: '' }, environments: { ssr: { build: { outDir: 'server' } } } };\n` },
+        {
+            case: 'in the Build Output root a loaded plugin reads from @cloudflare/build-output-utils',
+            options: {},
+            files: {
+                'node_modules/@cloudflare/build-output-utils/package.json': '{"name":"@cloudflare/build-output-utils","type":"module","exports":"./index.js"}',
+                'node_modules/@cloudflare/build-output-utils/index.js': "export const BUILD_OUTPUT_ROOT = '.cloudflare/output';\n",
+                'node_modules/emitter/package.json': '{"name":"emitter","type":"module","exports":"./index.js"}',
+                'node_modules/emitter/index.js':
+                    "import { mkdirSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { BUILD_OUTPUT_ROOT } from '@cloudflare/build-output-utils';\n\nexport default () => ({ name: 'emits', closeBundle() { const folder = join(this.environment.config.root, BUILD_OUTPUT_ROOT); mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, 'config.json'), '{}'); } });\n",
+            },
+            config: `import emitter from 'emitter';\n\nexport default { build: { ${lib} }, plugins: [emitter()] };\n`,
+        },
+    ])('hold every file vite build writes $case', async ({ options, files, config }, { workspace }) => {
+        const graph = await workspace.write({ ...files, 'apps/web/vite.config.ts': config }).graph({ createNodes }, options);
         const before = workspace.files('node_modules', 'tmp');
 
         const { success } = await workspace.run(graph, 'web', 'build--vite');
