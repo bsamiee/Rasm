@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/nx-playwright suites over projects, webServer task dependencies, and inference cache in temporary workspaces",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",

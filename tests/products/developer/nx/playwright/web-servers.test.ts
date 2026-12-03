@@ -1,8 +1,8 @@
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-playwright';
-import { it as nx } from '@rasm/testing/nx';
 import { Array, Filter, Option, Order, pipe, Predicate, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
+import { it } from '#/fixtures';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,11 +23,6 @@ const waits = (graph: ProjectGraph) =>
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('@playwright/test/package.json'));
-    workspace.write({ 'package.json': '{"name":"repo"}', 'package-lock.json': '{}' });
-});
 
 describe('test--playwright dependencies on webServer tasks', () => {
     it('waits until ready for the Nx task a reused webServer row runs, in each form a package manager spells it', async ({ workspace }) => {

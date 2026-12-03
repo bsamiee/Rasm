@@ -3,16 +3,15 @@ import { join } from 'node:path';
 import { env } from 'node:process';
 import { createNodes } from '@rasm/nx-playwright';
 import { refused } from '@rasm/testing/errors';
-import { it as nx } from '@rasm/testing/nx';
 import { Predicate } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
+import { it as installed } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace, onTestFinished }) => {
-    workspace.install(import.meta.resolve('@playwright/test/package.json'));
-    workspace.write({ 'package.json': '{"name":"repo","workspaces":["apps/*"]}', 'package-lock.json': '{}', 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
+const it = installed.extend('e2e', { auto: true }, ({ workspace, onTestFinished }) => {
+    workspace.write({ 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
     vi.stubEnv('PW_ADDED', undefined);
     vi.stubEnv('PW_TARGET', 'serve');
     vi.stubEnv('PW_KEPT', 'ambient');

@@ -2,8 +2,9 @@ import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-playwright';
-import { it as nx, type Workspace } from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
+import { it as installed } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,11 +17,9 @@ const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLE
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('@playwright/test/package.json'));
+const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({
         'package.json': '{"name":"repo","workspaces":["apps/*","libs/*"]}',
-        'package-lock.json': '{}',
         'tsconfig.base.json': '{"compilerOptions":{"target":"es2022"}}',
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"strict":true}}',
         'docs/guide.md': '# Guide\n',

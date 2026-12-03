@@ -1,7 +1,8 @@
 import { createNodes } from '@rasm/nx-playwright';
-import { it as nx, unportable } from '@rasm/testing/nx';
+import { unportable } from '@rasm/testing/nx';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
+import { it as installed } from '#/fixtures';
 
 vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
@@ -14,11 +15,8 @@ const Planned = Schema.Struct({ command: Schema.String, env: Schema.optionalKey(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('@playwright/test/package.json'));
+const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({
-        'package.json': '{"name":"repo","workspaces":["apps/*"]}',
-        'package-lock.json': '{}',
         'tsconfig.base.json': '{}',
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json"}',
         'tools/pw/base.js': 'module.exports = {};\n',

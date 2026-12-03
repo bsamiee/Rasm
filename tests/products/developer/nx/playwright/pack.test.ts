@@ -2,8 +2,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createNodes } from '@rasm/nx-playwright';
 import { Clean, execute } from '@rasm/nx/executors/clean';
-import { environment, it as nx, targetOptions } from '@rasm/testing/nx';
+import { environment, targetOptions } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
+import { it as installed } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,9 +15,8 @@ const config = (outputDir: string, reporter = "[['list']]") => `module.exports =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('@playwright/test/package.json'));
-    workspace.write({ 'package.json': '{"name":"repo","workspaces":["apps/*"]}', 'package-lock.json': '{}', 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
+const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
+    workspace.write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
 });
 
 describe('pack--playwright of config projects whose own outputDir sits under outputPath', () => {

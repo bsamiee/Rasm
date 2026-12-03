@@ -1,13 +1,9 @@
 import { createNodes } from '@rasm/nx-playwright';
-import { it as nx, taskGraph } from '@rasm/testing/nx';
+import { taskGraph } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
+import { it } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('@playwright/test/package.json'));
-    workspace.write({ 'package.json': '{"name":"repo","workspaces":["apps/*"]}', 'package-lock.json': '{}' });
-});
 
 describe('projects test--playwright joins', () => {
     it('infers a browser suite from each config file name playwright test loads, only where a project.json or a package.json the workspaces list sits beside it', async ({ workspace }) => {
