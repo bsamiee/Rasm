@@ -267,11 +267,14 @@ package actor InstanceObserver {
 
     private func release() {
         register()
-        let restored: AXError? =
-            manual == true ? AXUIElementSetAttributeValue(applicationElement, NSAccessibility.Attribute.manualAccessibility.rawValue as CFString, kCFBooleanFalse) : nil
-        if let restored, restored != .success { send(.failure(applicationElement.failure(restored, reading: NSAccessibility.Attribute.manualAccessibility.rawValue))) }
+        if manual == true, let refused = manuallyAccessible(false) { send(.failure(refused)) }
         manual = nil
         lowered = []
+    }
+
+    private func manuallyAccessible(_ enabled: Bool) -> ApplicationFailure? {
+        let answer = AXUIElementSetAttributeValue(applicationElement, NSAccessibility.Attribute.manualAccessibility.rawValue as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse)
+        return [.success, .attributeUnsupported].contains(answer) ? nil : applicationElement.failure(answer, reading: NSAccessibility.Attribute.manualAccessibility.rawValue)
     }
 
     func report(_ found: Result<DiagnosticReport, ProcessFailure>) { emit(found.map(InstanceEvent.Change.reported(report:))) }
@@ -809,19 +812,10 @@ package actor InstanceObserver {
             if held { deferredNotifications = marked }
             do throws(ApplicationFailure) {
                 if !held, instance.application.activationPolicy != .prohibited || !marked.isEmpty { try reconcile(marked) }
-                let settable: Bool? =
-                    switch (held, depth, manual) {
-                        case (false, .driven, nil): try applicationElement.settable(.manualAccessibility)
-                        case (true, _, _), (_, .attended, _), (_, _, .some): nil
-                    }
-                let written: AXError? = settable.map { (settable: Bool) -> AXError in
-                    settable ? AXUIElementSetAttributeValue(applicationElement, NSAccessibility.Attribute.manualAccessibility.rawValue as CFString, kCFBooleanTrue) : .success
-                }
-                let refused: ApplicationFailure? = written.flatMap { answer in
-                    answer == .success ? nil : applicationElement.failure(answer, reading: NSAccessibility.Attribute.manualAccessibility.rawValue)
-                }
+                let writes: Bool = !held && depth == .driven && manual == nil
+                let refused: ApplicationFailure? = writes ? manuallyAccessible(true) : nil
                 if let refused, refused.reason.is(\.unanswered) || refused.reason.is(\.unansweredMayHaveRun) || refused.reason == .system(.noSuchProcess) { throw refused }
-                if let settable { manual = settable && written == .success }
+                if writes { manual = refused == nil }
                 if let refused { send(.failure(refused)) }
             } catch  where error.reason.is(\.unanswered) || error.reason.is(\.unansweredMayHaveRun) {
                 deferredNotifications = marked
