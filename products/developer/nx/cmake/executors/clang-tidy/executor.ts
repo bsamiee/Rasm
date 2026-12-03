@@ -35,7 +35,7 @@ const execute = executor(
                     fixes === undefined
                         ? [['cmake', '--build', ...build, ...built, ...words]]
                         : [
-                              ['cmake', '--preset', preset, '-B', fixing, ...tidy.flatMap(({ variable, launcher }) => [`-D${variable}=${launcher.join(';')};--warnings-as-errors=-*`, `-D${variable}_EXPORT_FIXES_DIR=${exported}`])],
+                              ['cmake', '--preset', preset, '-B', fixing, ...tidy.flatMap(({ variable, launcher }) => [`-D${variable}=${launcher};--warnings-as-errors=-*`, `-D${variable}_EXPORT_FIXES_DIR=${exported}`])],
                               ['cmake', '--build', fixing, ...built],
                               ['cmake', '-E', 'make_directory', exported],
                               ['clang-apply-replacements', '--format', ...Array.fromNullishOr(tidy.find(({ style }) => style !== undefined)?.style).map((style) => `--style=${style}`), '--remove-change-desc-files', exported, ...words],

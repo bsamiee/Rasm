@@ -29,6 +29,7 @@ const ported = (cacheVariables: Readonly<Record<string, string>>, configuration:
 describe('vcpkg overlay ports', () => {
     it.for([
         { case: 'the manifest states', cacheVariables: {}, configuration: { configuration: { 'overlay-ports': ['ports'] } }, environment: false },
+        { case: 'the manifest states under vcpkg-configuration', cacheVariables: {}, configuration: { 'vcpkg-configuration': { 'overlay-ports': ['ports'] } }, environment: false },
         { case: 'VCPKG_OVERLAY_PORTS states as a cache variable', cacheVariables: { VCPKG_OVERLAY_PORTS: '${sourceDir}/ports' }, configuration: {}, environment: false },
         { case: 'VCPKG_OVERLAY_PORTS states in the environment', cacheVariables: {}, configuration: {}, environment: true },
     ])('infer a project rooted at each port the configure installs from overlays $case, whose build--cmake outputs the files vcpkg lists for it', async ({ cacheVariables, configuration, environment }, { workspace }) => {

@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { chdir } from 'node:process';
 import { execute } from '@rasm/nx-cmake/executors/cmake';
@@ -64,20 +64,24 @@ describe('inferred projects', () => {
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(projects);
     });
 
-    it('gives upgrade--vcpkg to the project owning the vcpkg.json of VCPKG_MANIFEST_DIR the configure reads', async ({ workspace }) => {
-        const graph = await configuredGraph(
-            workspace.write({ ...configured, 'CMakeLists.txt': `${configured['CMakeLists.txt']}set(VCPKG_MANIFEST_DIR "\${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH "")\nset_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS vcpkg.json)\n`, 'vcpkg.json': '{ "name": "fixture", "dependencies": [] }\n' }),
-        );
-
-        expect(graph.nodes['Fixture']?.data.targets?.['upgrade--vcpkg']?.options).toStrictEqual({ cwd: '.', commands: [{ apply: ['vcpkg', 'x-update-baseline', '--x-manifest-root=.'], preview: ['vcpkg', 'x-update-baseline', '--x-manifest-root=.', '--dry-run', '--quiet'] }] });
-    });
-
     it('fails typegen--cmake alone where cmake refuses the configure, the graph keeping the tree project that runs it', async ({ workspace }) => {
         const configuring = typegens(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
 
         await expect(configuring).rejects.toSatisfy(refused(/^cmake --preset default .*exited/u));
         const kept = await workspace.graph(cmake);
         expect(Record.keys(kept.nodes)).toStrictEqual(['Fixture']);
+    });
+
+    it('names a tree no configure has read by its folder where its project() call takes a variable', async ({ workspace }) => {
+        const graph = await workspace.write({ 'nested/CMakePresets.json': presets({ default: {} }), 'nested/CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nset(named fixture)\nproject(${named} LANGUAGES CXX)\n' }).graph(cmake);
+
+        expect(Record.keys(graph.nodes)).toStrictEqual(['nested']);
+    });
+
+    it('fails with the refusal of cmake where presets files include each other', async ({ workspace }) => {
+        workspace.write({ ...tree, 'CMakePresets.json': JSON.stringify({ version: 10, include: ['other.json'] }), 'other.json': JSON.stringify({ version: 10, include: ['CMakePresets.json'] }) });
+
+        await expect(workspace.graph(cmake)).rejects.toSatisfy(refused(/Cyclic include among presets files/u));
     });
 
     it('infers nothing from a CMakePresets.json with no CMakeLists.txt beside it', async ({ workspace }) => {
@@ -122,25 +126,20 @@ describe('graph cache', () => {
         expect(warned).toHaveBeenCalledWith(expect.stringContaining('configure presets pending'));
     });
 
+    it('drops the project and edges of a list file deleted after the graph was stored', async ({ workspace }) => {
+        await configuredGraph(workspace.write(configured));
+        rmSync(join(workspace.root, 'libs/tool'), { recursive: true });
+
+        const graph = await workspace.graph(cmake);
+
+        expect([Record.keys(graph.nodes).toSorted(), graph.dependencies['fixture_core']]).toStrictEqual([['Fixture', 'fixture_core', 'fixture_examples'], []]);
+    });
+
     it('lists the projects of a preset that a gitignored CMakeUserPresets.json adds once written after the graph was stored', async ({ workspace }) => {
         await configuredGraph(workspace.write({ ...tree, '.gitignore': 'CMakeUserPresets.json\n', 'CMakePresets.json': presets({ default: {} }) }));
 
         const graph = await configuredGraph(workspace.write({ 'CMakeUserPresets.json': presets({ examples: { FIXTURE_EXAMPLES: true } }) }));
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Fixture', 'fixture_core', 'fixture_examples', 'fixture_tool']);
-    });
-});
-
-describe('hashing', () => {
-    it('hashes the project folder, the presets, and each list file and module cmake read outside other projects', ({ graphed: graph }) => {
-        expect(graph.nodes['fixture_tool']?.data.namedInputs?.['default']).toStrictEqual([
-            '{projectRoot}/**/*',
-            '{workspaceRoot}/CMakePresets.json',
-            '{workspaceRoot}/CMakeLists.txt',
-            '{workspaceRoot}/cmake/helpers.cmake',
-            { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' },
-            { runtime: 'cmake --version' },
-            { runtime: 'node -p process.platform+process.arch' },
-        ]);
     });
 });

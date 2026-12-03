@@ -16,13 +16,15 @@ const SOURCES = ['default', '^default'];
 
 const locate = (base: string, at: string) => posix.relative(base, at) || '.';
 
-const vary = <R extends { readonly configuration: { readonly name: string } }>(name: string, rows: readonly R[], options: (row: R) => object, target: TargetConfiguration): Readonly<Record<string, TargetConfiguration>> =>
+const inferTarget = <R extends { readonly configuration: { readonly name: string } }>(name: string, rows: readonly R[], options: (row: R) => object, target: TargetConfiguration): Readonly<Record<string, TargetConfiguration>> =>
     Array.match(rows, {
         onEmpty: () => ({}),
         onNonEmpty: (held) => ({
             [name]: { executor: 'cmake', options: options(held[0]), configurations: Record.fromIterableWith(held, (row) => [row.configuration.name, options(row)] as const), defaultConfiguration: held[0].configuration.name, parallelism: false, inputs: SOURCES, ...target },
         }),
     });
+
+const templated = (at: string) => posix.join('{workspaceRoot}', at);
 
 const inferProjects = ({ tree, name: top, presets, planned, configures, readings }: Entry, outputPath: string | undefined, context: CreateNodesContext) => {
     const configurations = planned.flatMap((plan) => readings.filter(({ preset }) => preset === plan.configure).map((reading) => ({ ...reading, ...plan, lint: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, reading.folder)] : ['--preset', plan.build] } })));
@@ -42,9 +44,8 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             (left, right) => left.preset === right.preset,
         );
         const manifests = Array.dedupe(configurations.flatMap(({ manifest }) => Array.fromNullishOr(manifest)).filter((manifest) => findProjectForPath(manifest, roots) === root));
-        const registries = Array.dedupe(configurations.flatMap(({ inputs }) => inputs)).filter((file) => ['vcpkg.json', 'vcpkg-configuration.json'].includes(posix.basename(file)) && manifests.map(posix.dirname).includes(posix.dirname(file)));
         const launched = linted.flatMap(({ configuration }) => configuration.tidy);
-        const programs = Array.dedupe(launched.flatMap(({ launcher }) => Array.take(launcher, 1))).filter((program) => !posix.isAbsolute(program));
+        const programs = Array.dedupe(launched.flatMap(({ launcher }) => launcher.split(';', 1))).filter((program) => !posix.isAbsolute(program));
         const configs = launched.flatMap(({ config }) =>
             config === undefined
                 ? [...ancestorDirectories(root), posix.join(root, '**')].map((at) => posix.join(at, '.clang-tidy'))
@@ -57,7 +58,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
         const linting = { executor: 'clang-tidy', configurations: Record.fromIterableWith(linted, ({ configuration }) => [configuration.name, { presets: [configuration.lint] }] as const), parallelism: false, inputs: SOURCES };
         const linters = { tree, presets: linted.map(({ configuration }) => configuration.lint) };
         const targets: Readonly<Record<string, TargetConfiguration>> = {
-            ...vary('build--cmake', building, ({ built, member }) => ({ ...built, outputs: member.artifacts.map((at) => posix.join('{workspaceRoot}', at)) }), {
+            ...inferTarget('build--cmake', building, ({ built, member }) => ({ ...built, outputs: member.artifacts.map(templated) }), {
                 outputs: Array.dedupe(building.flatMap(({ member }) => member.artifacts.map((_, index) => `{options.outputs.${index}}`))),
                 cache: true,
                 metadata: building.some(({ member }) => member.targets.length > 0)
@@ -69,7 +70,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     executor: 'configure',
                     options: { tree, presets: configures, graphed: true },
                     parallelism: false,
-                    inputs: Array.dedupe([...presets, ...configurations.flatMap(({ inputs, globs }) => [...inputs, ...globs])]).map((at) => posix.join('{workspaceRoot}', at)),
+                    inputs: Array.dedupe([...presets, ...configurations.flatMap(({ inputs, globs }) => [...inputs, ...globs])]).map(templated),
                     metadata: { description: 'Configures the tree of each available configure preset at once with cmake --preset, and fails where one lists a project the graph of the run lacks, as the run selected none of its tasks', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
                 },
                 'typegen--cmake': {
@@ -90,7 +91,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     ...linting,
                     options: linters,
                     cache: true,
-                    inputs: [...SOURCES, ...Array.dedupe(configs).map((at) => posix.join('{workspaceRoot}', at)), ...programs.map((program) => ({ runtime: line([program, '--version']) }))],
+                    inputs: [...SOURCES, ...Array.dedupe(configs).map(templated), ...programs.map((program) => ({ runtime: line([program, '--version']) }))],
                     metadata: {
                         description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`,
                         help: { command: 'cmake --build', example: { args: ['--verbose'] } },
@@ -105,13 +106,13 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     },
                 },
             }),
-            ...vary('test--ctest', tested, ({ preset, member, configuration: { configure } }) => ({ tree, configure, commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] }), {
+            ...inferTarget('test--ctest', tested, ({ preset, member, configuration: { configure } }) => ({ tree, configure, commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] }), {
                 cache: true,
                 dependsOn: [...(building.length > 0 ? ['build--cmake'] : []), ...(covered.length > 0 ? [{ projects: covered, target: 'build--cmake' }] : [])],
                 inputs: [...SOURCES, ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
                 metadata: { description: `Configures the tree of its configure preset with cmake --preset, then runs the tests of the build folder of ${name} with ctest under the test preset of its workflow`, help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
             }),
-            ...vary(
+            ...inferTarget(
                 'install--cmake',
                 building.filter(({ member }) => member.install),
                 ({ member, configuration: { configure } }) => ({ tree, configure, commands: [['cmake', '--install', locate(tree, member.directory)]] }),
@@ -123,7 +124,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     },
                 },
             ),
-            ...vary(
+            ...inferTarget(
                 'pack--cpack',
                 packing,
                 ({ preset, built, member: { directory }, configuration: { folder } }) => {
@@ -144,7 +145,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             ...(manifests.length > 0 && {
                 'upgrade--vcpkg': {
                     options: { cwd: root, commands: manifests.map((manifest) => ['vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`]).map((apply) => ({ apply, preview: [...apply, '--dry-run', '--quiet'] })) },
-                    inputs: registries.map((at) => posix.join('{workspaceRoot}', at)),
+                    inputs: manifests.map((manifest) => templated(posix.join(posix.dirname(manifest), '{vcpkg,vcpkg-configuration}.json'))),
                     metadata: { description: `Moves the baselines of ${manifests.join(', ')} to the newest commit of each registry with vcpkg x-update-baseline`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
                 },
             }),
@@ -152,11 +153,11 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
         const released = packing.some(({ member }) => member.versioned);
         const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration, member }) => [...configuration.inputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree), ...member.inputs])]).filter((file) => !inside(root)(file));
         const project = {
-            ...(name !== undefined && { name }),
+            name,
             tags: building.length + linted.length > 0 ? ['technology:cmake'] : [],
             metadata: { technologies: ['cmake'] },
             ...(released && { release: {} }),
-            namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map((at) => posix.join('{workspaceRoot}', at)), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM] },
+            namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map(templated), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM] },
             targets,
         };
         return [root, Option.liftPredicate(project, () => rows.some(({ member }) => member.hasAbstractTargets) || !Record.isEmptyRecord(targets))] as const;

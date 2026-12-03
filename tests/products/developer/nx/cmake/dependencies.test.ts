@@ -1,4 +1,6 @@
+import { posix } from 'node:path';
 import { it } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { configuredGraph, presets } from '#/fixtures';
 
@@ -56,5 +58,28 @@ describe('link edges', () => {
             [{ source: 'core', target: 'headers', type: 'static' }],
             [{ source: 'headers', target: 'base_headers', type: 'static' }],
         ]);
+    });
+
+    it('links a project to each target an add_dependencies call names, one depending on another', async ({ workspace }) => {
+        const graph = await configuredGraph(
+            workspace.write({
+                ...members,
+                'CMakeLists.txt': root,
+                'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_link_libraries(core PRIVATE clients)\n',
+                'fuzz/CMakeLists.txt': 'project(fuzz LANGUAGES CXX)\nadd_library(fuzz_core OBJECT fuzz.cpp)\nadd_dependencies(fuzz_core core clients)\n',
+            }),
+        );
+
+        expect(graph.dependencies['fuzz']?.toSorted((left, right) => left.target.localeCompare(right.target))).toStrictEqual([
+            { source: 'fuzz', target: 'clients', type: 'static' },
+            { source: 'fuzz', target: 'core', type: 'static' },
+        ]);
+    });
+
+    it('infers no project and no edge from list files the workspace ignores, which no task can hash', async ({ workspace }) => {
+        const ignored = { ...members, 'CMakeLists.txt': root.replaceAll('add_subdirectory(', 'add_subdirectory(.cache/') };
+        const graph = await configuredGraph(workspace.write({ '.gitignore': '.cache\n', ...Record.mapKeys(ignored, (file) => (/^(?:clients|core|fuzz|headers)\//u.test(file) ? posix.join('.cache', file) : file)) }));
+
+        expect([Record.keys(graph.nodes), graph.dependencies]).toStrictEqual([['Fixture'], { Fixture: [] }]);
     });
 });
