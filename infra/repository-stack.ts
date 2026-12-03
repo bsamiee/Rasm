@@ -82,7 +82,7 @@ const repositoryStack = Effect.fnUntraced(function* (
     { CLOUDFLARE_ACCOUNT_ID: accountId, GITHUB_TOKEN: token, TAILSCALE_ENROLMENT_OAUTH_SECRET: enrolling }: Readonly<Record<'CLOUDFLARE_ACCOUNT_ID' | 'GITHUB_TOKEN' | 'TAILSCALE_ENROLMENT_OAUTH_SECRET', string>>,
 ) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const listed = yield* fs.glob('.github/ISSUE_TEMPLATE/*.yml', { root: workspaceRoot, exclude: ['**/config.yml'] });
+    const listed = yield* fs.glob(['.github/ISSUE_TEMPLATE/*.yml', '!**/config.yml'], { root: workspaceRoot });
     const forms = yield* Effect.forEach(listed, (form) => Effect.flatMap(fs.readFileString(path.join(workspaceRoot, form)), Schema.decodeEffect(Form)));
     const [cloud, organization] = [[project, 'release' satisfies (typeof configs)[number]].join('-'), getZeroTrustOrganizationOutput({ accountId })];
     const { repository, fullName, repoId, doppler, held } = managed(name, { description, project, environments: configs });

@@ -1,7 +1,7 @@
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
 import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
-import { Array, Effect, FileSystem, type HashMap, Path, Predicate, Record, Result, Schema, SchemaGetter, Stream } from 'effect';
+import { Array, Effect, FileSystem, type HashMap, Path, PathFilter, Predicate, Record, Result, Schema, SchemaGetter, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,7 +31,7 @@ const ShortcutSet = Schema.Array(
 const readShortcuts = Effect.fnUntraced(function* (product: Pick<ApplicationEntry, 'url'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(path.dirname(yield* path.fromFileUrl(product.url)), ...SETS.folder);
-    const sets = yield* files.glob(`*/${SETS.set}`, { root, dot: true });
+    const sets = yield* files.glob(PathFilter.select(`*/${SETS.set}`, { dot: true }), { root });
     const listed = yield* Effect.forEach(sets, (file) => files.stream(path.join(root, file)).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['shortcut-set', 'shortcut'])), Stream.runCollect));
     const fields = Array.map(Array.flatten(listed), ({ children }) => Record.fromEntries(Array.filterMap(children, (child) => (Predicate.isString(child) ? Result.failVoid : Result.succeed([child.name, child] as const)))));
     const decoded = yield* Schema.decodeUnknownEffect(ShortcutSet)(fields);

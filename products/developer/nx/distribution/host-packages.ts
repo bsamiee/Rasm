@@ -212,7 +212,7 @@ const HOSTS: readonly Host[] = [
         technology: 'yak',
         archive: '.yak',
         configurations: { debug: {} },
-        read: (text) => Effect.succeed(Option.map(Option.flatMap(Option.liftThrowable(Yaml.parse)(text), Schema.decodeUnknownOption(Yak)), Struct.pick(['name', 'version']))),
+        read: (text) => Yaml.parse(text).pipe(Result.getSuccess, Option.flatMap(Schema.decodeUnknownOption(Yak)), Option.map(Struct.pick(['name', 'version'])), Effect.succeed),
         write: (text, version, file) =>
             pipe(
                 Option.liftPredicate(parseDocument(text).get('version'), (node) => node instanceof Scalar),

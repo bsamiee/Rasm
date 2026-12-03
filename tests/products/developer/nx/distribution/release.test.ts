@@ -48,7 +48,8 @@ describe('nx release', () => {
     });
 
     it('reads each store credential from a variable the release workflow sets on its nx release publish step', async ({ workspace }) => {
-        const { jobs } = await Effect.runPromise(Schema.decodeUnknownEffect(Workflow)(Yaml.parse(readFileSync(new URL('../../../../../.github/workflows/release.yml', import.meta.url), 'utf-8'))));
+        const workflow = Effect.fromResult(Yaml.parse(readFileSync(new URL('../../../../../.github/workflows/release.yml', import.meta.url), 'utf-8')));
+        const { jobs } = await Effect.runPromise(Effect.flatMap(workflow, Schema.decodeUnknownEffect(Workflow)));
         const variables = new Set(
             Object.values(jobs)
                 .flatMap(({ steps }) => steps)

@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { escapeGlob, getOutputsForTargetAndConfiguration } from '@nx/devkit';
-import { Array, Console, Effect, FileSystem, Order, Path, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, Order, Path, PathFilter, Schema } from 'effect';
 import { expandOutputs } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -35,7 +35,7 @@ const execute = executor(
         const held = new Set(tracked.flatMap((at) => [at, ...ancestorDirectories(at)]));
         const matched = [...outputs.flatMap((output) => expandOutputs(root, [output, ...Array.difference(declared, outputs)])), ...patterns.flatMap((pattern) => expandOutputs(root, [pattern]))];
         const removed = matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at));
-        const [emptied, unread] = yield* Effect.partition(Array.getSomes(folders), (folder) => fs.glob('*', { root: folder, dot: true }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))));
+        const [emptied, unread] = yield* Effect.partition(Array.getSomes(folders), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))));
         const cached = emptied.flat().filter((entry) => !inside(entry)(workspaceDataDirectoryForWorkspace(root)));
         const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`Removed ${at}`)));
         const bases = [project.data.root, ...outputs.map(globParent)];

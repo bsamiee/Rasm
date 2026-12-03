@@ -131,17 +131,17 @@ function platform($: EngineInterface) {
                     yield* Effect.when(refuse('ChildProcess', 'spawn', 'shell'), Effect.succeed((options.shell ?? false) !== false));
                     yield* Effect.when(refuse('ChildProcess', 'spawn', 'descriptors past stderr'), Effect.succeed(options.additionalFds !== undefined));
                     const [input, queues] = yield* Effect.all([
-                        Match.value(Predicate.isString(options.stdin) || Stream.isStream(options.stdin) ? options.stdin : (options.stdin?.stream ?? 'pipe')).pipe(
+                        Match.value(Predicate.isString(options.stdin) || Predicate.isNumber(options.stdin) || Stream.isStream(options.stdin) ? options.stdin : (options.stdin?.stream ?? 'pipe')).pipe(
                             Match.when(Stream.isStream, (stream) => Effect.map(stream.pipe(Stream.decodeText, Stream.mkString), (text) => ({ input: text }))),
                             Match.when(Match.is('pipe', 'ignore'), () => Effect.succeed({})),
-                            Match.orElse(() => refuse('ChildProcess', 'spawn', 'input inherit or overlapped')),
+                            Match.orElse(() => refuse('ChildProcess', 'spawn', 'input inherit, overlapped, or descriptor')),
                         ),
                         Effect.all(
                             Record.map({ stdout: options.stdout, stderr: options.stderr }, (output) =>
-                                Match.value(Predicate.isString(output) || Sink.isSink(output) ? output : (output?.stream ?? 'pipe')).pipe(
+                                Match.value(Predicate.isString(output) || Predicate.isNumber(output) || Sink.isSink(output) ? output : (output?.stream ?? 'pipe')).pipe(
                                     Match.when('pipe', () => Effect.asSome(Queue.unbounded<string, PlatformError.PlatformError | Cause.Done>())),
                                     Match.when('ignore', () => Effect.succeedNone),
-                                    Match.orElse(() => refuse('ChildProcess', 'spawn', 'output inherit, overlapped, or sink')),
+                                    Match.orElse(() => refuse('ChildProcess', 'spawn', 'output inherit, overlapped, descriptor, or sink')),
                                 ),
                             ),
                         ),
@@ -165,9 +165,11 @@ function platform($: EngineInterface) {
                         Effect.forkScoped({ startImmediately: true }),
                     );
                     const streams = Record.map(queues, (queue) => Option.match(queue, { onNone: () => Stream.empty, onSome: (held) => Stream.encodeText(Stream.fromQueue(held)) }));
+                    const exitCode = call('process.spawn', program, () => child.result).pipe(Effect.flatMap((ended) => (ended.code === null ? fail(new Cause.UnknownError(ended, `ended by ${ended.signal}`)) : Effect.succeed(ChildProcessSpawner.ExitCode(ended.code)))));
                     return ChildProcessSpawner.makeHandle({
                         pid: ChildProcessSpawner.ProcessId(0),
-                        exitCode: call('process.spawn', program, () => child.result).pipe(Effect.flatMap((ended) => (ended.code === null ? fail(new Cause.UnknownError(ended, `ended by ${ended.signal}`)) : Effect.succeed(ChildProcessSpawner.ExitCode(ended.code))))),
+                        exitCode,
+                        exitStatus: Effect.map(exitCode, (code) => ({ _tag: 'Exited', code })),
                         isRunning: Effect.sync(() => pump.pollUnsafe() === undefined),
                         kill: () => Fiber.interrupt(pump),
                         stdin: Sink.fail(refuse('ChildProcess', 'stdin', 'write after spawn')),
