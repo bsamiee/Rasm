@@ -35,9 +35,7 @@ class Described extends Schema.Struct({
     name: Schema.String,
     targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, path: Schema.String, target_dependencies: Listed, product_dependencies: Listed, resources: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })),
     products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
-}).pipe(Schema.fromJsonString, Schema.Opaque<Described>()) {
-    static readonly read = (workspaceRoot: string, root: string) => Effect.flatMap(swift(workspaceRoot, root)('package', 'describe', '--type', 'json'), Schema.decodeEffect(Described));
-}
+}).pipe(Schema.fromJsonString, Schema.Opaque<Described>()) {}
 class Declared extends Schema.Struct({
     dependencies: Schema.Array(
         Schema.Struct({
