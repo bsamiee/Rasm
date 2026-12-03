@@ -2,7 +2,7 @@ import { Dry, newest } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, DateTime, Effect, FileSystem, Option, Path, Result, Schema, SemVer, Struct } from 'effect';
 import { commands } from '#/executors/run/executor';
-import { MANIFEST } from '#/swift-package';
+import { Declared, MANIFEST } from '#/swift-package';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -14,20 +14,6 @@ const Upgrade = Schema.Struct({
     description:
         "Moves the lower bound of each remote requirement of Package.swift whose range ends at the next major, the range from: states, to the highest semver tag git ls-remote lists for its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update",
 });
-const Dumped = Schema.fromJsonString(
-    Schema.Struct({
-        dependencies: Schema.Array(
-            Schema.Struct({
-                sourceControl: Schema.Array(
-                    Schema.Struct({
-                        location: Schema.Struct({ remote: Schema.Array(Schema.Struct({ urlString: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
-                        requirement: Schema.Struct({ range: Schema.Array(Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
-                    }),
-                ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            }),
-        ),
-    }),
-);
 const Published = Schema.Array(Schema.Tuple([Schema.String, Schema.DateTimeUtcFromString]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -56,7 +42,7 @@ const upgraded = Effect.fnUntraced(function* (requirement: { readonly url: strin
 const execute = executor(Upgrade, function* ({ package: root, dryRun }, context) {
     const [fs, path, dry] = yield* Effect.all([FileSystem.FileSystem, Path.Path, dried(dryRun)]);
     const file = path.join(context.root, root, MANIFEST);
-    const { dependencies } = yield* Effect.flatMap(spawned(['swift', 'package', '--package-path', root, 'dump-package'], { cwd: context.root }), Schema.decodeEffect(Dumped));
+    const { dependencies } = yield* Declared.read(context.root, root);
     const requirements = dependencies
         .flatMap(Struct.get('sourceControl'))
         .flatMap(({ location, requirement }) => Array.cartesianWith(location.remote, requirement.range, ({ urlString }, range) => ({ url: urlString, ...range })))

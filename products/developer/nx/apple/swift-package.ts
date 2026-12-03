@@ -39,7 +39,17 @@ class Described extends Schema.Struct({
     static readonly read = (workspaceRoot: string, root: string) => Effect.flatMap(swift(workspaceRoot, root)('package', 'describe', '--type', 'json'), Schema.decodeEffect(Described));
 }
 class Declared extends Schema.Struct({
-    dependencies: Schema.Array(Schema.Struct({ fileSystem: Schema.optionalKey(Schema.Tuple([Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) })])) })),
+    dependencies: Schema.Array(
+        Schema.Struct({
+            fileSystem: Schema.optionalKey(Schema.Tuple([Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) })])),
+            sourceControl: Schema.Array(
+                Schema.Struct({
+                    location: Schema.Struct({ remote: Schema.Array(Schema.Struct({ urlString: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
+                    requirement: Schema.Struct({ range: Schema.Array(Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
+                }),
+            ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        }),
+    ),
     targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, exclude: Listed, dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })) })),
 }).pipe(Schema.fromJsonString, Schema.Opaque<Declared>()) {
     static readonly read = (workspaceRoot: string, root: string) => Effect.flatMap(swift(workspaceRoot, root)('package', 'dump-package'), Schema.decodeEffect(Declared));
