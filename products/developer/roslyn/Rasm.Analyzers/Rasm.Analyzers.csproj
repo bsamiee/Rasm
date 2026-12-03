@@ -10,6 +10,10 @@
         <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     </PropertyGroup>
 
+    <PropertyGroup Label="Code Fixes">
+        <DefaultItemExcludes>$(DefaultItemExcludes);CodeFixes/**</DefaultItemExcludes>
+    </PropertyGroup>
+
     <PropertyGroup Label="Package Files">
         <IncludeBuildOutput>false</IncludeBuildOutput>
         <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -24,7 +28,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Code Fixes">
-        <ProjectReference Include="../Rasm.Analyzers.CodeFixes/Rasm.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" />
+        <ProjectReference Include="CodeFixes/Rasm.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" />
     </ItemGroup>
 
     <ItemGroup Label="Global Usings">

@@ -39,7 +39,7 @@
         <Project Path="products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj" />
     </Folder>
     <Folder Name="/products/developer/roslyn/">
-        <Project Path="products/developer/roslyn/Rasm.Analyzers.CodeFixes/Rasm.Analyzers.CodeFixes.csproj" />
+        <Project Path="products/developer/roslyn/Rasm.Analyzers/CodeFixes/Rasm.Analyzers.CodeFixes.csproj" />
         <Project Path="products/developer/roslyn/Rasm.Analyzers/Rasm.Analyzers.csproj" />
     </Folder>
     <Folder Name="/tests/" />
