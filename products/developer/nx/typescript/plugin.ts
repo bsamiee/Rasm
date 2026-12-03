@@ -1,22 +1,36 @@
 import { basename, dirname, join, posix, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
-import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, globWithWorkspaceContext, hashObject, isRelativePath, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, globWithWorkspaceContext, hashFile, hashObject, isRelativePath, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { anchored, below, caching, inferring, inside, child, projected, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import npa from 'npm-package-arg';
 import { linted } from '#/eslint';
 import { compiled, CONFIG, Declared, type Lint, programmed } from '#/programs';
 import { CLOUDFLARE, installed, loaded, MANIFEST, Supported, tarball, worker, workspace } from '#/workspace';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Oxlintrc {
+    readonly extends?: readonly (string | Oxlintrc)[];
+    readonly jsPlugins?: typeof Plugins.Type;
+    readonly overrides?: readonly { readonly jsPlugins?: typeof Plugins.Type }[];
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECT = 'project.json';
-const OXLINT = { files: '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}', configs: ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts'], backends: ['tsrs', 'oxlint-tsgolint'] } as const;
+const OXLINT = { files: '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}', configs: ['.oxlintrc.json', '.oxlintrc.jsonc', 'oxlint.config.ts', 'oxlint.config.mts'], backends: ['tsrs', 'oxlint-tsgolint'] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Oxlintrc = Schema.Struct({ jsPlugins: Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const Plugins = Schema.NullOr(Schema.Array(Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })])));
+const Oxlintrc = Schema.Struct({
+    extends: Schema.optionalKey(Schema.Array(Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<Oxlintrc> => Oxlintrc)]))),
+    jsPlugins: Schema.optionalKey(Plugins),
+    overrides: Schema.optionalKey(Schema.Array(Schema.Struct({ jsPlugins: Schema.optionalKey(Plugins) }))),
+});
 
 const Options = Schema.Struct({
     outputPath: Schema.optionalKey(Schema.String),
@@ -29,6 +43,8 @@ const Options = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const merged = Option.makeReducer(Combiner.make<ProjectConfiguration>((prior, next) => ({ ...prior, ...next, targets: Record.union(prior.targets ?? {}, next.targets ?? {}, (base, target) => mergeTargetConfigurations(target, base)) })));
+
+const flattened = (read: Oxlintrc): readonly Oxlintrc[] => [read, ...(read.extends ?? []).flatMap((base) => (Predicate.isString(base) ? [] : flattened(base)))];
 
 const looked = <A, E>(table: ReadonlyMap<string, Result.Result<A, E>>, at: string) => Effect.flatMap(Effect.fromNullishOr(table.get(at)), Effect.fromResult);
 
@@ -47,19 +63,30 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
             ),
         ]),
     );
-    const governing = yield* Effect.forEach(
-        configs,
-        Effect.fnUntraced(function* (config) {
-            const { jsPlugins } = /\.jsonc?$/u.test(config)
-                ? yield* Effect.try({ try: () => readJsonFile<object>(join(workspaceRoot, config)), catch: (cause) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Oxlintrc)))
-                : Oxlintrc.make({ jsPlugins: [] });
-            const [local, named] = Array.partition(jsPlugins, (plugin) => {
+    const parsed = (config: string) => {
+        const at = join(workspaceRoot, config);
+        const unparsed = (cause: unknown) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`);
+        const exported = /\.jsonc?$/u.test(config)
+            ? Effect.try({ try: () => readJsonFile<object>(at), catch: unparsed })
+            : Effect.fromNullishOr(hashFile(at)).pipe(
+                  Effect.flatMap((hash) => Effect.tryPromise({ try: (): Promise<{ readonly default: unknown }> => import(new URL(`?cache=${hash}`, pathToFileURL(at)).href), catch: unparsed })),
+                  Effect.map(Struct.get('default')),
+              );
+        return Effect.map(Effect.flatMap(exported, Schema.decodeUnknownEffect(Oxlintrc)), (read) => {
+            const held = flattened(read);
+            const [local, named] = Array.partition(held.flatMap(({ jsPlugins, overrides = [] }) => [jsPlugins, ...overrides.map(Struct.get('jsPlugins'))]).flatMap((plugins) => plugins ?? []), (plugin) => {
                 const specifier = Predicate.isString(plugin) ? plugin : plugin.specifier;
                 return isRelativePath(specifier) ? Result.succeed(posix.join(posix.dirname(config), specifier)) : Result.fail(npa(specifier).name ?? specifier);
             });
-            return { config, files: [config, ...local], named };
-        }),
-    );
+            return { files: [config, ...local], named, bases: held.flatMap(({ extends: bases = [] }) => bases.filter(Predicate.isString)).map((base) => posix.join(posix.dirname(config), base)) };
+        });
+    };
+    const reached = Effect.fnUntraced(function* ({ pending, seen }: { readonly pending: readonly string[]; readonly seen: ReadonlySet<string> }) {
+        const found = yield* Effect.forEach(pending, parsed);
+        const next = Array.dedupe(found.flatMap(Struct.get('bases'))).filter((at) => !seen.has(at));
+        return [found, Option.liftPredicate({ pending: next, seen: new Set([...seen, ...next]) }, () => next.length > 0)] as const;
+    });
+    const governing = yield* Effect.forEach(configs, (config) => Effect.map(Stream.runCollect(Stream.paginate({ pending: [config], seen: new Set([config]) }, reached)), (chain) => ({ config, files: chain.flatMap(Struct.get('files')), named: chain.flatMap(Struct.get('named')) })));
     const backends = OXLINT.backends.filter((name) => Option.isSome(installed(name, join(workspaceRoot, MANIFEST))));
     return (root: string): Lint => {
         const held = governing.filter(({ config }) => root === '.' || inside(posix.dirname(config))(root) || inside(root)(config));
