@@ -1,5 +1,6 @@
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { env } from 'node:process';
+import { inside } from '@rasm/nx/inference';
 import { installed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Function, Option, Record, Result, Schema, String } from 'effect';
@@ -90,8 +91,8 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
     const running = yield* installed(staged);
     const registering = yield* Effect.filter(staged, ([, to]) => fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents')));
     yield* Effect.forEach(registering, ([, to]) => spawned(['open', '-n', '-g', '-j', '-W', to], { cwd: root }), { discard: true });
-    const stale = applications.filter((application) => running.some((executable) => executable.includes(join(sep, application, 'Contents', 'MacOS', sep))));
-    yield* stale.length === 0 ? Effect.void : Effect.logInfo(`${stale.map((application) => basename(application, '.app')).join(', ')} runs the build it launched from, relaunch it to run this one`);
+    const stale = staged.filter(([, to]) => running.some(inside(join(to, 'Contents', 'MacOS'))));
+    yield* stale.length === 0 ? Effect.void : Effect.logInfo(`${stale.map(([, to]) => basename(to, '.app')).join(', ')} runs the build it launched from, relaunch it to run this one`);
     return { success };
 });
 
