@@ -1,8 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { getBuiltinModule } from 'node:process';
-import { fileServerExecutor } from '@nx/web/internal';
+import { runExecutor } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-storybook';
-import { listen, it as nx, outputs, targetOptions, taskGraph } from '@rasm/testing/nx';
+import { listen, it as nx, outputs, taskGraph } from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { describe, expect, vi } from 'vitest';
@@ -72,9 +72,9 @@ describe('build--storybook and preview--storybook', () => {
         const graph = await workspace.graph({ createNodes }, { outputPath: '.artifacts/storybook/{projectName}' });
         await workspace.run(graph, 'site', 'build--storybook');
 
-        const [served, free] = await Promise.all([targetOptions(Schema.Struct({ staticFilePath: Schema.String, buildTarget: Schema.optionalKey(Schema.String) }), graph, 'site', 'preview--storybook'), listen()]);
+        const free = await listen();
         await free.close();
-        const listening = await fileServerExecutor({ parallel: true, spa: false, withDeps: false, ...served, port: free.port }, workspace.context(graph, 'site', 'preview--storybook')).next();
+        const listening = await runExecutor({ project: 'site', target: 'preview--storybook' }, { port: free.port }, workspace.context(graph, 'site', 'preview--storybook')).then((served) => served.next());
 
         const { baseUrl } = await Schema.decodeUnknownPromise(Schema.Struct({ baseUrl: Schema.String }))(listening.value);
         const { entries } = await HttpClient.get(new URL('index.json', `${baseUrl}/`)).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Indexed)), Effect.provide(FetchHttpClient.layer), Effect.runPromise);
