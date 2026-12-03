@@ -210,14 +210,13 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
             const { members, inputs, upgrade: feeds } = Record.get(report.solutions, file).pipe(Option.getOrElse(() => ({ members: [], inputs: [], upgrade: [] })));
             const declared = Array.dedupe([file, ...inputs, ...members.filter(within)]).map((at) => posix.join('{workspaceRoot}', at));
             const moved = ['dotnet', relative(join(workspaceRoot, root), ANALYZER), 'upgrade', basename(file)] as const;
-            const cleared = ['dotnet', 'nuget', 'locals', 'global-packages', '--clear'] as const;
             const locked = ['dotnet', 'restore', basename(file), '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
             const upgrade: TargetConfiguration = {
                 executor: EXECUTORS.upgrade,
-                options: { cwd: root, commands: [{ apply: moved, preview: [...moved, '--dry-run'], env: ENVIRONMENT }, { apply: cleared }, { apply: locked }] },
+                options: { cwd: root, commands: [{ apply: moved, preview: [...moved, '--dry-run'], env: ENVIRONMENT }, { apply: locked }] },
                 inputs: [...Array.dedupe([...declared, ...feeds.map((at) => posix.join('{workspaceRoot}', at))]), { externalDependencies: [] }],
                 metadata: {
-                    description: `Moves each central package version ${basename(file)} projects read to the newest release its version range admits and its consumers' frameworks support with ${line(moved)}, then empties the global packages folder with ${line(cleared)} so the restore fetches only what the new lock files name, and rewrites lock files with ${line(locked)}`,
+                    description: `Moves each central package version ${basename(file)} projects read to the newest release its version range admits and its consumers' frameworks support with ${line(moved)}, then rewrites lock files with ${line(locked)}`,
                     help: { command: 'dotnet restore --help', example: { options: { dryRun: true } } },
                 },
             };
