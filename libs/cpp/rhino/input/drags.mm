@@ -207,8 +207,8 @@ auto DefinedDrag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint&
 
 auto DefinedDrag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint& point, const ON_2iPoint* window) -> void {
     pointer_ = window == nullptr ? std::nullopt : pointer_in(viewport, *window, point, *this, NSApp.currentEvent, display::Clock::now());
-    if (const std::optional<const Settings&> settings = pointer_.and_then([&](const Pointer& pointer) { return subject_.on_press(viewport, pointer); })) {
-        apply(*settings, *this);
+    if (pointer_) {
+        subject_.on_press(*this, viewport, *pointer_);
     }
 }
 
@@ -266,19 +266,18 @@ public:
 
     // --- [PRESSING]
 
-    auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<const Settings&> override {
+    auto on_press(CRhinoGetPoint& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void override {
         if (held_) {
-            return std::nullopt;
+            return;
         }
         if (std::optional<std::expected<Hold, Refusal>> made = display::pick(*list_, viewport, pointer.screen, display::Selection{.inputs = hold_inputs})
                                                                    .transform([](const display::Hit& hit) { return hit.part; })
                                                                    .or_else([this] { return fallback_of(*list_); })
                                                                    .transform([&](std::uint32_t part) { return press(list_, part, viewport, pointer, document_); });
             made && *made) {
-            held_.emplace(**std::move(made));
+            apply(held_.emplace(**std::move(made)).settings, getter);
             origin_ = pointer.screen;
         }
-        return held_ ? std::optional<const Settings&>{held_->settings} : std::nullopt;
     }
 
     auto settings() const [[clang::lifetimebound]] -> const Settings& { return held_->settings; }

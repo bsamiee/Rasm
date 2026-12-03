@@ -146,7 +146,7 @@ public:
     auto operator=(Subject&&) -> Subject& = delete("getter holds the subject by reference");
     virtual ~Subject();
 
-    virtual auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<const Settings&> = 0;
+    virtual auto on_press(CRhinoGetPoint& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void = 0;
 
     virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
 

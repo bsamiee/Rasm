@@ -12,79 +12,96 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record GumballDirections {
+    public abstract Vector3d Normal { get; init; }
+
+    public sealed record Compass(Vector3d East, Vector3d West, Vector3d North, Vector3d South, Vector3d Normal) : GumballDirections;
+
+    public sealed record Edges(Vector3d Normal, Seq<Vector3d> Along) : GumballDirections;
+
+    public static Option<GumballDirections> Of(GripObject grip) =>
+        grip.GetGripDirections(out Vector3d u, out Vector3d v, out Vector3d normal)
+            ? grip.Owner.Geometry is SubD subd && Optional(subd.Vertices.Find(grip.SubDComponentId)).Case is SubDVertex vertex
+                ? Some(Around(vertex, normal))
+                : Some<GumballDirections>(new Compass(Toward(grip, 1, 0, u), Toward(grip, -1, 0, -u), Toward(grip, 0, 1, v), Toward(grip, 0, -1, -v), normal))
+            : None;
+
+    internal Seq<Vector3d> Lowered =>
+        Switch(
+            compass: static held => Seq(held.East, held.West, held.North, held.South, held.Normal),
+            edges: static held => Seq(Vector3d.Unset, Vector3d.Unset, Vector3d.Unset, Vector3d.Unset, held.Normal) + held.Along);
+
+    private static GumballDirections Around(SubDVertex vertex, Vector3d normal) =>
+        toSeq(vertex.Edges).Map(edge => (edge.VertexFrom.Id == vertex.Id ? edge.VertexTo : edge.VertexFrom).ControlNetPoint - vertex.ControlNetPoint).Strict() switch {
+            [var north, var east, var south, var west] => new Compass(east, west, north, south, normal),
+            var along => new Edges(normal, along),
+        };
+
+    private static Vector3d Toward(GripObject grip, int r, int s, Vector3d tangent) =>
+        (Optional(grip.NeighborGrip(r, s, 0, wrap: false)).Map(next => next.CurrentLocation - grip.CurrentLocation)
+            | Optional(grip.NeighborGrip(-r, -s, 0, wrap: false)).Map(opposite => grip.CurrentLocation - opposite.CurrentLocation)).IfNone(tangent);
+}
+
 public sealed record GumballAppearance {
 
     // --- [SETTINGS]
 
     public GumballAppearanceSettings Settings { get; init; } = new();
-
-    // --- [CONTROLS]
-
-    public Option<bool> ExtrudeX { get; init; }
-    public Option<bool> ExtrudeY { get; init; }
-    public Option<bool> ExtrudeZ { get; init; }
-
-    // --- [AXES]
-
-    public Option<Axes> CutAxes { get; init; }
-    public Option<int> ExtendAxis { get; init; }
-
-    // --- [SIZES]
-
-    public Option<double> PlaneVisibilityAngle { get; init; }
-    public Option<int> ExtrudeBallSize { get; init; }
+    public Option<Axes> Extrude { get; init; }
+    public Option<Axes> Cut { get; init; }
+    public Option<Axes> Extend { get; init; }
+    public double PlaneVisibilityAngle { get; init; } = GumballSettings.PlaneVisibilityAngle;
+    public int ExtrudeBallSize { get; init; } = GumballSettings.ExtrudeBallSize;
 
     // --- [LOWERING]
 
-    private static readonly Seq<(RasmRhinoGumballControlFlagBits Bit, Func<GumballAppearance, Option<bool>> Of)> Controls = [
-        (RasmRhinoGumballControlFlagBits.Relocate, static appearance => appearance.Settings.RelocateEnabled),
-        (RasmRhinoGumballControlFlagBits.Menu, static appearance => appearance.Settings.MenuEnabled),
-        (RasmRhinoGumballControlFlagBits.TranslateX, static appearance => appearance.Settings.TranslateXEnabled),
-        (RasmRhinoGumballControlFlagBits.TranslateY, static appearance => appearance.Settings.TranslateYEnabled),
-        (RasmRhinoGumballControlFlagBits.TranslateZ, static appearance => appearance.Settings.TranslateZEnabled),
-        (RasmRhinoGumballControlFlagBits.TranslateXY, static appearance => appearance.Settings.TranslateXYEnabled),
-        (RasmRhinoGumballControlFlagBits.TranslateYZ, static appearance => appearance.Settings.TranslateYZEnabled),
-        (RasmRhinoGumballControlFlagBits.TranslateZX, static appearance => appearance.Settings.TranslateZXEnabled),
-        (RasmRhinoGumballControlFlagBits.RotateX, static appearance => appearance.Settings.RotateXEnabled),
-        (RasmRhinoGumballControlFlagBits.RotateY, static appearance => appearance.Settings.RotateYEnabled),
-        (RasmRhinoGumballControlFlagBits.RotateZ, static appearance => appearance.Settings.RotateZEnabled),
-        (RasmRhinoGumballControlFlagBits.ScaleX, static appearance => appearance.Settings.ScaleXEnabled),
-        (RasmRhinoGumballControlFlagBits.ScaleY, static appearance => appearance.Settings.ScaleYEnabled),
-        (RasmRhinoGumballControlFlagBits.ScaleZ, static appearance => appearance.Settings.ScaleZEnabled),
-        (RasmRhinoGumballControlFlagBits.ExtrudeX, static appearance => appearance.ExtrudeX),
-        (RasmRhinoGumballControlFlagBits.ExtrudeY, static appearance => appearance.ExtrudeY),
-        (RasmRhinoGumballControlFlagBits.ExtrudeZ, static appearance => appearance.ExtrudeZ),
-    ];
-
-    private static readonly Seq<(RasmRhinoGumballFieldFlagBits Bit, Func<GumballAppearance, RasmRhinoGumballAppearance, Option<RasmRhinoGumballAppearance>> Write)> Fields = [
-        (RasmRhinoGumballFieldFlagBits.CutAxis, static (appearance, lowered) => appearance.CutAxes.Map(axes => lowered with { cut_axis = (sbyte)axes.Mask })),
-        (RasmRhinoGumballFieldFlagBits.ExtendAxis, static (appearance, lowered) => appearance.ExtendAxis.Map(axis => lowered with { extend_axis = (sbyte)axis })),
-        (RasmRhinoGumballFieldFlagBits.FreeTranslate, static (appearance, lowered) => lowered with { free_translate = appearance.Settings.FreeTranslate }),
-        (RasmRhinoGumballFieldFlagBits.XAxisColor, static (appearance, lowered) => lowered with { x_axis_color = Argb(appearance.Settings.ColorX) }),
-        (RasmRhinoGumballFieldFlagBits.YAxisColor, static (appearance, lowered) => lowered with { y_axis_color = Argb(appearance.Settings.ColorY) }),
-        (RasmRhinoGumballFieldFlagBits.ZAxisColor, static (appearance, lowered) => lowered with { z_axis_color = Argb(appearance.Settings.ColorZ) }),
-        (RasmRhinoGumballFieldFlagBits.MenuBallColor, static (appearance, lowered) => lowered with { menu_ball_color = Argb(appearance.Settings.ColorMenuButton) }),
-        (RasmRhinoGumballFieldFlagBits.Radius, static (appearance, lowered) => lowered with { radius = appearance.Settings.Radius }),
-        (RasmRhinoGumballFieldFlagBits.TipLength, static (appearance, lowered) => lowered with { tip_length = appearance.Settings.ArrowHeadLength }),
-        (RasmRhinoGumballFieldFlagBits.TipWidth, static (appearance, lowered) => lowered with { tip_width = appearance.Settings.ArrowHeadWidth }),
-        (RasmRhinoGumballFieldFlagBits.ScaleHandleSize, static (appearance, lowered) => lowered with { scale_handle_size = appearance.Settings.ScaleGripSize }),
-        (RasmRhinoGumballFieldFlagBits.PlaneLocation, static (appearance, lowered) => lowered with { plane_location = appearance.Settings.PlanarTranslationGripCorner }),
-        (RasmRhinoGumballFieldFlagBits.PlaneSize, static (appearance, lowered) => lowered with { plane_size = appearance.Settings.PlanarTranslationGripSize }),
-        (RasmRhinoGumballFieldFlagBits.AxisThickness, static (appearance, lowered) => lowered with { axis_thickness = appearance.Settings.AxisThickness }),
-        (RasmRhinoGumballFieldFlagBits.ArcThickness, static (appearance, lowered) => lowered with { arc_thickness = appearance.Settings.ArcThickness }),
-        (RasmRhinoGumballFieldFlagBits.MenuBallLocation, static (appearance, lowered) => lowered with { menu_ball_location = appearance.Settings.MenuDistance }),
-        (RasmRhinoGumballFieldFlagBits.MenuBallSize, static (appearance, lowered) => lowered with { menu_ball_size = appearance.Settings.MenuSize }),
-        (RasmRhinoGumballFieldFlagBits.PlaneVisibilityAngle, static (appearance, lowered) => appearance.PlaneVisibilityAngle.Map(degrees => lowered with { plane_visibility_angle = degrees })),
-        (RasmRhinoGumballFieldFlagBits.ExtrudeBallSize, static (appearance, lowered) => appearance.ExtrudeBallSize.Map(size => lowered with { extrude_ball_size = size })),
+    private static readonly Seq<(Func<GumballAppearanceSettings, bool> Holds, RasmRhinoGumballControlFlagBits Flag)> Controls = [
+        (static held => held.RelocateEnabled, RasmRhinoGumballControlFlagBits.Relocate),
+        (static held => held.MenuEnabled, RasmRhinoGumballControlFlagBits.Menu),
+        (static held => held.TranslateXEnabled, RasmRhinoGumballControlFlagBits.TranslateX),
+        (static held => held.TranslateYEnabled, RasmRhinoGumballControlFlagBits.TranslateY),
+        (static held => held.TranslateZEnabled, RasmRhinoGumballControlFlagBits.TranslateZ),
+        (static held => held.TranslateXYEnabled, RasmRhinoGumballControlFlagBits.TranslateXY),
+        (static held => held.TranslateYZEnabled, RasmRhinoGumballControlFlagBits.TranslateYZ),
+        (static held => held.TranslateZXEnabled, RasmRhinoGumballControlFlagBits.TranslateZX),
+        (static held => held.RotateXEnabled, RasmRhinoGumballControlFlagBits.RotateX),
+        (static held => held.RotateYEnabled, RasmRhinoGumballControlFlagBits.RotateY),
+        (static held => held.RotateZEnabled, RasmRhinoGumballControlFlagBits.RotateZ),
+        (static held => held.ScaleXEnabled, RasmRhinoGumballControlFlagBits.ScaleX),
+        (static held => held.ScaleYEnabled, RasmRhinoGumballControlFlagBits.ScaleY),
+        (static held => held.ScaleZEnabled, RasmRhinoGumballControlFlagBits.ScaleZ),
     ];
 
     internal RasmRhinoGumballAppearance Lowered =>
-        Fields.Fold(
-            new RasmRhinoGumballAppearance { shown = Stated(this, enabled: true), hidden = Stated(this, enabled: false) },
-            (held, row) => row.Write(this, held).Map(written => written with { stated = written.stated | row.Bit }).IfNone(held));
+        new() {
+            sizes = new() {
+                radius = Settings.Radius,
+                tip_length = Settings.ArrowHeadLength,
+                tip_width = Settings.ArrowHeadWidth,
+                scale_handle_size = Settings.ScaleGripSize,
+                plane_location = Settings.PlanarTranslationGripCorner,
+                plane_size = Settings.PlanarTranslationGripSize,
+                axis_thickness = Settings.AxisThickness,
+                arc_thickness = Settings.ArcThickness,
+                menu_ball_location = Settings.MenuDistance,
+                menu_ball_size = Settings.MenuSize,
+                plane_visibility_angle = PlaneVisibilityAngle,
+                extrude_ball_size = ExtrudeBallSize,
+            },
+            x_axis_color = Argb(Settings.ColorX),
+            y_axis_color = Argb(Settings.ColorY),
+            z_axis_color = Argb(Settings.ColorZ),
+            menu_ball_color = Argb(Settings.ColorMenuButton),
+            controls = Controls.Fold(
+                (RasmRhinoGumballControlFlagBits)(Masked(Extrude) * (uint)RasmRhinoGumballControlFlagBits.ExtrudeX),
+                (flags, row) => row.Holds(Settings) ? flags | row.Flag : flags),
+            free_translate = Settings.FreeTranslate,
+            cut_axes = Masked(Cut),
+            extend_axes = Masked(Extend),
+        };
 
-    private static RasmRhinoGumballControlFlagBits Stated(GumballAppearance appearance, bool enabled) =>
-        Controls.Fold(default(RasmRhinoGumballControlFlagBits), (held, row) => row.Of(appearance) == Some(enabled) ? held | row.Bit : held);
+    private static uint Masked(Option<Axes> axes) => axes.Map(static held => held.Mask).IfNone(0u);
 
     private static RasmRhinoColor Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 }
@@ -273,13 +290,17 @@ public static class Gizmos {
         };
 
     [SupportedOSPlatform("macos27.0")]
-    public static unsafe IO<(Transform Moved, GumballFrame Frame, GumballMode Mode)> Gumball(RhinoDoc doc, GumballFrame frame, Seq<Guid> objects, GumballAppearance appearance) =>
-        Native.Call<RasmRhinoGumballDrag>((doc.RuntimeSerialNumber, objects), (_, drag) => {
-            RasmRhinoGumballAppearance lowered = appearance.Lowered;
-            *drag = new RasmRhinoGumballDrag { frame = new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode } };
-            fixed (Guid* ids = objects.AsSpan())
-                return NativeMethods.rasm_rhino_gumball_drag(doc.RuntimeSerialNumber, &lowered, ids, (nuint)objects.Count, drag);
-        }).Map(static dragged => (dragged.xform, Raised(dragged.frame), dragged.mode));
+    public static unsafe IO<(Transform Moved, GumballFrame Frame, Either<GumballMode, Vector3d> By)> Gumball(
+        RhinoDoc doc, GumballFrame frame, Seq<Guid> objects, GumballAppearance appearance, Option<GumballDirections> directions) =>
+        directions.Map(static held => held.Lowered).IfNone([]) switch {
+            var along => Native.Call<RasmRhinoGumballDrag>((doc.RuntimeSerialNumber, objects), (_, drag) => {
+                RasmRhinoGumballAppearance lowered = appearance.Lowered;
+                *drag = new RasmRhinoGumballDrag { frame = new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode } };
+                fixed (Guid* ids = objects.AsSpan())
+                fixed (Vector3d* vectors = along.AsSpan())
+                    return NativeMethods.rasm_rhino_gumball_drag(doc.RuntimeSerialNumber, &lowered, ids, (nuint)objects.Count, vectors, (nuint)along.Count, drag);
+            }).Map(dragged => (dragged.xform, Raised(dragged.frame), Conversions.Present(dragged.direction).Map(at => along[at]).ToEither(dragged.mode))),
+        };
 
     [SupportedOSPlatform("macos27.0")]
     public static unsafe IO<GumballFrame> Frame(RhinoDoc doc, Seq<Guid> objects, Option<Plane> plane) =>
