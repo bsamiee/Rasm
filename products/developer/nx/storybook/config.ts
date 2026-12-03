@@ -14,9 +14,6 @@ const Loaded = Schema.Struct({
     staticPaths: Schema.Array(Schema.String),
     staticFound: Schema.Boolean,
     loaded: Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
-}).annotate({
-    description:
-        'The framework and addon package names Storybook read from a main config, each stories folder relative to the workspace root with its file glob, the folder or file of each staticDirs entry relative to the workspace root, whether mapStaticDir found every one, and the resolved URL, specifier, and importing module URL of every import its load resolved',
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

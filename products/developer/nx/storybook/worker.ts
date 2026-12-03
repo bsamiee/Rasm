@@ -7,7 +7,7 @@ import { mapStaticDir } from 'storybook/internal/core-server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Task = Schema.Tuple([Schema.String, Schema.String]).annotate({ description: 'The absolute path of a Storybook main config and the workspace root its stories folders resolve against' });
+const Task = Schema.Tuple([Schema.String, Schema.String]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
