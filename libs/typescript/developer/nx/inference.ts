@@ -75,9 +75,10 @@ const Input = Schema.declare((input: unknown): input is NonNullable<TargetConfig
 const Stated = Schema.Record(Schema.String, Schema.Struct({ inputs: Input.pipe(Schema.Array, Schema.mutable, Schema.optionalKey) })).annotate({
     description: "The target rows of a project's package.json nx field or project.json, whose inputs Nx merges over the inferred targets after every plugin",
 });
-const Overrides = Schema.fromJsonString(Schema.Struct({ targets: Schema.optionalKey(Stated), nx: Schema.optionalKey(Schema.Struct({ targets: Schema.optionalKey(Stated) })) })).annotate({
+const Overrides = Schema.Struct({ targets: Schema.optionalKey(Stated), nx: Schema.optionalKey(Schema.Struct({ targets: Schema.optionalKey(Stated) })) }).annotate({
     description: 'The nx.targets of a package.json and the targets of a project.json, which Nx merges over the inferred targets in that order',
 });
+const Parsed = Schema.fromJsonString(Schema.JsonObject);
 const Named = Schema.fromJsonString(Schema.Struct({ name: Schema.String })).annotate({ description: 'The name field of a package.json' });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -245,11 +246,13 @@ const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: str
     const fs = yield* FileSystem.FileSystem;
     const read = (file: string) =>
         fs.readFileString(join(workspaceRoot, root, file)).pipe(
-            Effect.flatMap((text) => Effect.mapError(Schema.decodeEffect(Overrides)(text), (cause) => new Cause.UnknownError(cause, `${posix.join(root, file)} states targets Nx cannot read`))),
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Overrides.make({}))),
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
+            Effect.flatMap(Schema.decodeEffect(Parsed)),
+            Effect.flatMap((json) => Effect.map(Schema.decodeUnknownEffect(Overrides)(json), (overrides) => ({ json, overrides }))),
+            Effect.catchTag('SchemaError', (cause) => new Cause.UnknownError(cause, `${posix.join(root, file)} states targets Nx cannot read`)),
         );
     const [manifest, project] = yield* Effect.all([read('package.json'), read('project.json')], { concurrency: 'unbounded' });
-    return Record.union(manifest.nx?.targets ?? {}, project.targets ?? {}, (fromPackage, fromProject) => mergeTargetConfigurations(fromProject, fromPackage));
+    return { stated: Record.union(manifest.overrides.nx?.targets ?? {}, project.overrides.targets ?? {}, (fromPackage, fromProject) => mergeTargetConfigurations(fromProject, fromPackage)), manifest: manifest.json };
 });
 
 const parsed = Effect.fnUntraced(function* (parse: Parse, workspaceRoot: string, files: readonly string[]) {

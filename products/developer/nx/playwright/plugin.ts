@@ -95,7 +95,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
               },
           }
         : {};
-    const stated = yield* manifested(context.workspaceRoot, home);
+    const { stated } = yield* manifested(context.workspaceRoot, home);
     return { projects: { [home]: projected(home, 'playwright', { test, pack, clean }, stated, anchor, { tags: ['host:browser'] }) } };
 });
 

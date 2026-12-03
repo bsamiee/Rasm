@@ -14,7 +14,7 @@ import { type Entry, evaluated, MANIFEST, PRESETS, watched } from '#/workspace';
 const treeProjects = Effect.fnUntraced(function* (entry: Entry, settings: Options, context: CreateNodesContext, anchor: Anchor) {
     const groups = grouped(entry).map((rows) => ({ ...Struct.pick(Array.headNonEmpty(rows).member, ['name', 'root']), rows }));
     const rooted = groups.some(({ root }) => root === entry.tree) ? groups : [...groups, { name: entry.name, root: entry.tree, rows: [] }];
-    const projects = yield* Effect.forEach(rooted, ({ name, root, rows }) => Effect.map(manifested(context.workspaceRoot, root), (declared) => memberProject(entry, { name, root }, rows, settings, declared, context, anchor)));
+    const projects = yield* Effect.forEach(rooted, ({ name, root, rows }) => Effect.map(manifested(context.workspaceRoot, root), ({ stated }) => memberProject(entry, { name, root }, rows, settings, stated, context, anchor)));
     return Record.fromIterableWith(Array.getSomes(projects), (project) => [project.root, project] as const);
 });
 

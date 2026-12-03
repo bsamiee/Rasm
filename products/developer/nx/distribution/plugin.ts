@@ -64,7 +64,7 @@ const read = Effect.fnUntraced(function* (manifests: readonly string[], anchor: 
         Effect.fnUntraced(
             function* ({ file, host, fields }) {
                 const root = posix.join(file, posix.relative(host.manifest, '.'));
-                const [lock, stated] = yield* Effect.all([Effect.findFirst(Array.cartesianWith(above(root), Array.fromNullishOr(host.build?.lock), posix.join), (at) => fs.exists(join(workspaceRoot, at))), manifested(workspaceRoot, root)]);
+                const [lock, { stated }] = yield* Effect.all([Effect.findFirst(Array.cartesianWith(above(root), Array.fromNullishOr(host.build?.lock), posix.join), (at) => fs.exists(join(workspaceRoot, at))), manifested(workspaceRoot, root)]);
                 return { file, root, named: namedInput(root, context), fields, host, stated, dependents: dependents[root] ?? [], lock };
             },
             (effect, { file }) => Effect.mapError(effect, (error): [string, Error] => [file, error]),

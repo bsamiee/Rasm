@@ -115,8 +115,8 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
             return Option.map(runs, (program) => ({ ...program, root, file }));
         }),
     );
-    const stated = yield* Effect.forEach(selected, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
-    const results = Array.zipWith(selected, stated, ({ root, file, program, entry, folder, hosts, sdks, pinned }, held): readonly [string, CreateNodesResult] => {
+    const manifests = yield* Effect.forEach(selected, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
+    const results = Array.zipWith(selected, manifests, ({ root, file, program, entry, folder, hosts, sdks, pinned }, { stated: held }): readonly [string, CreateNodesResult] => {
         const [named, ran, hosted] = [namedInput(root, context), namedInput(folder, context), root !== folder];
         const buildTargetName = hosted ? Option.getOrUndefined(hosts)?.buildTargetName : undefined;
         const projects = [`directory:${escapeGlob(folder)}`];

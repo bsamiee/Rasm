@@ -254,7 +254,7 @@ const createNodes: CreateNodes = [
             ({ file, technology, project, tools }) =>
                 Effect.mapBoth(manifested(workspaceRoot, project.root), {
                     onFailure: (error): [string, Error] => [file, error],
-                    onSuccess: (stated) => ({ file, project: { ...project, targets: aggregated(tools, stated, technology, anchor, project.targets) } }),
+                    onSuccess: ({ stated }) => ({ file, project: { ...project, targets: aggregated(tools, stated, technology, anchor, project.targets) } }),
                 }),
             { concurrency: 'unbounded' },
         );

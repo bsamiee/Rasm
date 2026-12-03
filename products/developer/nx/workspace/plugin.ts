@@ -162,7 +162,7 @@ const workspace = Effect.fnUntraced(function* (files: readonly string[], anchor:
     );
     const held = yield* Effect.filter([ROOT(environments), ['.github/workflows', ACTIONS], ...Option.toArray(Option.map(pixi, PIXI))] as const, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
     const verbs = held.reduce<Verbs>((all, [, more]) => joined(all, more), {});
-    return yield* Effect.forEach(Record.isEmptyRecord(verbs) ? [] : files, (file) => Effect.map(manifested(anchor.workspaceRoot, '.'), (stated) => [file, { projects: { '.': { root: '.', targets: aggregated(verbs, stated, 'mise', anchor) } } }] as const));
+    return yield* Effect.forEach(Record.isEmptyRecord(verbs) ? [] : files, (file) => Effect.map(manifested(anchor.workspaceRoot, '.'), ({ stated }) => [file, { projects: { '.': { root: '.', targets: aggregated(verbs, stated, 'mise', anchor) } } }] as const));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

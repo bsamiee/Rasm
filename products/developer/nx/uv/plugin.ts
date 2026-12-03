@@ -53,12 +53,8 @@ const createNodes: CreateNodes = [
         const [roots, anchor] = [new Set(members.map(({ root }) => root)), anchored(context.workspaceRoot)];
         const owners = members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root'));
         const pruning = Option.map(Option.liftPredicate(owners, Array.isReadonlyArrayNonEmpty), Array.min(Order.mapInput(Order.Number, (root: string) => above(root).length)));
-        const stated = yield* Effect.forEach(members, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
-        const supplied = yield* Effect.filter(
-            members.filter(({ listed: uv }) => !uv),
-            ({ root }) => Effect.isSuccess(Effect.flatMap(fs.readFileString(join(context.workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named))),
-        );
-        const results = Array.zipWith(members, stated, (member, manifest): [string, { readonly projects: Record<string, ProjectConfiguration> }] => {
+        const manifests = yield* Effect.forEach(members, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
+        const results = Array.zipWith(members, manifests, (member, { stated, manifest }): [string, { readonly projects: Record<string, ProjectConfiguration> }] => {
             const checks = member.checks.filter((check) => Array.isReadonlyArrayNonEmpty(Array.intersection(check.patterns, held)));
             return [
                 member.lock,
@@ -66,13 +62,13 @@ const createNodes: CreateNodes = [
                     projects: {
                         [member.root]: {
                             root: member.root,
-                            ...(!supplied.includes(member) && { name: member.name }),
+                            ...((member.listed || !Schema.is(Named.to)(manifest)) && { name: member.name }),
                             metadata: { technologies: ['python'] },
                             ...(member.packaged && { tags: ['release'], release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { lock: member.lock } } } }),
                             implicitDependencies: Array.dedupe([...member.linked, ...checks.flatMap(Struct.get('paths'))])
                                 .filter((root) => root !== member.root && roots.has(root))
                                 .map((root) => `directory:${escapeGlob(root)}`),
-                            targets: targets({ ...member, checks }, settings, manifest, anchor, Option.contains(pruning, member.root)),
+                            targets: targets({ ...member, checks }, settings, stated, anchor, Option.contains(pruning, member.root)),
                         },
                     },
                 },

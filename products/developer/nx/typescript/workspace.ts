@@ -24,9 +24,7 @@ const MANAGERS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Manifest = Schema.fromJsonString(
-    Schema.Struct({ version: Schema.optionalKey(Schema.String), private: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), os: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), jscpd: Schema.optionalKey(Schema.Unknown) }),
-);
+const Manifest = Schema.Struct({ version: Schema.optionalKey(Schema.String), private: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), os: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), jscpd: Schema.optionalKey(Schema.Unknown) });
 const Exported = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) }));
 const Plugged = Schema.Struct({ Plugins: Schema.Record(Schema.String, Schema.Struct({ config: Schema.optionalKey(Schema.Unknown), isRootOnly: Schema.optionalKey(Schema.Boolean) })) });
 const Globs = Schema.Array(Schema.String);
@@ -42,14 +40,12 @@ const Scanned = Schema.fromJsonString(Schema.Struct({ pattern: Schema.NullOr(Sch
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const loaded = Effect.fnUntraced(function* (workspaceRoot: string, root: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const manifest = fs.readFileString(join(workspaceRoot, root, MANIFEST)).pipe(
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
-        Effect.flatMap(Schema.decodeEffect(Manifest)),
+const loaded = (workspaceRoot: string, root: string) =>
+    manifested(workspaceRoot, root).pipe(
+        Effect.flatMap(({ stated, manifest }) => Effect.map(Schema.decodeUnknownEffect(Manifest)(manifest), (decoded) => ({ manifest: decoded, stated }))),
+        Effect.result,
+        Effect.map((result) => [root, result] as const),
     );
-    return [root, yield* Effect.result(Effect.all({ manifest, stated: manifested(workspaceRoot, root) }, { concurrency: 'unbounded' }))] as const;
-});
 
 const installed = (name: string, base: string) => Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(name, base));
 

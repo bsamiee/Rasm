@@ -39,7 +39,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const projects = yield* Effect.forEach(
         suites,
         Effect.fnUntraced(function* ({ root, projects: selected, setup: declared, providers, written, loaded: configs, packages }) {
-            const stated = yield* manifested(context.workspaceRoot, root);
+            const { stated } = yield* manifested(context.workspaceRoot, root);
             const setup = declared.filter((at) => existsSync(join(context.workspaceRoot, at)));
             const chain = (yield* Effect.forEach([root, ...setup.map(dirname)], (at) => extended(anchor, at))).flat();
             const outside = Record.filter({ ...Record.fromIterableWith(chain, (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] }]), ...Record.fromIterableWith([...configs, ...setup], (at) => [at, posix.join('{workspaceRoot}', at)]) }, (_input, at) => !child(root)(at));
@@ -62,7 +62,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
             return projected(root, 'vitest', { test, clean: cleared(root) }, stated, anchor, { ...(providers.length > 0 && { tags: ['host:browser'] }), metadata: { technologies: ['vitest', ...providers] } });
         }),
     );
-    const housed = yield* Effect.forEach(Option.toArray(homeless), (root) => Effect.map(manifested(context.workspaceRoot, root), (stated) => projected(root, 'vitest', { clean: cleared(root) }, stated, anchor)));
+    const housed = yield* Effect.forEach(Option.toArray(homeless), (root) => Effect.map(manifested(context.workspaceRoot, root), ({ stated }) => projected(root, 'vitest', { clean: cleared(root) }, stated, anchor)));
     return { projects: Record.fromIterableBy([...projects, ...housed], ({ root }) => root) };
 });
 

@@ -17,7 +17,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
     const root = posix.dirname(file);
     const outDir = UndefinedOr.map(outputPath, (folder) => posix.relative(root, folder));
     const { built, signals, loaded, packages, env, cache } = yield* pass.recall(file, read(context.workspaceRoot, file, outDir));
-    const stated = yield* manifested(context.workspaceRoot, root);
+    const { stated } = yield* manifested(context.workspaceRoot, root);
     const named = namedInput(root, context);
     const needs = {
         options: { cwd: root },

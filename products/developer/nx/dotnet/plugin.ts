@@ -199,13 +199,13 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         },
         { discard: true },
     );
-    const manifests = yield* Effect.forEach(report.nodes, (node) => manifested(workspaceRoot, dirname(node.file)), { concurrency: 'unbounded' });
+    const manifests = yield* Effect.forEach(report.nodes, (node) => Effect.map(manifested(workspaceRoot, dirname(node.file)), Struct.get('stated')), { concurrency: 'unbounded' });
     const anchor = anchored(workspaceRoot);
     const solutions = yield* Effect.forEach(
         Record.toEntries(report.solutions),
         Effect.fnUntraced(function* ([file, { members, inputs, upgrade: feeds }]: readonly [string, Report['solutions'][string]]) {
             const root = dirname(file);
-            const [named, manifest] = yield* Effect.all([Effect.option(Effect.flatMap(fs.readFileString(join(workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named))), manifested(workspaceRoot, root)], { concurrency: 'unbounded' });
+            const { stated, manifest } = yield* manifested(workspaceRoot, root);
             const declared = Array.dedupe([file, ...inputs, ...members.filter(within)]).map((at) => posix.join('{workspaceRoot}', at));
             const moved = ['dotnet', relative(join(workspaceRoot, root), ANALYZER), 'upgrade', basename(file)] as const;
             const locked = ['dotnet', 'restore', basename(file), '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
@@ -240,9 +240,9 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
                     projects: {
                         [root]: {
                             root,
-                            ...(Option.isSome(named) ? {} : { name: basename(file, extname(file)) }),
+                            ...(Schema.is(Named.to)(manifest) ? {} : { name: basename(file, extname(file)) }),
                             metadata: { technologies: ['dotnet'] },
-                            targets: aggregated({ upgrade: { dotnet: upgrade }, check: { 'dotnet-restore': restore }, clean: { nuget: clean } }, manifest, 'dotnet', anchor),
+                            targets: aggregated({ upgrade: { dotnet: upgrade }, check: { 'dotnet-restore': restore }, clean: { nuget: clean } }, stated, 'dotnet', anchor),
                         },
                     },
                 },
