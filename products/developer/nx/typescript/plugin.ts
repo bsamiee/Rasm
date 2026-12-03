@@ -4,7 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve 
 import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
 import { DependencyType, detectPackageManager, normalizePath, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getCatalogManager, getLockFileName, hashFile, isRelativePath } from '@nx/devkit/internal';
+import { findProjectForPath, getCatalogManager, getLockFileName, hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { based, globbed, inside, within } from '@rasm/nx/files';
 import { hashable, infer } from '@rasm/nx/inference';
 import { line, spawned } from '@rasm/nx/runtime';
@@ -45,15 +45,6 @@ const Options = Schema.Struct({
     knipConfig: Schema.optionalKey(Schema.String),
     supported: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
-const Manifest = Schema.fromJsonString(
-    Schema.Struct({
-        version: Schema.optionalKey(Schema.String),
-        private: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-        os: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        jscpd: Schema.optionalKey(Schema.Unknown),
-        ...Struct.Record(['peerDependencies', 'optionalDependencies', 'devDependencies', 'dependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))),
-    }),
-);
 const Exported = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) }));
 const Plugged = Schema.Struct({
     Plugins: Schema.Record(Schema.String, Schema.Struct({ config: Schema.Union([Schema.Array(Schema.String), Schema.declare(Predicate.isFunction)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), isRootOnly: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) })),
@@ -254,7 +245,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${CONFIG
         held.filter((file) => basename(file) === MANIFEST),
         Effect.fnUntraced(function* (file) {
             const at = join(workspaceRoot, file);
-            const manifest = yield* Effect.flatMap(fs.readFileString(at), Schema.decodeEffect(Manifest));
+            const manifest = readJsonFile<Partial<PackageJson> & { readonly os?: readonly string[]; readonly jscpd?: unknown }>(at);
             const declared = { ...manifest.peerDependencies, ...manifest.optionalDependencies, ...manifest.devDependencies, ...manifest.dependencies };
             const specs = Record.map(declared, (spec, name) => (catalogs?.isCatalogReference(spec) === true ? catalogs.resolveCatalogReference(workspaceRoot, name, spec) : spec));
             const unregistered = Record.keys(Record.filter(specs, (spec) => spec !== null && (URL.canParse(spec) || isRelativePath(spec))));
@@ -358,7 +349,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${CONFIG
                     outputs: [posix.join('{workspaceRoot}', outputPath ?? root, '*.tgz')],
                     metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
                 },
-                ...(!manifest.private &&
+                ...(manifest.private !== true &&
                     findManifest('publint', join(workspaceRoot, file)) !== undefined && {
                         'check--publint': {
                             command: 'publint --strict',
@@ -370,7 +361,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${CONFIG
                     }),
                 'attach--gh': { dependsOn: [`pack--${manager}`] },
             };
-            const tags = manifest.os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
+            const tags = (manifest.os ?? []).filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
             return [file, { projects: { [root]: { tags, ...(manifest.version !== undefined && { release: {}, metadata: { technologies: ['npm'] }, targets }) } } }] as const;
         });
 
