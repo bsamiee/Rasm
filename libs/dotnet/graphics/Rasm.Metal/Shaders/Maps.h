@@ -190,46 +190,46 @@ inline auto turned(const float2 point, const float angle) -> float2 {
 }
 
 inline auto twirled(const TwirlParameters twirl, const float2 offset) -> float2 {
-    const float falloff = metal::smoothstep(0.0f, 1.0f, 1.0f - metal::powr(metal::length(offset) / twirl.Radius, 1.0f / twirl.Falloff));
-    return turned(offset, twirl.Angle * falloff * (0.5f + 0.5f * metal::cos(float(twirl.Arms) * (metal::atan2(-offset.y, offset.x) - twirl.ArmOffset))));
+    const float falloff = metal::smoothstep(0.0F, 1.0F, 1.0F - metal::powr(metal::length(offset) / twirl.Radius, 1.0F / twirl.Falloff));
+    return turned(offset, twirl.Angle * falloff * (0.5F + 0.5F * metal::cos(float(twirl.Arms) * (metal::atan2(-offset.y, offset.x) - twirl.ArmOffset))));
 }
 
 inline auto bulged(const BulgeParameters bulge, const float2 offset) -> float2 {
     const float2 scaled = offset * float2(bulge.Axes);
     const float reach = metal::length(scaled) / bulge.Radius;
-    const float bent = bulge.Amount >= 0.0f ? metal::mix(reach, 2.0f / M_PI_F * metal::asin(reach), bulge.Amount) : metal::mix(reach, metal::sinpi(reach / 2.0f), -bulge.Amount);
-    return reach > 0.0f && reach < 1.0f ? offset + scaled * (bent / reach - 1.0f) : offset;
+    const float bent = bulge.Amount >= 0.0F ? metal::mix(reach, 2.0F / M_PI_F * metal::asin(reach), bulge.Amount) : metal::mix(reach, metal::sinpi(reach / 2.0F), -bulge.Amount);
+    return reach > 0.0F && reach < 1.0F ? offset + scaled * (bent / reach - 1.0F) : offset;
 }
 
 inline auto waved(const WaveParameters wave, const float2 offset) -> float2 {
     const uint field = seeded(wave.Seed);
-    const float turn = wave.HasRings != 0 ? -wave.Turn : -M_PI_F / 2.0f;
+    const float turn = wave.HasRings != 0 ? -wave.Turn : -M_PI_F / 2.0F;
     const float reach = wave.HasRings != 0 ? wave.Radius : INFINITY;
-    const float2 spoke = metal::all(offset == 0.0f) ? float2(1.0f, 0.0f) : metal::normalize(offset);
-    float2 sum = float2(0.0f);
+    const float2 spoke = metal::all(offset == 0.0F) ? float2(1.0F, 0.0F) : metal::normalize(offset);
+    float2 sum = float2(0.0F);
     for (int index = 0; index < wave.Count; ++index) {
         const float4 draw = uniforms(int4(0), branch(field, uint(index)));
-        const float heading = wave.Direction + wave.Spread * (float(index) - float(wave.Count - 1) / 2.0f) / float(metal::max(wave.Count - 1, 1));
+        const float heading = wave.Direction + wave.Spread * (float(index) - float(wave.Count - 1) / 2.0F) / float(metal::max(wave.Count - 1, 1));
         const float2 axis = wave.HasRings != 0 ? spoke : float2(metal::cos(heading), -metal::sin(heading));
         const float length = metal::mix(wave.Wavelength.x, wave.Wavelength.y, draw.x);
         const float level = metal::mix(wave.Amplitude.x, wave.Amplitude.y, draw.y);
-        sum += turned(axis, turn) * level * (2.0f * wave_level(wave.Profile, metal::dot(offset, axis) / length + draw.z + wave.Shift) - 1.0f);
+        sum += turned(axis, turn) * level * (2.0F * wave_level(wave.Profile, metal::dot(offset, axis) / length + draw.z + wave.Shift) - 1.0F);
     }
-    return offset + float2(wave.Amount) * sum * metal::max(0.0f, 1.0f - metal::length(offset) / reach) / float(wave.Count);
+    return offset + float2(wave.Amount) * sum * metal::max(0.0F, 1.0F - metal::length(offset) / reach) / float(wave.Count);
 }
 
 inline auto turbulent(const TurbulenceParameters turbulence, const float2 offset) -> float2 {
     const uint field = seeded(turbulence.Seed);
-    const float4 point = float4(offset.x, -offset.y, 0.0f, 0.0f);
+    const float4 point = float4(offset.x, -offset.y, 0.0F, 0.0F);
     return offset
            + float2(turbulence.Amount)
-                 * float2(noise_sample(turbulence.Source, point, branch(field, 0u)).Value - noise_sample(turbulence.Source, point, branch(field, 1u)).Value,
-                          noise_sample(turbulence.Source, point, branch(field, 2u)).Value - noise_sample(turbulence.Source, point, branch(field, 3u)).Value);
+                 * float2(noise_sample(turbulence.Source, point, branch(field, 0U)).Value - noise_sample(turbulence.Source, point, branch(field, 1U)).Value,
+                          noise_sample(turbulence.Source, point, branch(field, 2U)).Value - noise_sample(turbulence.Source, point, branch(field, 3U)).Value);
 }
 
 inline auto mirrored(const KaleidoscopeParameters kaleidoscope, const float2 offset) -> float2 {
     const float axis = kaleidoscope.Rotation + M_PI_F / float(kaleidoscope.Count);
-    const float period = 2.0f * M_PI_F / float(kaleidoscope.Count);
+    const float period = 2.0F * M_PI_F / float(kaleidoscope.Count);
     const float angle = metal::atan2(-offset.y, offset.x) - axis;
     const float folded_angle = axis - metal::abs(angle - period * metal::rint(angle / period));
     return float2(metal::cos(folded_angle), -metal::sin(folded_angle)) * metal::length(offset) / kaleidoscope.Zoom;
@@ -252,16 +252,16 @@ inline auto displaced(const device uchar* const field, const DisplacementCode co
 
 inline auto shaken(const ShakenMapParameters parameters, const float2 point, const float2 size) -> float2 {
     const uint field = seeded(parameters.Shake.Seed);
-    const float4 time = float4(parameters.Time * parameters.Shake.Rate, 0.0f, 0.0f, 0.0f);
-    const float4 channels = float4(fbm(1, time, parameters.Shake.Octaves, branch(field, 0u)),
-                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 1u)),
-                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 2u)),
-                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 3u)));
-    const float2 pivot = 0.5f * size;
-    const float2 moved = transform(parameters.Motion) * float3(point, 1.0f);
+    const float4 time = float4(parameters.Time * parameters.Shake.Rate, 0.0F, 0.0F, 0.0F);
+    const float4 channels = float4(fbm(1, time, parameters.Shake.Octaves, branch(field, 0U)),
+                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 1U)),
+                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 2U)),
+                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 3U)));
+    const float2 pivot = 0.5F * size;
+    const float2 moved = transform(parameters.Motion) * float3(point, 1.0F);
     const float2 steadied =
         turned(moved - float2(parameters.Shake.Amplitude) * metal::min(size.x, size.y) * channels.xy - pivot, parameters.Shake.Rotation * channels.z) / metal::powr(parameters.Shake.Zoom, channels.w);
-    return transform(parameters.Placed) * float3(steadied + pivot, 1.0f);
+    return transform(parameters.Placed) * float3(steadied + pivot, 1.0F);
 }
 
 inline auto traced(const device uchar* const record, const Traced at, const float2 output, const float2 source) -> Traced {
@@ -270,7 +270,7 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
     case CoordinateMapCodeSTMap: {
         const device STMapMapParameters& st = parameters_of<STMapMapParameters>(record);
         const float4 read = bilinear(st.Coordinates, at.Point * float2(st.Coordinates.get_width(), st.Coordinates.get_height()) / output, WrapModeCodeClamp, WrapModeCodeClamp);
-        return {float2(read.x, 1.0f - read.y) * source, at.Coverage * read.w, map};
+        return {float2(read.x, 1.0F - read.y) * source, at.Coverage * read.w, map};
     }
     case CoordinateMapCodeOffsets: {
         const device OffsetsMapParameters& offsets = parameters_of<OffsetsMapParameters>(record);
@@ -279,20 +279,20 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
     }
     case CoordinateMapCodeGradient: {
         const device GradientMapParameters& gradient = parameters_of<GradientMapParameters>(record);
-        float2 sobel = float2(0.0f);
+        float2 sobel = float2(0.0F);
         for (int tap = 0; tap < 9; ++tap) {
             const int2 step = int2(tap % 3 - 1, tap / 3 - 1);
-            const float2 weight = float2(step) * (2.0f - float2(metal::abs(step.yx)));
-            sobel += tap == 4 ? float2(0.0f) : weight * sampled(gradient.Height, at.Point + float2(step), map.Sampling, map.Reach, WrapModeCodeClamp, WrapModeCodeClamp).z;
+            const float2 weight = float2(step) * (2.0F - float2(metal::abs(step.yx)));
+            sobel += tap == 4 ? float2(0.0F) : weight * sampled(gradient.Height, at.Point + float2(step), map.Sampling, map.Reach, WrapModeCodeClamp, WrapModeCodeClamp).z;
         }
-        const float4 plane = metal::is_null_texture(gradient.Plane) ? float4(0.0f, 0.0f, 0.0f, 1.0f) : sampled(gradient.Plane, at.Point, map.Sampling, map.Reach, WrapModeCodeClamp, WrapModeCodeClamp);
-        return {at.Point + plane.xy + transform(gradient.Gain) * float3(sobel, 1.0f), at.Coverage * plane.w, map};
+        const float4 plane = metal::is_null_texture(gradient.Plane) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : sampled(gradient.Plane, at.Point, map.Sampling, map.Reach, WrapModeCodeClamp, WrapModeCodeClamp);
+        return {at.Point + plane.xy + transform(gradient.Gain) * float3(sobel, 1.0F), at.Coverage * plane.w, map};
     }
     case CoordinateMapCodeComposed:
         return {at.Point, at.Coverage, map};
     case CoordinateMapCodePlanar: {
-        const float4 mapped = transform(parameters_of<PlanarMapParameters>(record).Homography) * float4(at.Point, 0.0f, 1.0f);
-        return {mapped.w > 0.0f ? mapped.xy / mapped.w : at.Point, mapped.w > 0.0f ? at.Coverage : 0.0f, map};
+        const float4 mapped = transform(parameters_of<PlanarMapParameters>(record).Homography) * float4(at.Point, 0.0F, 1.0F);
+        return {mapped.w > 0.0F ? mapped.xy / mapped.w : at.Point, mapped.w > 0.0F ? at.Coverage : 0.0F, map};
     }
     case CoordinateMapCodeReprojection: {
         const device ReprojectionMapParameters& reprojection = parameters_of<ReprojectionMapParameters>(record);
@@ -302,7 +302,7 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
             reprojection.Input.Kind == ProjectionCodeFitted ? fitted_window(reprojection.Input, reprojection.InputWindow) : Optional<Window>{window_of(reprojection.Input), true};
         const Optional<float2> moved = reprojected(reprojection.Output, from.Value, reprojection.Input, into.Value, reprojection.Turn, at.Point);
         const bool found = from.HasValue && into.HasValue && moved.HasValue;
-        return {found ? moved.Value : at.Point, found ? at.Coverage : 0.0f, map};
+        return {found ? moved.Value : at.Point, found ? at.Coverage : 0.0F, map};
     }
     case CoordinateMapCodeDisplacement: {
         const device DisplacementMapParameters& displacement = parameters_of<DisplacementMapParameters>(record);
@@ -315,9 +315,9 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
         const float2 center = float2(polar.Center) * source;
         const float side = metal::min(source.x, source.y);
         const float2 offset = (at.Point - center) / side;
-        const float angle = 2.0f * M_PI_F * at.Point.x / source.x;
-        return {polar.Inverse != 0 ? float2((M_PI_F + metal::atan2(-offset.x, offset.y)) / (2.0f * M_PI_F), 2.0f * metal::length(offset)) * source
-                                   : center + float2(metal::sin(angle), -metal::cos(angle)) * side * at.Point.y / (2.0f * source.y),
+        const float angle = 2.0F * M_PI_F * at.Point.x / source.x;
+        return {polar.Inverse != 0 ? float2((M_PI_F + metal::atan2(-offset.x, offset.y)) / (2.0F * M_PI_F), 2.0F * metal::length(offset)) * source
+                                   : center + float2(metal::sin(angle), -metal::cos(angle)) * side * at.Point.y / (2.0F * source.y),
                 at.Coverage,
                 map};
     }
@@ -327,7 +327,7 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
 }
 
 inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 pixel, const float2 output, const float2 source) -> Traced {
-    Traced at = {pixel, 1.0f, parameters_of<MapParameters>(first)};
+    Traced at = {pixel, 1.0F, parameters_of<MapParameters>(first)};
     for (const device uchar* record = first; record < end; record = next_record(record)) {
         const float2 size = next_record(record) < end ? output : source;
         const Traced moved = traced(record, at, output, size);

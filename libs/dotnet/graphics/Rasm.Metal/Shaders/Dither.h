@@ -57,7 +57,7 @@ typedef struct JpegParameters {
 #ifdef __METAL_VERSION__
 // --- [CODES]
 
-inline auto dither_round(const float3 code, const float max_code) -> float3 { return metal::trunc(metal::clamp(code + 0.5f, 0.0f, max_code)); }
+inline auto dither_round(const float3 code, const float max_code) -> float3 { return metal::trunc(metal::clamp(code + 0.5F, 0.0F, max_code)); }
 
 inline auto uniform_coded(const float4 straight, const float max_code, const float3 lift) -> float4 { return float4(dither_round(max_code * straight.rgb + lift, max_code) / max_code, straight.a); }
 
@@ -66,35 +66,35 @@ inline auto uniform_coded(const float4 straight, const float max_code, const flo
 inline auto ordered_threshold(const TableTexture thresholds, const uint2 position) -> float { return thresholds.read(position % uint2(thresholds.get_width(), thresholds.get_height())).x; }
 
 inline auto white_draws(const uint2 position) -> float4 {
-    constexpr uint scale = 1103515245u;
-    const uint4 column = position.x ^ (uint4(0u, 1u, 2u, 3u) * scale);
+    constexpr uint scale = 1103515245U;
+    const uint4 column = position.x ^ (uint4(0U, 1U, 2U, 3U) * scale);
     const uint4 line = uint4(position.y);
-    const uint4 mixed = scale * ((scale * ((column >> 1u) ^ line)) ^ ((scale * ((line >> 1u) ^ column)) >> 3u));
-    return (float4(mixed >> 9u) + 0.5f) / 8388608.0f;
+    const uint4 mixed = scale * ((scale * ((column >> 1U) ^ line)) ^ ((scale * ((line >> 1U) ^ column)) >> 3U));
+    return (float4(mixed >> 9U) + 0.5F) / 8388608.0F;
 }
 
-inline auto blue_draws(const TableTexture codes, const uint2 position) -> float4 { return (codes.read(position % uint2(codes.get_width(), codes.get_height())) * 65535.0f + 0.5f) / 65536.0f; }
+inline auto blue_draws(const TableTexture codes, const uint2 position) -> float4 { return (codes.read(position % uint2(codes.get_width(), codes.get_height())) * 65535.0F + 0.5F) / 65536.0F; }
 
 inline auto triangular(const float3 draw, const float3 code, const float max_code) -> float3 {
-    const float3 centered = 2.0f * draw - 1.0f;
-    const float3 rectangular = draw - 0.5f;
-    return rectangular + metal::clamp(2.0f * metal::min(code, max_code - code), 0.0f, 1.0f) * (metal::copysign(1.0f - metal::sqrt(1.0f - metal::abs(centered)), centered) - rectangular);
+    const float3 centered = 2.0F * draw - 1.0F;
+    const float3 rectangular = draw - 0.5F;
+    return rectangular + metal::clamp(2.0F * metal::min(code, max_code - code), 0.0F, 1.0F) * (metal::copysign(1.0F - metal::sqrt(1.0F - metal::abs(centered)), centered) - rectangular);
 }
 
 // --- [PALETTES]
 
 inline auto palette_spread(const TableTexture entries) -> float {
     const float colors = float(entries.get_width() * entries.get_height());
-    const float side = metal::powr(colors, 1.0f / 3.0f);
+    const float side = metal::powr(colors, 1.0F / 3.0F);
     const float root = metal::round(side);
-    return metal::floor(255.0f / metal::max(1.0f, (root * root * root == colors ? root : side) - 1.0f)) / 255.0f;
+    return metal::floor(255.0F / metal::max(1.0F, (root * root * root == colors ? root : side) - 1.0F)) / 255.0F;
 }
 
 inline auto nearest_entry(const TableTexture entries, const float3 color) -> float3 {
     const uint2 extent = uint2(entries.get_width(), entries.get_height());
-    float3 nearest = entries.read(uint2(0u)).rgb;
+    float3 nearest = entries.read(uint2(0U)).rgb;
     float least = metal::distance_squared(color, nearest);
-    for (uint at = 1u; at < extent.x * extent.y; ++at) {
+    for (uint at = 1U; at < extent.x * extent.y; ++at) {
         const float3 entry = entries.read(uint2(at % extent.x, at / extent.x)).rgb;
         const float distance = metal::distance_squared(color, entry);
         nearest = distance < least ? entry : nearest;

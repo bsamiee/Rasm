@@ -105,9 +105,9 @@ inline auto cube_tetrahedral(const device CubeParameters& parameters, const int3
 }
 
 inline auto cube_applied(const float3 color, const device CubeParameters& parameters) -> float3 {
-    const float last = float(parameters.Size - 1u);
+    const float last = float(parameters.Size - 1U);
     const float3 domain = float3(parameters.DomainMaximum) - float3(parameters.DomainMinimum);
-    const float3 position = metal::min(metal::max(metal::select(float3(0.0f), (color - float3(parameters.DomainMinimum)) / domain, domain != 0.0f) * last, 0.0f), last);
+    const float3 position = metal::min(metal::max(metal::select(float3(0.0F), (color - float3(parameters.DomainMinimum)) / domain, domain != 0.0F) * last, 0.0F), last);
     const int3 node = metal::min(int3(position), int3(int(parameters.Size) - 2));
     switch (parameters.Interpolation) {
     case LutInterpolationCodeTrilinear:
@@ -129,8 +129,8 @@ inline auto half_coded(const device ChannelCurveParameters& parameters, const ui
 }
 
 inline auto channel_curve_linear(const device ChannelCurveParameters& parameters, const float3 value) -> float3 {
-    const float last = float(parameters.Length - 1u);
-    const float3 position = metal::min(metal::max((value - float3(parameters.DomainMinimum)) / (float3(parameters.DomainMaximum) - float3(parameters.DomainMinimum)) * last, 0.0f), last);
+    const float last = float(parameters.Length - 1U);
+    const float3 position = metal::min(metal::max((value - float3(parameters.DomainMinimum)) / (float3(parameters.DomainMaximum) - float3(parameters.DomainMinimum)) * last, 0.0F), last);
     const uint3 low = uint3(metal::floor(position));
     const uint3 high = uint3(metal::ceil(position));
     const float3 fraction = position - metal::floor(position);
@@ -140,20 +140,20 @@ inline auto channel_curve_linear(const device ChannelCurveParameters& parameters
 }
 
 inline auto channel_curve_sample(const device ChannelCurveParameters& parameters, const float3 value) -> float3 {
-    return parameters.HalfDomain != 0u ? float3(half_coded(parameters, 0u, value.r), half_coded(parameters, 1u, value.g), half_coded(parameters, 2u, value.b))
+    return parameters.HalfDomain != 0U ? float3(half_coded(parameters, 0U, value.r), half_coded(parameters, 1U, value.g), half_coded(parameters, 2U, value.b))
                                        : channel_curve_linear(parameters, value);
 }
 
 inline auto monotonic_above(const device ChannelCurveParameters& parameters, const device MonotonicSpanParameters& span, const uint channel, const float value) -> uint {
     uint low = uint(span.Start);
-    uint high = uint(span.End) + 1u;
+    uint high = uint(span.End) + 1U;
     while (low < high) {
-        const uint middle = (low + high) / 2u;
+        const uint middle = (low + high) / 2U;
         const float entry = curve_entry(parameters, middle)[channel];
-        if (span.Rising != 0u ? value <= entry : value >= entry) {
+        if (span.Rising != 0U ? value <= entry : value >= entry) {
             high = middle;
         } else {
-            low = middle + 1u;
+            low = middle + 1U;
         }
     }
     return low;
@@ -167,26 +167,26 @@ inline auto channel_curve_inverse(const device ChannelCurveParameters& parameter
     const float position =
         above == uint(span.Start)
             ? float(span.Start)
-            : float(above - 1u) + (bounded - curve_entry(parameters, above - 1u)[channel]) / (curve_entry(parameters, above)[channel] - curve_entry(parameters, above - 1u)[channel]);
+            : float(above - 1U) + (bounded - curve_entry(parameters, above - 1U)[channel]) / (curve_entry(parameters, above)[channel] - curve_entry(parameters, above - 1U)[channel]);
     const float low = float3(parameters.DomainMinimum)[channel];
-    return low + position / float(parameters.Length - 1u) * (float3(parameters.DomainMaximum)[channel] - low);
+    return low + position / float(parameters.Length - 1U) * (float3(parameters.DomainMaximum)[channel] - low);
 }
 
 inline auto hue_restored(const float3 original, const float3 mapped) -> float3 {
-    const uint high = original.x >= original.y ? (original.x >= original.z ? 0u : 2u) : (original.y >= original.z ? 1u : 2u);
-    const uint low = original.x < original.y ? (original.x < original.z ? 0u : 2u) : (original.y < original.z ? 1u : 2u);
-    const uint middle = 3u - high - low;
+    const uint high = original.x >= original.y ? (original.x >= original.z ? 0U : 2U) : (original.y >= original.z ? 1U : 2U);
+    const uint low = original.x < original.y ? (original.x < original.z ? 0U : 2U) : (original.y < original.z ? 1U : 2U);
+    const uint middle = 3U - high - low;
     const float chroma = original[high] - original[low];
-    const float restored = mapped[low] + (chroma == 0.0f ? 0.0f : (original[middle] - original[low]) / chroma) * (mapped[high] - mapped[low]);
-    return metal::select(mapped, float3(restored), uint3(0u, 1u, 2u) == middle);
+    const float restored = mapped[low] + (chroma == 0.0F ? 0.0F : (original[middle] - original[low]) / chroma) * (mapped[high] - mapped[low]);
+    return metal::select(mapped, float3(restored), uint3(0U, 1U, 2U) == middle);
 }
 
 inline auto channel_curve_applied(const float3 color, const device ChannelCurveParameters& parameters) -> float3 {
-    const float3 mapped = parameters.Inverted != 0u ? float3(channel_curve_inverse(parameters, parameters.Red, 0u, color.r),
-                                                             channel_curve_inverse(parameters, parameters.Green, 1u, color.g),
-                                                             channel_curve_inverse(parameters, parameters.Blue, 2u, color.b))
+    const float3 mapped = parameters.Inverted != 0U ? float3(channel_curve_inverse(parameters, parameters.Red, 0U, color.r),
+                                                             channel_curve_inverse(parameters, parameters.Green, 1U, color.g),
+                                                             channel_curve_inverse(parameters, parameters.Blue, 2U, color.b))
                                                     : channel_curve_sample(parameters, color);
-    return parameters.HueAdjust != 0u ? hue_restored(color, mapped) : mapped;
+    return parameters.HueAdjust != 0U ? hue_restored(color, mapped) : mapped;
 }
 
 inline auto range_applied(const float3 color, const device RangeParameters& parameters) -> float3 {
@@ -195,32 +195,32 @@ inline auto range_applied(const float3 color, const device RangeParameters& para
     const float infinity = metal::numeric_limits<float>::infinity();
     const float gain = (top.y - bottom.y) / (top.x - bottom.x);
     const float4 bounds =
-        parameters.HasMinimum != 0u && parameters.HasMaximum != 0u
-            ? float4(gain, bottom.y - bottom.x * gain, parameters.Clamps != 0u ? metal::min(bottom.y, top.y) : -infinity, parameters.Clamps != 0u ? metal::max(bottom.y, top.y) : infinity)
-        : parameters.HasMinimum != 0u ? float4(1.0f, bottom.y - bottom.x, bottom.y, infinity)
-        : parameters.HasMaximum != 0u ? float4(1.0f, top.y - top.x, -infinity, top.y)
-                                      : float4(1.0f, 0.0f, -infinity, infinity);
+        parameters.HasMinimum != 0U && parameters.HasMaximum != 0U
+            ? float4(gain, bottom.y - bottom.x * gain, parameters.Clamps != 0U ? metal::min(bottom.y, top.y) : -infinity, parameters.Clamps != 0U ? metal::max(bottom.y, top.y) : infinity)
+        : parameters.HasMinimum != 0U ? float4(1.0F, bottom.y - bottom.x, bottom.y, infinity)
+        : parameters.HasMaximum != 0U ? float4(1.0F, top.y - top.x, -infinity, top.y)
+                                      : float4(1.0F, 0.0F, -infinity, infinity);
     return metal::clamp(color * bounds.x + bounds.y, bounds.z, bounds.w);
 }
 
-inline auto cdl_bounded(const device CdlParameters& parameters, const float3 color) -> float3 { return parameters.Clamps != 0u ? metal::min(metal::max(color, 0.0f), 1.0f) : color; }
+inline auto cdl_bounded(const device CdlParameters& parameters, const float3 color) -> float3 { return parameters.Clamps != 0U ? metal::min(metal::max(color, 0.0F), 1.0F) : color; }
 
 inline auto cdl_saturated(const device CdlParameters& parameters, const float3 color, const float saturation) -> float3 {
     const float luma = metal::dot(color, float3(parameters.Luma));
     return luma + saturation * (color - luma);
 }
 
-inline auto cdl_raised(const float3 color, const float3 power) -> float3 { return metal::select(metal::select(metal::powr(color, power), color, color < 0.0f), float3(0.0f), metal::isnan(color)); }
+inline auto cdl_raised(const float3 color, const float3 power) -> float3 { return metal::select(metal::select(metal::powr(color, power), color, color < 0.0F), float3(0.0F), metal::isnan(color)); }
 
 inline auto cdl_applied(const float3 color, const device CdlParameters& parameters) -> float3 {
-    return parameters.Forward != 0u
+    return parameters.Forward != 0U
                ? cdl_bounded(
                      parameters,
                      cdl_saturated(parameters, cdl_raised(cdl_bounded(parameters, color * float3(parameters.Slope) + float3(parameters.Offset)), float3(parameters.Power)), parameters.Saturation))
                : cdl_bounded(parameters,
-                             (cdl_raised(cdl_bounded(parameters, cdl_saturated(parameters, cdl_bounded(parameters, color), 1.0f / metal::max(parameters.Saturation, 0.01f))),
-                                         1.0f / metal::max(float3(parameters.Power), 0.01f))
+                             (cdl_raised(cdl_bounded(parameters, cdl_saturated(parameters, cdl_bounded(parameters, color), 1.0F / metal::max(parameters.Saturation, 0.01F))),
+                                         1.0F / metal::max(float3(parameters.Power), 0.01F))
                               - float3(parameters.Offset))
-                                 * (1.0f / metal::max(float3(parameters.Slope), 0.01f)));
+                                 * (1.0F / metal::max(float3(parameters.Slope), 0.01F)));
 }
 #endif

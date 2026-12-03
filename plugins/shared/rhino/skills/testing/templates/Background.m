@@ -28,13 +28,21 @@ static CFStringRef Redirected(CFStringRef app) {
 }
 
 static CFPropertyListRef CopyAppValue(CFStringRef key, CFStringRef app) { return CFPreferencesCopyAppValue(key, Redirected(app)); }
+
 static void SetAppValue(CFStringRef key, CFPropertyListRef value, CFStringRef app) { CFPreferencesSetAppValue(key, value, Redirected(app)); }
+
 static Boolean AppSynchronize(CFStringRef app) { return CFPreferencesAppSynchronize(Redirected(app)); }
+
 static Boolean GetAppBooleanValue(CFStringRef key, CFStringRef app, Boolean* valid) { return CFPreferencesGetAppBooleanValue(key, Redirected(app), valid); }
+
 static CFIndex GetAppIntegerValue(CFStringRef key, CFStringRef app, Boolean* valid) { return CFPreferencesGetAppIntegerValue(key, Redirected(app), valid); }
+
 static CFPropertyListRef CopyValue(CFStringRef key, CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesCopyValue(key, Redirected(app), user, host); }
+
 static void SetValue(CFStringRef key, CFPropertyListRef value, CFStringRef app, CFStringRef user, CFStringRef host) { CFPreferencesSetValue(key, value, Redirected(app), user, host); }
+
 static Boolean Synchronize(CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesSynchronize(Redirected(app), user, host); }
+
 static CFArrayRef CopyKeyList(CFStringRef app, CFStringRef user, CFStringRef host) { return CFPreferencesCopyKeyList(Redirected(app), user, host); }
 
 static OSStatus Untransformed(const ProcessSerialNumber* process, ProcessApplicationTransformState state) {

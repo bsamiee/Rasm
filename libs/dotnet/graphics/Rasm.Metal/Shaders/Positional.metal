@@ -23,7 +23,7 @@
     return world_position_applied(color.r, position, parameters_of<WorldPositionParameters>(step));
 }
 
-[[stitchable]] auto reciprocal(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(1.0f / color.r), 1.0f); }
+[[stitchable]] auto reciprocal(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
 
 // --- [NOISE]
 
@@ -66,7 +66,7 @@
     return channels_applied(color, position, parameters_of<ChannelsParameters>(step));
 }
 
-[[stitchable]] auto opaque(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(color.rgb, 1.0f); }
+[[stitchable]] auto opaque(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(color.rgb, 1.0F); }
 
 // --- [EDGE_SOURCES]
 

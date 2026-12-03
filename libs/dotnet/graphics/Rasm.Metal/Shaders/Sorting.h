@@ -22,8 +22,8 @@ inline auto span_key(const device SpansParameters& parameters, const float4 stra
     const float3 axis = float3(parameters.Axis);
     const float metric = metal::dot(axis, hsy);
     const bool wrapped = parameters.Low > parameters.High;
-    const bool member = straight.a > 0.0f && (wrapped ? metric >= parameters.Low || metric <= parameters.High : metric >= parameters.Low && metric <= parameters.High);
-    const float key = metal::dot(axis, float3(wrapped && hsy.x < parameters.Low ? hsy.x + 1.0f : hsy.x, hsy.yz));
-    return float2(parameters.Descending != 0u ? -key : key, member ? 1.0f : 0.0f);
+    const bool member = straight.a > 0.0F && (wrapped ? metric >= parameters.Low || metric <= parameters.High : metric >= parameters.Low && metric <= parameters.High);
+    const float key = metal::dot(axis, float3(wrapped && hsy.x < parameters.Low ? hsy.x + 1.0F : hsy.x, hsy.yz));
+    return float2(parameters.Descending != 0U ? -key : key, member ? 1.0F : 0.0F);
 }
 #endif

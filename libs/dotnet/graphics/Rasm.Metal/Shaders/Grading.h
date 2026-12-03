@@ -33,9 +33,9 @@ typedef enum HueCurveKindCode {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-constexpr constant float hsy_knee = 0.15f;
-constexpr constant float hsy_low_gain = 5.0f;
-constexpr constant float hsy_max_luma = 0.01f;
+constexpr constant float hsy_knee = 0.15F;
+constexpr constant float hsy_low_gain = 5.0F;
+constexpr constant float hsy_max_luma = 0.01F;
 #endif
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -130,7 +130,7 @@ inline auto style_decoded(const device GradingStyleParameters& style, const floa
     }
 }
 
-inline auto hsy_blend(const float luma) -> float { return metal::clamp((luma - 0.1f * hsy_max_luma) / (0.9f * hsy_max_luma), 0.0f, 1.0f); }
+inline auto hsy_blend(const float luma) -> float { return metal::clamp((luma - 0.1F * hsy_max_luma) / (0.9F * hsy_max_luma), 0.0F, 1.0F); }
 
 inline auto hsy_saturation(const device GradingStyleParameters& style, const float sum, const float luma, const float distance) -> float {
     switch (style.Style) {
@@ -138,31 +138,31 @@ inline auto hsy_saturation(const device GradingStyleParameters& style, const flo
     case GradingStyleCodeVideo:
         return distance * style.SaturationScale;
     case GradingStyleCodeLinear:
-        return style.SaturationScale * metal::mix(distance * hsy_low_gain, distance / metal::max(0.07f * distance + 1e-6f, hsy_knee + sum), hsy_blend(luma));
+        return style.SaturationScale * metal::mix(distance * hsy_low_gain, distance / metal::max(0.07F * distance + 1e-6F, hsy_knee + sum), hsy_blend(luma));
     }
 }
 
 inline auto hsy_linear_gain(const device GradingStyleParameters& style, const float saturation, const float sum, const float luma, const float distance) -> float {
     const float scaled = saturation / style.SaturationScale;
     const float alpha = hsy_blend(luma);
-    const float knee = hsy_knee + 3.0f * luma;
-    const float excess = sum - 3.0f * luma;
-    const float a = distance * hsy_low_gain * (1.0f - alpha) * excess;
-    const float b = distance * hsy_low_gain * (1.0f - alpha) * knee + distance * alpha - scaled * excess;
+    const float knee = hsy_knee + 3.0F * luma;
+    const float excess = sum - 3.0F * luma;
+    const float a = distance * hsy_low_gain * (1.0F - alpha) * excess;
+    const float b = distance * hsy_low_gain * (1.0F - alpha) * knee + distance * alpha - scaled * excess;
     const float c = -scaled * knee;
-    const float root = metal::sqrt(b * b - 4.0f * a * c);
-    const float gain = 2.0f * c / (-root - b);
-    return alpha == 1.0f   ? metal::min(scaled * knee / metal::max(distance - scaled * excess, 1e-6f), 50.0f)
-           : alpha == 0.0f ? scaled / metal::max(distance * hsy_low_gain, 1e-10f)
-           : gain >= 0.0f  ? gain
-                           : 2.0f * c / (root - b);
+    const float root = metal::sqrt(b * b - 4.0F * a * c);
+    const float gain = 2.0F * c / (-root - b);
+    return alpha == 1.0F   ? metal::min(scaled * knee / metal::max(distance - scaled * excess, 1e-6F), 50.0F)
+           : alpha == 0.0F ? scaled / metal::max(distance * hsy_low_gain, 1e-10F)
+           : gain >= 0.0F  ? gain
+                           : 2.0F * c / (root - b);
 }
 
 inline auto hsy_gain(const device GradingStyleParameters& style, const float saturation, const float sum, const float luma, const float distance) -> float {
     switch (style.Style) {
     case GradingStyleCodeLog:
     case GradingStyleCodeVideo:
-        return saturation / metal::max(distance * style.SaturationScale, 1e-10f);
+        return saturation / metal::max(distance * style.SaturationScale, 1e-10F);
     case GradingStyleCodeLinear:
         return hsy_linear_gain(style, saturation, sum, luma, distance);
     }
@@ -173,34 +173,34 @@ inline auto to_hsy(const float3 rgb, const float3 weights, const device GradingS
     const float high = metal::max3(rgb.r, rgb.g, rgb.b);
     const float low = metal::min3(rgb.r, rgb.g, rgb.b);
     const float3 distance = metal::abs(rgb - luma);
-    const float hue = high == low ? 0.0f
-                                  : (rgb.r == high   ? 1.0f + (rgb.g - rgb.b) / (high - low)
-                                     : rgb.g == high ? 3.0f + (rgb.b - rgb.r) / (high - low)
-                                                     : 5.0f + (rgb.r - rgb.g) / (high - low))
-                                        / 6.0f;
+    const float hue = high == low ? 0.0F
+                                  : (rgb.r == high   ? 1.0F + (rgb.g - rgb.b) / (high - low)
+                                     : rgb.g == high ? 3.0F + (rgb.b - rgb.r) / (high - low)
+                                                     : 5.0F + (rgb.r - rgb.g) / (high - low))
+                                        / 6.0F;
     return float3(hue, hsy_saturation(style, rgb.r + rgb.g + rgb.b, luma, distance.r + distance.g + distance.b), luma);
 }
 
 inline auto from_hsy(const float3 hsy, const float3 weights, const device GradingStyleParameters& style) -> float3 {
-    const float turn = hsy.x - 1.0f / 6.0f + (hsy.z < 0.0f ? 0.5f : 0.0f);
-    const float sextant = (turn - metal::floor(turn)) * 6.0f;
-    const float3 hexcone = metal::clamp(float3(metal::abs(sextant - 3.0f) - 1.0f, 2.0f - metal::abs(sextant - 2.0f), 2.0f - metal::abs(sextant - 4.0f)), 0.0f, 1.0f);
+    const float turn = hsy.x - 1.0F / 6.0F + (hsy.z < 0.0F ? 0.5F : 0.0F);
+    const float sextant = (turn - metal::floor(turn)) * 6.0F;
+    const float3 hexcone = metal::clamp(float3(metal::abs(sextant - 3.0F) - 1.0F, 2.0F - metal::abs(sextant - 2.0F), 2.0F - metal::abs(sextant - 4.0F)), 0.0F, 1.0F);
     const float3 chroma = hexcone * (hsy.z / metal::dot(hexcone, weights)) - hsy.z;
     const float3 distance = metal::abs(chroma);
-    return hsy.z + hsy_gain(style, hsy.y, chroma.r + chroma.g + chroma.b + 3.0f * hsy.z, hsy.z, distance.r + distance.g + distance.b) * chroma;
+    return hsy.z + hsy_gain(style, hsy.y, chroma.r + chroma.g + chroma.b + 3.0F * hsy.z, hsy.z, distance.r + distance.g + distance.b) * chroma;
 }
 
-inline auto smooth_edge(const float low, const float high, const float x) -> float { return high > low ? metal::smoothstep(low, high, x) : x > low ? 1.0f : 0.0f; }
+inline auto smooth_edge(const float low, const float high, const float x) -> float { return high > low ? metal::smoothstep(low, high, x) : x > low ? 1.0F : 0.0F; }
 
-inline auto zone_knot(const TableTexture zones, const uint row, const uint knot) -> float3 { return zones.read(uint2(3u + knot, row)).xyz; }
+inline auto zone_knot(const TableTexture zones, const uint row, const uint knot) -> float3 { return zones.read(uint2(3U + knot, row)).xyz; }
 
 inline auto zone_found(const TableTexture zones, const uint row, const uint count, const uint axis, const float t) -> int {
-    uint low = 0u;
+    uint low = 0U;
     uint high = count;
     while (low < high) {
-        const uint middle = (low + high) / 2u;
+        const uint middle = (low + high) / 2U;
         if (zone_knot(zones, row, middle)[axis] <= t) {
-            low = middle + 1u;
+            low = middle + 1U;
         } else {
             high = middle;
         }
@@ -209,25 +209,25 @@ inline auto zone_found(const TableTexture zones, const uint row, const uint coun
 }
 
 inline auto zone_forward(const TableTexture zones, const uint row, const uint count, const float t) -> float {
-    const int found = zone_found(zones, row, count, 0u, t);
+    const int found = zone_found(zones, row, count, 0U, t);
     const uint left = uint(metal::max(found, 0));
     const uint right = uint(metal::min(found + 1, int(count) - 1));
     const float3 near = zone_knot(zones, row, left);
     const float3 far = zone_knot(zones, row, right);
-    const float curvature = left == right ? 0.0f : 0.5f * (far.z - near.z) / (far.x - near.x);
+    const float curvature = left == right ? 0.0F : 0.5F * (far.z - near.z) / (far.x - near.x);
     const float z = t - near.x;
     return near.y + z * (near.z + z * curvature);
 }
 
 inline auto zone_inverse(const TableTexture zones, const uint row, const uint count, const float t) -> float {
-    const int found = zone_found(zones, row, count, 1u, t);
+    const int found = zone_found(zones, row, count, 1U, t);
     const uint left = uint(metal::max(found, 0));
     const uint right = uint(metal::min(found + 1, int(count) - 1));
     const float3 near = zone_knot(zones, row, left);
     const float3 far = zone_knot(zones, row, right);
-    const float curvature = left == right ? 0.0f : 0.5f * (far.z - near.z) / (far.x - near.x);
+    const float curvature = left == right ? 0.0F : 0.5F * (far.z - near.z) / (far.x - near.x);
     const float intercept = near.y - t;
-    return near.x + -2.0f * intercept / (near.z + metal::sqrt(near.z * near.z - 4.0f * curvature * intercept));
+    return near.x + -2.0F * intercept / (near.z + metal::sqrt(near.z * near.z - 4.0F * curvature * intercept));
 }
 
 inline auto zone_gained(const TableTexture zones, const uint row, const uint count, const float4 header, const float t) -> float {
@@ -235,9 +235,9 @@ inline auto zone_gained(const TableTexture zones, const uint row, const uint cou
 }
 
 inline auto zone_curve(const TableTexture zones, const uint row, const float t) -> float {
-    const float4 header = zones.read(uint2(0u, row));
-    const float4 tail = zones.read(uint2(1u, row));
-    const uint count = uint(zones.read(uint2(2u, row)).x);
+    const float4 header = zones.read(uint2(0U, row));
+    const float4 tail = zones.read(uint2(1U, row));
+    const uint count = uint(zones.read(uint2(2U, row)).x);
     switch (static_cast<ZoneCurveCode>(uint(header.x))) {
     case ZoneCurveCodeIdentity:
         return t;
@@ -253,44 +253,44 @@ inline auto zone_curve(const TableTexture zones, const uint row, const float t) 
 inline auto tone_applied(const float3 color, const device ToneParameters& parameters) -> float3 {
     const TableTexture zones = parameters.Zones;
     float3 graded = style_encoded(parameters.Style, color);
-    for (uint zone = 0u; zone < zones.get_height() / 4u; ++zone) {
-        graded = float3(zone_curve(zones, 4u * zone + 3u, zone_curve(zones, 4u * zone, graded.r)),
-                        zone_curve(zones, 4u * zone + 3u, zone_curve(zones, 4u * zone + 1u, graded.g)),
-                        zone_curve(zones, 4u * zone + 3u, zone_curve(zones, 4u * zone + 2u, graded.b)));
+    for (uint zone = 0U; zone < zones.get_height() / 4U; ++zone) {
+        graded = float3(zone_curve(zones, 4U * zone + 3U, zone_curve(zones, 4U * zone, graded.r)),
+                        zone_curve(zones, 4U * zone + 3U, zone_curve(zones, 4U * zone + 1U, graded.g)),
+                        zone_curve(zones, 4U * zone + 3U, zone_curve(zones, 4U * zone + 2U, graded.b)));
     }
     return style_decoded(parameters.Style, graded);
 }
 
-inline auto curve_knot(const TableTexture curves, const uint row, const uint knot) -> float3 { return curves.read(uint2(1u + knot, row)).xyz; }
+inline auto curve_knot(const TableTexture curves, const uint row, const uint knot) -> float3 { return curves.read(uint2(1U + knot, row)).xyz; }
 
 inline auto curve_hermite(const TableTexture curves, const uint row, const uint count, const float t) -> float {
-    uint low = 0u;
+    uint low = 0U;
     uint high = count;
     while (low < high) {
-        const uint middle = (low + high) / 2u;
+        const uint middle = (low + high) / 2U;
         if (curve_knot(curves, row, middle).x <= t) {
-            low = middle + 1u;
+            low = middle + 1U;
         } else {
             high = middle;
         }
     }
     const uint segment = uint(metal::clamp(int(low) - 1, 0, int(count) - 2));
     const float3 near = curve_knot(curves, row, segment);
-    const float3 far = curve_knot(curves, row, segment + 1u);
+    const float3 far = curve_knot(curves, row, segment + 1U);
     const float width = far.x - near.x;
     const float secant = (far.y - near.y) / width;
     const float d = t - near.x;
-    return near.y + d * (near.z + d * ((3.0f * secant - 2.0f * near.z - far.z) / width + d * ((near.z + far.z - 2.0f * secant) / (width * width))));
+    return near.y + d * (near.z + d * ((3.0F * secant - 2.0F * near.z - far.z) / width + d * ((near.z + far.z - 2.0F * secant) / (width * width))));
 }
 
 inline auto curve_value(const TableTexture curves, const uint row, const float t, const float identity) -> float {
-    const float4 header = curves.read(uint2(0u, row));
+    const float4 header = curves.read(uint2(0U, row));
     const uint count = uint(header.x);
-    const float3 first = curve_knot(curves, row, 0u);
-    const float3 last = curve_knot(curves, row, metal::max(count, 1u) - 1u);
+    const float3 first = curve_knot(curves, row, 0U);
+    const float3 last = curve_knot(curves, row, metal::max(count, 1U) - 1U);
     const float whole = metal::floor(t);
-    return count == 0u        ? identity
-           : header.z != 0.0f ? whole * header.y + curve_hermite(curves, row, count, t - whole)
+    return count == 0U        ? identity
+           : header.z != 0.0F ? whole * header.y + curve_hermite(curves, row, count, t - whole)
            : t < first.x      ? first.y + first.z * (t - first.x)
            : t > last.x       ? last.y + last.z * (t - last.x)
                               : curve_hermite(curves, row, count, t);
@@ -299,9 +299,9 @@ inline auto curve_value(const TableTexture curves, const uint row, const float t
 inline auto rgb_curve_applied(const float3 color, const device RgbCurveParameters& parameters) -> float3 {
     const TableTexture curves = parameters.Curves;
     const float3 encoded = style_encoded(parameters.Style, color);
-    const float3 curved = float3(curve_value(curves, 0u, encoded.r, encoded.r), curve_value(curves, 1u, encoded.g, encoded.g), curve_value(curves, 2u, encoded.b, encoded.b));
+    const float3 curved = float3(curve_value(curves, 0U, encoded.r, encoded.r), curve_value(curves, 1U, encoded.g, encoded.g), curve_value(curves, 2U, encoded.b, encoded.b));
     return preserve_hue(style_decoded(parameters.Style, curved),
-                        style_decoded(parameters.Style, float3(curve_value(curves, 3u, curved.r, curved.r), curve_value(curves, 3u, curved.g, curved.g), curve_value(curves, 3u, curved.b, curved.b))),
+                        style_decoded(parameters.Style, float3(curve_value(curves, 3U, curved.r, curved.r), curve_value(curves, 3U, curved.g, curved.g), curve_value(curves, 3U, curved.b, curved.b))),
                         parameters.PreserveHue);
 }
 
@@ -315,9 +315,9 @@ inline auto hue_curve_identity(const HueCurveKindCode kind, const float t) -> fl
     case HueCurveKindCodeHueLum:
     case HueCurveKindCodeLumSat:
     case HueCurveKindCodeSatLum:
-        return 1.0f;
+        return 1.0F;
     case HueCurveKindCodeHueFx:
-        return 0.0f;
+        return 0.0F;
     }
 }
 
@@ -326,7 +326,7 @@ inline auto hue_curve_value(const TableTexture curves, const HueCurveKindCode ki
 inline auto hue_curve_luma(const device GradingStyleParameters& style, const float luma, const float luma_gain, const float saturation_gain) -> float {
     switch (style.Style) {
     case GradingStyleCodeLog:
-        return luma + (luma_gain + saturation_gain - 2.0f) * 0.1f;
+        return luma + (luma_gain + saturation_gain - 2.0F) * 0.1F;
     case GradingStyleCodeLinear:
     case GradingStyleCodeVideo:
         return luma * luma_gain * saturation_gain;
@@ -338,26 +338,26 @@ inline auto hue_curve_applied(const float3 color, const device HueCurveParameter
     const float3 weights = float3(parameters.Luminance);
     const float3 hsy = to_hsy(color, weights, parameters.Style);
     const float level = style_encoded(parameters.Style, float3(hsy.z)).x;
-    const float saturation = metal::max(hue_curve_value(curves, HueCurveKindCodeSatSat, hsy.y), 0.0f) * metal::max(hue_curve_value(curves, HueCurveKindCodeLumSat, level), 0.0f)
-                             * metal::max(hue_curve_value(curves, HueCurveKindCodeHueSat, hsy.x), 0.0f);
-    const float luma_gain = 1.0f - (1.0f - metal::max(hue_curve_value(curves, HueCurveKindCodeHueLum, hsy.x), 0.0f)) * metal::min(saturation, 1.0f);
-    const float saturation_gain = metal::max(hue_curve_value(curves, HueCurveKindCodeSatLum, saturation), 0.0f);
+    const float saturation = metal::max(hue_curve_value(curves, HueCurveKindCodeSatSat, hsy.y), 0.0F) * metal::max(hue_curve_value(curves, HueCurveKindCodeLumSat, level), 0.0F)
+                             * metal::max(hue_curve_value(curves, HueCurveKindCodeHueSat, hsy.x), 0.0F);
+    const float luma_gain = 1.0F - (1.0F - metal::max(hue_curve_value(curves, HueCurveKindCodeHueLum, hsy.x), 0.0F)) * metal::min(saturation, 1.0F);
+    const float saturation_gain = metal::max(hue_curve_value(curves, HueCurveKindCodeSatLum, saturation), 0.0F);
     const float luma = style_decoded(parameters.Style, float3(hue_curve_value(curves, HueCurveKindCodeLumLum, level))).x;
     const float turned = hue_curve_value(curves, HueCurveKindCodeHueHue, hsy.x);
     const float hue = turned - metal::floor(turned);
     return from_hsy(float3(hue + hue_curve_value(curves, HueCurveKindCodeHueFx, hue), saturation, hue_curve_luma(parameters.Style, luma, luma_gain, saturation_gain)), weights, parameters.Style);
 }
 
-inline auto hue_range_inside(const float outside, const float softness) -> float { return outside <= 0.0f ? 1.0f : 1.0f - smooth_edge(0.0f, softness, outside); }
+inline auto hue_range_inside(const float outside, const float softness) -> float { return outside <= 0.0F ? 1.0F : 1.0F - smooth_edge(0.0F, softness, outside); }
 
 inline auto hue_range_applied(const float3 color, const device HueRangeParameters& parameters) -> float3 {
     const float3 weights = float3(parameters.Luminance);
     const float3 hsy = to_hsy(color, weights, parameters.Style);
     const float3 offset = float3(hsy.x, hsy.y, style_encoded(parameters.Style, float3(hsy.z)).x) - float3(parameters.Center);
-    const float3 outside = metal::abs(offset - float3(metal::rint(offset.x), 0.0f, 0.0f)) - 0.5f * float3(parameters.Width);
+    const float3 outside = metal::abs(offset - float3(metal::rint(offset.x), 0.0F, 0.0F)) - 0.5F * float3(parameters.Width);
     const float3 softness = float3(parameters.Softness);
     const float membership = hue_range_inside(outside.x, softness.x) * hue_range_inside(outside.y, softness.y) * hue_range_inside(outside.z, softness.z);
-    return parameters.Isolated != 0u ? metal::mix(float3(hsy.z), color, membership)
+    return parameters.Isolated != 0U ? metal::mix(float3(hsy.z), color, membership)
                                      : metal::mix(color, from_hsy(float3(hsy.x + parameters.Shift, hsy.y * parameters.Saturation, hsy.z), weights, parameters.Style) * parameters.Gain, membership);
 }
 
@@ -365,11 +365,11 @@ inline auto primary_applied(const float3 color, const device PrimaryParameters& 
     const float3 power = float3(parameters.Power);
     const float span = parameters.White - parameters.Black;
     const float3 shifted = (color + float3(parameters.Offset) - parameters.Anchor) * float3(parameters.Scale) + (parameters.Anchor - parameters.Black);
-    const float3 rgb = metal::all(power == 1.0f) ? shifted + parameters.Black : metal::copysign(metal::powr(metal::abs(shifted) / span, power), shifted) * span + parameters.Black;
+    const float3 rgb = metal::all(power == 1.0F) ? shifted + parameters.Black : metal::copysign(metal::powr(metal::abs(shifted) / span, power), shifted) * span + parameters.Black;
     const float high = metal::max3(rgb.r, rgb.g, rgb.b);
-    const float low = metal::max(metal::min3(rgb.r, rgb.g, rgb.b), 0.0f);
-    const float spread = high > 0.0f ? 1.0f - low / high : 1.0f;
-    const float chroma = parameters.Saturation * (1.0f + parameters.Vibrance * (parameters.Vibrance > 0.0f ? (1.0f - spread) * (1.0f - spread) : spread * spread * 0.5f));
+    const float low = metal::max(metal::min3(rgb.r, rgb.g, rgb.b), 0.0F);
+    const float spread = high > 0.0F ? 1.0F - low / high : 1.0F;
+    const float chroma = parameters.Saturation * (1.0F + parameters.Vibrance * (parameters.Vibrance > 0.0F ? (1.0F - spread) * (1.0F - spread) : spread * spread * 0.5F));
     return metal::clamp(metal::mix(float3(metal::dot(float3(parameters.Luminance), rgb)), rgb, chroma), parameters.ClampBlack, parameters.ClampWhite);
 }
 
@@ -377,27 +377,27 @@ inline auto wheel_product(const float4 wheel) -> float3 { return wheel.rgb * whe
 
 inline auto wheels_applied(const float3 color, const device WheelsParameters& parameters) -> float3 {
     const float luma = metal::dot(float3(parameters.Luminance), color);
-    const float lifted = smooth_edge(0.0f, parameters.ShadowsEnd, luma);
+    const float lifted = smooth_edge(0.0F, parameters.ShadowsEnd, luma);
     const float raised = smooth_edge(parameters.HighlightsStart, parameters.HighlightsStart + parameters.HighlightsWidth, luma);
     return color * wheel_product(float4(parameters.Global))
-           * (wheel_product(float4(parameters.Shadows)) * (1.0f - lifted) + wheel_product(float4(parameters.Midtones)) * lifted * (1.0f - raised)
+           * (wheel_product(float4(parameters.Shadows)) * (1.0F - lifted) + wheel_product(float4(parameters.Midtones)) * lifted * (1.0F - raised)
               + wheel_product(float4(parameters.Highlights)) * lifted * raised);
 }
 
 template <typename Texture>
 inline auto ramp_sample(const Texture table, const uint first, const uint count, const float offset, const float position) -> float4 {
-    const float texel = metal::clamp(position * (float(count) - 1.0f + 2.0f * offset) - offset, 0.0f, float(count - 1u));
-    const uint at = metal::min(uint(texel), metal::max(count, 2u) - 2u);
-    const uint next = metal::min(at + 1u, count - 1u);
-    return metal::mix(table.read(uint2(first + at, 0u)), table.read(uint2(first + next, 0u)), texel - float(at));
+    const float texel = metal::clamp(position * (float(count) - 1.0F + 2.0F * offset) - offset, 0.0F, float(count - 1U));
+    const uint at = metal::min(uint(texel), metal::max(count, 2U) - 2U);
+    const uint next = metal::min(at + 1U, count - 1U);
+    return metal::mix(table.read(uint2(first + at, 0U)), table.read(uint2(first + next, 0U)), texel - float(at));
 }
 
 inline auto ramp_applied(const float3 color, const device RampParameters& parameters) -> float3 {
     const TableTexture colors = parameters.Colors;
     const uint count = colors.get_width();
     const float luma = metal::dot(float3(parameters.Luminance), color);
-    const float position = metal::copysign(metal::powr(metal::abs(luma), 1.0f / 3.0f), luma);
-    const float4 mapped = float4(ramp_sample(colors, 0u, count, parameters.Offset, position).rgb, ramp_sample(parameters.Opacity, 0u, count, parameters.Offset, position).x);
+    const float position = metal::copysign(metal::powr(metal::abs(luma), 1.0F / 3.0F), luma);
+    const float4 mapped = float4(ramp_sample(colors, 0U, count, parameters.Offset, position).rgb, ramp_sample(parameters.Opacity, 0U, count, parameters.Offset, position).x);
     return metal::mix(color, mapped.rgb, mapped.a);
 }
 #endif

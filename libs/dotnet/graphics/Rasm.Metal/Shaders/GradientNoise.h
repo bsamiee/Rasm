@@ -8,12 +8,12 @@
 #define GRADIENT_CONSTANT static const
 #endif
 
-GRADIENT_CONSTANT float GradientScaleOne = 0.25f;
-GRADIENT_CONSTANT float GradientScaleTwo = 0.6616f;
-GRADIENT_CONSTANT float GradientScaleThree = 0.982f;
-GRADIENT_CONSTANT float GradientScaleFour = 0.8344f;
+GRADIENT_CONSTANT float GradientScaleOne = 0.25F;
+GRADIENT_CONSTANT float GradientScaleTwo = 0.6616F;
+GRADIENT_CONSTANT float GradientScaleThree = 0.982F;
+GRADIENT_CONSTANT float GradientScaleFour = 0.8344F;
 
-GRADIENT_CONSTANT float LargestSlopeOne = 8.0f;
-GRADIENT_CONSTANT float LargestSlopeTwo = 3.0f;
-GRADIENT_CONSTANT float LargestSlopeThree = 2.0f;
-GRADIENT_CONSTANT float LargestSlopeFour = 3.0f;
+GRADIENT_CONSTANT float LargestSlopeOne = 8.0F;
+GRADIENT_CONSTANT float LargestSlopeTwo = 3.0F;
+GRADIENT_CONSTANT float LargestSlopeThree = 2.0F;
+GRADIENT_CONSTANT float LargestSlopeFour = 3.0F;

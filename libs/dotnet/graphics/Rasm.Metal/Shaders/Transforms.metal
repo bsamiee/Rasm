@@ -32,7 +32,7 @@
 }
 
 [[stitchable]] auto affine(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4((transform(parameters_of<AffineParameters>(step).Matrix) * float4(color.rgb, 1.0f)).rgb, color.a);
+    return float4((transform(parameters_of<AffineParameters>(step).Matrix) * float4(color.rgb, 1.0F)).rgb, color.a);
 }
 
 [[stitchable]] auto range(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
@@ -154,7 +154,7 @@
 [[stitchable]] auto aces(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     const device AcesParameters& parameters = parameters_of<AcesParameters>(step);
     const AcesOdtParameters odt = aces_odt_parameters(parameters.Rendering);
-    return float4(parameters.Inverted != 0u ? aces_output_inverse(odt, parameters.Tables, color.rgb) : aces_output_forward(odt, parameters.Tables, color.rgb), color.a);
+    return float4(parameters.Inverted != 0U ? aces_output_inverse(odt, parameters.Tables, color.rgb) : aces_output_forward(odt, parameters.Tables, color.rgb), color.a);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

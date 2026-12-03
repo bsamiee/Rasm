@@ -7,19 +7,19 @@
 
 namespace {
 
-constant float crest_share = 0.9f;
+constant float crest_share = 0.9F;
 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto head_switch(const float band) -> float {
-    return band >= 0.0f && band < crest_share ? band / crest_share : band >= crest_share && band < 1.0f ? (1.0f - band) / (1.0f - crest_share) : 0.0f;
+    return band >= 0.0F && band < crest_share ? band / crest_share : band >= crest_share && band < 1.0F ? (1.0F - band) / (1.0F - crest_share) : 0.0F;
 }
 
 inline auto line_jitter(const metal::texture2d<float, metal::access::read> taps, const int line, const uint field) -> float {
     const int reach = int(taps.get_width()) / 2;
-    float draw = 0.0f;
+    float draw = 0.0F;
     for (uint tap = 0; tap < taps.get_width(); ++tap) {
         draw += taps.read(uint2(tap, 0)).x * normal_quantile(uniforms(int4(0, line + int(tap) - reach, 0, 0), field).x);
     }
@@ -37,10 +37,10 @@ inline auto line_jitter(const metal::texture2d<float, metal::access::read> taps,
     const uint field = seeded(parameters.Seed);
     const float height = float(output.get_height());
     const int line = int(ulong(position.y) * ulong(parameters.Lines) / ulong(output.get_height()));
-    const float y = float(position.y) + 0.5f;
+    const float y = float(position.y) + 0.5F;
     const float crest = y - parameters.Crest;
-    const float wrinkle = parameters.Wrinkle * metal::max(0.0f, 1.0f - metal::abs(crest - metal::floor(crest / height + 0.5f) * height) / parameters.WrinkleBand);
-    const float shift = (line % 2 == 0 ? 0.0f : parameters.Interlace) + parameters.Jitter * line_jitter(taps, line, branch(field, 2u)) + wrinkle
+    const float wrinkle = parameters.Wrinkle * metal::max(0.0F, 1.0F - metal::abs(crest - metal::floor(crest / height + 0.5F) * height) / parameters.WrinkleBand);
+    const float shift = (line % 2 == 0 ? 0.0F : parameters.Interlace) + parameters.Jitter * line_jitter(taps, line, branch(field, 2U)) + wrinkle
                         + parameters.Switching * head_switch((height - y) / parameters.SwitchBand);
-    output.write(float4(-shift, -parameters.Bounce * (2.0f * uniforms(int4(0), branch(field, 3u)).x - 1.0f), 0.0f, 1.0f), position);
+    output.write(float4(-shift, -parameters.Bounce * (2.0F * uniforms(int4(0), branch(field, 3U)).x - 1.0F), 0.0F, 1.0F), position);
 }
