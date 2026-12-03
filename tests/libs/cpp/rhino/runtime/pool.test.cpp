@@ -76,10 +76,6 @@ using rasm::rhino::Refusal;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto found(const Pool<std::string>& pool, RasmRhinoHandle handle) -> Found {
-    return pool.find(handle).transform([](const std::string& value) { return value; });
-}
-
 auto issued(Pool<std::string>& pool, std::string value) -> RasmRhinoHandle {
     const std::expected<RasmRhinoHandle, Refusal> added = pool.add([&value](RasmRhinoHandle) { return Found{std::move(value)}; });
     REQUIRE(added.has_value());
@@ -91,14 +87,14 @@ auto issued(Pool<std::string>& pool, std::string value) -> RasmRhinoHandle {
 TEST_CASE("a handle of another pool is refused as mismatched, past its slots or not") {
     Pool<std::string> pool{7U};
     const RasmRhinoHandle live = issued(pool, "live");
-    CHECK(std::unexpected{Refusal::Mismatched} == found(pool, {.index = live.index, .generation = live.generation, .pool = 8U}));
-    CHECK(std::unexpected{Refusal::Mismatched} == found(pool, {.index = 40U, .generation = 1U, .pool = 8U}));
+    CHECK(std::unexpected{Refusal::Mismatched} == Found{pool.find({.index = live.index, .generation = live.generation, .pool = 8U})});
+    CHECK(std::unexpected{Refusal::Mismatched} == Found{pool.find({.index = 40U, .generation = 1U, .pool = 8U})});
 }
 
 TEST_CASE("a handle past every slot of its pool is refused as missing") {
     Pool<std::string> pool{7U};
     const RasmRhinoHandle live = issued(pool, "live");
-    CHECK(std::unexpected{Refusal::Missing} == found(pool, {.index = live.index + 1U, .generation = live.generation, .pool = 7U}));
+    CHECK(std::unexpected{Refusal::Missing} == Found{pool.find({.index = live.index + 1U, .generation = live.generation, .pool = 7U})});
 }
 
 TEST_CASE("a removed handle stays refused once the pool holds a later value") {
@@ -107,8 +103,8 @@ TEST_CASE("a removed handle stays refused once the pool holds a later value") {
     REQUIRE(pool.remove(first).has_value());
     const RasmRhinoHandle second = issued(pool, "second");
     REQUIRE(first.index == second.index);
-    CHECK(std::unexpected{Refusal::Missing} == found(pool, first));
-    CHECK(std::string{"second"} == found(pool, second));
+    CHECK(std::unexpected{Refusal::Missing} == Found{pool.find(first)});
+    CHECK(std::string{"second"} == Found{pool.find(second)});
     CHECK(std::unexpected{Refusal::Missing} == pool.remove(first));
 }
 
@@ -122,8 +118,8 @@ TEST_CASE("a refusing factory's refusal returns, and the handle it was given nev
     CHECK(std::unexpected{Refusal::Declined} == refused);
     const RasmRhinoHandle later = issued(pool, "later");
     REQUIRE(given.index == later.index);
-    CHECK(std::unexpected{Refusal::Missing} == found(pool, given));
-    CHECK(std::string{"later"} == found(pool, later));
+    CHECK(std::unexpected{Refusal::Missing} == Found{pool.find(given)});
+    CHECK(std::string{"later"} == Found{pool.find(later)});
 }
 
 TEST_CASE("take returns the stored value once and retires its handle") {

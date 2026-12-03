@@ -1,7 +1,6 @@
 #include <fuzzer/FuzzedDataProvider.h>
 #include <magic_enum/magic_enum.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -61,12 +60,8 @@ auto wanted(const Model& model, RasmRhinoHandle handle) -> Outcome {
     return handle.pool != serial ? Outcome{std::unexpect, Refusal::Mismatched} : record != model.issued.end() && record->second ? Outcome{*record->second} : Outcome{std::unexpect, Refusal::Missing};
 }
 
-auto got(const Model& model, RasmRhinoHandle handle) -> Outcome {
-    return model.pool.find(handle).transform([](int value) { return value; });
-}
-
 auto probe(const Model& model, RasmRhinoHandle handle, std::size_t step) -> std::optional<std::string> {
-    const Outcome found = got(model, handle);
+    const Outcome found{model.pool.find(handle)};
     const Outcome want = wanted(model, handle);
     return found == want ? std::nullopt
                          : std::optional{std::format("step {}: find {}:{}:{} gave {}, model holds {}", step, handle.index, handle.generation, handle.pool, described(found), described(want))};
@@ -86,8 +81,7 @@ auto listed(const Model& model, std::size_t step) -> std::optional<std::string> 
 }
 
 auto disagreement(const Model& model, std::size_t step) -> std::optional<std::string> {
-    const std::uint32_t past = std::ranges::fold_left(
-        model.issued | std::views::keys | std::views::transform(&RasmRhinoHandle::index), 0U, [](std::uint32_t most, std::uint32_t index) { return std::max(most, index + 1U); });
+    const std::uint32_t past = model.issued.empty() ? 0U : model.issued.rbegin()->first.index + 1U;
     for (const RasmRhinoHandle handle : model.issued | std::views::keys) {
         for (const RasmRhinoHandle forged : {
                  handle,
