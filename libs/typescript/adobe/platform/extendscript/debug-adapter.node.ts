@@ -149,7 +149,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             },
         };
         yield* Effect.acquireRelease(Effect.try({ try: () => core.RegisterConnectionHandler(handler), catch: HostError.refused(`Adobe's ExtendScript debugger core under ${folder}`) }), () => Effect.sync(() => core.UnregisterConnectionHandler(handler))).pipe(Scope.provide(scope));
-        return { core, protocol, messages, state, scope, configured: Deferred.makeUnsafe<void>(), variables: new Handles<string>(), sources: new Handles<string>() };
+        return { core, protocol, messages, state, scope, configured: Deferred.makeUnsafe<void>(), variables: new Handles<{ readonly frame: number | undefined; readonly object: string }>(), sources: new Handles<string>() };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
@@ -250,9 +250,15 @@ const evaluated = Effect.fnUntraced(function* (expression: string) {
     const result = yield* call(`evaluation in ${specifier}`, () => protocol.Eval(specifier, engine, { source: expression, debug: 0 })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Evaluated)));
     return 'error' in result ? yield* HostError.thrown(`${expression}: ${text(result.error['#value'])}`, Option.fromUndefinedOr(result.error['@line']))() : { value: text(result.value['#value']), type: result.value['@type'] };
 });
-const described = Effect.fnUntraced(function* (expression: string, value: string, type: string) {
+const described = Effect.fnUntraced(function* (frame: number | undefined, object: string, value: string, type: string) {
     const { variables } = yield* Engine;
-    return { value, type, variablesReference: PLAIN.has(type) ? 0 : variables.create(expression) };
+    return { value, type, variablesReference: PLAIN.has(type) ? 0 : variables.create({ frame, object }) };
+});
+const referenced = Effect.fnUntraced(function* (variablesReference: number) {
+    const { variables } = yield* Engine;
+    const held = yield* Effect.fromOption(Option.fromUndefinedOr(variables.get(variablesReference)), HostError.of({ _tag: 'Unavailable' }, `variables reference ${variablesReference} at this stop`));
+    yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(held.frame), select));
+    return held;
 });
 const connect = Effect.fnUntraced(function* (requested: string, engine: string | undefined) {
     const [{ core, protocol, state, configured }, { emit }] = yield* Effect.all([Engine, Client]);
@@ -389,34 +395,35 @@ const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<u
     }),
     scopes: Effect.fn('scopes')(function* (args: unknown) {
         const [{ state, variables }, { frameId }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.scopes)(args)]);
-        const [located, frame] = [yield* select(frameId), variables.create(SCOPES.Local)];
+        const [located, local] = [yield* select(frameId), variables.create({ frame: frameId, object: SCOPES.Local })];
         const script = located['@name'] === undefined;
-        yield* Effect.when(Ref.update(state, Struct.evolve({ bound: (all) => Record.set(all, String(frame), bound(text(located.source))) })), Effect.succeed(script));
-        return { scopes: [new DebugScope(script ? 'Script' : 'Local', frame), new DebugScope('Global', variables.create(SCOPES.Global), true)] };
+        yield* Effect.when(Ref.update(state, Struct.evolve({ bound: (all) => Record.set(all, String(local), bound(text(located.source))) })), Effect.succeed(script));
+        return { scopes: [new DebugScope(script ? 'Script' : 'Local', local), new DebugScope('Global', variables.create({ frame: frameId, object: SCOPES.Global }), true)] };
     }),
     variables: Effect.fn('variables')(function* (args: unknown) {
-        const [{ protocol, state, variables }, { variablesReference }, { specifier, engine }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.variables)(args), attached]);
-        const [object, names] = [variables.get(variablesReference, SCOPES.Local), Record.get((yield* Ref.get(state)).bound, String(variablesReference))];
+        const [{ protocol, state }, { variablesReference }, { specifier, engine }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.variables)(args), attached]);
+        const [{ frame, object }, names] = [yield* referenced(variablesReference), Record.get((yield* Ref.get(state)).bound, String(variablesReference))];
         const { property } = yield* call(`properties of ${object || 'the frame'} in ${specifier}`, () => protocol.GetProperties(specifier, engine, { object, all: true, max: PAGE })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Properties)));
         const variable = Effect.fnUntraced(function* (each: typeof Property.Type) {
             const expression = member(object, each['@name']);
-            const shown = yield* described(expression, each['#value'] ?? '', each['@type']);
+            const shown = yield* described(frame, expression, each['#value'] ?? '', each['@type']);
             return { name: each['@name'], evaluateName: expression, ...shown, ...(each['@readonly'] === 'true' ? { presentationHint: { attributes: ['readOnly'] } } : {}) };
         });
         const listed = Array.filter(Array.ensure(property ?? []), (each) => Option.match(names, { onNone: Function.constTrue, onSome: (held) => held.has(each['@name']) }));
         return { variables: yield* Effect.forEach(listed, variable) };
     }),
     setVariable: Effect.fn('setVariable')(function* (args: unknown) {
-        const [{ variables }, { variablesReference, name, value }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.setVariable)(args)]);
-        const expression = member(variables.get(variablesReference, SCOPES.Local), name);
+        const { variablesReference, name, value } = yield* Schema.decodeUnknownEffect(Arguments.setVariable)(args);
+        const { frame, object } = yield* referenced(variablesReference);
+        const expression = member(object, name);
         const result = yield* evaluated(`${expression} = ${value}`);
-        return yield* described(expression, result.value, result.type);
+        return yield* described(frame, expression, result.value, result.type);
     }),
     evaluate: Effect.fn('evaluate')(function* (args: unknown) {
         const { expression, frameId } = yield* Schema.decodeUnknownEffect(Arguments.evaluate)(args);
         yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(frameId), select));
         const result = yield* evaluated(expression);
-        return { result: result.value, ...(yield* described(expression, result.value, result.type)) };
+        return { result: result.value, ...(yield* described(frameId, expression, result.value, result.type)) };
     }),
     source: Effect.fn('source')(function* (args: unknown) {
         const [{ sources }, { sourceReference }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.source)(args)]);
