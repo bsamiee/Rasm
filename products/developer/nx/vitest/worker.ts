@@ -50,7 +50,7 @@ const surveyed = Effect.fnUntraced(function* ({ file, entry, name, attachmentsDi
                 project: parents.get(viteConfig) ?? stated,
                 base,
                 setup: [...setupFiles, ...Array.ensure(globalSetup)],
-                written: browser.enabled ? Array.filter([browser.trace.tracesDir, browser.screenshotDirectory], Predicate.isNotNullish) : [],
+                written: browser.enabled ? Array.filter([browser.screenshotDirectory, browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir], Predicate.isNotNullish) : [],
                 providers: browser.enabled ? Array.fromNullishOr(browser.provider?.name) : [],
             })),
     };

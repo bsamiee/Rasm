@@ -93,6 +93,17 @@ describe('browser suites', () => {
     });
 
     it.for([
+        { mode: 'on', outputs: ['{projectRoot}/traces'] },
+        { mode: 'retain-on-failure', outputs: [] },
+    ])('declares the trace folder a passing run writes under mode $mode', async ({ mode, outputs }, { workspace }) => {
+        const config = `import { playwright } from '@vitest/browser-playwright';\n\nexport default { test: { browser: { enabled: true, provider: playwright(), instances: [{ browser: 'chromium' }], trace: { mode: '${mode}', tracesDir: 'traces' } } } };\n`;
+
+        const graph = await workspace.write({ ...ROOT, 'libs/ui/package.json': '{"name":"ui"}', 'libs/ui/vitest.config.ts': config }).graph({ createNodes });
+
+        expect(graph.nodes['ui']?.data.targets?.['test--vitest']?.outputs?.filter((output) => output.includes('traces'))).toStrictEqual(outputs);
+    });
+
+    it.for([
         { case: 'enables a browser provider', config: "import { playwright } from '@vitest/browser-playwright';\n\nexport default { test: { browser: { enabled: true, provider: playwright(), instances: [{ browser: 'chromium' }] } } };\n", hosts: ['host:browser'] },
         { case: 'names a browser provider it leaves disabled', config: "import { playwright } from '@vitest/browser-playwright';\n\nexport default { test: { browser: { enabled: false, provider: playwright(), instances: [{ browser: 'chromium' }] } } };\n", hosts: [] },
         { case: 'runs on node alone', config: 'export default {};\n', hosts: [] },
