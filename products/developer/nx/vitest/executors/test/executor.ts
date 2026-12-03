@@ -113,20 +113,16 @@ const forked = (root: string, group: Array.NonEmptyReadonlyArray<Planned>) => {
 
 const execute = executor(Test, function* (options, context) {
     const task = yield* Effect.fromNullishOr(context.projectName);
-    const [{ result }] = yield* forked(context.root, [{ task, options, home: context.projectGraph.nodes[task]?.data.root ?? '.' }]);
+    const { data } = yield* Effect.fromNullishOr(context.projectGraph.nodes[task]);
+    const [{ result }] = yield* forked(context.root, [{ task, options, home: data.root }]);
     yield* Effect.when(Console.log(result.terminalOutput), Effect.succeed(String.isNonEmpty(result.terminalOutput)));
     return { success: result.success };
 });
 
 const batch = batched(Test, (graph, inputs, context) =>
-    Stream.fromIterable(
-        Record.values(
-            Array.groupBy(
-                Record.toEntries(inputs).map(([task, options]) => ({ task, options, home: graph.tasks[task]?.projectRoot ?? '.' })),
-                ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir'])),
-            ),
-        ),
-    ).pipe(
+    Effect.forEach(Record.toEntries(inputs), ([task, options]) => Effect.map(Effect.fromNullishOr(graph.tasks[task]?.projectRoot), (home) => ({ task, options, home }))).pipe(
+        Effect.map((planned) => Record.values(Array.groupBy(planned, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))))),
+        Stream.fromIterableEffect,
         Stream.mapEffect((group) => forked(context.root, group), { concurrency: Math.max(availableParallelism() - 1, 1), unordered: true }),
         Stream.flatMap(Stream.fromIterable),
     ),
