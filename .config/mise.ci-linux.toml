@@ -9,7 +9,6 @@ disable = ["blender", "darkroom"]
 disable_tools = [
     "cargo:cargo-edit",
     "cargo:cargo-mutants",
-    "dotnet:ClangSharpPInvokeGenerator",
     "dotnet:dotnet-counters",
     "dotnet:dotnet-stack",
     "dotnet:dotnet-trace",
