@@ -16,5 +16,5 @@ runs:
           run: |-
               workflow="${GITHUB_WORKFLOW_REF%%@*}"
               runs="$(gh run list --workflow "${workflow##*/}" --branch "${GITHUB_REF_NAME}" --event push --status success --limit 1000 --json headSha)"
-              base="$(git rev-list --first-parent HEAD~1 | jq -Rnr --argjson runs "${runs}" 'INDEX($runs[]; .headSha) as $passed | first(inputs | select($passed[.])) // empty')"
+              base="$(git rev-list --first-parent HEAD~1 | jq -Rnr --argjson runs "${runs}" 'INDEX($runs[]; .headSha) as $passed | [inputs | select($passed[.])][0] // empty')"
               printf "base=%s\n" "${base}" >> "${GITHUB_OUTPUT}"
