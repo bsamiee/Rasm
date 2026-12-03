@@ -36,8 +36,8 @@ const PUBLISHED = 'publish --package path+file://<root>/rust/crates/app#app --lo
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('tagged', ({ workspace }) => async (release: object, tags: readonly string[], status: number) => {
-    workspace.write({ ...crates, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release }) }).committed(...tags);
+const it = workspaced.extend('tagged', ({ workspace }) => async (release: object, tags: readonly string[], status: number, written: Readonly<Record<string, string>> = {}) => {
+    workspace.write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release }) }).committed(...tags);
     const graph = await workspace.graph(cargo);
     shimmed(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
     vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false,"pubtime":"2026-01-01T00:00:00Z"}\n', { status }) : new Response(null, { status: 404 })));
@@ -97,5 +97,13 @@ describe('nx-release-publish', () => {
         { case: 'a prerelease alone under the strict preid Nx defaults to, which reads stable tags alone', release: INDEPENDENT, tags: ['app@0.3.0-beta.1'], status: 404, ran: [] },
     ])('runs cargo with $ran where HEAD holds $case', async ({ release, tags, status, ran }, { tagged }) => {
         await expect(tagged(release, tags, status)).resolves.toStrictEqual(ran);
+    });
+
+    it('publishes a crate naming crates-io alone in its publish list under the CARGO_REGISTRY_TOKEN Cargo reads for crates.io', async ({ tagged }) => {
+        const named = '[package]\nname = "app"\nversion = "0.2.0"\nedition = "2024"\ndescription = "Prints"\nlicense = "MIT"\nrepository = "https://example.com/fixture"\npublish = ["crates-io"]\n\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n';
+
+        const ran = await tagged(INDEPENDENT, ['app@0.2.0'], 404, { 'rust/crates/app/Cargo.toml': named });
+
+        expect(ran).toStrictEqual([PUBLISHED]);
     });
 });
