@@ -279,12 +279,12 @@ internal sealed unsafe class WidgetPeer<T>(
         let next = change(at.State)
         from installed in Lowered(next.IfFail(at.State), held: false, refusal: None, _ => Defined)
         from committed in installed.IsSome ? IO.pure(next.IfFail(at.State)) : Lowered(at.State, held: false, refusal: None, _ => Defined).Map(_ => at.State)
-        from written in shell.Filter(_ => replacement is not null).Match(
+        from written in OrRestored(pressed.IfNone(at.State), shell.Filter(_ => replacement is not null).Match(
             Some: construct => construct(committed).Map(made => {
                 *replacement = (void*)Interop.RhinoObjectConstPointer(made);
                 return unit;
             }),
-            None: () => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, installed.IsSome && next.IsSucc ? change : Fin.Succ)))
+            None: () => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, installed.IsSome && next.IsSucc ? change : Fin.Succ))))
         from released in IO.lift(() => pressed = None)
         select RasmRhinoStatus.Done;
 
@@ -301,10 +301,12 @@ internal sealed unsafe class WidgetPeer<T>(
         from answer in stepped.Match(
             Succ: moved =>
                 from installed in Lowered(moved.Next, held: false, refusal: None, _ => Defined)
-                from written in installed.Traverse(_ => binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, moved.Change))).As()
+                from written in installed.Traverse(_ => OrRestored(at.State, binding.Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, moved.Change)))).As()
                 select installed.IsSome ? RasmRhinoStatus.Done : RasmRhinoStatus.Declined,
             Fail: error => Refusing(at, error, held: false))
         select answer;
+
+    private IO<Unit> OrRestored(T state, IO<Unit> written) => written.Catch(error => Lowered(state, held: false, refusal: None, _ => Defined).Bind(_ => IO.fail<Unit>(error))).As();
 
     private IO<RasmRhinoStatus> Refusing(Accepted at, Error error, bool held) =>
         at.Refused == Some(error)
