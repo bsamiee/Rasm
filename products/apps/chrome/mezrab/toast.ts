@@ -8,11 +8,12 @@ const TAG = 'mezrab-toast';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toast = ({ text, lang, dir, zoom: factor, share }: { readonly text: string; readonly lang: string; readonly dir: string; readonly zoom: number; readonly share?: { readonly url: string; readonly label: string; readonly glyph: string } }): boolean => {
-    const output = Overlay.open({ tag: TAG, surface: 'output', mode: 'open', css: stylesheet, lang, dir, zoom: factor });
+    const output = Overlay.open({ tag: TAG, surface: 'output', mode: 'open', css: stylesheet, lang, dir });
     const label = output.querySelector('span') ?? document.createElement('span');
     const button = output.querySelector('button') ?? document.createElement('button');
     const data = { url: share?.url ?? location.href, ...(document.title === '' ? {} : { title: document.title }) };
     const offer = share !== undefined && 'share' in navigator && 'canShare' in navigator && navigator.canShare(data) ? share : undefined;
+    zoom(factor);
     label.textContent = text;
     if (offer !== undefined) {
         button.style.setProperty('--glyph', `url("${offer.glyph}")`);

@@ -10,7 +10,6 @@ interface Placement<K extends keyof HTMLElementTagNameMap> {
     readonly css: string;
     readonly lang: string;
     readonly dir: string;
-    readonly zoom: number;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,7 +38,7 @@ const returning =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Overlay = {
-    open: <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, lang, dir, zoom }: Placement<K>): HTMLElementTagNameMap[K] => {
+    open: <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, lang, dir }: Placement<K>): HTMLElementTagNameMap[K] => {
         const host = document.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
         const root = browser.dom.openOrClosedShadowRoot(host) ?? host.attachShadow({ mode });
         const element = root.querySelector(surface) ?? document.createElement(surface);
@@ -73,7 +72,6 @@ const Overlay = {
             returned(inner);
             Object.assign(host, { onfocus: ({ relatedTarget }) => returned(relatedTarget === outer || (relatedTarget === null && framed) ? inner : relatedTarget) } satisfies Partial<HTMLElement>);
         }
-        Overlay.zoom(tag, zoom);
         element.togglePopover(true);
         return element;
     },
