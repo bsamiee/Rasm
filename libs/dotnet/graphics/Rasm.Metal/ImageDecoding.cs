@@ -7,11 +7,11 @@ using Rasm.Imaging;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 
-namespace Rasm.Metal.ImageIO;
+namespace Rasm.Metal;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Decoding {
+public static class ImageDecoding {
     public static IO<PixelFrame> Read(string path, Option<string> layer = default) =>
         ImageFile.Read(path, layer)
         | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => Decoded(path));

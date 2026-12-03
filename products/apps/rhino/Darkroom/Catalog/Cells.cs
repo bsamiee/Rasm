@@ -3,7 +3,7 @@ using Darkroom.Chain;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Metal.Encoding;
+using Rasm.Metal;
 using UnitsNet;
 using Wacton.Unicolour;
 

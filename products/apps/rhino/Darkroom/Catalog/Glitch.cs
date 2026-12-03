@@ -8,7 +8,6 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
-using Rasm.Metal.Encoding;
 using UnitsNet;
 
 namespace Darkroom.Catalog;

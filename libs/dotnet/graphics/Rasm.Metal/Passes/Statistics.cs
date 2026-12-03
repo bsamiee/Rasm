@@ -11,16 +11,11 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.Metal.Encoding;
-using Rasm.Metal.Graph;
+using Rasm.Metal.Pipelines;
 
-namespace Rasm.Metal.PerformanceShaders;
+namespace Rasm.Metal.Passes;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-internal readonly record struct PaletteLabels;
-
-internal readonly record struct HistogramCounts;
 
 internal sealed record LuminanceBand(float Low, float High, bool Placed, bool Lifted) {
     internal static LuminanceBand Key { get; } = new(0.85f, 1f, Placed: false, Lifted: false);
@@ -208,16 +203,16 @@ internal static class Statistics {
         kind.Switch(target,
             histogram: Binned,
             waveform: static (held, waveform) => Tallied(held, waveform,
-                plot => Parameters.Of(new WaveformParameters { Width = plot.Width, Height = plot.Height, Luminance = waveform.Working.Luminance }).Called(Calls.Named(waveform))),
+                plot => Parameters.Of(new WaveformParameters { Width = plot.Width, Height = plot.Height, Luminance = waveform.Working.Luminance }).Called(ShaderCalls.Named(waveform))),
             vectorscope: static (held, vectorscope) => Tallied(held, vectorscope,
-                plot => Parameters.Of(new VectorscopeParameters { Width = plot.Width, Height = plot.Height, ToYpbpr = vectorscope.ToYpbpr, Reach = vectorscope.Reach }).Called(Calls.Named(vectorscope))),
+                plot => Parameters.Of(new VectorscopeParameters { Width = plot.Width, Height = plot.Height, ToYpbpr = vectorscope.ToYpbpr, Reach = vectorscope.Reach }).Called(ShaderCalls.Named(vectorscope))),
             chromaticity: static (held, chromaticity) =>
                 from linear in IO.lift(Fault.Unless(chromaticity.Signal.Transfer is Transfer.Linear, ImagingReason.Unsupported, chromaticity.Signal))
                 from tallied in Tallied(held, chromaticity,
-                    plot => Parameters.Of(new ChromaticityParameters { Width = plot.Width, Height = plot.Height, ToXyz = chromaticity.Signal.Gamut.ToXyz }).Called(Calls.Named(chromaticity)))
+                    plot => Parameters.Of(new ChromaticityParameters { Width = plot.Width, Height = plot.Height, ToXyz = chromaticity.Signal.Gamut.ToXyz }).Called(ShaderCalls.Named(chromaticity)))
                 select tallied);
 
-    private static IO<Unit> Tallied(Target target, Scope kind, Func<PixelExtent, Call> placement) {
+    private static IO<Unit> Tallied(Target target, Scope kind, Func<PixelExtent, KernelDispatch> placement) {
         PixelExtent plot = Plot(kind, target.Extent);
         return (
             from bounded in IO.lift(Fault.Unless((long)plot.Width * plot.Height < MaximumCells, MetalReason.Oversize, (plot.Width, plot.Height)))
@@ -235,7 +230,7 @@ internal static class Statistics {
             from bounded in IO.lift(Fault.Unless(histogram.Bins <= ExactBins, MetalReason.Oversize, histogram.Bins))
             from bins in target.Scratch
             from placed in target.Scope.Dispatch(
-                Parameters.Of(new HistogramParameters { Luminance = histogram.Working.Luminance, BinsPerStop = histogram.BinsPerStop, TopStop = histogram.TopStop }).Called(Calls.Named(histogram)),
+                Parameters.Of(new HistogramParameters { Luminance = histogram.Working.Luminance, BinsPerStop = histogram.BinsPerStop, TopStop = histogram.TopStop }).Called(ShaderCalls.Named(histogram)),
                 bins, [target.Source])
             from kernel in use(() => new MPSImageHistogram(device, ref info))
             let length = kernel.GetHistogramSize(bins.PixelFormat)
@@ -250,16 +245,16 @@ internal static class Statistics {
                 return unit;
             })
             from image in view.Wrap()
-            from written in target.Scope.Dispatch(new HistogramCounts(), target.Destination, [image])
+            from written in target.Scope.Dispatch("histogram_counts", target.Destination, [image])
             select written).Bracket();
     }
 
     // --- [CLUSTERS]
 
     private static IO<Unit> Cluster(Target target, SampleRegion region, int count) =>
-        (from clustered in CoreImage.Filters.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
+        (from clustered in CoreImagePasses.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
          from labels in target.Scratch
-         from labelled in target.Scope.Dispatch(new PaletteLabels(), labels, [clustered.Colors, clustered.Means], count)
+         from labelled in target.Scope.Dispatch("palette_labels", labels, [clustered.Colors, clustered.Means], count)
          from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [clustered.Colors, labels], [target.Destination])
          select gathered).Bracket();
 
@@ -325,14 +320,14 @@ internal static class Statistics {
 
     // --- [CHARTS]
 
-    private static Call Patches(ChartPlacement placement) {
+    private static KernelDispatch Patches(ChartPlacement placement) {
         FrameQuad quad = placement.Quad;
         ColorChart chart = placement.Chart;
         Vector2 sides = new(
             (Vector2.Distance(quad.TopLeft, quad.TopRight) + Vector2.Distance(quad.BottomLeft, quad.BottomRight)) / 2f,
             (Vector2.Distance(quad.TopLeft, quad.BottomLeft) + Vector2.Distance(quad.TopRight, quad.BottomRight)) / 2f);
         Vector2 taps = Vector2.Max(Vector2.One, Vector2.Round(placement.Footprint * sides / new Vector2(chart.Columns, chart.Rows), MidpointRounding.ToEven));
-        return Calls.Kernel(new PixelKernel<ChartPatches>(new ChartPatches { Homography = quad.Homography, Columns = chart.Columns, TapsAcross = (int)taps.X, TapsDown = (int)taps.Y, Sides = sides }));
+        return ShaderCalls.Kernel(new PixelKernel<ChartPatches>(new ChartPatches { Homography = quad.Homography, Columns = chart.Columns, TapsAcross = (int)taps.X, TapsDown = (int)taps.Y, Sides = sides }));
     }
 
     private static IO<Unit> Viewed(Target target, ChartPlacement.LatLong latLong) {
@@ -340,7 +335,7 @@ internal static class Statistics {
         return (
             from view in target.Scope.Scratch(latLong.Lens.Extent)
             from warped in target.Scope.Dispatch(
-                Calls.Warped(new PixelPass.Warped(
+                ShaderCalls.Warped(new PixelPass.Warped(
                     new PixelPass.Frame(),
                     [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, Sampling.Nearest, panorama.Wrap), Vector4.One)])),
                 view, [target.Source])

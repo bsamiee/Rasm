@@ -2,7 +2,6 @@ using Darkroom.Chain;
 using Darkroom.Output;
 using Darkroom.Queue;
 using MathNet.Numerics.Integration;
-using Rasm.Metal.Encoding;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
@@ -24,8 +23,6 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
         IO.lift(static () => new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)))
             .Bind(static node => Preferences.Setting(node, "Samples", 32, Some<Func<int, bool>>(static count => count > 0)).Read)
             .Map(static count => new GaussLegendreRule(0d, 1d, count));
-
-    internal static Reporting Reported(Option<IProgress<double>> progress) => new(Session.Activities, Clock, progress);
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,

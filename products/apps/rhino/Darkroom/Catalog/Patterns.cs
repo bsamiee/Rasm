@@ -5,7 +5,6 @@ using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Metal;
-using Rasm.Metal.Encoding;
 using UnitsNet;
 using Wacton.Unicolour;
 

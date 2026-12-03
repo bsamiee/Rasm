@@ -5,7 +5,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.Metal.Encoding;
+using Rasm.Metal;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;

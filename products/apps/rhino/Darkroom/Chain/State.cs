@@ -7,7 +7,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
-using Rasm.Metal.ImageIO;
+using Rasm.Metal;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Render.Effects;
@@ -77,7 +77,7 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
     internal Seq<GuideRole> Needs =>
         Running.Bind(runs => runs.Traverse(run => run.Kind.Guides(Values)).As()).Map(static needs => needs.Flatten().Distinct()).IfFail(static _ => Seq<GuideRole>());
 
-    private static readonly FileCache<PixelFrame> Images = new(static path => Decoding.Read(path));
+    private static readonly FileCache<PixelFrame> Images = new(static path => ImageDecoding.Read(path));
     private static readonly FileCache<ColorTransform> Luts = new(LutFormat.Read);
 
     internal IO<ChainGraph> Graph(PixelPass input, PassContext context) =>

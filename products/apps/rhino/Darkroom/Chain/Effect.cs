@@ -3,7 +3,7 @@ using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
-using Rasm.Metal.Encoding;
+using Rasm.Metal;
 using Rasm.Rhino;
 using Rasm.Rhino.Objects;
 using Rasm.Rhino.Render.Effects;
@@ -38,6 +38,6 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
         from buffer in encoder.Encode(
             gamma.Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),
             new FrameTextures(frame.Read, frame.Write, guides.ToFrozenDictionary(static role => role, role => frame.Guides[role.Channel])),
-            DarkroomPlugIn.Reported(Some<IProgress<double>>(new Progress<double>(fraction => frame.Progress.Report((int)(fraction * frame.Extent.Height))))))
+            Some<IProgress<double>>(new Progress<double>(fraction => frame.Progress.Report((int)(fraction * frame.Extent.Height)))))
         select (IMTLCommandBuffer)buffer;
 }

@@ -340,16 +340,27 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
 
 // --- [PALETTES]
 
+template <typename Offset>
+inline void palette_dither(metal::texture2d<float, metal::access::write> output,
+                           metal::texture2d<float, metal::access::read> input,
+                           metal::texture2d<float, metal::access::read> entries,
+                           const device PaletteParameters& parameters,
+                           constant GridOrigin& origin,
+                           const uint2 within,
+                           const Offset offset) {
+    const uint2 position = grid_position(within, origin);
+    const float4 color = unassociated(input.read(position));
+    const float3 lift = color.a > 0.0F ? palette_spread(entries) * parameters.Strength * offset(position) : float3(0.0F);
+    output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
+}
+
 [[kernel]] void palette_ordered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                                 metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                 metal::texture2d<float, metal::access::read> entries [[texture(2)]],
                                 const device PaletteParameters& parameters [[buffer(0)]],
                                 constant GridOrigin& origin [[buffer(1)]],
                                 const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
-    const float4 color = unassociated(input.read(position));
-    const float lift = color.a > 0.0F ? palette_spread(entries) * parameters.Strength * ordered_threshold(parameters.Dither.Thresholds, position) : 0.0F;
-    output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
+    palette_dither(output, input, entries, parameters, origin, within, [&](const uint2 p) { return float3(ordered_threshold(parameters.Dither.Thresholds, p)); });
 }
 
 [[kernel]] void palette_white_noise(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -358,10 +369,7 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
                                     const device PaletteParameters& parameters [[buffer(0)]],
                                     constant GridOrigin& origin [[buffer(1)]],
                                     const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
-    const float4 color = unassociated(input.read(position));
-    const float3 lift = color.a > 0.0F ? palette_spread(entries) * parameters.Strength * (white_draws(position).rgb - 0.5F) : float3(0.0F);
-    output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
+    palette_dither(output, input, entries, parameters, origin, within, [](const uint2 p) { return white_draws(p).rgb - 0.5F; });
 }
 
 [[kernel]] void palette_blue_noise(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -370,10 +378,7 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
                                    const device PaletteParameters& parameters [[buffer(0)]],
                                    constant GridOrigin& origin [[buffer(1)]],
                                    const uint2 within [[thread_position_in_grid]]) {
-    const uint2 position = grid_position(within, origin);
-    const float4 color = unassociated(input.read(position));
-    const float3 lift = color.a > 0.0F ? palette_spread(entries) * parameters.Strength * (blue_draws(parameters.Dither.Thresholds, position).rgb - 0.5F) : float3(0.0F);
-    output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
+    palette_dither(output, input, entries, parameters, origin, within, [&](const uint2 p) { return blue_draws(parameters.Dither.Thresholds, p).rgb - 0.5F; });
 }
 
 [[kernel]] void palette_diffusion_kernel(metal::texture2d<float, metal::access::read_write> output [[texture(0)]],

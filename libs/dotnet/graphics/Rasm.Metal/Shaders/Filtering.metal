@@ -1,6 +1,7 @@
 #include <Filtering.h>
 #include <Iris.h>
 #include <Projections.h>
+#include <Sampling.h>
 #include <ShaderTypes.h>
 
 #include <metal_stdlib>
@@ -8,6 +9,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 using Read = metal::texture2d<float, metal::access::read>;
+using Sampled = metal::texture2d<float, metal::access::sample>;
 using Write = metal::texture2d<float, metal::access::write>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,6 +19,8 @@ namespace {
 constant float pyramid[5] = {1.0F / 16.0F, 4.0F / 16.0F, 6.0F / 16.0F, 4.0F / 16.0F, 1.0F / 16.0F};
 constant float3 ghost_tints[4] = {float3(0.0F), float3(0.0F, 1.0F, 1.0F), float3(1.0F, 1.0F, 0.0F), float3(1.0F, 0.0F, 1.0F)};
 constant int2 neighbors[4] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
+constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_zero);
 
 }
 
@@ -26,25 +30,7 @@ namespace {
 
 inline auto extent_of(const Read texture) -> int2 { return int2(texture.get_width(), texture.get_height()); }
 
-inline auto clamped(const Read texture, const int2 point) -> float4 { return texture.read(uint2(metal::clamp(point, int2(0), extent_of(texture) - 1))); }
-
-inline auto bordered(const Read texture, const int2 point) -> float4 { return metal::all(point >= int2(0)) && metal::all(point < extent_of(texture)) ? texture.read(uint2(point)) : float4(0.0F); }
-
-inline auto bilinear(const Read texture, const float2 point) -> float4 {
-    const float2 base = metal::floor(point);
-    const float2 share = point - base;
-    const int2 at = int2(base);
-    return metal::mix(
-        metal::mix(bordered(texture, at), bordered(texture, at + int2(1, 0)), share.x), metal::mix(bordered(texture, at + int2(0, 1)), bordered(texture, at + int2(1, 1)), share.x), share.y);
-}
-
-inline auto centered(const Read texture, const float2 point) -> float4 {
-    const float2 folded = metal::clamp(point, float2(0.5F), float2(extent_of(texture)) - 0.5F) - 0.5F;
-    const float2 base = metal::floor(folded);
-    const float2 share = folded - base;
-    const int2 at = int2(base);
-    return metal::mix(metal::mix(clamped(texture, at), clamped(texture, at + int2(1, 0)), share.x), metal::mix(clamped(texture, at + int2(0, 1)), clamped(texture, at + int2(1, 1)), share.x), share.y);
-}
+inline auto clamped(const Read texture, const int2 point) -> float4 { return texel(texture, point, WrapModeCodeClamp, WrapModeCodeClamp); }
 
 inline auto upsampled(const Read coarse, const uint2 position) -> float4 {
     const int2 size = extent_of(coarse);
@@ -65,20 +51,13 @@ inline auto upsampled(const Read coarse, const uint2 position) -> float4 {
 
 inline auto ghost_reach(const float2 point, const float2 middle) -> float { return metal::length((point + 0.5F - middle) / middle); }
 
-inline auto ghost_copy(const Read source, const float2 point, const float2 middle, const float scale) -> float4 {
-    return metal::max(1.0F - metal::abs(scale) * ghost_reach(point, middle), 0.0F) * bilinear(source, middle - 0.5F + scale * (point - middle + 0.5F));
+inline auto ghost_copy(const Sampled source, const float2 point, const float2 middle, const float scale) -> float4 {
+    return metal::max(1.0F - metal::abs(scale) * ghost_reach(point, middle), 0.0F) * source.sample(linear_zero, middle + scale * (point - middle + 0.5F));
 }
 
-inline auto lattice(const metal::texture2d_array<float, metal::access::read> slabs, const int slice, const float2 point) -> float2 {
-    const float2 folded = metal::clamp(point, float2(0.5F), float2(slabs.get_width(), slabs.get_height()) - 0.5F) - 0.5F;
-    const float2 base = metal::floor(folded);
-    const float2 share = folded - base;
-    const int2 limit = int2(slabs.get_width(), slabs.get_height()) - 1;
-    const auto texel = [=](const int2 offset) -> float2 {
-        const float4 held = slabs.read(uint2(metal::min(int2(base) + offset, limit)), uint(slice / 2));
-        return slice % 2 == 0 ? held.xy : held.zw;
-    };
-    return metal::mix(metal::mix(texel(int2(0, 0)), texel(int2(1, 0)), share.x), metal::mix(texel(int2(0, 1)), texel(int2(1, 1)), share.x), share.y);
+inline auto lattice(const metal::texture2d_array<float, metal::access::sample> slabs, const int slice, const float2 point) -> float2 {
+    const float4 held = slabs.sample(linear_clamp, point, uint(slice / 2));
+    return slice % 2 == 0 ? held.xy : held.zw;
 }
 
 template <typename Edge>
@@ -153,12 +132,12 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     output.write(parameters.Fine * fine.read(position) + parameters.Coarse * upsampled(coarse, position), position);
 }
 
-[[kernel]] void ghost_sources(Write output [[texture(0)]], Read narrow [[texture(1)]], Read wide [[texture(2)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void ghost_sources(Write output [[texture(0)]], Sampled narrow [[texture(1)]], Sampled wide [[texture(2)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 middle = float2(output.get_width(), output.get_height()) / 2.0F;
     output.write(ghost_copy(narrow, float2(position), middle, 2.13F) + ghost_copy(wide, float2(position), middle, -0.97F), position);
 }
 
-[[kernel]] void ghost_copies(Write output [[texture(0)]], Read prior [[texture(1)]], constant GhostCopies& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void ghost_copies(Write output [[texture(0)]], Sampled prior [[texture(1)]], constant GhostCopies& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
     const float2 middle = float2(output.get_width(), output.get_height()) / 2.0F;
     float4 sum = prior.read(position);
     for (uint copy = 0; copy < 4; ++copy) {
@@ -215,8 +194,8 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
 [[kernel]] void local_tone(Write output [[texture(0)]],
                            Read source [[texture(1)]],
                            Read stops [[texture(2)]],
-                           metal::texture2d_array<float, metal::access::read> slabs [[texture(3)]],
-                           Read cells [[texture(4)]],
+                           metal::texture2d_array<float, metal::access::sample> slabs [[texture(3)]],
+                           Sampled cells [[texture(4)]],
                            constant LocalToneParameters& parameters [[buffer(0)]],
                            const uint2 position [[thread_position_in_grid]]) {
     const float4 color = source.read(position);
@@ -224,7 +203,7 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     const int slice = int(metal::floor(placed.z));
     const float2 at = (float2(position) + 0.5F) / float(parameters.Pitch);
     const float2 graded = metal::mix(lattice(slabs, slice, at), lattice(slabs, slice + 1, at), placed.z - float(slice));
-    const float2 smooth = centered(cells, at).xy;
+    const float2 smooth = cells.sample(linear_clamp, at).xy;
     const float2 local = graded.y > 0.0F ? graded : smooth;
     const float gray = metal::log2(parameters.MiddleGray);
     const float level = metal::mix(local.x / local.y, smooth.x / smooth.y, 0.6F) - gray;

@@ -33,6 +33,10 @@ public static partial class ErrorDiagnostics {
 
     // --- [SPANS]
 
+    extension(Activity? activity) {
+        public Unit Failed(Error error) => Marked(activity, error);
+    }
+
     extension(ActivitySource source) {
         public IO<T> Span<T>(string operation, IO<T> effect, ActivityKind kind = ActivityKind.Internal, ActivityContext parent = default) =>
             IO.liftVAsync(async environment => {

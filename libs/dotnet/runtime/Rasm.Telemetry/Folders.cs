@@ -29,6 +29,8 @@ public sealed partial class UserFolder {
 
     // --- [PATHS]
 
+    private static readonly Lazy<Seq<string>> Settings = new(static () => toSeq(Items.Select(static folder => folder.setting).Distinct(StringComparer.Ordinal)));
+
     public string Of(IConfiguration settings, string name) =>
         Optional(settings[setting]).Filter(Path.IsPathFullyQualified).Match(Some: Within, None: () => Fallback(name));
 
@@ -39,7 +41,7 @@ public sealed partial class UserFolder {
     private partial string Fallback(string name);
 
     internal static Seq<SettingRejection> Rejected(IConfiguration settings) =>
-        toSeq(Items.Select(static folder => folder.setting).Distinct(StringComparer.Ordinal)).Choose(variable =>
+        Settings.Value.Choose(variable =>
             Optional(settings[variable]).Filter(static text => !Path.IsPathFullyQualified(text)).Map(text => new SettingRejection(variable, text, "a fully qualified folder path")));
 
     // --- [DEFAULTS]

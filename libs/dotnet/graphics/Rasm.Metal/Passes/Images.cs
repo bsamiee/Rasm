@@ -4,9 +4,9 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Encoding;
+using Rasm.Metal.Pipelines;
 
-namespace Rasm.Metal.PerformanceShaders;
+namespace Rasm.Metal.Passes;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -94,12 +94,15 @@ internal static class Images {
 
         // --- [ENCODING]
 
-        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs, long taps = 1L) where T : unmanaged =>
-            scope.Dispatch(Calls.Kernel(new PixelKernel<T>(values) { Taps = taps }), destination, inputs);
+        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L) where T : unmanaged =>
+            scope.Dispatch(ShaderCalls.Kernel(new PixelKernel<T>(values) { Taps = workUnits }), destination, inputs);
 
-        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L) =>
-            from regions in IO.lift(CommandSegments.Regions(destination.Width, destination.Height, taps, new MTLSize(1, 1, 1)))
-            from encoded in IO.lift(() => scope.Encoder.MpsKernels.Encode(kernel, scope.Buffer, source, destination, regions, taps, spent => ignore(scope.Buffer.Spent(spent))))
+        internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L) =>
+            scope.Dispatch(new KernelDispatch(typeof(Images).Assembly, entry, Parameters.Empty) { WorkUnits = workUnits }, destination, inputs);
+
+        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long workUnits = 1L) =>
+            from regions in IO.lift(CommandStream.Regions(destination.Width, destination.Height, workUnits, new MTLSize(1, 1, 1)))
+            from encoded in IO.lift(() => scope.Encoder.MpsKernels.Encode(kernel, scope.Buffer, source, destination, regions, workUnits, spent => ignore(scope.Buffer.Spent(spent))))
             select encoded;
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) => scope.Copy(source, destination, region, place, 0);

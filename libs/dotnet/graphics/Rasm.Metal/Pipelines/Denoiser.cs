@@ -6,10 +6,9 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Encoding;
-using Rasm.Metal.PerformanceShaders;
+using Rasm.Metal.Passes;
 
-namespace Rasm.Metal.Denoising;
+namespace Rasm.Metal.Pipelines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -42,7 +41,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
         nint queued = queue.Handle;
         nint created = (nint)NativeMethods.oidnNewMetalDevice((void**)&queued, 1);
         NativeMethods.oidnCommitDevice((OIDNDeviceImpl*)created);
-        return Denoise.Status(created).Map(_ => created).MapFail(fault => {
+        return Denoiser.Status(created).Map(_ => created).MapFail(fault => {
             if (created is not 0)
                 NativeMethods.oidnReleaseDevice((OIDNDeviceImpl*)created);
             return fault;
@@ -61,7 +60,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static unsafe class Denoise {
+internal static unsafe class Denoiser {
 
     // --- [STATUS]
 

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration.EnvironmentVariables;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.Threading;
 using OpenTelemetry;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using Rasm.Rhino.Persistence;
 using Rasm.Telemetry;
@@ -106,11 +107,12 @@ public static class Session {
         from reloaded in host.Match(Left: static _ => SettingsNode.Application, Right: static plugIn => new SettingsNode(new SettingsRoot.PlugInNode(plugIn.Id))).Saved
             .Attach(_ => IO.lift(settings.Reload).OnUiThread())
         from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
-            .WithTracing(tracing => tracing.AddSource(activities.Name))
+            .WithTracing(tracing => tracing.AddSource(activities.Name, ConfiguredExporterExtensions.LibraryScope))
             .UseConfiguredExporters(configuration, RhinoApp.IsInternetAccessAllowed ? SignalExporter.Known : [], resource => resource
                 .AddService(activities.Name, serviceVersion: activities.Version)
                 .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector())
             .Services
+            .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(activities.Name, ConfiguredExporterExtensions.LibraryScope))
             .AddSingleton<IConfiguration>(configuration)
             .AddLogging(builder => builder.AddProvider(new CommandWindowLoggerProvider(threading)).AddJsonLines(settings, activities.Name, Optional(activities.Version), [activities.Name]))))
         select sdk.GetLoggerFactory().CreateLogger(category);

@@ -3,17 +3,20 @@
 #include <ShaderTypes.h>
 #include <Television.h>
 
+#define STITCH_POS(name, params) \
+    [[stitchable]] auto name(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 { return name##_applied(color, position, parameters_of<params>(step)); }
+
+#define STITCH_EXT(name, params) \
+    [[stitchable]] auto name(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 { \
+        return name##_applied(color, position, extent, parameters_of<params>(step)); \
+    }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PULL]
 
-[[stitchable]] auto pull_illumination(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return pull_illumination_applied(color, position, parameters_of<PullIlluminationParameters>(step));
-}
-
-[[stitchable]] auto pull_coverage(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return pull_coverage_applied(color, position, parameters_of<PullCoverageParameters>(step));
-}
+STITCH_POS(pull_illumination, PullIlluminationParameters)
+STITCH_POS(pull_coverage, PullCoverageParameters)
 
 // --- [SAVES]
 
@@ -38,9 +41,7 @@
 
 // --- [DETAIL]
 
-[[stitchable]] auto sharpen(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return sharpen_applied(color, position, parameters_of<SharpenParameters>(step));
-}
+STITCH_POS(sharpen, SharpenParameters)
 
 [[stitchable]] auto bright_pass(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     return bright_pass_applied(color.rgb, parameters_of<BrightPassParameters>(step));
@@ -52,19 +53,12 @@
     return float4(color.rgb * raster_gain(parameters_of<RasterParameters>(step), position, extent.y), color.a);
 }
 
-[[stitchable]] auto snow(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    return snow_applied(color, position, extent, parameters_of<SnowParameters>(step));
-}
-
-[[stitchable]] auto cross_color(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    return cross_color_applied(color, position, extent, parameters_of<CrossColorParameters>(step));
-}
+STITCH_EXT(snow, SnowParameters)
+STITCH_EXT(cross_color, CrossColorParameters)
 
 // --- [CHANNELS]
 
-[[stitchable]] auto channels(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return channels_applied(color, position, parameters_of<ChannelsParameters>(step));
-}
+STITCH_POS(channels, ChannelsParameters)
 
 [[stitchable]] auto opaque(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(color.rgb, 1.0F); }
 
@@ -87,3 +81,6 @@
 [[stitchable]] auto bokeh_depth(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     return bokeh_depth_applied(color.r, parameters_of<BokehDepthParameters>(step));
 }
+
+#undef STITCH_POS
+#undef STITCH_EXT

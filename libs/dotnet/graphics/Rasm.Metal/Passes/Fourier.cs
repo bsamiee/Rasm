@@ -9,14 +9,13 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Metal.Encoding;
-using Rasm.Metal.PerformanceShaders;
+using Rasm.Metal.Pipelines;
 
-namespace Rasm.Metal.Graph;
+namespace Rasm.Metal.Passes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, WrapMode Border) : GraphOperation {
+internal sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, WrapMode Border) : GraphPass {
     internal override Seq<TensorImage> Feeds => new TensorImage(Input, 4).Cons(Fourier.Layout(Spread).Blocks);
     internal override Seq<TensorImage> Targets => [new TensorImage(Input, 4)];
 
@@ -31,40 +30,38 @@ internal sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread,
         (int left, int top) = open ? (reach.Right, reach.Bottom) : (Spread.Width - 1, Spread.Height - 1);
         (int columns, int rows) = open ? (Input.Width, Input.Height) : (Input.Width + Spread.Width - 1, Input.Height + Spread.Height - 1);
         MPSGraphTensor whole = graph.Unfolded(feeds.Tail, Fourier.Layout(Spread), Spread);
-        MPSGraphTensor kept = graph.Slice(graph.Slice(whole, 1, 0, int.Min(Spread.Height, height), name: null), 2, 0, int.Min(Spread.Width, width), name: null);
-        MPSGraphTensor taps = graph.DivisionNoNaN(kept, graph.ReductionSum(whole, [1, 2], name: null), name: null);
+        MPSGraphTensor kept = graph.Cut(graph.Cut(whole, 1, 0, int.Min(Spread.Height, height)), 2, 0, int.Min(Spread.Width, width));
+        MPSGraphTensor taps = graph.DivNoNaN(kept, graph.Sum(whole, [1, 2]));
         MPSGraphTensor light = graph.Spectrum(graph.Filled(bordered, rows, columns, height, width));
         MPSGraphTensor spread = graph.Spectrum(graph.Filled(taps, int.Min(Spread.Height, height), int.Min(Spread.Width, width), height, width));
-        MPSGraphTensor product = graph.Inverse(graph.Multiplication(light, spread, name: null), width);
-        return [graph.Slice(graph.Slice(product, 1, top, Input.Height, name: null), 2, left, Input.Width, name: null)];
+        MPSGraphTensor product = graph.Inverse(graph.Mul(light, spread), width);
+        return [graph.Cut(graph.Cut(product, 1, top, Input.Height), 2, left, Input.Width)];
     }
 }
 
-internal sealed record SpectralNoise(PixelExtent Extent, PixelExtent Grid) : GraphOperation {
+internal sealed record SpectralNoise(PixelExtent Extent, PixelExtent Grid) : GraphPass {
     internal override Seq<TensorImage> Feeds => [new TensorImage(Grid, 4), new TensorImage(PixelExtent.Validated((Grid.Width / 2) + 1, Grid.Height).ThrowIfFail(), 4)];
     internal override Seq<TensorImage> Targets => [new TensorImage(Extent, 4)];
 
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
         MPSGraphTensor spectrum = graph.Spectrum(graph.Channel(feeds[0], 0));
-        MPSGraphTensor shaped = graph.Multiplication(spectrum, graph.Cast(graph.Channel(feeds[1], 0), MPSDataType.ComplexFloat32, name: null), name: null);
-        MPSGraphTensor level = graph.Slice(graph.Slice(graph.Inverse(shaped, Grid.Width), 1, 0, Extent.Height, name: null), 2, 0, Extent.Width, name: null);
-        MPSGraphTensor sorted = graph.Sort(graph.Reshape(level, [count], name: null), 0, descending: false, name: null);
-        MPSGraphTensor coverage = graph.Reshape(graph.Slice(graph.Slice(graph.Slice(feeds[1], 1, 0, 1, name: null), 2, 0, 1, name: null), 3, 1, 1, name: null), [1], name: null);
-        MPSGraphTensor place = graph.Multiplication(
-            graph.Maximum(graph.Minimum(graph.Subtraction(graph.Scalar(1d), coverage, name: null), graph.Scalar(1d), name: null), graph.Scalar(0d), name: null), graph.Scalar(count - 1), name: null);
+        MPSGraphTensor shaped = graph.Mul(spectrum, graph.As(graph.Channel(feeds[1], 0), MPSDataType.ComplexFloat32));
+        MPSGraphTensor level = graph.Cut(graph.Cut(graph.Inverse(shaped, Grid.Width), 1, 0, Extent.Height), 2, 0, Extent.Width);
+        MPSGraphTensor sorted = graph.Sort(graph.Shape(level, [count]), 0, descending: false, name: null);
+        MPSGraphTensor coverage = graph.Shape(graph.Cut(graph.Cut(graph.Cut(feeds[1], 1, 0, 1), 2, 0, 1), 3, 1, 1), [1]);
+        MPSGraphTensor place = graph.Mul(graph.Max(graph.Min(graph.Sub(graph.Scalar(1d), coverage), graph.Scalar(1d)), graph.Scalar(0d)), graph.Scalar(count - 1));
         MPSGraphTensor below = graph.Floor(place, name: null);
-        MPSGraphTensor lower = graph.Gather(sorted, graph.Cast(below, MPSDataType.Int32, name: null), 0, 0, name: null);
-        MPSGraphTensor upper = graph.Gather(
-            sorted, graph.Cast(graph.Minimum(graph.Addition(below, graph.Scalar(1d), name: null), graph.Scalar(count - 1), name: null), MPSDataType.Int32, name: null), 0, 0, name: null);
-        MPSGraphTensor floor = graph.Addition(lower, graph.Multiplication(graph.Subtraction(upper, lower, name: null), graph.Subtraction(place, below, name: null), name: null), name: null);
-        MPSGraphTensor span = graph.Subtraction(graph.Slice(sorted, 0, count - 1, 1, name: null), floor, name: null);
-        MPSGraphTensor lifted = graph.Maximum(graph.Subtraction(level, floor, name: null), graph.Scalar(0d), name: null);
-        return [graph.Broadcast(graph.DivisionNoNaN(lifted, span, name: null), Targets[0].Shape, name: null)];
+        MPSGraphTensor lower = graph.Pick(sorted, graph.As(below, MPSDataType.Int32));
+        MPSGraphTensor upper = graph.Pick(sorted, graph.As(graph.Min(graph.Add(below, graph.Scalar(1d)), graph.Scalar(count - 1)), MPSDataType.Int32));
+        MPSGraphTensor floor = graph.Add(lower, graph.Mul(graph.Sub(upper, lower), graph.Sub(place, below)));
+        MPSGraphTensor span = graph.Sub(graph.Cut(sorted, 0, count - 1, 1), floor);
+        MPSGraphTensor lifted = graph.Max(graph.Sub(level, floor), graph.Scalar(0d));
+        return [graph.Expand(graph.DivNoNaN(lifted, span), Targets[0].Shape)];
     }
 }
 
-internal sealed record PupilEnergy(int Grid) : GraphOperation {
+internal sealed record PupilEnergy(int Grid) : GraphPass {
     internal override Seq<TensorImage> Feeds => [new TensorImage(PixelExtent.Validated(Grid, Grid).ThrowIfFail(), 1)];
     internal override Seq<TensorImage> Targets => [new TensorImage(PixelExtent.Validated((Grid / 2) + 1, Grid).ThrowIfFail(), 1)];
 
@@ -74,13 +71,11 @@ internal sealed record PupilEnergy(int Grid) : GraphOperation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Fourier {
-    private const double Reference = 550d;
-    private const double FirstZero = 1.22d;
 
     // --- [LAYOUT]
 
     internal static TensorImage Layout(PixelExtent spread) =>
-        ((spread.Width + Textures.MaximumExtent - 1) / Textures.MaximumExtent, (spread.Height + Textures.MaximumExtent - 1) / Textures.MaximumExtent) switch {
+        ((spread.Width + TexturePool.MaximumExtent - 1) / TexturePool.MaximumExtent, (spread.Height + TexturePool.MaximumExtent - 1) / TexturePool.MaximumExtent) switch {
             var (across, down) => new TensorImage(
                 PixelExtent.Validated((spread.Width + across - 1) / across, (spread.Height + down - 1) / down).ThrowIfFail(), 4 * across * down),
         };
@@ -117,7 +112,7 @@ internal static class Fourier {
             spread: static (state, spread) => spread.Function.Switch((state.Scope, state.Extent, state.Destination, Spread: spread),
                 veiling: static (held, veiling) => Blocked(
                     held.Scope, held.Extent, held.Destination,
-                    block => Parameters.Of(new SpreadVeilingParameters { DegreesPerPixel = (float)veiling.DegreesPerPixel, Block = block }).Called(Calls.Named(held.Spread, veiling)), []),
+                    block => Parameters.Of(new SpreadVeilingParameters { DegreesPerPixel = (float)veiling.DegreesPerPixel, Block = block }).Called(ShaderCalls.Named(held.Spread, veiling)), []),
                 diffraction: static (held, diffraction) => Diffracted(held.Scope, diffraction, held.Extent, held.Destination),
                 bokeh: static (held, _) => Unsupported(held.Spread)),
             surface: static (_, surface) => Unsupported(surface),
@@ -125,14 +120,14 @@ internal static class Fourier {
             noise: static (_, noise) => Unsupported(noise),
             stMap: static (_, stMap) => Unsupported(stMap));
 
-    private static IO<Unit> Unsupported(ProceduralField field) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, Calls.Named(field)));
+    private static IO<Unit> Unsupported(ProceduralField field) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(field)));
 
     private static IO<Unit> Speckled(CommandScope scope, ProceduralField.Spectral spectral, PixelExtent extent, MPSImage destination) =>
         (from grid in IO.lift(PixelExtent.Validated(Length(int.Max(2, extent.Width)), Length(int.Max(2, extent.Height))))
          from half in IO.lift(PixelExtent.Validated((grid.Width / 2) + 1, grid.Height))
          from draws in scope.Scratch(grid)
          from gains in scope.Scratch(half)
-         from normals in IO.lift(Calls.Generated(new ProceduralField.Normals(spectral.Seed, None)).ToFin(Fault.Of(ImagingReason.Unsupported, Calls.Named(spectral))))
+         from normals in IO.lift(ShaderCalls.Generated(new ProceduralField.Normals(spectral.Seed, None)).ToFin(Fault.Of(ImagingReason.Unsupported, ShaderCalls.Named(spectral))))
          from drawn in scope.Dispatch(normals, draws, [])
          from shaped in scope.Dispatch(
              new SpectralGain { Width = grid.Width, Height = grid.Height, Exponent = (float)spectral.Exponent, Scale = (float)spectral.Scale, Coverage = (float)spectral.Density }, gains, [])
@@ -142,16 +137,16 @@ internal static class Fourier {
     private static IO<Unit> Diffracted(CommandScope scope, PointSpread.Diffraction diffraction, PixelExtent extent, MPSImage destination) {
         Arr<(float Wavelength, Vector3 Matching)> rows = StandardObserver.Matching(diffraction.Working);
         Vector3 total = rows.Fold(Vector3.Zero, static (sum, row) => sum + row.Matching);
-        double reach = Reference * FirstZero * diffraction.Pupil.Circumradius / diffraction.Airy / rows.Fold(double.PositiveInfinity, static (least, row) => double.Min(least, row.Wavelength))
+        double reach = 550d * 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy / rows.Fold(double.PositiveInfinity, static (least, row) => double.Min(least, row.Wavelength))
             * (int.Max(extent.Width, extent.Height) - 1) / 2d;
         int side = (2 * Length((int.Max(extent.Width, extent.Height) + 1) / 2)) switch {
-            var framed when framed <= Textures.MaximumExtent => framed,
+            var framed when framed <= TexturePool.MaximumExtent => framed,
             _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
         };
         Parameters Lines(SpreadBlock block) =>
             Parameters.Of(bind => new DiffractionLines {
                 Airy = (float)diffraction.Airy, Circumradius = (float)diffraction.Pupil.Circumradius, Grid = side, Block = block,
-                Matching = bind(new Table.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
+                Matching = bind(new TextureBinding.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
             });
         return (
             from grid in IO.lift(PixelExtent.Validated(side, side))
@@ -164,30 +159,30 @@ internal static class Fourier {
             from sums in scope.Scratch(row, 1)
             from opened in scope.Dispatch(
                 Parameters.Of(bind => new DiffractionIrisParameters {
-                    Iris = diffraction.Pupil.Parameters, Side = side, Rule = bind(new Table.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
-                }).Called(Calls.Named(diffraction, diffraction.Pupil)),
+                    Iris = diffraction.Pupil.Parameters, Side = side, Rule = bind(new TextureBinding.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
+                }).Called(ShaderCalls.Named(diffraction, diffraction.Pupil)),
                 pupil, [])
             from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
             from drawn in scope.Dispatch(
-                Lines(new SpreadBlock { Width = extent.Width, Height = extent.Height }).Called(Calls.Named(default(DiffractionLines))) with {
-                    Taps = (long)extent.Width * ((extent.Height + strip.Height - 1) / strip.Height),
+                Lines(new SpreadBlock { Width = extent.Width, Height = extent.Height }).Called(ShaderCalls.Named(default(DiffractionLines))) with {
+                    WorkUnits = (long)extent.Width * ((extent.Height + strip.Height - 1) / strip.Height),
                 },
                 swept, [energy])
-            from summed in scope.Encode(new MPSImageReduceColumnSum(scope.Encoder.Device), swept, sums)
-            from spread in Blocked(scope, extent, destination, block => Lines(block).Called(Calls.Named(diffraction)) with { Taps = rows.Count }, [energy, sums])
+            from summed in scope.Encode(scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Zero, static d => new MPSImageReduceColumnSum(d)), swept, sums)
+            from spread in Blocked(scope, extent, destination, block => Lines(block).Called(ShaderCalls.Named(diffraction)) with { WorkUnits = rows.Count }, [energy, sums])
             select spread).Bracket();
     }
 
-    private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<SpreadBlock, Call> call, Seq<MPSImage> inputs) {
+    private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<SpreadBlock, KernelDispatch> dispatch, Seq<MPSImage> inputs) {
         TensorImage layout = Layout(spread);
         int across = (spread.Width + layout.Extent.Width - 1) / layout.Extent.Width;
         SpreadBlock Placed(int index) =>
             new() { Width = spread.Width, Height = spread.Height, Left = index % across * layout.Extent.Width, Top = index / across * layout.Extent.Height };
         return layout.Channels is 4
-            ? scope.Dispatch(call(Placed(0)), destination, inputs)
+            ? scope.Dispatch(dispatch(Placed(0)), destination, inputs)
             : toSeq(Range(0, layout.Channels / 4)).TraverseM(index =>
                 (from block in scope.Scratch(layout.Extent)
-                 from drawn in scope.Dispatch(call(Placed(index)), block, inputs)
+                 from drawn in scope.Dispatch(dispatch(Placed(index)), block, inputs)
                  from placed in scope.Copy(block, destination, new Rectangle(Point.Empty, new Size(layout.Extent.Width, layout.Extent.Height)), Point.Empty, index)
                  select placed).Bracket()).As().Map(static _ => unit);
     }
@@ -217,11 +212,9 @@ internal static class Fourier {
 
         internal MPSGraphTensor Unfolded(Seq<MPSGraphTensor> blocks, TensorImage layout, PixelExtent spread) =>
             ((spread.Width + layout.Extent.Width - 1) / layout.Extent.Width) switch {
-                var across => graph.Slice(
-                    graph.Slice(
-                        graph.ConcatTensors([.. toSeq(blocks.Chunk(across)).Map(row => graph.ConcatTensors(row, 2, name: null))], 1, name: null),
-                        1, 0, spread.Height, name: null),
-                    2, 0, spread.Width, name: null),
+                var across => graph.Cut(
+                    graph.Cut(graph.Join([.. toSeq(blocks.Chunk(across)).Map(row => graph.Join(row, 2))], 1), 1, 0, spread.Height),
+                    2, 0, spread.Width),
             };
     }
 }

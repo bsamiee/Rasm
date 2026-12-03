@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
@@ -30,7 +30,9 @@ public sealed partial class LogTarget {
     internal partial Target Open(LogFile file, string name, Layout record);
 }
 
-public sealed record LogFile(LogTarget Target, string Directory, long Size, FileArchivePeriod Age, int Files);
+public sealed record LogFile(LogTarget Target, string Directory, long Size, FileArchivePeriod Age, int Files) {
+    public static LogFile Default(string directory) => new(LogTarget.File, directory, 8L << 20, FileArchivePeriod.Day, 7);
+}
 
 public sealed record SettingRejection(string Setting, string Value, string Accepted);
 
@@ -50,8 +52,19 @@ public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<
         new("LOG_FILES", static (text, file) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int files) && files > 0 ? Some(file with { Files = files }) : None, "a positive file count"),
     ];
 
-    private static readonly FrozenDictionary<string, LogLevel> Levels =
-        NLog.LogLevel.AllLevels.ToFrozenDictionary(static level => level.Name, static level => (LogLevel)level.Ordinal, StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenDictionary<string, LogLevel> Levels = new Dictionary<string, LogLevel>(StringComparer.OrdinalIgnoreCase) {
+        ["trace"] = LogLevel.Trace,
+        ["debug"] = LogLevel.Debug,
+        ["info"] = LogLevel.Information,
+        ["information"] = LogLevel.Information,
+        ["warn"] = LogLevel.Warning,
+        ["warning"] = LogLevel.Warning,
+        ["error"] = LogLevel.Error,
+        ["fatal"] = LogLevel.Critical,
+        ["critical"] = LogLevel.Critical,
+        ["off"] = LogLevel.None,
+        ["none"] = LogLevel.None,
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     private static readonly string LevelNames = string.Join(", ", Levels.Keys);
 
@@ -65,7 +78,7 @@ public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<
     }
 
     public static LogSettings Read(IConfiguration settings, string name, Seq<string> roots) {
-        LogFile initial = new(LogTarget.File, UserFolder.Log.Of(settings, name), 8L << 20, FileArchivePeriod.Day, 7);
+        LogFile initial = LogFile.Default(UserFolder.Log.Of(settings, name));
         (LogFile file, Seq<SettingRejection> refused) = Rows.Fold((File: initial, Refused: UserFolder.Rejected(settings)), (read, row) =>
             Optional(settings[row.Setting]).Match(
                 Some: text => row.Parse(text, read.File).Match(Some: file => (file, read.Refused), None: () => (read.File, read.Refused.Add(new SettingRejection(row.Setting, text, row.Accepted)))),
@@ -92,24 +105,34 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
 
     // --- [STATE]
 
-    private readonly NLog.LogFactory factory = new() { AutoShutdown = false };
-    private readonly ConcurrentDictionary<SettingRejection, Unit> reported = new();
-    private readonly NLogLoggerProvider provider;
-    private readonly IDisposable reload;
+    private static readonly FrozenDictionary<NLog.LogLevel, (int Number, string Text)> Severities = new Dictionary<NLog.LogLevel, (int Number, string Text)> {
+        [NLog.LogLevel.Trace] = (1, "TRACE"),
+        [NLog.LogLevel.Debug] = (5, "DEBUG"),
+        [NLog.LogLevel.Info] = (9, "INFO"),
+        [NLog.LogLevel.Warn] = (13, "WARN"),
+        [NLog.LogLevel.Error] = (17, "ERROR"),
+        [NLog.LogLevel.Fatal] = (21, "FATAL"),
+    }.ToFrozenDictionary();
 
-    internal JsonLinesLoggerProvider(Func<LogSettings> settings, Func<IChangeToken> changed, Func<Seq<SettingRejection>> rejected, string name, Option<string> version) {
-        provider = new NLogLoggerProvider(new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, IncludeScopes = false }, factory);
-        ILogger logger = provider.CreateLogger(typeof(JsonLinesLoggerProvider).ToString());
-        Action opened = () => {
-            LogSettings read = settings();
-            LoggingConfiguration configuration = new(factory);
-            configuration.AddRuleForAllLevels(read.File.Target.Open(read.File, name, Record(name, version)));
-            factory.Configuration = configuration;
-            (read.Rejected + rejected()).Filter(rejection => reported.TryAdd(rejection, unit))
-                .Iter(rejection => Rejected(logger, rejection.Setting, rejection.Value, rejection.Accepted));
-        };
-        opened();
-        reload = ChangeToken.OnChange(changed, opened);
+    private readonly NLog.LogFactory factory = new() { AutoShutdown = false };
+    private readonly Atom<(LanguageExt.HashSet<SettingRejection> Seen, Seq<SettingRejection> Fresh)> reported = Atom((HashSet<SettingRejection>(), Seq<SettingRejection>()));
+    private readonly NLogLoggerProvider provider;
+    private readonly JsonLayout layout;
+    private readonly Option<IDisposable> reload;
+    private readonly ILogger logger;
+    private readonly string name;
+    private readonly bool mirrorWarnings;
+    private readonly Seq<SettingRejection> startupRejected;
+
+    internal JsonLinesLoggerProvider(IOptionsMonitor<LogSettings> settings, Seq<SettingRejection> startupRejected, string name, Option<string> version, bool mirrorWarnings) {
+        this.name = name;
+        this.mirrorWarnings = mirrorWarnings;
+        this.startupRejected = startupRejected;
+        layout = Record(name, version);
+        provider = new NLogLoggerProvider(new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, IncludeScopes = false, ShutdownOnDispose = true }, factory);
+        logger = provider.CreateLogger(typeof(JsonLinesLoggerProvider).ToString());
+        Apply(settings.CurrentValue);
+        reload = Optional(settings.OnChange(Apply));
     }
 
     // --- [LOGGERS]
@@ -117,27 +140,50 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
     public ILogger CreateLogger(string categoryName) => provider.CreateLogger(categoryName);
 
     public void Dispose() {
-        reload.Dispose();
+        reload.Iter(static subscription => subscription.Dispose());
         provider.Dispose();
         factory.Dispose();
     }
 
+    private void Apply(LogSettings read) {
+        LoggingConfiguration configuration = new(factory);
+        configuration.AddRuleForAllLevels(read.File.Target.Open(read.File, name, layout));
+        if (mirrorWarnings && read.File.Target == LogTarget.File)
+            configuration.AddRule(NLog.LogLevel.Warn, NLog.LogLevel.Fatal, LogTarget.Stderr.Open(read.File, name, "${message}${onexception:inner=\\: ${exception:format=Message}}"));
+        factory.Configuration = configuration;
+        (_, Seq<SettingRejection> fresh) = reported.Swap(state => (read.Rejected + startupRejected).Filter(rejection => !state.Seen.Contains(rejection)).Distinct().Strict() switch {
+            var unseen => (unseen.Fold(state.Seen, static (seen, rejection) => seen.Add(rejection)), unseen),
+        });
+        fresh.Iter(rejection => Rejected(logger, rejection.Setting, rejection.Value, rejection.Accepted));
+    }
+
     // --- [RECORDS]
 
-    private static JsonLayout Record(string name, Option<string> version) =>
-        new() {
-            SuppressSpaces = true,
+    private static (int Number, string Text) Severity(NLog.LogLevel level) =>
+        Severities.TryGetValue(level, out (int Number, string Text) mapped) ? mapped : (0, "UNSPECIFIED");
+
+    private static Activity? ActiveSpan() =>
+        Activity.Current is { TraceId: var traceId } activity && traceId != default ? activity : null;
+
+    private static JsonLayout Record(string name, Option<string> version) {
+        JsonLayout resource = new() {
+            Attributes = {
+                new JsonAttribute("service.name", Layout.FromLiteral(name)),
+            },
+        };
+        version.Iter(held => resource.Attributes.Add(new JsonAttribute("service.version", Layout.FromLiteral(held))));
+        resource.Attributes.Add(new JsonAttribute("process.pid", "${processid}", encode: false));
+        return new() {
             Attributes = {
                 new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
-                new JsonAttribute("severity_text", "${level:uppercase=true}"),
-                new JsonAttribute("severity_number", Layout<int>.FromMethod(static entry => (entry.Level.Ordinal * 4) + 1), encode: false),
+                new JsonAttribute("severity_text", Layout<string>.FromMethod(static entry => Severity(entry.Level).Text)),
+                new JsonAttribute("severity_number", Layout<int>.FromMethod(static entry => Severity(entry.Level).Number), encode: false),
                 new JsonAttribute("body", "${message:raw=true}"),
                 new JsonAttribute("scope", "${logger}"),
-                new JsonAttribute("trace_id", Layout<string?>.FromMethod(static _ => Activity.Current?.TraceId.ToHexString())),
-                new JsonAttribute("span_id", Layout<string?>.FromMethod(static _ => Activity.Current?.SpanId.ToHexString())),
-                new JsonAttribute("trace_flags", Layout<string?>.FromMethod(static _ => Activity.Current is { } activity ? ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture) : null)),
+                new JsonAttribute("trace_id", Layout<string?>.FromMethod(static _ => ActiveSpan()?.TraceId.ToHexString())),
+                new JsonAttribute("span_id", Layout<string?>.FromMethod(static _ => ActiveSpan()?.SpanId.ToHexString())),
+                new JsonAttribute("trace_flags", Layout<string?>.FromMethod(static _ => ActiveSpan() is { } activity ? ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture) : null)),
                 new JsonAttribute("attributes", new JsonLayout {
-                    SuppressSpaces = true,
                     RenderEmptyObject = false,
                     IncludeEventProperties = true,
                     ExcludeProperties = { "CodeFunctionName", "ErrorType", "ErrorMessage", "exception.type", "exception.message", "exception.stacktrace" },
@@ -149,35 +195,57 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
                         new JsonAttribute("exception.message", "${exception:format=Message}"),
                         new JsonAttribute("exception.stacktrace", "${when:when=level>=LogLevel.Error:inner=${exception:format=ToString}}"),
                     },
-                }, encode: false),
-                new JsonAttribute("resource", (
-                    Seq(new JsonAttribute("service.name", Layout.FromLiteral(name)))
-                    + version.Map(static held => new JsonAttribute("service.version", Layout.FromLiteral(held))).ToSeq()
-                    + Seq(new JsonAttribute("process.pid", "${processid}", encode: false)))
-                    .Fold(new JsonLayout { SuppressSpaces = true }, static (resource, attribute) => {
-                        resource.Attributes.Add(attribute);
-                        return resource;
-                    }), encode: false),
+                }),
+                new JsonAttribute("resource", resource),
             },
         };
+    }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Setting refused, default stands: {variable}={value}, accepts {accepted}")]
     private static partial void Rejected(ILogger logger, string variable, string value, string accepted);
+}
+
+internal sealed class LogSettingsFactory(IConfiguration settings, string program, Seq<string> roots) : IOptionsFactory<LogSettings> {
+    public LogSettings Create(string name) => LogSettings.Read(settings, program, roots);
+}
+
+internal sealed class LogFilterReloader : IOptionsChangeTokenSource<LoggerFilterOptions>, IDisposable {
+    private readonly Option<IDisposable> subscription;
+    private CancellationTokenSource signal = new();
+
+    internal LogFilterReloader(IOptionsMonitor<LogSettings> settings) =>
+        subscription = Optional(settings.OnChange(_ => Interlocked.Exchange(ref signal, new CancellationTokenSource()).Cancel()));
+
+    public string? Name => Options.DefaultName;
+
+    public IChangeToken GetChangeToken() => new CancellationChangeToken(signal.Token);
+
+    public void Dispose() {
+        subscription.Iter(static held => held.Dispose());
+        signal.Dispose();
+    }
+}
+
+internal sealed class LogFilterConfiguration(IOptionsMonitor<LogSettings> settings) : IConfigureOptions<LoggerFilterOptions> {
+    public void Configure(LoggerFilterOptions options) {
+        options.MinLevel = LogLevel.Warning;
+        settings.CurrentValue.Rules.Iter(options.Rules.Add);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class JsonLinesLoggerExtensions {
     extension(ILoggingBuilder builder) {
-        public ILoggingBuilder AddJsonLines(IConfiguration settings, string name, Option<string> version, Seq<string> roots) {
+        public ILoggingBuilder AddJsonLines(IConfiguration settings, string name, Option<string> version, Seq<string> roots, bool mirrorWarnings = false) {
+            builder.Services.AddOptions();
             builder.Services
-                .AddSingleton<IOptionsChangeTokenSource<LoggerFilterOptions>>(new ConfigurationChangeTokenSource<LoggerFilterOptions>(settings))
-                .Configure<LoggerFilterOptions>(filters => {
-                    filters.MinLevel = LogLevel.Warning;
-                    LogSettings.Read(settings, name, roots).Rules.Iter(filters.Rules.Add);
-                });
+                .AddSingleton<IOptionsFactory<LogSettings>>(_ => new LogSettingsFactory(settings, name, roots))
+                .AddSingleton<IOptionsChangeTokenSource<LogSettings>>(new ConfigurationChangeTokenSource<LogSettings>(settings))
+                .AddSingleton<IOptionsChangeTokenSource<LoggerFilterOptions>>(static services => new LogFilterReloader(services.GetRequiredService<IOptionsMonitor<LogSettings>>()))
+                .AddSingleton<IConfigureOptions<LoggerFilterOptions>>(static services => new LogFilterConfiguration(services.GetRequiredService<IOptionsMonitor<LogSettings>>()));
             builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, JsonLinesLoggerProvider>(services => new JsonLinesLoggerProvider(
-                () => LogSettings.Read(settings, name, roots), settings.GetReloadToken, () => toSeq(services.GetServices<SettingRejection>()), name, version)));
+                services.GetRequiredService<IOptionsMonitor<LogSettings>>(), toSeq(services.GetServices<SettingRejection>()), name, version, mirrorWarnings)));
             return builder;
         }
     }

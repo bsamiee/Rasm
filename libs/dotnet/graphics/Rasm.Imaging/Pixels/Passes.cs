@@ -39,27 +39,51 @@ public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
 
 public sealed record Compositing(BlendingMode Mode, float Opacity, Seq<Mask> Masks, AlphaComposition Alpha);
 
+public sealed record PixelTable(ImmutableArray<Vector4> Texels, int Width) {
+    public static PixelTable Row(ReadOnlySpan<Vector4> texels) => new([.. texels], texels.Length);
+
+    public bool Equals([NotNullWhen(true)] PixelTable? other) => other is not null && Width == other.Width && Texels.AsSpan().SequenceEqual(other.Texels.AsSpan());
+
+    public override int GetHashCode() {
+        HashCode hash = new();
+        hash.Add(Width);
+        hash.AddBytes(MemoryMarshal.AsBytes(Texels.AsSpan()));
+        return hash.ToHashCode();
+    }
+}
+
 public abstract record PixelKernel {
     public abstract string Entry { get; }
     public abstract Assembly Library { get; }
     public abstract ReadOnlyMemory<byte> Parameters { get; }
+    public Seq<PixelTable> Tables { get; init; } = [];
     public long Taps { get; init; } = 1L;
+
+    public static PixelKernel Named(Assembly library, string entry, long taps = 1L) => new NamedKernel(library, entry) { Taps = taps };
+
+    private sealed record NamedKernel(Assembly LibraryValue, string EntryValue) : PixelKernel {
+        public override string Entry => EntryValue;
+        public override Assembly Library => LibraryValue;
+        public override ReadOnlyMemory<byte> Parameters => ReadOnlyMemory<byte>.Empty;
+    }
 }
 
 public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : unmanaged {
-    private static readonly string Named = JsonNamingPolicy.SnakeCaseLower.ConvertName(typeof(TParameters).Name);
+    private static readonly string NamedEntry = JsonNamingPolicy.SnakeCaseLower.ConvertName(typeof(TParameters).Name);
 
     public PixelKernel(TParameters values) => Parameters = MemoryMarshal.AsBytes(new ReadOnlySpan<TParameters>(in values)).ToArray();
 
-    public override string Entry => Named;
+    public override string Entry => NamedEntry;
     public override Assembly Library => typeof(TParameters).Assembly;
     public override ReadOnlyMemory<byte> Parameters { get; }
 
-    public bool Equals([NotNullWhen(true)] PixelKernel<TParameters>? other) => other is not null && Taps == other.Taps && Parameters.Span.SequenceEqual(other.Parameters.Span);
+    public bool Equals([NotNullWhen(true)] PixelKernel<TParameters>? other) =>
+        other is not null && Taps == other.Taps && Tables.Equals(other.Tables) && Parameters.Span.SequenceEqual(other.Parameters.Span);
 
     public override int GetHashCode() {
         HashCode hash = new();
         hash.Add(Taps);
+        hash.Add(Tables);
         hash.AddBytes(Parameters.Span);
         return hash.ToHashCode();
     }

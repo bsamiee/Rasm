@@ -7,6 +7,12 @@
 #include <Tone.h>
 #include <Transfers.h>
 
+#define STITCH_RGB(name, params) \
+    [[stitchable]] auto name(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return float4(name##_applied(color.rgb, parameters_of<params>(step)), color.a); }
+
+#define STITCH_RGB0(name) \
+    [[stitchable]] auto name(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(name##_applied(color.rgb), color.a); }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PROGRAM]
@@ -23,129 +29,52 @@
 
 // --- [LUTS]
 
-[[stitchable]] auto cube(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(cube_applied(color.rgb, parameters_of<CubeParameters>(step)), color.a);
-}
-
-[[stitchable]] auto channel_curve(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(channel_curve_applied(color.rgb, parameters_of<ChannelCurveParameters>(step)), color.a);
-}
+STITCH_RGB(cube, CubeParameters)
+STITCH_RGB(channel_curve, ChannelCurveParameters)
+STITCH_RGB(range, RangeParameters)
+STITCH_RGB(cdl, CdlParameters)
 
 [[stitchable]] auto affine(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     return float4((transform(parameters_of<AffineParameters>(step).Matrix) * float4(color.rgb, 1.0F)).rgb, color.a);
 }
 
-[[stitchable]] auto range(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(range_applied(color.rgb, parameters_of<RangeParameters>(step)), color.a);
-}
-
-[[stitchable]] auto cdl(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return float4(cdl_applied(color.rgb, parameters_of<CdlParameters>(step)), color.a); }
-
 // --- [TRANSFERS]
 
-[[stitchable]] auto log(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return float4(log_applied(color.rgb, parameters_of<LogParameters>(step)), color.a); }
-
-[[stitchable]] auto exponent(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(exponent_applied(color.rgb, parameters_of<ExponentParameters>(step)), color.a);
-}
-
-[[stitchable]] auto transfer_gamma(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(transfer_gamma_applied(color.rgb, parameters_of<TransferGammaParameters>(step)), color.a);
-}
-
-[[stitchable]] auto transfer_pq(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(transfer_pq_applied(color.rgb, parameters_of<TransferPqParameters>(step)), color.a);
-}
-
-[[stitchable]] auto transfer_hlg(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(transfer_hlg_applied(color.rgb, parameters_of<TransferHlgParameters>(step)), color.a);
-}
-
-[[stitchable]] auto transfer_aces_cc(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(transfer_aces_cc_applied(color.rgb, parameters_of<TransferParameters>(step)), color.a);
-}
-
-[[stitchable]] auto transfer_log(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(transfer_log_applied(color.rgb, parameters_of<TransferLogParameters>(step)), color.a);
-}
+STITCH_RGB(log, LogParameters)
+STITCH_RGB(exponent, ExponentParameters)
+STITCH_RGB(transfer_gamma, TransferGammaParameters)
+STITCH_RGB(transfer_pq, TransferPqParameters)
+STITCH_RGB(transfer_hlg, TransferHlgParameters)
+STITCH_RGB(transfer_aces_cc, TransferParameters)
+STITCH_RGB(transfer_log, TransferLogParameters)
 
 // --- [GAMUTS]
 
-[[stitchable]] auto gamut_compression(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(gamut_compression_applied(color.rgb, parameters_of<GamutCompressionParameters>(step)), color.a);
-}
+STITCH_RGB(gamut_compression, GamutCompressionParameters)
 
 // --- [GRADING]
 
-[[stitchable]] auto primary(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(primary_applied(color.rgb, parameters_of<PrimaryParameters>(step)), color.a);
-}
-
-[[stitchable]] auto tone(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(tone_applied(color.rgb, parameters_of<ToneParameters>(step)), color.a);
-}
-
-[[stitchable]] auto rgb_curve(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(rgb_curve_applied(color.rgb, parameters_of<RgbCurveParameters>(step)), color.a);
-}
-
-[[stitchable]] auto hue_curve(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(hue_curve_applied(color.rgb, parameters_of<HueCurveParameters>(step)), color.a);
-}
-
-[[stitchable]] auto hue_range(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(hue_range_applied(color.rgb, parameters_of<HueRangeParameters>(step)), color.a);
-}
-
-[[stitchable]] auto wheels(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(wheels_applied(color.rgb, parameters_of<WheelsParameters>(step)), color.a);
-}
-
-[[stitchable]] auto ramp(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(ramp_applied(color.rgb, parameters_of<RampParameters>(step)), color.a);
-}
+STITCH_RGB(primary, PrimaryParameters)
+STITCH_RGB(tone, ToneParameters)
+STITCH_RGB(rgb_curve, RgbCurveParameters)
+STITCH_RGB(hue_curve, HueCurveParameters)
+STITCH_RGB(hue_range, HueRangeParameters)
+STITCH_RGB(wheels, WheelsParameters)
+STITCH_RGB(ramp, RampParameters)
 
 // --- [TONE]
 
-[[stitchable]] auto tone_curve_sigmoid(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(tone_curve_sigmoid_applied(color.rgb, parameters_of<ToneCurveSigmoidParameters>(step)), color.a);
-}
-
-[[stitchable]] auto tone_curve_segmented(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(tone_curve_segmented_applied(color.rgb, parameters_of<ToneCurveSegmentedParameters>(step)), color.a);
-}
-
-[[stitchable]] auto tone_curve_drago(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(tone_curve_drago_applied(color.rgb, parameters_of<ToneCurveDragoParameters>(step)), color.a);
-}
-
-[[stitchable]] auto tone_curve_reinhard(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(tone_curve_reinhard_applied(color.rgb, parameters_of<ToneCurveParameters>(step)), color.a);
-}
-
-[[stitchable]] auto tone_curve_reinhard_extended(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(tone_curve_reinhard_extended_applied(color.rgb, parameters_of<ToneCurveReinhardExtendedParameters>(step)), color.a);
-}
-
-[[stitchable]] auto tone_curve_hable(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(tone_curve_hable_applied(color.rgb, parameters_of<ToneCurveHableParameters>(step)), color.a);
-}
-
-[[stitchable]] auto eetf(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(eetf_applied(color.rgb, parameters_of<EetfParameters>(step)), color.a);
-}
-
-[[stitchable]] auto negative_desaturation(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(negative_desaturation_applied(color.rgb), color.a); }
-
-[[stitchable]] auto pbr_neutral(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(pbr_neutral_applied(color.rgb), color.a); }
-
-[[stitchable]] auto photoreceptor(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(photoreceptor_applied(color.rgb, parameters_of<PhotoreceptorParameters>(step)), color.a);
-}
-
-[[stitchable]] auto film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(film_applied(color.rgb, parameters_of<FilmParameters>(step)), color.a);
-}
+STITCH_RGB(tone_curve_sigmoid, ToneCurveSigmoidParameters)
+STITCH_RGB(tone_curve_segmented, ToneCurveSegmentedParameters)
+STITCH_RGB(tone_curve_drago, ToneCurveDragoParameters)
+STITCH_RGB(tone_curve_reinhard, ToneCurveParameters)
+STITCH_RGB(tone_curve_reinhard_extended, ToneCurveReinhardExtendedParameters)
+STITCH_RGB(tone_curve_hable, ToneCurveHableParameters)
+STITCH_RGB(eetf, EetfParameters)
+STITCH_RGB0(negative_desaturation)
+STITCH_RGB0(pbr_neutral)
+STITCH_RGB(photoreceptor, PhotoreceptorParameters)
+STITCH_RGB(film, FilmParameters)
 
 // --- [ACES]
 
@@ -154,6 +83,9 @@
     const AcesOdtParameters odt = aces_odt_parameters(parameters.Rendering);
     return float4(parameters.Inverted != 0U ? aces_output_inverse(odt, parameters.Tables, color.rgb) : aces_output_forward(odt, parameters.Tables, color.rgb), color.a);
 }
+
+#undef STITCH_RGB
+#undef STITCH_RGB0
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

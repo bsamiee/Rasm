@@ -4,7 +4,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Metal.Encoding;
+using Rasm.Metal;
 using UnitsNet;
 using Wacton.Unicolour;
 

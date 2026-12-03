@@ -5,12 +5,13 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using Wacton.Unicolour;
 
-namespace Rasm.Metal.Encoding;
+namespace Rasm.Metal;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,10 +34,9 @@ public static class ShaderTypes {
     }
 
     extension(JpegColor item) {
-        internal JpegColorCode Code =>
-            item.Map(
-                luminance: JpegColorCode.Luminance, ratio444: JpegColorCode.Ratio444, ratio422: JpegColorCode.Ratio422, ratio420: JpegColorCode.Ratio420, ratio411: JpegColorCode.Ratio411,
-                ratio410: JpegColorCode.Ratio410, rgb: JpegColorCode.Rgb, cmyk: JpegColorCode.Cmyk, ycck: JpegColorCode.Ycck);
+        internal JpegColorCode Code => item.Map(
+            luminance: JpegColorCode.Luminance, ratio444: JpegColorCode.Ratio444, ratio422: JpegColorCode.Ratio422, ratio420: JpegColorCode.Ratio420,
+            ratio411: JpegColorCode.Ratio411, ratio410: JpegColorCode.Ratio410, rgb: JpegColorCode.Rgb, cmyk: JpegColorCode.Cmyk, ycck: JpegColorCode.Ycck);
     }
 
     extension(MaskOperation item) {
@@ -44,22 +44,18 @@ public static class ShaderTypes {
     }
 
     extension(BlendingMode item) {
-        internal BlendingModeCode Code =>
-            item.Map(
-                normal: BlendingModeCode.Normal, multiply: BlendingModeCode.Multiply, screen: BlendingModeCode.Screen, overlay: BlendingModeCode.Overlay, darken: BlendingModeCode.Darken,
-                lighten: BlendingModeCode.Lighten, colorDodge: BlendingModeCode.ColorDodge, colorBurn: BlendingModeCode.ColorBurn, hardLight: BlendingModeCode.HardLight,
-                softLight: BlendingModeCode.SoftLight, difference: BlendingModeCode.Difference, exclusion: BlendingModeCode.Exclusion, hue: BlendingModeCode.Hue,
-                saturation: BlendingModeCode.Saturation, color: BlendingModeCode.Color, luminosity: BlendingModeCode.Luminosity, add: BlendingModeCode.Add,
-                subtract: BlendingModeCode.Subtract, divide: BlendingModeCode.Divide, linearLight: BlendingModeCode.LinearLight, dissolve: BlendingModeCode.Dissolve,
-                linearBurn: BlendingModeCode.LinearBurn, darkerColor: BlendingModeCode.DarkerColor, lighterColor: BlendingModeCode.LighterColor, vividLight: BlendingModeCode.VividLight,
-                pinLight: BlendingModeCode.PinLight, hardMix: BlendingModeCode.HardMix);
+        internal BlendingModeCode Code => item.Map(
+            normal: BlendingModeCode.Normal, multiply: BlendingModeCode.Multiply, screen: BlendingModeCode.Screen, overlay: BlendingModeCode.Overlay, darken: BlendingModeCode.Darken,
+            lighten: BlendingModeCode.Lighten, colorDodge: BlendingModeCode.ColorDodge, colorBurn: BlendingModeCode.ColorBurn, hardLight: BlendingModeCode.HardLight,
+            softLight: BlendingModeCode.SoftLight, difference: BlendingModeCode.Difference, exclusion: BlendingModeCode.Exclusion, hue: BlendingModeCode.Hue,
+            saturation: BlendingModeCode.Saturation, color: BlendingModeCode.Color, luminosity: BlendingModeCode.Luminosity, add: BlendingModeCode.Add,
+            subtract: BlendingModeCode.Subtract, divide: BlendingModeCode.Divide, linearLight: BlendingModeCode.LinearLight, dissolve: BlendingModeCode.Dissolve,
+            linearBurn: BlendingModeCode.LinearBurn, darkerColor: BlendingModeCode.DarkerColor, lighterColor: BlendingModeCode.LighterColor, vividLight: BlendingModeCode.VividLight,
+            pinLight: BlendingModeCode.PinLight, hardMix: BlendingModeCode.HardMix);
     }
 
     extension(ChannelSource item) {
-        internal ChannelSourceCode Code =>
-            item.Map(
-                inputRed: ChannelSourceCode.InputRed, inputGreen: ChannelSourceCode.InputGreen, inputBlue: ChannelSourceCode.InputBlue, inputAlpha: ChannelSourceCode.InputAlpha,
-                sourceRed: ChannelSourceCode.SourceRed, sourceGreen: ChannelSourceCode.SourceGreen, sourceBlue: ChannelSourceCode.SourceBlue, sourceAlpha: ChannelSourceCode.SourceAlpha);
+        internal ChannelSourceCode Code => (ChannelSourceCode)item.Key;
     }
 
     extension(GradingStyle item) {
@@ -67,22 +63,20 @@ public static class ShaderTypes {
     }
 
     extension(HueCurveKind item) {
-        internal HueCurveKindCode Code =>
-            item.Map(
-                hueHue: HueCurveKindCode.HueHue, hueSat: HueCurveKindCode.HueSat, hueLum: HueCurveKindCode.HueLum, lumSat: HueCurveKindCode.LumSat, satSat: HueCurveKindCode.SatSat,
-                lumLum: HueCurveKindCode.LumLum, satLum: HueCurveKindCode.SatLum, hueFx: HueCurveKindCode.HueFx);
+        internal HueCurveKindCode Code => item.Map(
+            hueHue: HueCurveKindCode.HueHue, hueSat: HueCurveKindCode.HueSat, hueLum: HueCurveKindCode.HueLum, lumSat: HueCurveKindCode.LumSat,
+            satSat: HueCurveKindCode.SatSat, lumLum: HueCurveKindCode.LumLum, satLum: HueCurveKindCode.SatLum, hueFx: HueCurveKindCode.HueFx);
     }
 
     extension(Fractal item) {
-        internal FractalCode Code =>
-            item.Map(
-                fbm: FractalCode.Fbm, multifractal: FractalCode.Multifractal, heteroTerrain: FractalCode.HeteroTerrain, hybridMultifractal: FractalCode.HybridMultifractal,
-                ridgedMultifractal: FractalCode.RidgedMultifractal);
+        internal FractalCode Code => item.Map(
+            fbm: FractalCode.Fbm, multifractal: FractalCode.Multifractal, heteroTerrain: FractalCode.HeteroTerrain,
+            hybridMultifractal: FractalCode.HybridMultifractal, ridgedMultifractal: FractalCode.RidgedMultifractal);
     }
 
     extension(VoronoiFeature item) {
-        internal VoronoiFeatureCode Code =>
-            item.Map(f1: VoronoiFeatureCode.F1, f2: VoronoiFeatureCode.F2, distanceToEdge: VoronoiFeatureCode.DistanceToEdge, nSphereRadius: VoronoiFeatureCode.NSphereRadius);
+        internal VoronoiFeatureCode Code => item.Map(
+            f1: VoronoiFeatureCode.F1, f2: VoronoiFeatureCode.F2, distanceToEdge: VoronoiFeatureCode.DistanceToEdge, nSphereRadius: VoronoiFeatureCode.NSphereRadius);
     }
 
     extension(WaveForm item) {
@@ -94,10 +88,9 @@ public static class ShaderTypes {
     }
 
     extension(SpotFunction item) {
-        public SpotFunctionCode Code =>
-            item.Map(
-                round: SpotFunctionCode.Round, ellipse: SpotFunctionCode.Ellipse, diamond: SpotFunctionCode.Diamond, square: SpotFunctionCode.Square, line: SpotFunctionCode.Line,
-                wavyLine: SpotFunctionCode.WavyLine, cross: SpotFunctionCode.Cross);
+        public SpotFunctionCode Code => item.Map(
+            round: SpotFunctionCode.Round, ellipse: SpotFunctionCode.Ellipse, diamond: SpotFunctionCode.Diamond, square: SpotFunctionCode.Square,
+            line: SpotFunctionCode.Line, wavyLine: SpotFunctionCode.WavyLine, cross: SpotFunctionCode.Cross);
     }
 
     // --- [CASES]
@@ -115,55 +108,51 @@ public static class ShaderTypes {
     }
 
     extension(Projection value) {
-        internal ProjectionCode Code =>
-            value.Map(
-                rectilinear: ProjectionCode.Rectilinear, fitted: ProjectionCode.Fitted, orthographic: ProjectionCode.Orthographic, equirectangular: ProjectionCode.Equirectangular,
-                cylindrical: ProjectionCode.Cylindrical, equidistant: ProjectionCode.Equidistant, equisolid: ProjectionCode.Equisolid, stereographic: ProjectionCode.Stereographic,
-                panini: ProjectionCode.Panini);
+        internal ProjectionCode Code => value.Map(
+            rectilinear: ProjectionCode.Rectilinear, fitted: ProjectionCode.Fitted, orthographic: ProjectionCode.Orthographic, equirectangular: ProjectionCode.Equirectangular,
+            cylindrical: ProjectionCode.Cylindrical, equidistant: ProjectionCode.Equidistant, equisolid: ProjectionCode.Equisolid,
+            stereographic: ProjectionCode.Stereographic, panini: ProjectionCode.Panini);
     }
 
     extension(NoiseBasis value) {
-        internal NoiseBasisCode Code =>
-            value.Map(perlin: NoiseBasisCode.Perlin, voronoi: NoiseBasisCode.Voronoi, gabor: NoiseBasisCode.Gabor, magic: NoiseBasisCode.Magic, wave: NoiseBasisCode.Wave, white: NoiseBasisCode.White);
+        internal NoiseBasisCode Code => value.Map(
+            perlin: NoiseBasisCode.Perlin, voronoi: NoiseBasisCode.Voronoi, gabor: NoiseBasisCode.Gabor,
+            magic: NoiseBasisCode.Magic, wave: NoiseBasisCode.Wave, white: NoiseBasisCode.White);
     }
 
     extension(CoordinateMap value) {
-        internal CoordinateMapCode Code =>
-            value.Map(
-                stMap: CoordinateMapCode.STMap, offsets: CoordinateMapCode.Offsets, gradient: CoordinateMapCode.Gradient, composed: CoordinateMapCode.Composed, planar: CoordinateMapCode.Planar,
-                reprojection: CoordinateMapCode.Reprojection, displacement: CoordinateMapCode.Displacement, polar: CoordinateMapCode.Polar, shaken: CoordinateMapCode.Shaken);
+        internal CoordinateMapCode Code => value.Map(
+            stMap: CoordinateMapCode.STMap, offsets: CoordinateMapCode.Offsets, gradient: CoordinateMapCode.Gradient, composed: CoordinateMapCode.Composed,
+            planar: CoordinateMapCode.Planar, reprojection: CoordinateMapCode.Reprojection, displacement: CoordinateMapCode.Displacement,
+            polar: CoordinateMapCode.Polar, shaken: CoordinateMapCode.Shaken);
     }
 
     extension(Displacement value) {
-        internal DisplacementCode Code =>
-            value.Map(twirl: DisplacementCode.Twirl, bulge: DisplacementCode.Bulge, wave: DisplacementCode.Wave, turbulence: DisplacementCode.Turbulence, kaleidoscope: DisplacementCode.Kaleidoscope);
+        internal DisplacementCode Code => value.Map(
+            twirl: DisplacementCode.Twirl, bulge: DisplacementCode.Bulge, wave: DisplacementCode.Wave,
+            turbulence: DisplacementCode.Turbulence, kaleidoscope: DisplacementCode.Kaleidoscope);
     }
 
     extension(DistanceField value) {
-        internal DistanceFieldCode Code =>
-            value.Map(
-                empty: DistanceFieldCode.Empty, ellipse: DistanceFieldCode.Ellipse, box: DistanceFieldCode.Box, polygon: DistanceFieldCode.Polygon, ring: DistanceFieldCode.Ring,
-                cross: DistanceFieldCode.Cross, heart: DistanceFieldCode.Heart, triangle: DistanceFieldCode.Triangle, capsule: DistanceFieldCode.Capsule, placed: DistanceFieldCode.Placed,
-                inverted: DistanceFieldCode.Inverted, union: DistanceFieldCode.Union, difference: DistanceFieldCode.Difference, intersection: DistanceFieldCode.Intersection,
-                morph: DistanceFieldCode.Morph);
+        internal DistanceFieldCode Code => value.Map(
+            empty: DistanceFieldCode.Empty, ellipse: DistanceFieldCode.Ellipse, box: DistanceFieldCode.Box, polygon: DistanceFieldCode.Polygon, ring: DistanceFieldCode.Ring,
+            cross: DistanceFieldCode.Cross, heart: DistanceFieldCode.Heart, triangle: DistanceFieldCode.Triangle, capsule: DistanceFieldCode.Capsule, placed: DistanceFieldCode.Placed,
+            inverted: DistanceFieldCode.Inverted, union: DistanceFieldCode.Union, difference: DistanceFieldCode.Difference,
+            intersection: DistanceFieldCode.Intersection, morph: DistanceFieldCode.Morph);
     }
 
     // --- [RECORDS]
 
     extension(HashSeed seed) {
-        public SeedParameters Parameters => new() { Seed = seed.Seed, Period = seed.Period, Stream = seed.Stream };
+        public SeedParameters Parameters => ParameterMaps.Map(seed);
     }
 
     extension(Octaves octaves) {
-        public OctavesParameters Parameters => new() { Detail = octaves.Detail, Roughness = octaves.Roughness, Lacunarity = octaves.Lacunarity };
+        public OctavesParameters Parameters => ParameterMaps.Map(octaves);
     }
 
     extension(Iris iris) {
-        public IrisParameters Parameters =>
-            new() {
-                Blades = iris.Blades, Rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades), Roundness = (float)iris.Roundness, Obstruction = (float)iris.Obstruction,
-                Squeeze = (float)iris.Squeeze, Circumradius = (float)iris.Circumradius,
-            };
+        public IrisParameters Parameters => ParameterMaps.Map(iris) with { Rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades) };
     }
 
     extension(NoiseSource source) {
@@ -212,9 +201,9 @@ public static class ShaderTypes {
 
     extension(LogCurve curve) {
         internal LogCurveParameters Parameters =>
-            new() {
-                Base = curve.Base, LogSideSlope = curve.LogSideSlope, LogSideOffset = curve.LogSideOffset, LinSideSlope = curve.LinSideSlope, LinSideOffset = curve.LinSideOffset,
-                HasCamera = curve.Camera.IsSome.Flag, LinSideBreak = curve.Camera.Map(static camera => camera.LinSideBreak).IfNone(Vector3.Zero),
+            ParameterMaps.Map(curve) with {
+                HasCamera = curve.Camera.IsSome.Flag,
+                LinSideBreak = curve.Camera.Map(static camera => camera.LinSideBreak).IfNone(Vector3.Zero),
                 LinearSlope = curve.Camera.Map(static camera => camera.LinearSlope).IfNone(Vector3.Zero),
             };
     }
@@ -257,17 +246,43 @@ public static class ShaderTypes {
             Center = window.Center,
             Size = window.Size,
             HasDistortion = distortion.IsSome.Flag,
-            Distortion = distortion
-                .Map(static lens => new LensDistortionParameters { K1 = (float)lens.K1, K2 = (float)lens.K2, P1 = (float)lens.P1, P2 = (float)lens.P2, K3 = (float)lens.K3, Fold = (float)lens.Fold })
-                .IfNone(new LensDistortionParameters()),
+            Distortion = distortion.Map(ParameterMaps.Map).IfNone(new LensDistortionParameters()),
         };
 }
 
-[Mapper]
-internal static partial class Enumerations {
+[Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target)]
+internal static partial class ParameterMaps {
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial PixelAlphaCompositionModeCode Code(this AlphaComposition value);
 
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial LutInterpolationCode Code(this LutInterpolation value);
+
+    internal static partial SeedParameters Map(HashSeed source);
+
+    internal static partial OctavesParameters Map(Octaves source);
+
+    internal static partial IrisParameters Map(Iris source);
+
+    internal static partial LensDistortionParameters Map(LensDistortion source);
+
+    [MapperIgnoreTarget(nameof(LogCurveParameters.HasCamera), Justification = "Derived from Camera option in ShaderTypes")]
+    [MapperIgnoreTarget(nameof(LogCurveParameters.LinSideBreak), Justification = "Derived from Camera option in ShaderTypes")]
+    [MapperIgnoreTarget(nameof(LogCurveParameters.LinearSlope), Justification = "Derived from Camera option in ShaderTypes")]
+    internal static partial LogCurveParameters Map(LogCurve source);
+
+    internal static partial AffineParameters Map(ColorTransform.Affine source);
+
+    internal static partial BrightPassParameters Map(PositionalOperation.BrightPass source);
+
+    internal static partial TwirlParameters Map(Displacement.Twirl source);
+
+    internal static partial BulgeParameters Map(Displacement.Bulge source);
+
+    internal static partial KaleidoscopeParameters Map(Displacement.Kaleidoscope source);
+
+    internal static partial PhosphorMaskParameters Map(PhosphorMask source);
+
+    [UserMapping]
+    private static float Narrow(double value) => (float)value;
 }

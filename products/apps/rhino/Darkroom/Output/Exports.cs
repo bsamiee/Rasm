@@ -9,7 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.Metal.Encoding;
+using Rasm.Metal;
 using Rasm.Rhino;
 using Rasm.Rhino.Commands;
 using Rasm.Rhino.Document.Files;
@@ -31,7 +31,7 @@ internal sealed record LutChoice(int Size, float Low, float Span, Gamut Gamut, T
         PassEncoder.Bake(
             LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low))), Size,
             lattice => steps.Fold(lattice, static (input, step) => BlendingMode.Normal.Mixed(input, new PixelPass.Point(input, step.Color), step.Mix, []).IfNone(input)),
-            working, new ColorEncoding(Gamut, Transfer), DarkroomPlugIn.Reported(None));
+            working, new ColorEncoding(Gamut, Transfer));
 }
 
 internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution, int Seed) {
@@ -126,7 +126,7 @@ internal static class Exports {
         from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.Lens.Id), LensProfile.Default))
         from scene in ChainScene.Sourced(doc, extent, None)
         from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Rectilinear).ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
-        from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent, DarkroomPlugIn.Reported(None))
+        from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent)
         let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Coordinates)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
@@ -141,7 +141,7 @@ internal static class Exports {
             ],
         }))
         from pass in IO.lift(chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting).Pass(extent, chosen.Seed))
-        from frame in PassEncoder.Rendered(pass, extent, DarkroomPlugIn.Reported(None))
+        from frame in PassEncoder.Rendered(pass, extent)
         let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, OutputTarget.Default.Codec, Some(ChainScene.Working.Gamut), Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
@@ -156,7 +156,7 @@ internal static class Exports {
         let stops = (Low: -16f, High: 8f)
         from view in IO.lift((formation.View as ToneMapping.AgXFalseColor ?? ToneMapping.AgXFalseColor.Default).Transform(context, formation.Device))
         from samples in IO.lift(PixelExtent.Validated(4096, 1))
-        from rendered in PassEncoder.Rendered(view.Legend(new ColorEncoding(context.Working, new Transfer.Linear()), stops.Low, stops.High, samples), samples, DarkroomPlugIn.Reported(None))
+        from rendered in PassEncoder.Rendered(view.Legend(new ColorEncoding(context.Working, new Transfer.Linear()), stops.Low, stops.High, samples), samples)
         from printed in IO.lift(() => ViewTransform.Bands(MemoryMarshal.Cast<float, Vector4>(rendered.Block), stops.Low, stops.High).Iter(static band =>
             RhinoApp.WriteLine(LocalText.Of("{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnUiThread()
         select printed;

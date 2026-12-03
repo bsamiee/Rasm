@@ -20,19 +20,19 @@ using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using TinyEXR;
 
-namespace Rasm.Metal.Encoding;
+namespace Rasm.Metal.Pipelines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-internal abstract partial record Table {
-    public sealed record Pass(PixelPass Source) : Table;
-    public sealed record Texels(ImmutableArray<Vector4> Values, int Width) : Table;
-    public sealed record Lattice(Lut3D Values) : Table;
-    public sealed record Curve(Lut1D Values) : Table;
+internal abstract partial record TextureBinding {
+    public sealed record Pass(PixelPass Source) : TextureBinding;
+    public sealed record Texels(ImmutableArray<Vector4> Values, int Width) : TextureBinding;
+    public sealed record Lattice(Lut3D Values) : TextureBinding;
+    public sealed record Curve(Lut1D Values) : TextureBinding;
 }
 
-internal sealed record Binding(int Offset, Table Source);
+internal sealed record Binding(int Offset, TextureBinding Source);
 
 internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
     internal static readonly int Span = Unsafe.SizeOf<StepHeader>();
@@ -41,8 +41,8 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
 
     internal static Parameters Of<T>(T value) where T : unmanaged => Of(_ => value);
 
-    internal static Parameters Of<T>(Func<Func<Table, TableTexture>, T> written) where T : unmanaged {
-        Seq<Table> tables = [];
+    internal static Parameters Of<T>(Func<Func<TextureBinding, TableTexture>, T> written) where T : unmanaged {
+        Seq<TextureBinding> tables = [];
         T value = written(table => {
             tables = tables.Add(table);
             return new TableTexture { Handle = (ulong)tables.Count };
@@ -61,7 +61,7 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
                 at.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + at.Bytes.Length + Span })),
         };
 
-    internal Call Called(string function) => new(typeof(Call).Assembly, function, Aligned(Span));
+    internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned(Span));
 
     private Parameters Aligned(int alignment) =>
         (Bytes.Length % alignment) switch { 0 => this, var over => this with { Bytes = Bytes.AddRange(new byte[alignment - over]) } };
@@ -85,14 +85,14 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
         };
 }
 
-internal sealed record Call(Assembly Library, string Function, Parameters Parameters) {
-    internal long Taps { get; init; } = 1L;
+internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
+    internal long WorkUnits { get; init; } = 1L;
     internal Option<int> Wavefront { get; init; }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class Programs(IMTLDevice device) : IDisposable {
+internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const string ProgramKernel = "color_program";
     private const string RunFunction = "color_run";
     private const string StepFunction = "next_step";
@@ -132,7 +132,7 @@ internal sealed class Programs(IMTLDevice device) : IDisposable {
     }
 
     private Fin<IMTLComputePipelineState> Stitched(Seq<string> functions) =>
-        from library in Library(typeof(Programs).Assembly)
+        from library in Library(typeof(PipelineCache).Assembly)
         from linked in functions.Distinct().Add(StepFunction).Traverse(name => Function(library, name)).As()
         from stitched in Refused(device.CreateLibrary(new MTLStitchedLibraryDescriptor { FunctionGraphs = [Graph(functions)], Functions = [.. linked] }, out NSError? error), error, functions)
         from run in Function(stitched, RunFunction)
@@ -198,28 +198,28 @@ internal sealed class Programs(IMTLDevice device) : IDisposable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Calls {
+internal static class ShaderCalls {
 
     // --- [ALPHA]
 
-    internal static Call Unpremultiply { get; } = Positional(new PositionalOperation.Unpremultiply());
+    internal static KernelDispatch Unpremultiply { get; } = Positional(new PositionalOperation.Unpremultiply());
 
-    internal static Call Premultiply { get; } = Positional(new PositionalOperation.Premultiply());
+    internal static KernelDispatch Premultiply { get; } = Positional(new PositionalOperation.Premultiply());
 
     // --- [COLOR]
 
-    internal static Seq<Call> Color(ColorTransform transform, PixelPass input) =>
+    internal static Seq<KernelDispatch> Color(ColorTransform transform, PixelPass input) =>
         transform.Switch(input,
             cube: static (_, cube) => [Parameters.Of(bind => new CubeParameters {
                 Interpolation = cube.Interpolation.Code(), Size = (uint)cube.Lattice.Size, DomainMinimum = cube.Lattice.DomainMinimum, DomainMaximum = cube.Lattice.DomainMaximum,
-                Lattice = bind(new Table.Lattice(cube.Lattice)),
+                Lattice = bind(new TextureBinding.Lattice(cube.Lattice)),
             }).Called(Named(cube))],
             channelCurve: static (_, curve) => [Parameters.Of(bind => new ChannelCurveParameters {
                 DomainMinimum = curve.Table.DomainMinimum, DomainMaximum = curve.Table.DomainMaximum, Length = (uint)curve.Table.Length, HalfDomain = curve.Table.HalfDomain.Flag,
                 HueAdjust = curve.HueAdjust.Flag, Inverted = curve.Inversion.IsSome.Flag,
-                Red = Spanned(curve.Inversion, 0), Green = Spanned(curve.Inversion, 1), Blue = Spanned(curve.Inversion, 2), Table = bind(new Table.Curve(curve.Table)),
+                Red = Spanned(curve.Inversion, 0), Green = Spanned(curve.Inversion, 1), Blue = Spanned(curve.Inversion, 2), Table = bind(new TextureBinding.Curve(curve.Table)),
             }).Called(Named(curve))],
-            affine: static (_, affine) => [Parameters.Of(new AffineParameters { Matrix = affine.Matrix }).Called(Named(affine))],
+            affine: static (_, affine) => [Parameters.Of(ParameterMaps.Map(affine)).Called(Named(affine))],
             range: static (_, range) => [Parameters.Of(new RangeParameters {
                 HasMinimum = range.Minimum.IsSome.Flag, Minimum = range.Minimum.Map(static bound => new Vector2(bound.In, bound.Out)).IfNone(Vector2.Zero),
                 HasMaximum = range.Maximum.IsSome.Flag, Maximum = range.Maximum.Map(static bound => new Vector2(bound.In, bound.Out)).IfNone(Vector2.Zero), Clamps = range.Clamps.Flag,
@@ -257,8 +257,8 @@ internal static class Calls {
                 ShadowsEnd = wheels.Controls.ShadowsEnd, HighlightsStart = wheels.Controls.HighlightsStart, HighlightsWidth = wheels.Controls.HighlightsWidth, Luminance = wheels.Working.Luminance,
             }).Called(Named(wheels))],
             ramp: static (_, ramp) => [Parameters.Of(bind => new RampParameters {
-                Luminance = ramp.Working.Luminance, Offset = ramp.Colors.Sampling.Offset, Colors = bind(new Table.Pass(new PixelPass.Point(Colors(ramp.Colors), ramp.TableEncoding))),
-                Opacity = bind(new Table.Texels([.. ramp.Colors.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], ramp.Colors.Samples.Length)),
+                Luminance = ramp.Working.Luminance, Offset = ramp.Colors.Sampling.Offset, Colors = bind(new TextureBinding.Pass(new PixelPass.Point(Colors(ramp.Colors), ramp.TableEncoding))),
+                Opacity = bind(new TextureBinding.Texels([.. ramp.Colors.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], ramp.Colors.Samples.Length)),
             }).Called(Named(ramp))],
             toneCurve: static (input, curve) => [Shaped(curve, input).Called(Named(curve, curve.Shape))],
             aces: static (_, aces) => [Parameters.Of(bind => new AcesTables {
@@ -266,7 +266,7 @@ internal static class Calls {
                 Peak = (float)aces.Rendering.Peak.Nits.ToDouble(),
             } switch {
                 var rendering => new AcesParameters {
-                    Inverted = aces.Inverted.Flag, Rendering = rendering, Tables = bind(new Table.Pass(new PixelPass.Kernel(new PixelKernel<AcesTables>(rendering), [], AcesColumns))),
+                    Inverted = aces.Inverted.Flag, Rendering = rendering, Tables = bind(new TextureBinding.Pass(new PixelPass.Kernel(new PixelKernel<AcesTables>(rendering), [], AcesColumns))),
                 },
             }).Called(Named(aces))],
             eetf: static (_, eetf) => [Parameters.Of(new EetfParameters {
@@ -303,41 +303,40 @@ internal static class Calls {
 
     // --- [POSITIONAL]
 
-    internal static Call Positional(PositionalOperation operation) =>
+    internal static KernelDispatch Positional(PositionalOperation operation) =>
         operation.Switch(
             pull: static pull => pull.Field.Switch(pull,
                 illumination: static (owner, illumination) => Parameters.Of(bind => new PullIlluminationParameters { Pull = Pulled(owner, bind), Lens = illumination.Lens.Parameters }),
                 coverage: static (owner, coverage) => Fielded(Postfix(coverage.Field, Matrix3x2.Identity),
                     program => Parameters.Of(bind => new PullCoverageParameters { Pull = Pulled(owner, bind), Program = program, Band = coverage.Band }))).Called(Named(pull, pull.Field)),
-            matte: static matte => Parameters.Of(bind => new MatteParameters { Table = bind(new Table.Pass(matte.Table)) }).Called(Named(matte)),
+            matte: static matte => Parameters.Of(bind => new MatteParameters { Table = bind(new TextureBinding.Pass(matte.Table)) }).Called(Named(matte)),
             worldPosition: static world => Parameters.Of(new WorldPositionParameters { Camera = world.Camera.Parameters, Axes = world.Axes }).Called(Named(world)),
             photonNoise: static noise => Parameters.Of(new PhotonNoiseParameters {
                 Shot = noise.Shot, Read = noise.Read, Mix = noise.Mix, Luminance = noise.Working.Luminance, Seed = noise.Seed.Parameters,
             }).Called(Named(noise)),
             grain: static grain => Parameters.Of(bind => new GrainParameters {
-                Draws = bind(new Table.Pass(grain.Draws)), Mix = grain.Mix, Bias = grain.Bias, Luminance = grain.Working.Luminance, Shadows = grain.Bands.Shadows, Midtones = grain.Bands.Midtones,
+                Draws = bind(new TextureBinding.Pass(grain.Draws)), Mix = grain.Mix, Bias = grain.Bias, Luminance = grain.Working.Luminance, Shadows = grain.Bands.Shadows, Midtones = grain.Bands.Midtones,
                 Highlights = grain.Bands.Highlights, Edge = grain.Bands.Edge, Span = grain.Bands.Span, Width = grain.Bands.Width, Exposure = grain.Bands.Exposure,
             }).Called(Named(grain)),
             sharpen: static sharpen => Parameters.Of(bind => new SharpenParameters {
-                Laplacian = bind(new Table.Pass(sharpen.Laplacian)), Rise = bind(new Table.Pass(sharpen.Rise)), Amount = sharpen.Amount, Scale = sharpen.Scale,
+                Laplacian = bind(new TextureBinding.Pass(sharpen.Laplacian)), Rise = bind(new TextureBinding.Pass(sharpen.Rise)), Amount = sharpen.Amount, Scale = sharpen.Scale,
             }).Called(Named(sharpen)),
-            brightPass: static bright => Parameters.Of(new BrightPassParameters { Threshold = bright.Threshold, Knee = bright.Knee }).Called(Named(bright)),
+            brightPass: static bright => Parameters.Of(ParameterMaps.Map(bright)).Called(Named(bright)),
             raster: static raster => Parameters.Of(new RasterParameters {
                 Lines = raster.Lines, Interlaced = raster.Interlaced.Flag, Count = raster.Count, Beam = raster.Beam,
-                Mask = new PhosphorMaskParameters { Gap = raster.Mask.Gap, Period = raster.Mask.Period }, Pitch = (float)raster.Pitch, Strength = raster.Strength,
-                Depth = (float)raster.Depth,
+                Mask = ParameterMaps.Map(raster.Mask), Pitch = (float)raster.Pitch, Strength = raster.Strength, Depth = (float)raster.Depth,
             }).Called(Named(raster)),
             snow: static snow => Parameters.Of(new SnowParameters {
                 Lines = snow.Lines, Length = (float)snow.Length, Amount = snow.Amount, Density = snow.Density, Hum = snow.Hum, HumPhase = (float)snow.HumPhase, Luma = snow.Luma,
                 Seed = snow.Seed.Parameters,
             }).Called(Named(snow)),
             crossColor: static cross => Parameters.Of(bind => new CrossColorParameters {
-                Lowpass = bind(new Table.Pass(cross.Lowpass)), Subcarrier = (float)cross.Standard.Subcarrier,
+                Lowpass = bind(new TextureBinding.Pass(cross.Lowpass)), Subcarrier = (float)cross.Standard.Subcarrier,
                 Phase = (float)double.Ieee754Remainder(cross.Standard.Cycles * (cross.Count * cross.Standard.Lines), 1d), Advance = (float)double.Ieee754Remainder(cross.Standard.Cycles, 1d),
                 Lines = cross.Lines, Alternates = cross.Standard.Alternates.Flag, Odd = long.IsOddInteger(cross.Count * cross.Standard.Lines).Flag, Amount = cross.Amount,
             }).Called(Named(cross)),
             channels: static channels => Parameters.Of(bind => new ChannelsParameters {
-                Source = bind(new Table.Pass(channels.Source)), Red = channels.Red.Code, Green = channels.Green.Code, Blue = channels.Blue.Code, Alpha = channels.Alpha.Code,
+                Source = bind(new TextureBinding.Pass(channels.Source)), Red = channels.Red.Code, Green = channels.Green.Code, Blue = channels.Blue.Code, Alpha = channels.Alpha.Code,
             }).Called(Named(channels)),
             opaque: static opaque => Parameters.Empty.Called(Named(opaque)),
             unpremultiply: static unpremultiply => Parameters.Empty.Called(Named(unpremultiply)),
@@ -357,45 +356,37 @@ internal static class Calls {
 
     // --- [KERNELS]
 
-    internal static Call Kernel(PixelKernel kernel) => new(kernel.Library, kernel.Entry, new Parameters([.. kernel.Parameters.Span], [])) { Taps = kernel.Taps };
+    internal static KernelDispatch Kernel(PixelKernel kernel) => new(kernel.Library, kernel.Entry, new Parameters([.. kernel.Parameters.Span], [])) { WorkUnits = kernel.Taps };
 
     // --- [QUANTIZATION]
 
-    internal static Call Uniform(QuantizationScheme.Uniform uniform) =>
+    internal static KernelDispatch Uniform(QuantizationScheme.Uniform uniform) =>
         uniform.Method.Pattern.Match(
             Left: thresholds => Parameters.Of(bind => new UniformParameters { MaxCode = uniform.Levels.MaxCode, Amount = uniform.Amount, Dither = Thresholded(thresholds, bind) })
                 .Called(Named(uniform, thresholds)),
             Right: diffusion => Parameters.Of(bind => new UniformParameters { MaxCode = uniform.Levels.MaxCode, Amount = uniform.Amount, Dither = Diffused(diffusion, bind) })
-                .Called(Named(uniform, diffusion)) with { Taps = diffusion.Weights.Length, Wavefront = diffusion.Weights.Width });
+                .Called(Named(uniform, diffusion)) with { WorkUnits = diffusion.Weights.Length, Wavefront = diffusion.Weights.Width });
 
-    internal static Call Posterized(QuantizationScheme.Posterized posterized) =>
+    internal static KernelDispatch Posterized(QuantizationScheme.Posterized posterized) =>
         Parameters.Of(bind => new PosterizedParameters {
             MaxCode = posterized.Levels.MaxCode, Amount = posterized.Amount, PreserveHue = posterized.PreserveHue, Cell = posterized.Cell,
             Thresholds = Thresholded(ThresholdMap.Bayer8, bind).Thresholds,
         }).Called(Named(posterized));
 
-    internal static Option<Call> Palette(QuantizationScheme.Palette palette) =>
+    internal static Option<KernelDispatch> Palette(QuantizationScheme.Palette palette) =>
         palette.Strength is 0f
             ? None
             : palette.Method.Pattern.Match(
                 Left: thresholds => Some(thresholds).Filter(static map => map is not ThresholdMap.Rounding)
                     .Map(map => Parameters.Of(bind => new PaletteParameters { Strength = palette.Strength, Dither = Thresholded(map, bind) }).Called(Named(palette, map))),
                 Right: diffusion => Some(Parameters.Of(bind => new PaletteParameters { Strength = palette.Strength, Dither = Diffused(diffusion, bind) }).Called(Named(palette, diffusion)) with {
-                    Taps = diffusion.Weights.Length,
+                    WorkUnits = diffusion.Weights.Length,
                     Wavefront = diffusion.Weights.Width,
                 }));
 
-    private const long JpegGenerationTaps = 576L;
-
-    internal static Call Jpeg(QuantizationScheme.Jpeg jpeg) =>
-        Parameters.Of(new JpegParameters {
-            Quality = jpeg.Codec.Quality, Color = jpeg.Codec.Color.Code, Generations = jpeg.Generations, HasCoded = jpeg.Coded.IsSome.Flag,
-            Width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), Height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
-        }).Called(Named(jpeg)) with { Taps = JpegGenerationTaps * long.Max(jpeg.Generations, 1) };
-
     // --- [COMPOSITING]
 
-    internal static Call Composited(PixelPass.Composited composited) =>
+    internal static KernelDispatch Composited(PixelPass.Composited composited) =>
         composited.Compositing.Masks.Fold(
                 Parameters.Of(new CompositedParameters {
                     Mode = composited.Compositing.Mode.Code, Opacity = composited.Compositing.Opacity, Alpha = composited.Compositing.Alpha.Code(),
@@ -404,28 +395,28 @@ internal static class Calls {
                 static (parameters, mask) => parameters.Record(Parameters.Of(bind => mask.Key.Switch(
                     new MaskParameters {
                         Operation = mask.Operation.Code, Inverted = mask.Inverted.Flag, Key = mask.Key.Code,
-                        Matte = mask.Matte.Map(matte => bind(new Table.Pass(matte))).IfNone(new TableTexture()),
+                        Matte = mask.Matte.Map(matte => bind(new TextureBinding.Pass(matte))).IfNone(new TableTexture()),
                     },
                     alpha: static (keyed, _) => keyed,
                     lightness: static (keyed, lightness) => keyed with { Luminance = lightness.Working.Luminance },
                     luminance: static (keyed, luminance) => keyed with { Luminance = luminance.Working.Luminance, Levels = new Vector2(luminance.Levels.Low, luminance.Levels.High) },
                     clipping: static (keyed, clipping) => keyed with { Levels = new Vector2(clipping.Levels.Low, clipping.Levels.High) }))))
-            .Called(Named(composited)) with { Taps = 1L + composited.Compositing.Masks.Count };
+            .Called(Named(composited)) with { WorkUnits = 1L + composited.Compositing.Masks.Count };
 
     // --- [WARPING]
 
-    internal static Call Warped(PixelPass.Warped warped) =>
+    internal static KernelDispatch Warped(PixelPass.Warped warped) =>
         warped.Samples.Fold(
                 Parameters.Of(new WarpedParameters { Samples = (uint)warped.Samples.Count }),
                 static (parameters, sample) => parameters.Record(Mapped(Parameters.Of(new WarpSampleParameters { Gains = sample.Gains }), sample.Map)))
-            .Called(Named(warped)) with { Taps = warped.Samples.Fold(0L, static (taps, sample) => taps + Taps(sample.Map) + Window(sample.Map.Sampling)) };
+            .Called(Named(warped)) with { WorkUnits = warped.Samples.Fold(0L, static (units, sample) => units + WorkUnitsOf(sample.Map) + Window(sample.Map.Sampling)) };
 
-    private static long Taps(CoordinateMap map) =>
+    private static long WorkUnitsOf(CoordinateMap map) =>
         map.Switch(
             stMap: static _ => 4L,
             offsets: static offsets => Window(offsets.Sampling),
             gradient: static gradient => (gradient.Plane.IsSome ? 9L : 8L) * Window(gradient.Sampling),
-            composed: static composed => Taps(composed.First) + Taps(composed.Second),
+            composed: static composed => WorkUnitsOf(composed.First) + WorkUnitsOf(composed.Second),
             planar: static _ => 1L,
             reprojection: static _ => 1L,
             displacement: static displacement => displacement.Field is Displacement.Wave wave ? long.Max(wave.Count, 1) : 1L,
@@ -436,11 +427,11 @@ internal static class Calls {
 
     private static Parameters Mapped(Parameters parameters, CoordinateMap map) =>
         map.Switch((Parameters: parameters, Map: new MapParameters { Kind = map.Code, Sampling = map.Sampling.Code, Across = map.Wrap.Across.Code, Down = map.Wrap.Down.Code, Reach = map.Sampling.Reach }),
-            stMap: static (state, st) => state.Parameters.Record(Parameters.Of(bind => new STMapMapParameters { Map = state.Map, Coordinates = bind(new Table.Pass(st.Coordinates)) })),
-            offsets: static (state, offsets) => state.Parameters.Record(Parameters.Of(bind => new OffsetsMapParameters { Map = state.Map, Plane = bind(new Table.Pass(offsets.Plane)), Gain = offsets.Gain })),
+            stMap: static (state, st) => state.Parameters.Record(Parameters.Of(bind => new STMapMapParameters { Map = state.Map, Coordinates = bind(new TextureBinding.Pass(st.Coordinates)) })),
+            offsets: static (state, offsets) => state.Parameters.Record(Parameters.Of(bind => new OffsetsMapParameters { Map = state.Map, Plane = bind(new TextureBinding.Pass(offsets.Plane)), Gain = offsets.Gain })),
             gradient: static (state, gradient) => state.Parameters.Record(Parameters.Of(bind => new GradientMapParameters {
-                Map = state.Map, Height = bind(new Table.Pass(gradient.Height)), Gain = gradient.Gain,
-                Plane = gradient.Plane.Map(plane => bind(new Table.Pass(plane))).IfNone(new TableTexture()),
+                Map = state.Map, Height = bind(new TextureBinding.Pass(gradient.Height)), Gain = gradient.Gain,
+                Plane = gradient.Plane.Map(plane => bind(new TextureBinding.Pass(plane))).IfNone(new TableTexture()),
             })),
             composed: static (state, composed) => Mapped(Mapped(state.Parameters, composed.Second), composed.First),
             planar: static (state, planar) => state.Parameters.Record(Parameters.Of(new PlanarMapParameters { Map = state.Map, Homography = planar.Homography })),
@@ -460,9 +451,9 @@ internal static class Calls {
                 Time = shaken.Time, Motion = shaken.Motion, Placed = shaken.Placed,
             })));
 
-    private static TableTexture Window(Projection lens, Func<Table, TableTexture> bind) =>
+    private static TableTexture Window(Projection lens, Func<TextureBinding, TableTexture> bind) =>
         lens is Projection.Fitted fitted
-            ? bind(new Table.Pass(new PixelPass.Filtered(
+            ? bind(new TextureBinding.Pass(new PixelPass.Filtered(
                 new PixelPass.Kernel(
                     new PixelKernel<FittedEdges>(new FittedEdges { Lens = fitted.Distorted.Parameters }), [],
                     PixelExtent.Validated(int.Max(fitted.Extent.Width, fitted.Extent.Height) + 1, 4).ThrowIfFail()),
@@ -471,8 +462,8 @@ internal static class Calls {
 
     private static Parameters Displaced(Displacement field) =>
         field.Switch(
-            twirl: static twirl => Parameters.Of(new TwirlParameters { Angle = twirl.Angle, Radius = twirl.Radius, Falloff = twirl.Falloff, Arms = twirl.Arms, ArmOffset = twirl.ArmOffset }),
-            bulge: static bulge => Parameters.Of(new BulgeParameters { Amount = bulge.Amount, Axes = bulge.Axes, Radius = bulge.Radius }),
+            twirl: static twirl => Parameters.Of(ParameterMaps.Map(twirl)),
+            bulge: static bulge => Parameters.Of(ParameterMaps.Map(bulge)),
             wave: static wave => Parameters.Of(new WaveParameters {
                 Profile = wave.Profile.Code, Count = wave.Count, Wavelength = new Vector2(wave.Wavelength.Low, wave.Wavelength.High),
                 Amplitude = new Vector2(wave.Amplitude.Low, wave.Amplitude.High), Amount = wave.Amount, Direction = wave.Direction, Spread = wave.Spread, Shift = wave.Shift,
@@ -480,25 +471,25 @@ internal static class Calls {
                 Radius = wave.Rings.Map(static ring => (float)ring.Radius).IfNone(0f), Seed = wave.Seed.Parameters,
             }),
             turbulence: static turbulence => Parameters.Of(new TurbulenceParameters { Source = turbulence.Source.Parameters(turbulence.Time), Amount = turbulence.Amount, Seed = turbulence.Seed.Parameters }),
-            kaleidoscope: static kaleidoscope => Parameters.Of(new KaleidoscopeParameters { Count = kaleidoscope.Count, Rotation = kaleidoscope.Rotation, Zoom = kaleidoscope.Zoom }));
+            kaleidoscope: static kaleidoscope => Parameters.Of(ParameterMaps.Map(kaleidoscope)));
 
     // --- [GENERATED]
 
-    internal static Option<Call> Generated(ProceduralField field) =>
+    internal static Option<KernelDispatch> Generated(ProceduralField field) =>
         field.Switch(
             normals: static normals => Parameters.Of(new NormalsParameters { Seed = normals.Seed.Parameters, HasLines = normals.Lines.IsSome.Flag, Lines = normals.Lines.IfNone(0) }).Called(Named(normals)),
             tiled: static tiled => Parameters.Of(bind => new TiledParameters {
-                Tile = bind(new Table.Pass(tiled.Tile)), Frame = tiled.Frame, HasSeed = tiled.Seed.IsSome.Flag, Seed = tiled.Seed.Map(static seed => seed.Parameters).IfNone(new SeedParameters()),
+                Tile = bind(new TextureBinding.Pass(tiled.Tile)), Frame = tiled.Frame, HasSeed = tiled.Seed.IsSome.Flag, Seed = tiled.Seed.Map(static seed => seed.Parameters).IfNone(new SeedParameters()),
             }).Called(Named(tiled)),
             spectral: static _ => None,
             distance: static distance => Postfix(distance.Field, distance.Frame) switch {
-                var steps => Fielded(steps, static program => Parameters.Of(program)).Called(Named(distance)) with { Taps = steps.Count },
+                var steps => Fielded(steps, static program => Parameters.Of(program)).Called(Named(distance)) with { WorkUnits = steps.Count },
             },
             focus: static focus => Postfix(focus.Region, focus.Frame) switch {
                 var steps => Fielded(steps, program => Parameters.Of(new FocusParameters { Program = program, Feather = focus.Feather, Power = focus.Power, Cap = focus.Cap }))
-                    .Called(Named(focus)) with { Taps = steps.Count },
+                    .Called(Named(focus)) with { WorkUnits = steps.Count },
             },
-            spread: static spread => spread.Function.Switch<ProceduralField.Spread, Option<Call>>(spread,
+            spread: static spread => spread.Function.Switch<ProceduralField.Spread, Option<KernelDispatch>>(spread,
                 veiling: static (_, _) => None,
                 diffraction: static (_, _) => None,
                 bokeh: static (owner, bokeh) => Parameters.Of(new SpreadBokehParameters { Iris = bokeh.Iris.Parameters, Fringe = (float)bokeh.Fringe, Radii = bokeh.Radii }).Called(Named(owner, bokeh))),
@@ -520,11 +511,7 @@ internal static class Calls {
 
     private static readonly ConditionalWeakTable<ColorRamp, PixelPass> Ramps = [];
     private static readonly PixelExtent Texel = PixelExtent.Validated(1, 1).ThrowIfFail();
-    private static readonly PixelExtent AcesColumns = PixelExtent.Validated(AcesHues + AcesWraps, AcesRows).ThrowIfFail();
-
-    private const int AcesHues = 360;
-    private const int AcesWraps = 3;
-    private const int AcesRows = 3;
+    private static readonly PixelExtent AcesColumns = PixelExtent.Validated(363, 3).ThrowIfFail();
 
     internal static PixelPass Lit(SignalLight light) =>
         new PixelPass.Point(new PixelPass.Kernel(new PixelKernel<SignalColor>(new SignalColor { Color = new Vector4(light.Linear.AsVector3(), 1f) }), [], Texel), light.Encoding);
@@ -553,14 +540,14 @@ internal static class Calls {
             lines: static lines => [lines.Line, lines.Under],
             outlines: static outlines => outlines.Strokes.Map(static stroke => stroke.Color) + outlines.Paper.ToSeq()).Map(Lit);
 
-    private static Table.Texels Texels(ReadOnlyMemory2D<float> values) =>
+    private static TextureBinding.Texels Texels(ReadOnlyMemory2D<float> values) =>
         new([.. values.Span.ToArray().Cast<float>().Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
 
     private static PixelPass Colors(ColorRamp ramp) =>
         Ramps.GetValue(ramp, static held =>
             PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(static PixelPass (frame) => new PixelPass.Data(new ImageSource.Frame(frame))).ThrowIfFail());
 
-    private static Table.Texels Zones(Seq<ToneZone> zones) =>
+    private static TextureBinding.Texels Zones(Seq<ToneZone> zones) =>
         Rows(zones.Bind(static zone => Seq(zone.Red, zone.Green, zone.Blue, zone.Master)).Map(static curve => curve.Switch(
             identity: static curve => Seq(new Vector4((float)curve.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(None),
             forward: static forward => Seq(new Vector4((float)forward.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(Some(forward.Knots)),
@@ -568,7 +555,7 @@ internal static class Calls {
             tailed: static tailed => Seq(new Vector4((float)tailed.Code, tailed.Below.Anchor, tailed.Below.Gain, 0f), new Vector4(tailed.Start, tailed.Quadratic, tailed.Linear, tailed.Constant))
                 + Knots(Some(tailed.Below.Knots)))));
 
-    private static Table.Texels Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
+    private static TextureBinding.Texels Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
 
     private static Seq<Vector4> Knots(Option<CurveKnots> knots) =>
         knots.Match(
@@ -576,9 +563,9 @@ internal static class Calls {
                 .Cons(toSeq(Range(0, curve.X.Length)).Map(knot => new Vector4(curve.X[knot], curve.Y[knot], curve.Slopes[knot], 0f))),
             None: static () => Seq(Vector4.Zero));
 
-    private static Table.Texels Rows(Seq<Seq<Vector4>> rows) =>
+    private static TextureBinding.Texels Rows(Seq<Seq<Vector4>> rows) =>
         rows.Map(static row => row.Count).Max(1) switch {
-            var width => new Table.Texels([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width),
+            var width => new TextureBinding.Texels([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width),
         };
 
     // --- [PARAMETERS]
@@ -588,20 +575,20 @@ internal static class Calls {
 
     private static Vector4 Wheel(GradingRgbm wheel) => new(wheel.Red, wheel.Green, wheel.Blue, wheel.Master);
 
-    private static PullParameters Pulled(PositionalOperation.Pull pull, Func<Table, TableTexture> bind) => new() { Color = bind(new Table.Pass(Lit(pull.Color))), Alpha = pull.Color.Linear.W };
+    private static PullParameters Pulled(PositionalOperation.Pull pull, Func<TextureBinding, TableTexture> bind) => new() { Color = bind(new TextureBinding.Pass(Lit(pull.Color))), Alpha = pull.Color.Linear.W };
 
-    private static DitherParameters Thresholded(ThresholdMap thresholds, Func<Table, TableTexture> bind) =>
+    private static DitherParameters Thresholded(ThresholdMap thresholds, Func<TextureBinding, TableTexture> bind) =>
         new() {
             Thresholds = thresholds.Switch(bind,
                 rounding: static (_, _) => new TableTexture(),
                 ordered: static (bound, ordered) => bound(Texels(ordered.Thresholds)),
                 whiteNoise: static (_, _) => new TableTexture(),
-                blueNoise: static (bound, _) => bound(new Table.Pass(ThresholdMap.BlueNoise.Texture))),
+                blueNoise: static (bound, _) => bound(new TextureBinding.Pass(ThresholdMap.BlueNoise.Texture))),
         };
 
-    private static DitherParameters Diffused(DiffusionKernel diffusion, Func<Table, TableTexture> bind) => new() { Weights = bind(Texels(diffusion.Weights)), Offset = diffusion.Offset };
+    private static DitherParameters Diffused(DiffusionKernel diffusion, Func<TextureBinding, TableTexture> bind) => new() { Weights = bind(Texels(diffusion.Weights)), Offset = diffusion.Offset };
 
-    private static TableTexture Read(ColorTransform.Photoreceptor receptor, FrameStatistic statistic, PixelPass input, Func<Table, TableTexture> bind) =>
+    private static TableTexture Read(ColorTransform.Photoreceptor receptor, FrameStatistic statistic, PixelPass input, Func<TextureBinding, TableTexture> bind) =>
         receptor.Statistics.Find(read => ReferenceEquals(read, statistic)).Map(read => bind(Statistic(input, read, receptor.Working))).IfNone(new TableTexture());
 
     private static Parameters Shaped(ColorTransform.ToneCurve curve, PixelPass input) =>
@@ -621,12 +608,12 @@ internal static class Calls {
                 ToneCurve = state.ToneCurve, A = hable.A, B = hable.B, C = hable.C, D = hable.D, E = hable.E, F = hable.F, White = Leveled(hable.White, state.Input, bind),
             }));
 
-    private static WhiteLevelParameters Leveled(WhiteLevel level, PixelPass input, Func<Table, TableTexture> bind) =>
+    private static WhiteLevelParameters Leveled(WhiteLevel level, PixelPass input, Func<TextureBinding, TableTexture> bind) =>
         level.Switch((Input: input, Bind: bind),
             @fixed: static (_, held) => new WhiteLevelParameters { Value = held.Value },
             measured: static (state, measured) => new WhiteLevelParameters { Statistic = state.Bind(Statistic(state.Input, measured.Statistic, measured.Working)) });
 
-    private static Table.Pass Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new(new PixelPass.Measured(input, new Measurement.Luminance(statistic, working)));
+    private static TextureBinding.Pass Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new(new PixelPass.Measured(input, new Measurement.Luminance(statistic, working)));
 
     // --- [FIELDS]
 

@@ -8,8 +8,9 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal;
 
-namespace Rasm.Metal.Encoding;
+namespace Rasm.Metal.Pipelines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,7 +28,7 @@ internal enum LeaseState {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class TextureLease(Textures textures) {
+internal sealed class TextureLease(TexturePool textures) {
     private HashMap<TextureKey, IMTLTexture> held = [];
     private HashMap<TextureKey, IMTLTexture> made = [];
     private LeaseState state;
@@ -64,7 +65,7 @@ internal sealed class TextureLease(Textures textures) {
     }
 }
 
-internal sealed class Textures(IMTLDevice device) : IDisposable {
+internal sealed class TexturePool(IMTLDevice device) : IDisposable {
     internal const int MaximumExtent = 16_384;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
@@ -163,9 +164,11 @@ internal sealed class Textures(IMTLDevice device) : IDisposable {
 
     internal Fin<IMTLTexture> Uploaded(PixelFrame frame) => Written(MemoryMarshal.Cast<float, Vector4>(frame.Block), frame.Size.Width, frame.Size.Height);
 
-    internal Fin<IMTLTexture> Uploaded(Table.Texels table) => Written(table.Values.AsSpan(), table.Width, table.Values.Length / table.Width);
+    internal Fin<IMTLTexture> Uploaded(TextureBinding.Texels table) => Written(table.Values.AsSpan(), table.Width, table.Values.Length / table.Width);
 
-    internal Fin<IMTLTexture> Uploaded(Table.Lattice table) =>
+    internal Fin<IMTLTexture> Uploaded(PixelTable table) => Written(table.Texels.AsSpan(), table.Width, table.Texels.Length / table.Width);
+
+    internal Fin<IMTLTexture> Uploaded(TextureBinding.Lattice table) =>
         (table.Values.Size * table.Values.Size * table.Values.Size) switch {
             var nodes => Folded(nodes).Bind(extent => {
                 using SpanOwner<Vector4> lattice = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
@@ -176,7 +179,7 @@ internal sealed class Textures(IMTLDevice device) : IDisposable {
             }),
         };
 
-    internal Fin<IMTLTexture> Uploaded(Table.Curve table) =>
+    internal Fin<IMTLTexture> Uploaded(TextureBinding.Curve table) =>
         Folded(table.Values.Length).Bind(extent => {
             using SpanOwner<Vector4> curve = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
             Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(curve.Span[..table.Values.Length]).AsSpan2D(table.Values.Length, 4);
@@ -206,12 +209,14 @@ internal sealed class Textures(IMTLDevice device) : IDisposable {
             var named => named,
         }, (File: file, Stamp: stamp));
 
-    internal static UInt128 Digest(Table.Texels table) => Hashed(static (digest, table) => digest.Integer(table.Width).Bytes(MemoryMarshal.AsBytes(table.Values.AsSpan())), table);
+    internal static UInt128 Digest(TextureBinding.Texels table) => Hashed(static (digest, table) => digest.Integer(table.Width).Bytes(MemoryMarshal.AsBytes(table.Values.AsSpan())), table);
 
-    internal static UInt128 Digest(Table.Lattice table) =>
+    internal static UInt128 Digest(PixelTable table) => Hashed(static (digest, table) => digest.Integer(table.Width).Bytes(MemoryMarshal.AsBytes(table.Texels.AsSpan())), table);
+
+    internal static UInt128 Digest(TextureBinding.Lattice table) =>
         Memoized(table.Values, static values => Hashed(static (digest, held) => digest.Integer(held.Size).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)), values));
 
-    internal static UInt128 Digest(Table.Curve table) =>
+    internal static UInt128 Digest(TextureBinding.Curve table) =>
         Memoized(table.Values, static values => Hashed(static (digest, held) => digest.Integer(held.Length).Flag(held.HalfDomain).Floats(held.DomainMinimum).Floats(held.DomainMaximum)
             .Bytes(MemoryMarshal.AsBytes(held.Channel(0))).Bytes(MemoryMarshal.AsBytes(held.Channel(1))).Bytes(MemoryMarshal.AsBytes(held.Channel(2))), values));
 

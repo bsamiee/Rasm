@@ -10,15 +10,13 @@ using ObjCRuntime;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
-using Rasm.Metal.Encoding;
-using Rasm.Metal.Graph;
-using Rasm.Metal.PerformanceShaders;
+using Rasm.Metal.Pipelines;
 
-namespace Rasm.Metal.CoreImage;
+namespace Rasm.Metal.Passes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Filters {
+internal static class CoreImagePasses {
     private const int ClusterPasses = 20;
 
     private static readonly Fin<int> Clusters =
@@ -28,13 +26,13 @@ internal static class Filters {
 
     // --- [PALETTES]
 
-    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<Call> dither, MPSImage input, MPSImage destination) =>
+    internal static IO<Unit> Palettized(CommandScope scope, QuantizationScheme.Palette palette, Option<KernelDispatch> dither, MPSImage input, MPSImage destination) =>
         (from extent in input.Colored
          from entries in palette.Source.Switch((Scope: scope, Input: input, Extent: extent),
              reduced: static (state, reduced) => Reduce(state.Scope, state.Input, state.Extent, reduced.Count),
              mapped: static (state, mapped) => state.Scope.Image(mapped.Lights))
          from written in dither.Match(
-             Some: call => scope.Dispatch(call with { Taps = call.Taps + ((long)entries.Width * (long)entries.Height) }, destination, [input, entries]),
+             Some: dispatch => scope.Dispatch(dispatch with { WorkUnits = dispatch.WorkUnits + ((long)entries.Width * (long)entries.Height) }, destination, [input, entries]),
              None: () => Nearest(scope, input, entries, destination))
          select written).Bracket();
 
@@ -86,7 +84,7 @@ internal static class Filters {
         from settled in toSeq(Enumerable.Range(0, ClusterPasses)).Fold(IO.pure(seeds), (prior, _) =>
             from current in prior
             from next in scope.Scratch(moments)
-            from labelled in scope.Dispatch(new PaletteLabels(), labels, [colors, current], count)
+            from labelled in scope.Dispatch("palette_labels", labels, [colors, current], count)
             from gathered in scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next])
             select (MPSImage)next)
         from copied in scope.Copy(settled, means, new Rectangle(0, 0, count, 1), Point.Empty)

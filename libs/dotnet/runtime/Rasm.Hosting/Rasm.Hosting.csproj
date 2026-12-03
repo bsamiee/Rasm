@@ -13,8 +13,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Observability">
-        <PackageReference Include="NLog" />
-        <PackageReference Include="NLog.Extensions.Logging" />
         <PackageReference Include="OpenTelemetry" />
         <PackageReference Include="OpenTelemetry.Api" />
         <PackageReference Include="OpenTelemetry.Api.ProviderBuilderExtensions" />

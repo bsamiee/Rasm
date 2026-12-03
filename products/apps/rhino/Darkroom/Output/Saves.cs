@@ -10,7 +10,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
-using Rasm.Metal.Encoding;
+using Rasm.Metal;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Render.Sessions;
@@ -128,7 +128,7 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
         select frames;
 
     public IO<PixelFrame> Rendered(PixelPass pass) =>
-        from frame in pass is PixelPass.Data { Source: ImageSource.Frame held } ? IO.pure(held.Data) : PassEncoder.Rendered(pass, Frame.Padded, DarkroomPlugIn.Reported(None))
+        from frame in pass is PixelPass.Data { Source: ImageSource.Frame held } ? IO.pure(held.Data) : PassEncoder.Rendered(pass, Frame.Padded)
         from placed in IO.lift(Placed(frame))
         select placed;
 

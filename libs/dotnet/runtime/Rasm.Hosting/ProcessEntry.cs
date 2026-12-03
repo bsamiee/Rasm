@@ -4,17 +4,12 @@ using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
-using NLog.Extensions.Logging;
-using NLog.Targets;
 using OpenTelemetry;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Rasm.Telemetry;
-using static NLog.SetupBuilderExtensions;
-using static NLog.SetupLoadConfigurationExtensions;
 
 namespace Rasm.Hosting;
 
@@ -75,7 +70,7 @@ public static partial class ProcessEntry {
     private static string? Version => Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
 
     private static IServiceCollection Exported(IOpenTelemetryBuilder sdk, IConfiguration configuration, string name, Seq<string> sources, Seq<string> meters) =>
-        sdk.WithTracing(tracing => tracing.AddSource([name, .. sources]))
+        sdk.WithTracing(tracing => tracing.AddSource([name, ConfiguredExporterExtensions.LibraryScope, .. sources]))
             .UseConfiguredExporters(
                 configuration,
                 SignalExporter.Known.Map(static exporter => exporter with {
@@ -86,18 +81,11 @@ public static partial class ProcessEntry {
                     .AddService(name, serviceVersion: Version)
                     .AddHostDetector().AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector())
             .Services
-            .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(["System.Runtime", .. meters]).AddProcessInstrumentation());
+            .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(["System.Runtime", ConfiguredExporterExtensions.LibraryScope, .. meters]).AddProcessInstrumentation());
 
     private static void Logged(ILoggingBuilder logging, IConfiguration settings, string name) {
-        logging.AddJsonLines(settings, name, Optional(Version), [name]);
+        logging.AddJsonLines(settings, name, Optional(Version), [name], mirrorWarnings: true);
         if (settings.GetSection("RandomProbabilisticSampler").Exists()) logging.AddRandomProbabilisticSampler(settings);
-        logging.Services.AddSingleton<ILoggerProvider>(_ =>
-            LogSettings.Read(settings, name, [name]).File.Target == LogTarget.Stderr
-                ? NullLoggerProvider.Instance
-                : new NLogLoggerProvider(
-                    new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, IncludeScopes = false, ShutdownOnDispose = true },
-                    new NLog.LogFactory { AutoShutdown = false }.Setup().LoadConfiguration(static terminal => terminal.ForLogger().FilterMinLevel(NLog.LogLevel.Warn)
-                        .WriteTo(new ConsoleTarget { StdErr = true, Layout = "${message}${onexception:inner=\\: ${exception:format=Message}}" })).LogFactory));
     }
 
     // --- [TERMINATION]

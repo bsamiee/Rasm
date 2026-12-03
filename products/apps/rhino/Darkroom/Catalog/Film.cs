@@ -3,7 +3,7 @@ using Darkroom.Chain;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.Metal.Encoding;
+using Rasm.Metal;
 
 namespace Darkroom.Catalog;
 
