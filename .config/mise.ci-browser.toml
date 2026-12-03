@@ -1,0 +1,22 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["blender", "darkroom", "uv", "vcpkg"]
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "carapace",
+    "cmake",
+    "dotnet",
+    "gh",
+    "jscpd",
+    "node",
+    "pnpm",
+    "resvg",
+    "rust",
+    "usvg",
+    "uv",
+    "yq",
+]

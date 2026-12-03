@@ -53,7 +53,7 @@ jobs:
             - &tools
               uses: $/.github/actions/tools
               with:
-                  mise-env: ci-linux,ci-no-uv
+                  mise-env: ci-graph
             - id: affected
               if: ${{ steps.base.outputs.base != '' }}
               env:

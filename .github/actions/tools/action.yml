@@ -3,11 +3,8 @@ description: Installs the mise tools and project dependencies of its mise enviro
 
 inputs:
     mise-env:
-        description: Mise environments the job loads, ci-linux on GitHub-hosted Linux runners with ci-llvm where the job builds C++ projects, ci-clangsharp where it builds .NET projects binding C headers, and ci-no-uv where the job reads no root Python environment, and ci on every other runner
+        description: Mise environments the job loads, ci-graph where it runs Rust tasks, infra, or the Nx graph alone, ci-browser where it runs browser projects, else ci-linux on GitHub-hosted Linux runners and ci elsewhere, with ci-llvm where a Linux or Windows job builds C++ projects and ci-clangsharp where a Linux job builds .NET projects binding C headers
         required: true
-    save:
-        description: Saves the mise and analyzer caches on a push to main, set on one row per platform whose environments add no tool to that platform's shared entry
-        default: 'false'
 
 runs:
     using: composite
@@ -39,9 +36,7 @@ runs:
               path: ${{ steps.setup.outputs.analyzers }}
               key: analyzers-${{ runner.os }}-
         - id: uv
-          if: >-
-              ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' &&
-                  !contains(format(',{0},', inputs.mise-env), ',ci-no-uv,') }}
+          if: ${{ startsWith(inputs.mise-env, 'ci-linux') }}
           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: .cache/uv
@@ -54,9 +49,9 @@ runs:
               minimum_release_age: 0s
               bootstrap: true
               bootstrap_args: --only tools
-              cache: ${{ runner.environment == 'github-hosted' }}
-              cache_save: ${{ inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-              cache_key: "{{cache_key_prefix}}-{{platform}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.lock', '.config/mise.ci*', 'rust-toolchain.toml') }}"
+              cache: ${{ runner.os == 'macOS' }}
+              cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+              cache_key: "{{cache_key_prefix}}-{{platform}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.lock', '.config/mise.ci.*', 'rust-toolchain.toml') }}"
         - if: ${{ runner.os == 'macOS' }}
           shell: bash
           run: |-
@@ -65,7 +60,7 @@ runs:
               status="$(xcodebuild -showComponent MetalToolchain -json | jq --raw-output '.status')"
               [[ "${status}" == installed ]] || xcodebuild -downloadComponent MetalToolchain
         - id: freshness
-          if: ${{ inputs.save == 'true' && steps.analyzers.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          if: ${{ steps.analyzers.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           shell: bash
           run: |-
               sources="$(yq -p toml -o json '.providers | pick(["msbuild-analyzer", "nx-apple"])' ~/.local/state/mise/deps/*.toml | sha256sum)"
