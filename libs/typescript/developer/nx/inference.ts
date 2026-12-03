@@ -38,7 +38,7 @@ import {
     quoteShellArg,
     readModulePackageJson,
 } from '@nx/devkit/internal';
-import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
+import type { RawTsconfigJsonCache } from '@nx/js/internal';
 import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -140,7 +140,8 @@ const above = (folder: string): readonly string[] =>
         Option.map((at: string) => [at, Option.liftPredicate(posix.dirname(at), (up) => up !== at)] as const),
     );
 
-const extended = ({ workspaceRoot, configs }: Anchor, root: string): readonly string[] => {
+const extended = Effect.fnUntraced(function* ({ workspaceRoot, configs }: Anchor, root: string) {
+    const { walkTsconfigExtendsChain } = yield* Effect.promise(() => import('@nx/js/internal'));
     const files: string[] = [];
     Option.toArray(Array.findFirst(above(root), (at) => Option.liftPredicate(join(workspaceRoot, at, 'tsconfig.json'), existsSync))).forEach((config) =>
         walkTsconfigExtendsChain(
@@ -153,7 +154,7 @@ const extended = ({ workspaceRoot, configs }: Anchor, root: string): readonly st
         ),
     );
     return files.map((at) => normalizePath(relative(workspaceRoot, at))).filter((at) => within(at) && at !== getRootTsConfigFileName());
-};
+});
 
 const stamped = (workspaceRoot: string) => (sources: readonly string[]) => Array.match(sources, { onEmpty: () => Effect.succeed(hashArray([])), onNonEmpty: (globs) => Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, [...globs])) });
 

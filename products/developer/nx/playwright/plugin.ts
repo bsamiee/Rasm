@@ -40,7 +40,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const tested = Array.isReadonlyArrayNonEmpty(packed) ? suites.filter(({ name, default: selectable, found }) => selectable && found && !reached.has(name)) : suites;
     const selected = (chosen: typeof suites) => chosen.map(({ name }) => `--project=${name}`);
     const outside = Record.filter(
-        { ...Record.fromIterableWith(extended(anchor, home), (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions', 'extends'] }]), ...Record.fromIterableWith([...loaded, ...scanned], (at) => [at, posix.join('{workspaceRoot}', at)]) },
+        { ...Record.fromIterableWith(yield* extended(anchor, home), (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions', 'extends'] }]), ...Record.fromIterableWith([...loaded, ...scanned], (at) => [at, posix.join('{workspaceRoot}', at)]) },
         (_input, at) => !child(home)(at),
     );
     const needs = {

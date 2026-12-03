@@ -25,7 +25,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
         inputs: [
             named,
             `^${named}`,
-            ...extended(anchor, root)
+            ...(yield* extended(anchor, root))
                 .filter(Predicate.not(child(root)))
                 .map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
             ...loaded.filter(Predicate.not(child(root))).map((at) => posix.join('{workspaceRoot}', at)),

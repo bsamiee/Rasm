@@ -69,7 +69,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const root = dirname(dirname(file));
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
     const stated = yield* manifested(context.workspaceRoot, root);
-    const chain = extended(anchor, root).filter(Predicate.not(child(root)));
+    const chain = (yield* extended(anchor, root)).filter(Predicate.not(child(root)));
     return { projects: { [root]: projected(root, 'storybook', targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), stated, anchor) } };
 });
 
