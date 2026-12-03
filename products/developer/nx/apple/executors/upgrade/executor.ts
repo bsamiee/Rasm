@@ -38,11 +38,8 @@ const execute = executor(
             { concurrency: 'unbounded' },
         );
         const moves = Array.getSomes(heads);
-        yield* Effect.forEach(
-            moves,
-            ({ url, from, to, bound, tag, published }) => (bound.test(source) ? Console.log(`${url} ${from} -> ${to} (tag ${tag}, published ${DateTime.formatIso(published)}) in ${file}`) : new Cause.UnknownError(url, `${file} states no "${from}" lower bound inside the .package call naming "${url}"`)),
-            { discard: true },
-        );
+        yield* Effect.validate(moves, ({ url, from, bound }) => (bound.test(source) ? Effect.void : new Cause.UnknownError(url, `${file} states no "${from}" lower bound inside the .package call naming "${url}"`)), { discard: true });
+        yield* Effect.forEach(moves, ({ url, from, to, tag, published }) => Console.log(`${url} ${from} -> ${to} (tag ${tag}, published ${DateTime.formatIso(published)}) in ${file}`), { discard: true });
         const moved = moves.reduce((text, { bound, to }) => text.replace(bound, to), source);
         yield* dryRun || moved === source ? Effect.void : fs.writeFileString(file, moved);
         yield* Effect.promise(() => run({ runs: [['swift', 'package', '--package-path', root, 'update', ...(dryRun ? ['--dry-run'] : [])]] }, context));
