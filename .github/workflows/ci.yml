@@ -74,7 +74,7 @@ jobs:
                       graph: true
                       hk: true
                       cmake: true
-                      sanitizers: asan tsan
+                      sanitizers: asan tsan fuzz
                       exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:browser,tag:host:unreal,tag:host:claude-code
                     - name: Rust check
                       runner: ubuntu-26.04

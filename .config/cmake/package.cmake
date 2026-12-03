@@ -39,6 +39,7 @@ function(set_member_options)
         -Wfunction-effects
         -Wperf-constraint-implies-noexcept
         "$<$<AND:$<COMPILE_LANG_AND_ID:CXX,Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wlifetime-safety>"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-nullability-extension>"
         "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler>"
     )
     set(interfaced
@@ -82,8 +83,6 @@ function(set_member_options)
             if(verifications)
                 add_custom_target(${target}_verify_header_sets ALL)
                 add_dependencies(${target}_verify_header_sets ${verifications})
-                set_property(TARGET ${target} APPEND PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-nullability-extension>")
-                set_property(TARGET ${target} APPEND PROPERTY INTERFACE_COMPILE_OPTIONS "$<BUILD_LOCAL_INTERFACE:$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-nullability-extension>>")
             endif()
             if(dsymutil AND type IN_LIST loaded AND folder STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 add_custom_command(

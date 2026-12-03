@@ -15,6 +15,7 @@
                 "CMAKE_C_STANDARD": "17",
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
+                "CMAKE_DISABLE_FIND_PACKAGE_Catch2": true,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
@@ -24,7 +25,7 @@
             "name": "llvm",
             "hidden": true,
             "inherits": "tree",
-            "cacheVariables": { "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake" }
+            "cacheVariables": { "CMAKE_DISABLE_FIND_PACKAGE_Catch2": false, "VCPKG_MANIFEST_FEATURES": "catch2;magic-enum", "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake" }
         },
         {
             "name": "tidy",
@@ -42,6 +43,7 @@
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
         { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
         { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "thread" } },
+        { "name": "fuzz", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
         { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         {
             "name": "unreal",
@@ -63,8 +65,9 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_DISABLE_FIND_PACKAGE_Catch2": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
-                "VCPKG_MANIFEST_FEATURES": "boost-scope;magic-enum;openimagedenoise",
+                "VCPKG_MANIFEST_FEATURES": "boost-scope;catch2;magic-enum;openimagedenoise",
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
@@ -78,6 +81,7 @@
         { "name": "release", "configurePreset": "release" },
         { "name": "asan", "configurePreset": "asan" },
         { "name": "tsan", "configurePreset": "tsan" },
+        { "name": "fuzz", "configurePreset": "fuzz" },
         { "name": "lint", "configurePreset": "lint" },
         { "name": "unreal", "configurePreset": "unreal" },
         { "name": "xcode", "configurePreset": "xcode" },
@@ -99,6 +103,7 @@
         },
         { "name": "asan", "inherits": ["report", "sanitizers"], "configurePreset": "asan" },
         { "name": "tsan", "inherits": "report", "configurePreset": "tsan", "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:$penv{TSAN_OPTIONS}" } },
+        { "name": "fuzz", "inherits": ["report", "sanitizers"], "configurePreset": "fuzz" },
         { "name": "xcode", "inherits": "report", "configurePreset": "xcode" }
     ],
     "packagePresets": [
@@ -136,6 +141,14 @@
                 { "type": "configure", "name": "tsan" },
                 { "type": "build", "name": "tsan" },
                 { "type": "test", "name": "tsan" }
+            ]
+        },
+        {
+            "name": "fuzz",
+            "steps": [
+                { "type": "configure", "name": "fuzz" },
+                { "type": "build", "name": "fuzz" },
+                { "type": "test", "name": "fuzz" }
             ]
         },
         {
