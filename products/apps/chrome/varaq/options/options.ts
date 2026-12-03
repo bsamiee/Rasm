@@ -1,33 +1,36 @@
-import { Effect, Stream, Struct } from 'effect';
+import { Effect } from 'effect';
+import { Colors } from '#/colors';
 import { localize } from '#/locale';
-import { Colors } from '#/options/colors';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const run = (effect: Effect.Effect<void>): void => {
+    Effect.runFork(Effect.ignoreCause(effect, { log: 'Warn' }));
+};
+
+const show = Effect.gen(function* () {
+    const colors = yield* Effect.promise(() => browser.storage.sync.get<Record<string, string>>(Colors));
+    document.querySelectorAll('input').forEach((input) => {
+        Object.assign(input, { value: colors[input.name] });
+    });
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-localize(document);
+localize();
+run(show);
+
+browser.storage.sync.onChanged.addListener(() => {
+    run(show);
+});
 
 document.addEventListener('change', ({ target }) => {
     if (target instanceof HTMLInputElement) {
-        Colors.choose({ [target.name]: target.value }).pipe(Effect.ignore({ log: 'Warn' }), Effect.runFork);
+        run(Effect.promise(() => browser.storage.sync.set({ [target.name]: target.value })));
     }
 });
 
 document.addEventListener('reset', (event) => {
     event.preventDefault();
-    Colors.reset.pipe(Effect.ignore({ log: 'Warn' }), Effect.runFork);
+    run(Effect.promise(() => browser.storage.sync.clear()));
 });
-
-Colors.changes.pipe(
-    Stream.runForEach((colors) =>
-        Effect.sync(() => {
-            Struct.keys(colors).forEach((name) => {
-                const input = document.querySelector<HTMLInputElement>(`[name="${name}"]`);
-                if (input !== null) {
-                    input.value = colors[name];
-                }
-            });
-        }),
-    ),
-    Effect.ignore({ log: 'Warn' }),
-    Effect.runFork,
-);

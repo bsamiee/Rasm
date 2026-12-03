@@ -5,38 +5,73 @@
     syntax: '*';
 }
 
+@property --count {
+    inherits: true;
+    initial-value: 1;
+    syntax: '<integer>';
+}
+
+/* --- [GEOMETRY] --------------------------------------------------------------------- */
+
+@function --fit(--stack <length>) returns <integer> {
+    result: max(1, round(down, (min(960px, 100cqi) - 2 * var(--edge) - 2 * var(--stack) + var(--gap)) / (var(--card-inline) + var(--gap)), 1));
+}
+
+@function --over(--count <integer>) returns <integer> {
+    result: sign(max(0, var(--count) - --fit(0px)));
+}
+
+@function --flat(--count <integer>) returns <integer> {
+    result: calc(var(--count) + --over(var(--count)) * (--fit(var(--stack)) - var(--count)));
+}
+
+@function --span(--flat <integer>) returns <length> {
+    result: calc(var(--flat) * (var(--card-inline) + var(--gap)) - var(--gap));
+}
+
 /* --- [THEME] ------------------------------------------------------------------------ */
 
 :root,
 :host > [popover] {
-    /* --- [GEOMETRY] */
+    /* --- [SIZES] */
 
     --card-inline: 196px;
     --card-block: 122.5px;
     --pad: 20px;
     --gap: 14px;
+    --edge: 14px;
     --tray-block: calc(var(--card-block) + 2 * var(--pad));
-    --tray-radius: 38px;
     --bar-inline: min(660px, 100% - 32px);
     --bar-block: 58px;
-    --bar-radius: 22px;
     --top: max(16px, 38% - (var(--tray-block) + var(--gap) + var(--bar-block)) / 2);
     --bar-top: calc(var(--top) + var(--tray-block) + var(--gap));
 
+    /* --- [STACK] */
+
+    --tilt: 66deg;
+    --perspective: 640px;
+    --lean: 22.36px;
+    --size: 0.9;
+    --shrink: 0.07;
+    --across: calc(var(--card-inline) / 2 * cos(var(--tilt)));
+    --depth: calc(var(--card-inline) / 2 * sin(var(--tilt)) / var(--perspective));
+    --near: calc(var(--across) / (1 - var(--depth)));
+    --far: calc(var(--across) / (1 + var(--depth)));
+    --first: calc(var(--gap) + (var(--near) + var(--far)) * var(--size));
+    --stack: calc(var(--first) + 2 * var(--lean));
+
     /* --- [MATERIAL] */
 
-    --fill: 0.15;
-    --frost: 0.3;
+    --dark: if(media(prefers-color-scheme: dark): 1; else: 0);
+    --fill: calc(0.29 - 0.14 * var(--dark));
     --ink: light-dark(oklch(22.7% 0.0133 285deg), oklch(97.8% 0.0083 107deg));
     --line: light-dark(oklch(0% 0 0deg / 0.13), oklch(100% 0 0deg / 0.17));
     --lift: light-dark(oklch(100% 0 0deg / 0.6), oklch(100% 0 0deg / 0.12));
     --shadow: oklch(0% 0 0deg / 0.17);
     --halo: 0 0 2px light-dark(oklch(100% 0 0deg / 0.45), oklch(0% 0 0deg / 0.4)), 0 0 10px light-dark(oklch(100% 0 0deg / 0.55), oklch(0% 0 0deg / 0.55));
-    --solid: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 97.37% 0.0095 h), oklch(from var(--seed) 18% 0.03 h)), light-dark(oklch(from var(--seed) 93.38% 0.0234 h), oklch(from var(--seed) 28% 0.065 calc(h + 7.6))));
-    --material: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 97% 0.02 h / calc(var(--fill) + 0.14)), oklch(from var(--seed) 15% 0.04 h / var(--fill))), light-dark(oklch(from var(--seed) 89% 0.075 h / calc(var(--fill) + 0.14)), oklch(from var(--seed) 30% 0.105 calc(h + 7.6) / var(--fill))));
-    --wash: blur(30px) saturate(1.7) brightness(calc(1 + var(--frost) / 2.5)) contrast(0.75);
-    --dim: blur(30px) saturate(1.8) brightness(calc(1 - var(--frost)));
-    --backdrop: if(media(prefers-color-scheme: dark): var(--dim); else: var(--wash));
+    --material: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 97% 0.02 h / var(--fill)), oklch(from var(--seed) 15% 0.04 h / var(--fill))), light-dark(oklch(from var(--seed) 89% 0.075 h / var(--fill)), oklch(from var(--seed) 30% 0.105 calc(h + 7.6) / var(--fill))));
+    --backdrop: blur(30px) saturate(calc(1.7 + 0.1 * var(--dark))) brightness(calc(1.12 - 0.42 * var(--dark))) contrast(calc(0.75 + 0.25 * var(--dark)));
+    --base: transparent;
 
     /* --- [MOTION] */
 
@@ -45,19 +80,19 @@
     color-scheme: light dark;
 
     &[data-incognito] {
-        --wash: var(--dim);
+        --dark: 1;
 
         color-scheme: dark;
     }
 
-    @media (prefers-contrast: more), (forced-colors: active) {
-        --line: CanvasText;
-        --solid: Canvas;
-    }
-
     @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
         --halo: none;
-        --material: var(--solid);
         --backdrop: none;
+        --base: Canvas;
+    }
+
+    @media (prefers-contrast: more), (forced-colors: active) {
+        --line: CanvasText;
+        --material: none;
     }
 }

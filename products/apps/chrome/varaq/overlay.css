@@ -12,6 +12,7 @@
     block-size: auto;
     padding: 0;
     margin: 0;
+    container-type: size;
     overflow: clip;
     background: transparent;
     border: 0;
@@ -19,11 +20,11 @@
         display var(--fade) allow-discrete,
         overlay var(--fade) allow-discrete;
 
-    &[data-state='pending'] {
+    &[inert] {
         visibility: hidden;
     }
 
-    &:popover-open:not([data-state='pending']) {
+    &:popover-open:not([inert]) {
         --fade: 160ms linear(0, 0 44%, 0.5 72%, 1);
         --opacity: 1;
     }
@@ -31,19 +32,18 @@
     &::before,
     &::after,
     iframe {
+        position: absolute;
         opacity: var(--opacity);
         transition: opacity var(--fade);
     }
 
     &::before,
     &::after {
-        position: absolute;
         inset-inline: 0;
         z-index: -1;
-        box-sizing: border-box;
         margin-inline: auto;
         content: '';
-        background: var(--material);
+        background: var(--material) var(--base);
         corner-shape: squircle;
         box-shadow:
             inset 0 0 0 1px var(--line),
@@ -54,26 +54,20 @@
 
     &::before {
         inset-block-start: var(--top);
-        inline-size: var(--tray, auto);
+        inline-size: calc(--span(--flat(var(--count))) + 2 * var(--edge) + 2 * --over(var(--count)) * var(--stack));
         block-size: var(--tray-block);
-        border-radius: var(--tray-radius);
-
-        @media (prefers-reduced-motion: no-preference) {
-            transition:
-                opacity var(--fade),
-                inline-size 220ms var(--ease);
-        }
+        border-radius: 38px;
     }
 
     &::after {
         inset-block-start: var(--bar-top);
         inline-size: var(--bar-inline);
         block-size: var(--bar-block);
-        border-radius: var(--bar-radius);
+        border-radius: 22px;
     }
 
     iframe {
-        display: block;
+        inset: 0;
         inline-size: 100%;
         block-size: 100%;
         border: 0;
