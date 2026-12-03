@@ -69,8 +69,8 @@ impl Report {
             let indent = "  ".repeat(depth);
             let shown = rows.iter().filter(|row| row.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, row)| {
                 let head = row.head.join(" ");
-                let heading = iter::chain(Some(head.as_str()).filter(|part| !part.is_empty()), row.value.as_deref()).join(": ");
-                let summary = iter::once(heading.as_str()).chain(row.facts.iter().map(String::as_str)).filter(|part| !part.is_empty()).join(", ");
+                let heading = iter::chain(Some(head.as_str()), row.value.as_deref().map(str::trim_end)).filter(|part| !part.is_empty()).join(": ");
+                let summary = iter::once(heading.as_str()).chain(row.facts.iter().map(|fact| fact.trim_end())).filter(|part| !part.is_empty()).join(", ");
                 let call = row.call.as_ref().map(ToString::to_string);
                 let text = iter::chain(Some(summary.as_str()).filter(|part| !part.is_empty()), call.as_deref()).join(" - ");
                 let line = Some(text.lines().join(&format!("\n{indent}  "))).filter(|joined| !joined.is_empty()).map(|joined| format!("{indent}{joined}"));
