@@ -23,8 +23,9 @@ const loads = (root: string) => readFileSync(join(root, LOADS), 'utf-8').length;
 
 const targets = (graph: ProjectGraph) => Object.fromEntries(Object.values(graph.nodes).map(({ name, data }) => [name, data.targets]));
 
-const hashed = async (workspace: Workspace, graph: ProjectGraph, project: string) =>
-    (await workspace.planned({ ...graph, externalNodes: Object.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0' } }])) }, project, 'test--vitest')).files;
+const external = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Object.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
+
+const hashed = async (workspace: Workspace, graph: ProjectGraph, project: string) => (await workspace.planned(external(graph), project, 'test--vitest')).files;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -196,5 +197,28 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
         const [a, b] = await Promise.all([hashed(workspace, graph, 'a'), hashed(workspace, graph, 'b')]);
 
         expect([a.includes('vitest.config.ts'), a.includes('packages/b/loaded.ts'), b.includes('packages/b/loaded.ts')]).toStrictEqual([true, false, true]);
+    });
+});
+
+describe('test--vitest hashes the output files of the codegen tasks it depends on', () => {
+    it.for([
+        { case: 'the JSON a codegen target writes', edited: 'libs/lib/generated/data.json', changes: true },
+        { case: 'an ignored file no target writes', edited: 'libs/lib/scratch/data.json', changes: false },
+    ])('changes the hash ($changes) after editing $case', async ({ edited, changes }, { workspace }) => {
+        const before = await workspace
+            .write({
+                ...ROOT,
+                '.gitignore': 'generated\nscratch\n',
+                'libs/lib/package.json': '{"name":"lib","nx":{"targets":{"codegen--data":{"command":"echo","outputs":["{projectRoot}/generated"]}}}}',
+                'libs/lib/generated/data.json': '{"rows":1}\n',
+                'libs/lib/scratch/data.json': '{"rows":1}\n',
+                'libs/lib/vitest.config.ts': 'export default {};\n',
+            })
+            .graph({ createNodes });
+        const first = await workspace.hashed(external(before), 'lib', 'test--vitest');
+
+        const after = await workspace.write({ [edited]: '{"rows":2}\n' }).graph({ createNodes });
+
+        expect((await workspace.hashed(external(after), 'lib', 'test--vitest')) !== first).toBe(changes);
     });
 });
