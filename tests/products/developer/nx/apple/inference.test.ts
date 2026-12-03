@@ -183,8 +183,8 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         expect(graph.dependencies['Tool']).toStrictEqual([{ source: 'Tool', target: 'Provider-Package', type: 'implicit' }]);
     });
 
-    it('links each product to its qualified package and hashes only the source of local products it uses, even for a product named constructor', async ({ workspace }) => {
-        const product = 'constructor';
+    it('links each product to the package its reference names and hashes the sources of the local products it uses alone', async ({ workspace }) => {
+        const product = 'Shared';
         const graph = await workspace
             .write({
                 'packages/consumer/Package.swift': `${TOOLS}let package = Package(name: "Consumer", dependencies: [.package(name: "MyProvider", path: "../provider-one"), .package(path: "../provider-two"), .package(url: "https://example.org/remote", from: "1.0.0")], targets: [.target(name: "Tool", dependencies: [.product(name: "${product}", package: "MyProvider")]), .target(name: "RemoteTool", dependencies: [.product(name: "${product}", package: "remote")])])\n`,

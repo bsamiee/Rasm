@@ -30,16 +30,11 @@
     },
     "nx": {
         "targets": {
-            "bootstrap--nx-apple": {
+            "build--mise": {
                 "command": "mise deps install nx-apple",
-                "cache": false,
                 "outputs": [
-                    "{projectRoot}/dist/out/Products/Release/nx-apple-analyzer"
-                ]
-            },
-            "pack--pnpm": {
-                "dependsOn": [
-                    "bootstrap--nx-apple"
+                    "{projectRoot}/dist/out/Products/Release/nx-apple-analyzer",
+                    "{projectRoot}/dist/out/Products/Release/nx-apple-analyzer.hash"
                 ]
             }
         }

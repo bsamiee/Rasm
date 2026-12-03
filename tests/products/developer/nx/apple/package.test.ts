@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { execute } from '@rasm/nx-apple/executors/package';
 import { it } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
@@ -27,9 +27,7 @@ describe('package', () => {
 
         expect({
             success,
-            files: readdirSync(unpacked, { recursive: true, withFileTypes: true })
-                .map((entry) => relative(unpacked, join(entry.parentPath, entry.name)))
-                .toSorted(),
+            files: readdirSync(unpacked, { recursive: true, encoding: 'utf-8' }).toSorted(),
         }).toStrictEqual({
             success: true,
             files: ['Viewer.app', 'Viewer.app/Contents', 'Viewer.app/Contents/Info.plist', 'Viewer.app/Contents/MacOS', 'Viewer.app/Contents/MacOS/Viewer'],

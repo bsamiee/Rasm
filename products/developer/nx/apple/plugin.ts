@@ -4,7 +4,7 @@ import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputs
 import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, workspaceDataDirectory } from '@nx/devkit/internal';
 import { aggregated, anchored, caching, inferring, inside, joined, linking, manifested, type Verbs, within } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import which from 'which';
 import { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, RESOLVED, Shipped, sources, swift } from '#/swift-package';
 import { analyzer, BUILDER, CORE, Options, type Part, templated } from '#/targets';
@@ -45,62 +45,70 @@ const current = Effect.fnUntraced(function* (workspaceRoot: string, binary: stri
     );
 });
 
-const analyze = Effect.fnUntraced(function* (workspaceRoot: string, options: Options, files: readonly string[], containers: readonly string[], native: Option.Option<{ readonly developer: Option.Option<string>; readonly compiled: Result.Result<string, string>; readonly xcconfig: Option.Option<string> }>) {
+const analyze = Effect.fnUntraced(function* (
+    workspaceRoot: string,
+    options: Options,
+    { files, manifests, containers }: Record<'files' | 'manifests' | 'containers', readonly string[]>,
+    native: Option.Option<{ readonly developer: Option.Option<string>; readonly compiled: Result.Result<string, string>; readonly xcconfig: Option.Option<string> }>,
+) {
     const fs = yield* FileSystem.FileSystem;
     const paths = new Set(files);
-    const manifests = files.filter((file) => basename(file) === MANIFEST);
-    const info = yield* Effect.when(Effect.result(spawned(['swift', '-print-target-info'], { cwd: workspaceRoot })), Effect.succeed(manifests.length > 0)).pipe(Effect.map(Option.flatMap(Result.getSuccess)));
     const unsupported = files.filter((file) => basename(file) === 'project.pbxproj' && !paths.has(join(dirname(file), 'project.xcproj')));
     const markers = new Map(containers.map((file) => [dirname(file), file] as const));
     const marker = (container: string) => markers.get(container) ?? container;
-    const [listed, unreadable] = yield* Effect.partition(
-        Option.isSome(info) ? manifests : [],
-        (file) =>
-            spawned(['swift', 'package', '--package-path', dirname(file), '--experimental-skip-acquiring-lock', 'describe', '--type', 'json'], { cwd: workspaceRoot }).pipe(
-                Effect.flatMap(Schema.decodeEffect(Described)),
-                Effect.mapBoth({ onFailure: (error): [string, Error] => [file, error], onSuccess: (manifest) => ({ file, root: dirname(file), manifest }) }),
+    const listed = Effect.fnUntraced(function* (file: string) {
+        const root = dirname(file);
+        const shown = (...argv: readonly string[]) => Effect.map(swift(workspaceRoot, root)(...argv), (at) => relative(workspaceRoot, at.trim()));
+        const packaged = fs.readFileString(join(workspaceRoot, root, PACKAGED)).pipe(
+            Effect.flatMap(Schema.decodeEffect(Shipped)),
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ files: [] })),
+        );
+        const read = yield* Effect.all(
+            {
+                manifest: Effect.flatMap(spawned(['swift', 'package', '--package-path', root, '--experimental-skip-acquiring-lock', 'describe', '--type', 'json'], { cwd: workspaceRoot }), Schema.decodeEffect(Described)),
+                declared: Declared.read(workspaceRoot, root),
+                debug: shown('build', '--show-bin-path'),
+                release: shown('build', '--configuration', 'release', '--show-bin-path'),
+                shipped: packaged,
+            },
+            { concurrency: 'unbounded', mode: 'result' },
+        );
+        const {
+            manifest,
+            declared,
+            shipped: { files: shipped },
+            ...bins
+        } = yield* Effect.fromResult(Result.all(read));
+        const held = (named: (module: string) => string) => {
+            const expected = manifest.targets.map((module) => [module.name, join(root, module.path, named(module.name))] as const);
+            return Effect.filter(expected, ([, at]) => fs.exists(join(workspaceRoot, at)), { concurrency: 'unbounded' }).pipe(Effect.map(Record.fromEntries));
+        };
+        const [plists, entitled] = yield* Effect.all([held(() => INFO), held((module) => `${module}${ENTITLEMENTS}`)], { concurrency: 'unbounded' });
+        return { file, root, manifest, declared, bins, shipped, plists, entitled } satisfies Package;
+    });
+    const [info, [readable, failed], analysis] = yield* Effect.all(
+        [
+            Effect.when(Effect.option(spawned(['swift', '-print-target-info'], { cwd: workspaceRoot })), Effect.succeed(Array.isReadonlyArrayNonEmpty(manifests))).pipe(Effect.map(Option.flatten)),
+            Effect.partition(manifests, (file) => Effect.mapError(listed(file), (error): [string, Error] => [file, error]), { concurrency: 'unbounded' }),
+            Effect.transposeOption(
+                Option.map(native, ({ developer, compiled }) =>
+                    Effect.fromOption(developer).pipe(
+                        Effect.flatMap((path) => fs.stat(join(path, 'usr', 'bin', 'xcodebuild'))),
+                        Effect.mapError(() => 'xcodebuild is absent on this host'),
+                        Effect.andThen(Effect.fromResult(compiled)),
+                        Effect.flatMap((at) => spawned([at, 'analyze', ...containers], { cwd: workspaceRoot })),
+                        Effect.flatMap(Schema.decodeEffect(Analyzed)),
+                        Effect.catchTag('SchemaError', ({ message }) => Effect.fail(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
+                        Effect.result,
+                    ),
+                ),
             ),
+        ],
         { concurrency: 'unbounded' },
     );
-    const packages = yield* Effect.forEach(
-        listed,
-        Effect.fnUntraced(function* (swiftPackage: Pick<Package, 'file' | 'root' | 'manifest'>) {
-            const held = (named: (module: string) => string) => {
-                const expected = swiftPackage.manifest.targets.map((module) => [module.name, join(swiftPackage.root, module.path, named(module.name))] as const);
-                return Effect.filter(expected, ([, at]) => fs.exists(join(workspaceRoot, at))).pipe(Effect.map(Record.fromEntries));
-            };
-            const [plists, entitled] = yield* Effect.all([held(() => INFO), held((module) => `${module}${ENTITLEMENTS}`)]);
-            const { files: shipped } = yield* fs.readFileString(join(workspaceRoot, swiftPackage.root, PACKAGED)).pipe(
-                Effect.flatMap(Schema.decodeEffect(Shipped)),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ files: [] })),
-            );
-            const shown = (...argv: readonly string[]) => Effect.map(swift(workspaceRoot, swiftPackage.root)(...argv), (at) => relative(workspaceRoot, at.trim()));
-            const { declared, ...bins } = yield* Effect.all(
-                {
-                    debug: shown('build', '--show-bin-path'),
-                    release: shown('build', '--configuration', 'release', '--show-bin-path'),
-                    declared: Declared.read(workspaceRoot, swiftPackage.root),
-                },
-                { concurrency: 'unbounded' },
-            );
-            return { ...swiftPackage, bins, plists, entitled, declared, shipped } satisfies Package;
-        }),
-    );
+    const [packages, unreadable] = Option.isSome(info) ? ([readable, failed] as const) : ([[], []] as const);
     const described = new Map(packages.map((swiftPackage) => [resolve(workspaceRoot, swiftPackage.root), swiftPackage] as const));
     const local = (at: string) => Option.fromUndefinedOr(described.get(resolve(workspaceRoot, at)));
-    const missingXcodebuild = Function.constant('xcodebuild is absent on this host');
-    const analysis = yield* Effect.transposeOption(
-        Option.map(native, ({ developer, compiled }) =>
-            Effect.fromOption(developer, missingXcodebuild).pipe(
-                Effect.flatMap((path) => Effect.mapError(fs.stat(join(path, 'usr', 'bin', 'xcodebuild')), missingXcodebuild)),
-                Effect.andThen(Effect.fromResult(compiled)),
-                Effect.flatMap((at) => spawned([at, 'analyze', ...containers], { cwd: workspaceRoot })),
-                Effect.flatMap(Schema.decodeEffect(Analyzed)),
-                Effect.catchTag('SchemaError', ({ message }) => Effect.fail(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
-                Effect.result,
-            ),
-        ),
-    );
     const [reasons, errors] = Array.partition(Option.toArray(Option.flatMap(analysis, Result.getFailure)), (failure) => (Predicate.isString(failure) ? Result.succeed(failure) : Result.fail(failure)));
     const analyzed = Option.getOrElse(Option.flatMap(analysis, Result.getSuccess), () => Analyzed.make({ containers: [], failures: {} }));
     const workspaces = analyzed.containers.filter((container) => basename(marker(container.path)) === 'contents.xcworkspacedata');
@@ -154,11 +162,10 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, options: Opt
         };
         return { file, technology: Array.headNonEmpty(technologies), project, tools: Array.map(group, (part) => part.tools).reduce(joined) };
     });
-    const roots = new Set(merged.map(({ project }) => project.root));
     return {
         graph: {
             projects: merged,
-            edges: packages.flatMap((swiftPackage) => packageEdges(swiftPackage, described, covered)).filter(({ source, target }) => roots.has(source) && roots.has(target)),
+            edges: packages.flatMap((swiftPackage) => packageEdges(swiftPackage, described, covered)),
             buildFiles: Record.fromIterableWith(xcode, ([container, part]) => [part.root, container.buildFiles]),
         } satisfies Graph,
         failures: [...broken, ...Record.collect(conflicts, (root, group): [string, Error] => [Array.headNonEmpty(group).file, new Cause.UnknownError(group, `${root} holds projects named ${group.map((part) => part.name).join(' and ')}`)])],
@@ -192,29 +199,30 @@ const createNodes: CreateNodes = [
         const files = process.platform === HOST ? [...matched, ...(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [MANIFESTS])))].toSorted() : [];
         const containers = files.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && extname(dirname(dirname(file))) !== '.xcodeproj'));
         const manifests = files.filter((file) => basename(file) === MANIFEST);
-        const [developer, driver] = yield* Effect.all(
+        const [developer, driver, xcode] = yield* Effect.all(
             [
                 Effect.when(
                     Effect.option(Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), FileSystem.FileSystem.use((fs) => fs.readLink('/var/db/xcode_select_link')), Effect.map(spawned(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())])),
-                    Effect.succeed(manifests.length > 0 || containers.length > 0),
+                    Effect.succeed(Array.isReadonlyArrayNonEmpty(manifests) || Array.isReadonlyArrayNonEmpty(containers)),
                 ).pipe(Effect.map(Option.flatten)),
                 Effect.when(
                     Effect.promise(() => which('swift', { nothrow: true })),
-                    Effect.succeed(manifests.length > 0),
+                    Effect.succeed(Array.isReadonlyArrayNonEmpty(manifests)),
                 ).pipe(Effect.map(Option.flatMap(Option.fromNullOr))),
+                Effect.when(
+                    Effect.all(
+                        {
+                            compiled: Effect.result(Effect.mapError(analyzer, ({ message }) => message)),
+                            xcconfig: Config.option(Config.String('XCODE_XCCONFIG_FILE')),
+                        },
+                        { concurrency: 'unbounded' },
+                    ),
+                    Effect.succeed(Array.isReadonlyArrayNonEmpty(containers)),
+                ),
             ],
             { concurrency: 'unbounded' },
         );
-        const xcode = yield* Effect.when(
-            Effect.all(
-                {
-                    compiled: Effect.result(Effect.mapError(analyzer, ({ message }) => message)),
-                    xcconfig: Config.option(Config.String('XCODE_XCCONFIG_FILE')),
-                },
-                { concurrency: 'unbounded' },
-            ),
-            Effect.succeed(containers.length > 0),
-        ).pipe(Effect.map(Option.map((native) => ({ ...native, developer }))));
+        const native = Option.map(xcode, (held) => ({ ...held, developer }));
         const compiled = xcode.pipe(Option.map(Struct.get('compiled')), Option.flatMap(Result.getSuccess));
         yield* Effect.forEach(Option.toArray(Option.filter(compiled, (binary) => within(relative(workspaceRoot, binary)))), (binary) => current(workspaceRoot, binary), { discard: true });
         const stamps = [
@@ -233,16 +241,19 @@ const createNodes: CreateNodes = [
         });
         const read = yield* pass.recall(
             FILES,
-            Effect.map(analyze(workspaceRoot, settings, files, containers, xcode), (analysis) => ({ ...analysis, sources: READ })),
+            Effect.map(analyze(workspaceRoot, settings, { files, manifests, containers }, native), (analysis) => ({ ...analysis, sources: READ })),
         );
         const built = Record.collect(read.graph.buildFiles, (root, held) => held.map((at) => ({ source: root, at }))).flat();
         yield* link(workspaceRoot, ({ projects }) => Array.match(built, { onEmpty: () => read.graph.edges, onNonEmpty: (held) => [...read.graph.edges, ...produced(projects, held)] }));
         const anchor = anchored(workspaceRoot);
-        const [placed, unread] = yield* Effect.partition(read.graph.projects, ({ file, technology, project, tools }) =>
-            Effect.mapBoth(manifested(workspaceRoot, project.root), {
-                onFailure: (error): [string, Error] => [file, error],
-                onSuccess: (stated) => ({ file, project: { ...project, targets: aggregated(tools, stated, technology, anchor, project.targets) } }),
-            }),
+        const [placed, unread] = yield* Effect.partition(
+            read.graph.projects,
+            ({ file, technology, project, tools }) =>
+                Effect.mapBoth(manifested(workspaceRoot, project.root), {
+                    onFailure: (error): [string, Error] => [file, error],
+                    onSuccess: (stated) => ({ file, project: { ...project, targets: aggregated(tools, stated, technology, anchor, project.targets) } }),
+                }),
+            { concurrency: 'unbounded' },
         );
         const results = Record.collect(Array.groupBy(placed, Struct.get('file')), (file, group) => [file, { projects: Record.fromIterableWith(group, ({ project }) => [project.root, project] as const) }] as const);
         const failures = [...read.failures, ...unread];

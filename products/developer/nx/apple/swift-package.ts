@@ -41,7 +41,8 @@ class Declared extends Schema.Struct({
     targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, exclude: Listed, dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })) })),
 })
     .annotate({
-        description: 'The targets of swift package dump-package in the order the manifest declares them, with the type and exclude rows of each, the files and folders inside a target folder SwiftPM never compiles, where swift package describe omits the rows and orders targets by name',
+        description:
+            'Rows swift package describe omits or reorders, as swift package dump-package reports them: each target in manifest order with its type, its exclude rows of files and folders inside its folder SwiftPM never compiles, and the package each product dependency names, and each local package dependency with its identity, its path, and the name a product reference matches in place of the identity',
     })
     .pipe(Schema.fromJsonString, Schema.Opaque<Declared>()) {
     static readonly read = (workspaceRoot: string, root: string) => Effect.flatMap(swift(workspaceRoot, root)('package', 'dump-package'), Schema.decodeEffect(Declared));
@@ -55,16 +56,16 @@ const swift =
     (...argv: readonly string[]) =>
         spawned(['swift', ...argv, '--package-path', root, '--experimental-skip-acquiring-lock'], { cwd: workspaceRoot });
 
-const locals = ({ declared }: Package, described: ReadonlyMap<string, Package>) =>
-    declared.dependencies.flatMap(({ fileSystem }) => fileSystem?.flatMap(({ identity, path, nameForTargetDependencyResolutionOnly }) => Array.fromNullishOr(described.get(path)).map((held) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), held }))) ?? []);
+const locals = ({ dependencies }: Declared, described: ReadonlyMap<string, Package>) =>
+    dependencies.flatMap(({ fileSystem }) => fileSystem?.flatMap(({ identity, path, nameForTargetDependencyResolutionOnly }) => Array.fromNullishOr(described.get(path)).map((held) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), held }))) ?? []);
 
-const productsOf = ({ declared }: Package, linked: ReturnType<typeof locals>) => {
+const productsOf = ({ targets }: Declared, linked: ReturnType<typeof locals>) => {
     const named = Map.groupBy(
         linked.flatMap(({ key, held }) => held.manifest.products.map((product) => ({ key, held, product }))),
         ({ product }) => product.name,
     );
     const qualified = new Map(
-        declared.targets.map(
+        targets.map(
             ({ name, dependencies }) =>
                 [
                     name,
@@ -82,10 +83,9 @@ const productsOf = ({ declared }: Package, linked: ReturnType<typeof locals>) =>
         });
 };
 
-const modules = ({ manifest }: Package) => manifest.targets.filter(({ name, type }) => !Schema.is(Tests)(type) && name !== manifest.name);
+const modules = ({ name: named, targets }: Described) => targets.filter(({ name, type }) => !Schema.is(Tests)(type) && name !== named);
 
-const sources = (local: Package, described: ReadonlyMap<string, Package>, products: Option.Option<readonly string[]>): readonly string[] => {
-    const { root, manifest, declared } = local;
+const sources = ({ root, manifest, declared }: Package, described: ReadonlyMap<string, Package>, products: Option.Option<readonly string[]>): readonly string[] => {
     const indexed = new Map(manifest.targets.map(({ name }, index) => [name, index] as const));
     const excluded = new Map(declared.targets.map(({ name, exclude }) => [name, exclude] as const));
     const graph = Graph.fromSnapshot({
@@ -95,8 +95,8 @@ const sources = (local: Package, described: ReadonlyMap<string, Package>, produc
     });
     const linked = Option.map(products, (names) => new Set(manifest.products.filter(({ name }) => names.includes(name)).flatMap(({ targets }) => targets)));
     const reached = graph.pipe(Graph.dfs({ start: Graph.findNodes(graph, ({ name }) => Option.match(linked, { onNone: () => true, onSome: (held) => held.has(name) })) }), Graph.values, Array.fromIterable);
-    const dependencies = locals(local, described);
-    const used = reached.flatMap(productsOf(local, dependencies));
+    const dependencies = locals(declared, described);
+    const used = reached.flatMap(productsOf(declared, dependencies));
     return [
         ...reached.flatMap((module) => [join('{workspaceRoot}', root, module.path, '**/*'), ...(excluded.get(module.name) ?? []).flatMap((row) => [row, join(row, '**/*')].map((path) => `!${join('{workspaceRoot}', root, module.path, path)}`))]),
         ...[MANIFEST, 'Package@swift-*.swift', RESOLVED, '.swiftpm/configuration/*.json'].map((file) => join('{workspaceRoot}', root, file)),
@@ -182,7 +182,7 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
             reset: [['swift', 'package', '--package-path', root, 'reset']],
             description: `Removes the build folder of ${manifest.name} with swift package clean, and under configuration cache removes the build folder whole, dependency checkouts and repositories included, with swift package reset`,
         },
-        ...modules(local).map((module) => ({ module: module.name, name: module.name, at: join(root, module.path), own: Record.empty<string, Verbs[string]>(), swept: [], reset: [], description: undefined })),
+        ...modules(manifest).map((module) => ({ module: module.name, name: module.name, at: join(root, module.path), own: Record.empty<string, Verbs[string]>(), swept: [], reset: [], description: undefined })),
     ].map(({ module, name, at, own, swept, reset, description }): Part => {
         const product = Option.fromUndefinedOr(products.get(module));
         const signing = Option.getOrUndefined(Option.zipWith(product, Record.get(entitled, module), (_, entitlements) => ({ entitlements })));
@@ -240,23 +240,20 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
 };
 
 const packageEdges = (local: Package, described: ReadonlyMap<string, Package>, owners: ReadonlyMap<Package, Part>): readonly RawProjectGraphDependency[] => {
-    const { file, manifest } = local;
+    const { file, manifest, declared } = local;
     const root = (held: Package) => owners.get(held)?.root ?? held.root;
     const project = (held: Package) => {
-        const paths = new Map(modules(held).map(({ name, path }) => [name, join(held.root, path)] as const));
+        const paths = new Map(modules(held.manifest).map(({ name, path }) => [name, join(held.root, path)] as const));
         return (module: string) => paths.get(module) ?? root(held);
     };
     const own = project(local);
-    const linked = locals(local, described);
-    const productLinks = productsOf(local, linked);
-    const roots = new Map(linked.map(({ held }) => [held, project(held)] as const));
+    const linked = locals(declared, described);
+    const productLinks = productsOf(declared, linked);
     return Array.dedupeWith(
         [
             ...linked.map(({ held }): RawProjectGraphDependency => ({ source: root(local), target: root(held), type: DependencyType.static, sourceFile: file })),
-            ...manifest.targets.flatMap((module) =>
-                [...module.target_dependencies.map(own), ...productLinks(module).flatMap(({ held, product }) => Array.fromNullishOr(roots.get(held)).flatMap((at) => product.targets.map(at)))].map((target): RawProjectGraphDependency => ({ source: own(module.name), target, type: DependencyType.implicit })),
-            ),
-        ].filter(({ source, target }) => source !== target),
+            ...manifest.targets.flatMap((module) => [...module.target_dependencies.map(own), ...productLinks(module).flatMap(({ held, product }) => product.targets.map(project(held)))].map((target): RawProjectGraphDependency => ({ source: own(module.name), target, type: DependencyType.implicit }))),
+        ],
         (left, right) => left.source === right.source && left.target === right.target,
     );
 };

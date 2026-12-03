@@ -57,7 +57,7 @@ describe('release-publish', () => {
         expect(log).toHaveBeenCalledWith('Would publish the Sparkle feed of Relay.dmg for Relay-v1.0.0 through generate_appcast and cf r2 objects put');
     });
 
-    it('uploads the generated feed using the Cloudflare CLI on PATH', async ({ workspace, tagged }) => {
+    it('signs the feed under the release asset prefix and uploads it to the SUFeedURL path through the bin the cf package declares', async ({ workspace, tagged }) => {
         const archive = 'Relay/build/Relay/Relay.xcarchive';
         const graph = await tagged(
             {
@@ -75,8 +75,8 @@ describe('release-publish', () => {
             generate_appcast: String.raw`printf '%s\n' "$4" > appcast-prefix
 /bin/cat > appcast-key
 printf '%s\n' '<rss />' > "$6"`,
-            cf: String.raw`printf '%s\n' "$@" > r2-args
-/bin/cat "$8" > r2-body`,
+            node: String.raw`printf '%s\n' "$@" > r2-args
+/bin/cat "$9" > r2-body`,
         });
         vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'fixture-key');
         vi.stubEnv('SPARKLE_FEED_BUCKET', 'feeds');
@@ -89,7 +89,7 @@ printf '%s\n' '<rss />' > "$6"`,
             key: 'fixture-key',
             prefix: 'https://github.com/example/relay/releases/download/Relay-v1.0.0/',
             body: '<rss />',
-            args: ['r2', 'objects', 'put', 'apple/relay/appcast.xml', '--bucket-name', 'feeds', '--file', expect.stringMatching(/\/appcast\.xml$/u), '--content-type', 'application/xml'],
+            args: [expect.stringMatching(/\/node_modules\/cf\/bin\/cf$/u), 'r2', 'objects', 'put', 'apple/relay/appcast.xml', '--bucket-name', 'feeds', '--file', expect.stringMatching(/\/appcast\.xml$/u), '--content-type', 'application/xml'],
         });
     });
 
