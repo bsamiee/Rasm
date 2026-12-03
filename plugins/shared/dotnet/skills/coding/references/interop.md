@@ -11,19 +11,21 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 |  [01]   | `--language c --std c17`                               | Parses each header as C17, where the default is C++                  |
 |  [02]   | `--additional -ffreestanding`                          | Reads `stddef.h` and `stdint.h` from clang's resource directory      |
 |  [03]   | `--additional --target=<triple>`                       | Parses for the library's target, whatever the host                   |
-|  [04]   | `--resource-directory <dir>`                           | Replaces the search for a clang of the generator's own LLVM major    |
-|  [05]   | `--include-directory <dir>`                            | Resolves the interface headers other headers include                 |
-|  [06]   | `--config types=unix`                                  | Takes Unix type defaults, where the default follows the host         |
-|  [07]   | `--config codegen=<level>`                             | Targets a .NET level, `default` its current LTS and `latest` its STS |
-|  [08]   | `--generate disable-runtime-marshalling`               | Asks for `[assembly: DisableRuntimeMarshalling]`                     |
-|  [09]   | `--generate helper-types`                              | Writes `NativeTypeNameAttribute` and assembly attributes             |
-|  [10]   | `--generate generated-code=type`                       | Marks each generated type `[GeneratedCode]` in place of the assembly |
-|  [11]   | `--generate macro-bindings`                            | Writes a value macro as a C# constant typed by its value             |
-|  [12]   | `--generate enum-member-type-name=false`               | Strips the enumeration's name (`NativeStatus.Success`)               |
-|  [13]   | `--generate file-scoped-namespaces`                    | Writes `namespace <name>;`                                           |
-|  [14]   | `--exclude <Name> --remap <Name>=<Type>`               | Binds an aggregate or mask to a managed type of its layout           |
-|  [15]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class of entries, the library               |
-|  [16]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                           |
+|  [04]   | `--additional -Werror`                                 | Makes each clang warning an error                                    |
+|  [05]   | `--resource-directory <dir>`                           | Replaces the search for a clang of the generator's own LLVM major    |
+|  [06]   | `--include-directory <dir>`                            | Resolves the interface headers other headers include                 |
+|  [07]   | `--config types=unix`                                  | Takes Unix type defaults, where the default follows the host         |
+|  [08]   | `--config codegen=<level>`                             | Targets a .NET level, `default` its current LTS and `latest` its STS |
+|  [09]   | `--generate disable-runtime-marshalling`               | Asks for `[assembly: DisableRuntimeMarshalling]`                     |
+|  [10]   | `--generate helper-types`                              | Writes `NativeTypeNameAttribute` and assembly attributes             |
+|  [11]   | `--generate generated-code=type`                       | Marks each generated type `[GeneratedCode]` in place of the assembly |
+|  [12]   | `--generate macro-bindings`                            | Writes a value macro as a C# constant typed by its value             |
+|  [13]   | `--generate enum-member-type-name=false`               | Strips the enumeration's name (`NativeStatus.Success`)               |
+|  [14]   | `--generate file-scoped-namespaces`                    | Writes `namespace <name>;`                                           |
+|  [15]   | `--log exclusions`                                     | Prints each declaration no binding holds                             |
+|  [16]   | `--exclude <Name> --remap <Name>=<Type>`               | Binds an aggregate or mask to a managed type of its layout           |
+|  [17]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class of entries, the library               |
+|  [18]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                           |
 
 - Entries become `[DllImport("<library>", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]` over blittable types
 - `size_t` becomes `nuint`, and a function pointer field becomes `delegate* unmanaged[Cdecl]<...>`
@@ -31,6 +33,9 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 - Generated structs remapped to a managed type pass unconverted only where both state one layout in every release a product loads in
 - ClangSharp passes clang `-Wno-pragma-once-outside-header`, as each header is its parse's main file
 - Headers holding a clang error are skipped, and each binding warning adds one to the generator's exit code
+- Clang warnings print with exit code 0 unless `-Werror` makes them errors
+- Variadic functions are left out under `disable-runtime-marshalling` with exit code 0, and `--log exclusions` alone prints `by config option` for each
+- Remap rows no declaration matches print nothing, so a build compares each row's name with its headers
 - Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
 - On macOS its `libclang.dylib` names Homebrew's `libzstd.1.dylib` by path, and `DYLD_FALLBACK_LIBRARY_PATH` names a folder holding another copy
 - `dyld` searches that folder by leaf name, as the generator's ad hoc signature sets no hardened runtime

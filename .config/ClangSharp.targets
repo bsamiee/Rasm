@@ -40,7 +40,7 @@
             <Output TaskParameter="ConsoleOutput" ItemName="_BindingToolVersion" />
         </Exec>
         <ItemGroup>
-            <_BindingArgument Include="@(_BindingSet->'--language%0Ac%0A--std%0Ac17%0A--additional%0A-ffreestanding%0A--additional%0A--target=arm64-apple-macos%0A--resource-directory%0A$(_BindingResources)%0A--config%0Atypes=unix%0A--generate%0Ahelper-types%0A--generate%0Agenerated-code=type')" KeepMetadata="MethodClassName" />
+            <_BindingArgument Include="@(_BindingSet->'--language%0Ac%0A--std%0Ac17%0A--additional%0A-ffreestanding%0A--additional%0A--target=arm64-apple-macos%0A--additional%0A-Werror%0A--resource-directory%0A$(_BindingResources)%0A--config%0Atypes=unix%0A--generate%0Ahelper-types%0A--generate%0Agenerated-code=type%0A--log%0Aexclusions')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('LibraryPath')->'--generate%0Adisable-runtime-marshalling')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->'--generate%0Aenum-member-type-name=false%0A--generate%0Afile-scoped-namespaces')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('IncludeDirectory')->'--include-directory%0A%(IncludeDirectory)')" KeepMetadata="MethodClassName" />
@@ -54,9 +54,16 @@
             <_BindingArgument Include="@(_BindingSet->WithMetadataValue('Access', 'Public')->'--without-access-specifier%0ANative*Attribute')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(BindingRemap->HasMetadata('Attribute')->'--with-attribute%0A%(Identity)=%(Attribute)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingInput Include="%(_BindingSet.IncludeDirectory)/*.h" MethodClassName="%(_BindingSet.MethodClassName)" Condition="'%(_BindingSet.IncludeDirectory)' != ''" />
+            <_BindingDeclaration Include="@(BindingHeader);@(_BindingInput)" />
             <_BindingInput Include="@(_BindingSet->'$(IntermediateOutputPath)%(Identity).rsp')" KeepMetadata="MethodClassName" />
             <FileWrites Include="@(_BindingSet->'$(IntermediateOutputPath)%(Identity).rsp')" />
         </ItemGroup>
+        <ItemGroup>
+            <_BindingName Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(_BindingDeclaration.FullPath)')), '\W+', ';'))))" KeepDuplicates="false" />
+            <_BindingStale Include="@(BindingRemap->'%(Declaration)')" />
+            <_BindingStale Remove="@(_BindingName)" />
+        </ItemGroup>
+        <Error Condition="'@(_BindingStale)' != ''" Text="$(MSBuildProjectName) states BindingRemap rows of declarations no header states: @(_BindingStale, ', ')" />
         <WriteLinesToFile File="$(IntermediateOutputPath)%(_BindingArgument.MethodClassName).rsp" Lines="@(_BindingToolVersion->'# %(Identity)');@(_BindingArgument)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
@@ -64,7 +71,7 @@
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
         </PropertyGroup>
-        <Exec Command="$(_BindingGenerator) &quot;@$(IntermediateOutputPath)$(_BindingClass).rsp&quot; --output &quot;$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+        <Exec Command="$(_BindingGenerator) &quot;@$(IntermediateOutputPath)$(_BindingClass).rsp&quot; --output &quot;$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
         <Move SourceFiles="$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)$(_BindingClass).g.cs" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)$(_BindingClass).g.cs" />

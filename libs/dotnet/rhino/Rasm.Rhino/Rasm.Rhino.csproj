@@ -110,7 +110,7 @@
         <BindingRemap Include="Point3d" Declaration="RasmRhinoPoint" />
         <BindingRemap Include="Vector3d" Declaration="RasmRhinoVector" />
         <BindingRemap Include="Transform" Declaration="RasmRhinoXform" />
-        <BindingRemap Include="Point2f;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox" Declaration="RasmRhino%(Identity)" />
+        <BindingRemap Include="Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox" Declaration="RasmRhino%(Identity)" />
         <BindingRemap Include="System.Drawing.Point" Declaration="RasmRhinoScreenPoint" />
         <BindingRemap Include="System.Drawing.Rectangle" Declaration="RasmRhinoViewportRectangle" />
         <BindingRemap Include="System.Drawing.SizeF" Declaration="RasmRhinoSize2f" />
