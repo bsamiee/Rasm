@@ -102,11 +102,10 @@ extension NSWorkspace {
                     if finished || reported || state.is(\.failed) || state[case: \.running]?.asking.isEmpty == false { break }
                 }
                 finishing.invalidate()
-                if creates, instance.application.isHidden {
+                if creates, let requested = await watch.reveal() {
                     let (shown, showing) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
                     let observation = instance.application.observe(\.isHidden, options: [.initial, .new]) { _, change in showing.yield(change.newValue == false) }
                     let expired = AsyncTimerSequence(interval: clock.now.duration(to: ends), clock: clock).prefix(1).map { _ in false }
-                    let requested: Bool = instance.application.unhide()
                     let unhidden: Bool = await merge(shown.filter(\.self), expired).first { _ in true } ?? false
                     observation.invalidate()
                     if !unhidden { output.yield(.failed(failure: ApplicationFailure(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused))) }

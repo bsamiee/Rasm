@@ -87,6 +87,7 @@ package actor InstanceObserver {
     private var reordered: Bool = false
     private var lowered: Set<CGWindowID> = []
     private var stepWindows: Set<CGWindowID> = []
+    private var revealing: Bool = false
     private var quitSent: Bool = false
     private var windowsChanged: Bool = false
     private var rows: [InstanceState.Window] = []
@@ -788,6 +789,8 @@ package actor InstanceObserver {
         let now: (active: Bool, hidden: Bool) = (instance.application.isActive, instance.application.isHidden)
         if now.active != activation.active { emit(.frontmost(active: now.active)) }
         if now.hidden != activation.hidden { emit(.hidden(hidden: now.hidden)) }
+        if revealing, now.hidden { _ = instance.application.unhide() }
+        revealing = revealing && !now.hidden && !now.active
         activation = now
         if marked.values.contains(where: { names in names.contains(.titleChanged) }) { windowUpdates.continuation.yield() }
         let read = Result { () throws(ApplicationFailure) -> InstanceState.Activity in
@@ -991,6 +994,11 @@ package actor InstanceObserver {
         let seen: Void? = if ahead { () } else { try await next({ (change: InstanceEvent.Change) -> Void? in change[case: \.frontmost] == true ? () : nil }, in: activations, clock: clock) }
         guard seen != nil else { throw ApplicationFailure(subject: subject, reason: .noChangeSeen) }
         return .forward
+    }
+
+    func reveal() -> Bool? {
+        revealing = !instance.application.isHidden
+        return revealing ? nil : instance.application.unhide()
     }
 
     package func consent() async {
