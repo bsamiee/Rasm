@@ -127,12 +127,8 @@ const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, {
     };
     return [
         ...Option.toArray(engine),
-        ...read
-            .filter(({ tagged, images }) => tagged || !Record.isEmptyRecord(images))
-            .map(({ file, tagged, images }): CreateNodesResultArray[number] => [
-                file,
-                { projects: { [posix.dirname(file)]: { root: posix.dirname(file), ...(tagged && { tags: ['host:docker'] }), ...(!Record.isEmptyRecord(images) && { targets: aggregated({ upgrade: { [ENGINE]: { ...upgrade, options: { images } } } }, ENGINE, anchor) }) } } },
-            ]),
+        ...read.filter(({ tagged }) => tagged).map(({ file }): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { tags: ['host:docker'] } } }]),
+        ...read.filter(({ images }) => !Record.isEmptyRecord(images)).map(({ file, images }): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { targets: aggregated({ upgrade: { [ENGINE]: { ...upgrade, options: { images } } } }, ENGINE, anchor) } } }]),
     ];
 });
 
