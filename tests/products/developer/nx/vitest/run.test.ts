@@ -11,6 +11,7 @@ import { it } from '#/installed';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
+const REFUSAL = 'Vitest received --browser flag, but no project had a browser configuration.';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -100,6 +101,16 @@ describe('test--vitest runs', () => {
 
         expect(result).toStrictEqual({ success: false });
     });
+
+    it('prints the reason Vitest refuses to start a task run outside a batch', async ({ workspace }) => {
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': passing }).graph({ createNodes });
+        const log = vi.spyOn(console, 'log');
+
+        const result = await execute({ ...(await targetOptions(Test, graph, 'a', 'test--vitest')), __unparsed__: ['--browser'] }, workspace.context(graph, 'a', 'test--vitest'));
+
+        expect(result).toStrictEqual({ success: false });
+        expect(log).toHaveBeenCalledWith(expect.stringContaining(REFUSAL));
+    });
 });
 
 describe('batched test--vitest tasks', () => {
@@ -150,5 +161,28 @@ describe('batched test--vitest tasks', () => {
         const after = vi.getRealSystemTime();
         expect(results).toStrictEqual({ 'a:test--vitest': spanned(before, after), 'b:test--vitest': spanned(before, after) });
         expect([(results['a:test--vitest']?.endTime ?? 0) - (results['a:test--vitest']?.startTime ?? 0) >= 300, (results['a:test--vitest']?.startTime ?? 0) > (results['b:test--vitest']?.startTime ?? Infinity)]).toStrictEqual([true, true]);
+    });
+
+    it('fails every task of a run Vitest refuses to start, each with the reason Vitest gives', async ({ workspace }) => {
+        const holds = "import { expect, test } from 'vitest';\n\ntest('holds', () => expect(1).toBe(1));\n";
+        const graph = await workspace
+            .write({
+                ...ROOT,
+                'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
+                'packages/a/package.json': '{"name":"a","type":"module"}',
+                'packages/a/a.test.ts': holds,
+                'packages/b/package.json': '{"name":"b","type":"module"}',
+                'packages/b/b.test.ts': holds,
+            })
+            .graph({ createNodes });
+        const tasks = taskGraph(graph, ['a', 'b'], ['test--vitest']);
+        const inputs = Record.map(await batchInputs(Test, graph, tasks), (options) => ({ ...options, __unparsed__: ['--browser'] }));
+
+        const results = await Array.fromAsync(batch(tasks, inputs, {}, workspace.context(graph, 'a', 'test--vitest')));
+
+        expect(results.map(({ task, result: { success, terminalOutput } }) => [task, success, terminalOutput.includes(REFUSAL)])).toStrictEqual([
+            ['a:test--vitest', false, true],
+            ['b:test--vitest', false, true],
+        ]);
     });
 });
