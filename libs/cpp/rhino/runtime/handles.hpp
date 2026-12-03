@@ -36,8 +36,7 @@ public:
     template <std::invocable<RasmRhinoHandle> Make>
         requires std::convertible_to<std::invoke_result_t<Make, RasmRhinoHandle>, std::expected<Value, Refusal>>
     auto add(Make make) -> std::expected<RasmRhinoHandle, Refusal> {
-        return reserve().and_then([this, &make](std::uint32_t index) {
-            const RasmRhinoHandle handle = handle_at(index);
+        return reserve().and_then([this, &make](RasmRhinoHandle handle) {
             return std::expected<Value, Refusal>{std::invoke(std::move(make), handle)}
                 .transform([this, handle](Value&& value) noexcept {
                     slots_[handle.index].value.emplace(std::move(value));
@@ -63,11 +62,7 @@ public:
     }
 
     auto take(RasmRhinoHandle handle) noexcept -> std::expected<Value, Refusal> {
-        return find(handle).transform([this, handle](Value& found) noexcept {
-            Value taken = std::move(found);
-            vacate(handle.index);
-            return taken;
-        });
+        return find(handle).transform([this, handle](Value&) noexcept { return *vacate(handle.index); });
     }
 
     auto remove(RasmRhinoHandle handle) noexcept -> std::expected<void, Refusal> {
@@ -85,35 +80,32 @@ private:
     struct Slot {
         std::optional<Value> value;
         std::uint32_t generation{1U};
+        std::optional<std::uint32_t> next;
     };
 
     auto handle_at(std::uint32_t index) const noexcept -> RasmRhinoHandle { return {.index = index, .generation = slots_[index].generation, .pool = serial_}; }
 
-    auto reserve() -> std::expected<std::uint32_t, Refusal> {
-        if (!vacant_.empty()) {
-            const std::uint32_t index = vacant_.back();
-            vacant_.pop_back();
-            return index;
+    auto reserve() -> std::expected<RasmRhinoHandle, Refusal> {
+        if (!free_ && std::in_range<std::uint32_t>(slots_.size())) {
+            slots_.emplace_back();
+            free_ = static_cast<std::uint32_t>(slots_.size() - 1);
         }
-        if (!std::in_range<std::uint32_t>(slots_.size())) {
-            return std::unexpected{Refusal::OutOfRange};
-        }
-        slots_.emplace_back();
-        return static_cast<std::uint32_t>(slots_.size() - 1);
+        const std::optional<std::uint32_t> index = std::exchange(free_, free_ ? slots_[*free_].next : std::nullopt);
+        return index ? std::expected<RasmRhinoHandle, Refusal>{handle_at(*index)} : std::unexpected{Refusal::OutOfRange};
     }
 
-    auto vacate(std::uint32_t index) noexcept -> void {
-        Slot& slot = slots_[index];
-        slot.value.reset();
-        slot.generation += 1U;
-        if (slot.generation != std::numeric_limits<std::uint32_t>::max()) {
-            vacant_.push_back(index);
+    auto vacate(std::uint32_t index) noexcept -> std::optional<Value> {
+        slots_[index].generation += 1U;
+        std::optional<Value> taken = std::exchange(slots_[index].value, std::nullopt);
+        if (slots_[index].generation != std::numeric_limits<std::uint32_t>::max()) {
+            slots_[index].next = std::exchange(free_, index);
         }
+        return taken;
     }
 
     std::uint32_t serial_;
     std::vector<Slot> slots_;
-    std::vector<std::uint32_t> vacant_;
+    std::optional<std::uint32_t> free_;
 };
 
 }

@@ -689,7 +689,7 @@ auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoS
 
 auto notify(const display::List& list, RasmRhinoDisplayEvent event) -> void {
     const std::vector<double> values = currents_of(list);
-    list.registration.tell(with_values(event, values));
+    list.registration.ask(with_values(event, values));
 }
 
 auto drop(display::List& list, std::span<Hold> held, std::optional<void*&> replacement, display::Clock::time_point now) -> RasmRhinoStatus {

@@ -21,8 +21,8 @@ auto post(Work work) -> void {
     auto* const main = CFRunLoopGetMain();
     const Work* const held = std::make_unique<const Work>(std::move(work)).release();
     CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
-      const std::unique_ptr<const Work> owned{held};
-      std::invoke(*owned);
+        const std::unique_ptr<const Work> owned{held};
+        std::invoke(*owned);
     });
     CFRunLoopWakeUp(main);
 }
@@ -86,7 +86,7 @@ public:
         timer_.reset((__bridge_retained CFRunLoopTimerRef)[NSTimer timerWithTimeInterval:delay.count()
                                                                                  repeats:NO
                                                                                    block:^(NSTimer* _Nonnull) {
-                                                                                     std::invoke(*held);
+                                                                                       std::invoke(*held);
                                                                                    }]);
         CFRunLoopAddTimer(CFRunLoopGetMain(), timer_.get(), kCFRunLoopCommonModes);
     }

@@ -24,7 +24,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Ending = auto (*)(RasmRhinoSession& session, RasmRhinoHandle handle) -> RasmRhinoStatus;
+using Release = auto (*)(RasmRhinoSession& session, RasmRhinoHandle handle) -> RasmRhinoStatus;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ auto open_session(std::uint64_t interface_digest, const ON_UUID& product) -> std
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-constexpr auto endings = std::to_array<Ending>({
+constexpr auto releases = std::to_array<Release>({
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(display::release(*session.display, handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.input->release(handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.events->release(handle)); },
@@ -66,7 +66,7 @@ extern "C" void rasm_rhino_close(RasmRhinoSession* session) noexcept { Protected
 
 extern "C" RasmRhinoStatus rasm_rhino_release(RasmRhinoSession* session, RasmRhinoHandle handle) noexcept {
     return std::ranges::fold_left(
-        endings, RasmRhinoStatusMismatched, [session, handle](RasmRhinoStatus answer, Ending ending) { return answer == RasmRhinoStatusMismatched ? ending(*session, handle) : answer; });
+        releases, RasmRhinoStatusMismatched, [session, handle](RasmRhinoStatus answer, Release release) { return answer == RasmRhinoStatusMismatched ? release(*session, handle) : answer; });
 }
 
 }

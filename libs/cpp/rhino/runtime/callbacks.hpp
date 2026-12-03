@@ -4,6 +4,7 @@
 #include <memory>
 #include <type_traits>
 
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 
 namespace rasm::rhino {
@@ -29,18 +30,16 @@ public:
     template <typename Event>
         requires Answering<Callbacks, Event>
     auto ask(const Event& event) const -> RasmRhinoStatus {
+        const ProtectedRegion region;
         return callbacks_.on(std::shared_ptr{context_}.get(), &event);
-    }
-
-    template <typename Event>
-        requires Answering<Callbacks, Event>
-    auto tell(const Event& event) const -> void {
-        callbacks_.on(std::shared_ptr{context_}.get(), &event);
     }
 
 private:
     Callbacks callbacks_;
     std::shared_ptr<void> context_;
 };
+
+template <Releasing Callbacks>
+Registration(Callbacks) -> Registration<Callbacks>;
 
 }

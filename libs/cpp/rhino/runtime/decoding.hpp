@@ -63,7 +63,7 @@ Correspondence(Row<Encoded, Decoded>, Rest...) -> Correspondence<Encoded, Decode
 // --- [HOST_ANSWERS]
 
 template <typename Value>
-constexpr auto present(Value* _Nullable found, Refusal refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Refusal> {
+constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Refusal refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Refusal> {
     return found == nullptr ? std::unexpected{refusal} : std::expected<std::reference_wrapper<Value>, Refusal>{*found};
 }
 
@@ -72,7 +72,7 @@ constexpr auto require(bool holds, Refusal refusal) noexcept -> std::expected<vo
 // --- [ELEMENTS]
 
 template <typename Element>
-auto elements_of(const Element* _Nullable first, std::size_t count) noexcept -> std::expected<std::span<const Element>, Refusal> {
+auto elements_of(const Element* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<const Element>, Refusal> {
     if (count != 0 && first == nullptr) {
         return std::unexpected{Refusal::Invalid};
     }

@@ -11,7 +11,6 @@
 #include <memory>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -23,9 +22,6 @@
 namespace rasm::rhino {
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-template <typename Unit, typename Code>
-using Conversion = auto(int, const Unit*, int, Code*, int, unsigned int*, unsigned int, ON__UINT32, const Unit**) -> int;
 
 template <typename Interface, typename Sdk>
 concept SameLayout = sizeof(Interface) == sizeof(Sdk) && alignof(Interface) == alignof(Sdk) && std::is_trivially_copyable_v<Interface>;
@@ -74,29 +70,25 @@ auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection
     }
 }
 
-template <std::ranges::sized_range Range, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity>
-auto simple_array_of(const Range& range, Projection projection = {}) {
-    ON_SimpleArray<std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>>> array;
+template <std::ranges::sized_range Range,
+          std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity,
+          typename Element = std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>>>
+auto simple_array_of(const Range& range, Projection projection = {}) -> ON_SimpleArray<Element> {
+    ON_SimpleArray<Element> array;
     assign_range(array, range, projection);
     return array;
 }
 
 // --- [TEXT]
 
-template <typename Unit, typename Code>
-auto transcoded(Conversion<Unit, Code>& convert, std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
-    const auto into = [&convert, units](std::span<Code> codes) {
-        const ON_UnicodeErrorParameters& masked = ON_UnicodeErrorParameters::MaskErrors;
+inline auto utf16_of(const ON_wString& text) -> std::vector<std::uint16_t> {
+    const auto into = [&text, &masked = ON_UnicodeErrorParameters::MaskErrors](std::span<std::uint16_t> codes) {
         return static_cast<std::size_t>(
-            std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr), 0));
+            std::max(ON_ConvertWideCharToUTF16(0, text.Array(), text.Length(), codes.data(), static_cast<int>(codes.size()), nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr), 0));
     };
-    std::vector<Code> codes(into({}));
+    std::vector<std::uint16_t> codes(into({}));
     codes.resize(into(codes));
     return codes;
-}
-
-inline auto utf16_of(const ON_wString& text) -> std::vector<std::uint16_t> {
-    return transcoded(ON_ConvertUTF32ToUTF16, transcoded(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
 }
 
 // --- [SCALARS]
@@ -123,7 +115,7 @@ auto cast(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std
 }
 
 template <std::derived_from<ON_Geometry> Derived>
-auto geometry_of(const void* lent) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
+auto geometry_of(const void* lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
     return cast<Derived>(*static_cast<const ON_Geometry*>(lent));
 }
 

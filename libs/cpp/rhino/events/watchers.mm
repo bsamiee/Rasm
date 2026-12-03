@@ -374,7 +374,7 @@ private:
 
     auto announce(const Event& event) const -> void {
         if (const std::optional<Registration<RasmRhinoEventWatcherCallbacks>> told = registration()) {
-            told->tell(event.encode({}));
+            told->ask(event.encode({}));
         }
     }
 };

@@ -2,13 +2,19 @@
 
 #include <unistd.h>
 
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <iterator>
+#include <limits>
 #include <memory>
+#include <ranges>
 #include <source_location>
-#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -45,8 +51,12 @@ auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) 
 }
 
 [[noreturn, gnu::cold]] inline auto verbose_abort(std::string_view message, const std::source_location site = std::source_location::current()) noexcept -> void {
-    const std::string line = std::string{site.file_name()} + ':' + std::to_string(site.line()) + ": rasm-rhino: " + message + '\n';
-    ::write(STDERR_FILENO, line.data(), line.size());
+    std::array<char, std::numeric_limits<std::uint_least32_t>::digits10 + 1> digits{};
+    const std::to_chars_result number = std::to_chars(std::to_address(digits.begin()), std::to_address(digits.end()), site.line());
+    const std::array<std::string_view, 6> parts{site.file_name(), ":", std::string_view{std::to_address(digits.begin()), number.ptr}, ": rasm-rhino: ", message, "\n"};
+    std::array<char, 1024> line{};
+    const auto copied = std::ranges::copy(parts | std::views::join | std::views::take(line.size()), line.begin());
+    ::write(STDERR_FILENO, line.data(), static_cast<std::size_t>(std::ranges::distance(line.begin(), copied.out)));
     std::abort();
 }
 
