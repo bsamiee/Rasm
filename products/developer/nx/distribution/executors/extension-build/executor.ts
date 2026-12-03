@@ -5,6 +5,7 @@ import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor, spawned, toml, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Option, Path, Record, Result, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import type { ChildProcess } from 'effect/process';
 import { BUILDER, EXTENSION } from '#/host-packages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -37,7 +38,7 @@ const Locked = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const uv = (args: readonly string[], cwd: string) => spawned(['uv', '--color', 'never', ...args], { cwd, stdout: 'pipe' });
+const uv = (args: readonly string[], cwd: string, options: ChildProcess.CommandOptions = {}) => spawned(['uv', '--color', 'never', ...args], { cwd, ...options });
 
 const locked = (args: readonly string[], cwd: string) =>
     uv(args, cwd).pipe(
@@ -135,7 +136,7 @@ const execute = executor(Build, function* ({ outputPath: folder, operation, __un
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const { root } = (yield* Effect.flatMap(Effect.fromNullishOr(context.projectName), (project) => Effect.fromNullishOr(context.projectGraph.nodes[project]))).data;
     yield* {
-        check: spawned(['uv', '--color', 'never', ...BUILDER, 'validate', root, ...words], { cwd: context.root, stdout: 'inherit' }),
+        check: uv([...BUILDER, 'validate', root, ...words], context.root, { stdout: 'inherit' }),
         build: Effect.gen(function* () {
             const text = yield* fs.readFileString(path.join(context.root, root, EXTENSION));
             const document = yield* toml(text, EXTENSION);
