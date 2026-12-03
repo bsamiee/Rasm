@@ -1,0 +1,451 @@
+@import '../theme.css';
+
+/* --- [PROPERTIES] ------------------------------------------------------------------- */
+
+@property --accent {
+    inherits: true;
+    syntax: '*';
+}
+
+@property --perspective {
+    inherits: true;
+    initial-value: 0;
+    syntax: '<length>';
+}
+
+@property --x {
+    inherits: false;
+    initial-value: 0;
+    syntax: '<length>';
+}
+
+@property --turn {
+    inherits: false;
+    initial-value: 0deg;
+    syntax: '<angle>';
+}
+
+@property --size {
+    inherits: false;
+    initial-value: 1;
+    syntax: '<number>';
+}
+
+@property --tier {
+    inherits: false;
+    initial-value: 0;
+    syntax: '<integer>';
+}
+
+/* --- [TOKENS] ----------------------------------------------------------------------- */
+
+:root {
+    --ring: light-dark(oklch(from var(--accent) min(l, 0.6) c h), oklch(from var(--accent) max(l, 0.7) c h));
+    --soft: oklch(from var(--ink) l c h / 0.88);
+    --card-fill: light-dark(oklch(100% 0 0deg), oklch(26.73% 0.0204 293.3deg));
+    --card-edge: light-dark(oklch(0% 0 0deg / 0.11), oklch(100% 0 0deg / 0.141));
+    --flip: 1;
+
+    overflow: clip;
+    color: var(--ink);
+    background: transparent;
+
+    &:dir(rtl) {
+        --flip: -1;
+    }
+
+    @media (prefers-contrast: more) {
+        --soft: var(--ink);
+        --card-fill: Canvas;
+        --card-edge: CanvasText;
+    }
+}
+
+/* --- [BASE] ------------------------------------------------------------------------- */
+
+*,
+::before,
+::after {
+    box-sizing: border-box;
+    min-inline-size: 0;
+}
+
+body {
+    margin: 0;
+    font: 400 0.8125rem / 1.3 system-ui;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+/* --- [STRIP] ------------------------------------------------------------------------ */
+
+#cards {
+    position: absolute;
+    inset-block-start: calc(var(--top) + var(--pad));
+    inset-inline: 0;
+    block-size: var(--card-block);
+    padding: 0;
+    margin: 0;
+    outline: none;
+    list-style-type: '';
+    isolation: isolate;
+}
+
+#none {
+    position: absolute;
+    inset-block-start: var(--top);
+    inset-inline: 0;
+    display: grid;
+    place-content: center;
+    block-size: var(--tray-block);
+    margin: 0;
+    font: 500 1rem / 1 system-ui;
+    text-box: trim-both cap alphabetic;
+    text-align: center;
+    text-shadow: var(--halo);
+}
+
+/* --- [CARD] ------------------------------------------------------------------------- */
+
+.card {
+    position: absolute;
+    inset: 0;
+    z-index: calc(-1 * var(--tier));
+    inline-size: var(--card-inline);
+    margin-inline: auto;
+    cursor: pointer;
+    transform: perspective(var(--perspective)) rotateY(calc(var(--turn) * var(--flip)));
+    scale: var(--size);
+    translate: calc(var(--x) * var(--flip));
+
+    &[aria-selected='true'] {
+        scale: 1.04;
+
+        .face {
+            outline: 2.5px solid var(--ring);
+            outline-offset: 4px;
+            border-color: transparent;
+        }
+    }
+
+    &[data-asleep] .face img {
+        opacity: 0.5;
+        filter: saturate(0.35);
+    }
+
+    &[data-place] :is(.badge, .title),
+    &[data-face='icon'] .badge,
+    &[data-face='shot'] .title {
+        display: none;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        transition-timing-function: var(--ease);
+        transition-duration: 260ms;
+        transition-property: transform, scale, translate;
+    }
+}
+
+.face,
+.badge,
+.marks > span,
+.asleep,
+.more {
+    background: var(--card-fill);
+    border: 1px solid var(--card-edge);
+}
+
+.face {
+    --shade: 0 8px 22px light-dark(oklch(15.94% 0.0413 282.9deg / 0.2), transparent), 0 10px 28px light-dark(transparent, oklch(0% 0 0deg / 0.4)), 0 2px 6px light-dark(oklch(15.94% 0.0413 282.9deg / 0.141), oklch(0% 0 0deg / 0.314));
+
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 16px;
+    corner-shape: squircle;
+    box-shadow: var(--shade);
+
+    .shot {
+        display: block;
+        inline-size: 100%;
+        block-size: 100%;
+        object-fit: cover;
+        object-position: top;
+    }
+
+    .icon {
+        inline-size: 32px;
+        block-size: 32px;
+    }
+
+    .title {
+        max-block-size: 2lh;
+        overflow: hidden;
+        font: 500 0.8125rem / 1.0625rem system-ui;
+        color: var(--soft);
+        overflow-wrap: anywhere;
+    }
+
+    [data-face='icon'] > & {
+        display: grid;
+        gap: 8px;
+        place-content: center;
+        justify-items: center;
+        padding-inline: 16px;
+        text-align: center;
+    }
+}
+
+.badge {
+    --shade: 0 2px 6px oklch(0% 0 0deg / 0.2);
+
+    position: absolute;
+    inset-block-end: -10px;
+    inset-inline-start: 12px;
+    display: grid;
+    place-items: center;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: 8px;
+    corner-shape: squircle;
+    box-shadow: var(--shade);
+
+    .icon {
+        inline-size: 17px;
+        block-size: 17px;
+    }
+}
+
+.marks {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: 8px;
+    display: flex;
+    gap: 4px;
+
+    > span {
+        display: grid;
+        place-items: center;
+        inline-size: 24px;
+        block-size: 24px;
+        border-radius: 8px;
+
+        &::before {
+            inline-size: 15px;
+            block-size: 15px;
+        }
+    }
+}
+
+.group,
+.asleep,
+.more {
+    position: absolute;
+    align-content: center;
+    padding-inline: 8px;
+    text-box: trim-both cap alphabetic;
+}
+
+.group {
+    --group-ink: oklch(100% 0 0deg);
+
+    inset-block-start: 8px;
+    inset-inline-start: 8px;
+    max-inline-size: 70%;
+    block-size: 24px;
+    padding-inline: 9px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font: 600 0.75rem / 1 system-ui;
+    color: var(--group-ink);
+    white-space: nowrap;
+    background: var(--group-fill);
+    border-radius: 8px;
+
+    &[data-color='grey'] {
+        --group-fill: oklch(49.79% 0.0094 253.9deg);
+    }
+
+    &[data-color='blue'] {
+        --group-fill: oklch(57.37% 0.1946 257.9deg);
+    }
+
+    &[data-color='red'] {
+        --group-fill: oklch(57.85% 0.2063 29.01deg);
+    }
+
+    &[data-color='yellow'] {
+        --group-fill: oklch(79.65% 0.1673 75.99deg);
+    }
+
+    &[data-color='green'] {
+        --group-fill: oklch(52.7% 0.141 148.4deg);
+    }
+
+    &[data-color='pink'] {
+        --group-fill: oklch(56.97% 0.225 352.4deg);
+    }
+
+    &[data-color='purple'] {
+        --group-fill: oklch(59.56% 0.25 303.9deg);
+    }
+
+    &[data-color='cyan'] {
+        --group-fill: oklch(53.09% 0.0904 202.8deg);
+    }
+
+    &[data-color='orange'] {
+        --group-fill: oklch(75.32% 0.1583 54.67deg);
+    }
+
+    &:is([data-color='yellow'], [data-color='orange']) {
+        --group-ink: oklch(24.79% 0.0058 271.2deg);
+    }
+}
+
+.asleep {
+    inset-block-end: 10px;
+    inset-inline-end: 10px;
+    block-size: 22px;
+    font: 500 0.6875rem / 1 system-ui;
+    color: var(--soft);
+    border-radius: 7px;
+}
+
+.more {
+    inset-block-end: 10px;
+    inset-inline-start: 10px;
+    min-inline-size: 34px;
+    block-size: 26px;
+    font: 650 0.8125rem / 1 system-ui;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    border-radius: 9px;
+
+    [data-place='end'] > & {
+        inset-inline: auto 10px;
+    }
+}
+
+/* --- [BAR] -------------------------------------------------------------------------- */
+
+#bar {
+    position: absolute;
+    inset-block-start: var(--bar-top);
+    inset-inline: 0;
+    inline-size: var(--bar-inline);
+    block-size: var(--bar-block);
+    margin-inline: auto;
+    white-space: nowrap;
+    text-shadow: var(--halo);
+
+    > * {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        block-size: 100%;
+        padding-inline: 18px 14px;
+        margin: 0;
+    }
+
+    :is(.title, .host, [data-message], #count) {
+        text-box: trim-both cap alphabetic;
+    }
+
+    :is(.title, .host) {
+        overflow-inline: clip;
+        text-overflow: ellipsis;
+    }
+
+    :is(.icon, [data-message], #count, kbd) {
+        flex: none;
+    }
+
+    .icon {
+        inline-size: 22px;
+        block-size: 22px;
+    }
+
+    .title {
+        font: 500 1.0625rem / 1.3 system-ui;
+    }
+
+    .host {
+        margin-inline-end: auto;
+        font: 400 1rem / 1.3 system-ui;
+        color: var(--soft);
+    }
+
+    :is([data-message], #count) {
+        font: 500 0.875rem / 1.3 system-ui;
+        font-variant-numeric: tabular-nums;
+        color: var(--soft);
+    }
+
+    [data-message] {
+        margin-inline-start: 6px;
+    }
+
+    kbd {
+        display: grid;
+        place-items: center;
+        min-inline-size: 26px;
+        block-size: 26px;
+        padding-inline: 6px;
+        font: 500 0.8125rem / 1 system-ui;
+        color: var(--soft);
+        border-radius: 8px;
+        corner-shape: squircle;
+        box-shadow: inset 0 0 0 1px var(--line);
+    }
+}
+
+#query {
+    all: unset;
+    flex: 1;
+    min-inline-size: 0;
+    font: 400 1.1875rem / 1.3 system-ui;
+    caret-color: var(--ring);
+}
+
+/* --- [GLYPHS] ----------------------------------------------------------------------- */
+
+:is(.pin, .audio, #field)::before {
+    content: '';
+    background: currentcolor;
+}
+
+.pin::before {
+    mask: url('@material-symbols/svg-400/rounded/keep.svg') center / contain no-repeat;
+}
+
+.audio::before {
+    mask: url('@material-symbols/svg-400/rounded/volume_up.svg') center / contain no-repeat;
+}
+
+#field::before {
+    flex: none;
+    inline-size: 22px;
+    block-size: 22px;
+    color: var(--soft);
+    mask: url('@material-symbols/svg-400/rounded/search.svg') center / contain no-repeat;
+}
+
+/* --- [FORCED_COLORS] ---------------------------------------------------------------- */
+
+@media (forced-colors: active) {
+    .card[aria-selected='true'] .face {
+        outline: 4px solid Highlight;
+    }
+
+    #bar kbd {
+        border: 1px solid CanvasText;
+    }
+
+    :is(.pin, .audio, #field)::before {
+        forced-color-adjust: none;
+        background: CanvasText;
+    }
+}

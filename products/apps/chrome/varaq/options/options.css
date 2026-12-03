@@ -1,0 +1,27 @@
+/* --- [OPTIONS] ---------------------------------------------------------------------- */
+
+:root {
+    color-scheme: light dark;
+}
+
+body {
+    margin: 1.25rem;
+    font: 0.8125rem / 1.5 system-ui;
+}
+
+form {
+    display: grid;
+    gap: 0.75rem;
+}
+
+label {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+    justify-content: space-between;
+}
+
+button {
+    justify-self: start;
+    font: inherit;
+}

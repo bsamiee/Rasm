@@ -1,0 +1,88 @@
+@import './theme.css';
+
+/* --- [SURFACE] ---------------------------------------------------------------------- */
+
+:host > [popover] {
+    --fade: 140ms cubic-bezier(0.4, 0, 1, 1);
+    --opacity: 0;
+
+    position: fixed;
+    inset: 0;
+    inline-size: auto;
+    block-size: auto;
+    padding: 0;
+    margin: 0;
+    overflow: clip;
+    background: transparent;
+    border: 0;
+    transition:
+        display var(--fade) allow-discrete,
+        overlay var(--fade) allow-discrete;
+
+    &[data-state='pending'] {
+        visibility: hidden;
+    }
+
+    &:popover-open:not([data-state='pending']) {
+        --fade: 160ms linear(0, 0 44%, 0.5 72%, 1);
+        --opacity: 1;
+    }
+
+    &::before,
+    &::after,
+    iframe {
+        opacity: var(--opacity);
+        transition: opacity var(--fade);
+    }
+
+    &::before,
+    &::after {
+        position: absolute;
+        inset-inline: 0;
+        z-index: -1;
+        box-sizing: border-box;
+        margin-inline: auto;
+        content: '';
+        background: var(--material);
+        corner-shape: squircle;
+        box-shadow:
+            inset 0 0 0 1px var(--line),
+            inset 0 1px var(--lift),
+            0 10px 34px var(--shadow);
+        backdrop-filter: var(--backdrop);
+    }
+
+    &::before {
+        inset-block-start: var(--top);
+        inline-size: var(--tray, auto);
+        block-size: var(--tray-block);
+        border-radius: var(--tray-radius);
+
+        @media (prefers-reduced-motion: no-preference) {
+            transition:
+                opacity var(--fade),
+                inline-size 220ms var(--ease);
+        }
+    }
+
+    &::after {
+        inset-block-start: var(--bar-top);
+        inline-size: var(--bar-inline);
+        block-size: var(--bar-block);
+        border-radius: var(--bar-radius);
+    }
+
+    iframe {
+        display: block;
+        inline-size: 100%;
+        block-size: 100%;
+        border: 0;
+    }
+
+    @media (forced-colors: active) {
+        &::before,
+        &::after {
+            border: 1px solid CanvasText;
+        }
+    }
+}

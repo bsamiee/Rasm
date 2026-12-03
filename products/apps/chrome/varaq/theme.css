@@ -1,0 +1,63 @@
+/* --- [PROPERTIES] ------------------------------------------------------------------- */
+
+@property --seed {
+    inherits: true;
+    syntax: '*';
+}
+
+/* --- [THEME] ------------------------------------------------------------------------ */
+
+:root,
+:host > [popover] {
+    /* --- [GEOMETRY] */
+
+    --card-inline: 196px;
+    --card-block: 122.5px;
+    --pad: 20px;
+    --gap: 14px;
+    --tray-block: calc(var(--card-block) + 2 * var(--pad));
+    --tray-radius: 38px;
+    --bar-inline: min(660px, 100% - 32px);
+    --bar-block: 58px;
+    --bar-radius: 22px;
+    --top: max(16px, 38% - (var(--tray-block) + var(--gap) + var(--bar-block)) / 2);
+    --bar-top: calc(var(--top) + var(--tray-block) + var(--gap));
+
+    /* --- [MATERIAL] */
+
+    --fill: 0.15;
+    --frost: 0.3;
+    --ink: light-dark(oklch(22.7% 0.0133 285deg), oklch(97.8% 0.0083 107deg));
+    --line: light-dark(oklch(0% 0 0deg / 0.13), oklch(100% 0 0deg / 0.17));
+    --lift: light-dark(oklch(100% 0 0deg / 0.6), oklch(100% 0 0deg / 0.12));
+    --shadow: oklch(0% 0 0deg / 0.17);
+    --halo: 0 0 2px light-dark(oklch(100% 0 0deg / 0.45), oklch(0% 0 0deg / 0.4)), 0 0 10px light-dark(oklch(100% 0 0deg / 0.55), oklch(0% 0 0deg / 0.55));
+    --solid: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 97.37% 0.0095 h), oklch(from var(--seed) 18% 0.03 h)), light-dark(oklch(from var(--seed) 93.38% 0.0234 h), oklch(from var(--seed) 28% 0.065 calc(h + 7.6))));
+    --material: linear-gradient(in oklab, light-dark(oklch(from var(--seed) 97% 0.02 h / calc(var(--fill) + 0.14)), oklch(from var(--seed) 15% 0.04 h / var(--fill))), light-dark(oklch(from var(--seed) 89% 0.075 h / calc(var(--fill) + 0.14)), oklch(from var(--seed) 30% 0.105 calc(h + 7.6) / var(--fill))));
+    --wash: blur(30px) saturate(1.7) brightness(calc(1 + var(--frost) / 2.5)) contrast(0.75);
+    --dim: blur(30px) saturate(1.8) brightness(calc(1 - var(--frost)));
+    --backdrop: if(media(prefers-color-scheme: dark): var(--dim); else: var(--wash));
+
+    /* --- [MOTION] */
+
+    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+    color-scheme: light dark;
+
+    &[data-incognito] {
+        --wash: var(--dim);
+
+        color-scheme: dark;
+    }
+
+    @media (prefers-contrast: more), (forced-colors: active) {
+        --line: CanvasText;
+        --solid: Canvas;
+    }
+
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+        --halo: none;
+        --material: var(--solid);
+        --backdrop: none;
+    }
+}
