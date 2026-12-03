@@ -76,16 +76,13 @@ it.effect('names the body line an error was built on when the body read its stac
 it.effect(
     'decodes the host module require resolves by name through the given schema, and refuses a name it resolves none for',
     Effect.fnUntraced(function* () {
-        yield* Effect.acquireRelease(
-            Effect.sync(() => {
-                vi.stubGlobal('require', (module: string) => (module === 'indesign' ? { app: { version: '21.2' } } : raising(new Error(`Cannot find module '${module}'`))));
-            }),
-            () => Effect.sync(() => vi.unstubAllGlobals()),
-        );
+        yield* Effect.sync(() => {
+            vi.stubGlobal('require', (module: string) => (module === 'indesign' ? { app: { version: '21.2' } } : raising(new Error(`Cannot find module '${module}'`))));
+        });
         const [loaded, refused] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.Never))]);
         assert.instanceOf(refused, HostError);
         assert.deepStrictEqual([loaded, refused.reason, refused.subject], [{ app: { version: '21.2' } }, { _tag: 'Refused' }, "require('photoshop')"]);
-    }, Effect.scoped),
+    }),
 );
 
 it.effect('streams the arguments of each host listener call and removes the listener it added once the stream ends', () =>
@@ -118,17 +115,13 @@ it.effect('streams the arguments of each host listener call and removes the list
 );
 
 it.effect('answers alert with undefined, confirm with false, and prompt with null inside an evaluated body, reaching no host dialog', () =>
-    Effect.acquireRelease(
-        Effect.sync(() => {
-            Record.toEntries(DIALOGS).forEach(([name, raise]) => {
-                vi.stubGlobal(name, raise);
-            });
-        }),
-        () => Effect.sync(() => vi.unstubAllGlobals()),
-    ).pipe(
+    Effect.sync(() => {
+        Record.toEntries(DIALOGS).forEach(([name, raise]) => {
+            vi.stubGlobal(name, raise);
+        });
+    }).pipe(
         Effect.andThen(UxpHost.execute({ root: {}, kinds: {} }, Evaluation.expression(ANSWERED, false))),
         Effect.map((result) => assert.deepStrictEqual(result, Option.some(5))),
-        Effect.scoped,
     ),
 );
 

@@ -75,10 +75,7 @@ const hosted = (accepts: boolean) => {
         added,
         completing,
         run: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-            Effect.acquireRelease(
-                Effect.sync(() => vi.stubGlobal('require', required)),
-                () => Effect.sync(() => vi.unstubAllGlobals()),
-            ).pipe(Effect.andThen(Effect.provide(effect, MediaEncoder.layer)), Effect.scoped),
+            Effect.sync(() => vi.stubGlobal('require', required)).pipe(Effect.andThen(Effect.provide(effect, MediaEncoder.layer)), Effect.scoped),
     };
 };
 
