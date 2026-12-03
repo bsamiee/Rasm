@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
+import { Cargo } from '@rasm/nx-cargo/executors/cargo';
 import { refused } from '@rasm/testing/errors';
-import { it, outputs, pathed } from '@rasm/testing/nx';
+import { it, outputs, pathed, targetOptions } from '@rasm/testing/nx';
 import { Effect, Predicate, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { cargo, shared, toolchain } from '#/fixtures';
@@ -209,6 +210,20 @@ describe('stored readings', () => {
         const graph = await workspace.graph(cargo);
 
         expect(outputs(graph, 'cli', 'build--cargo')).toStrictEqual(['elsewhere/debug/cli']);
+    });
+
+    it('reads the workspace again once RUSTUP_TOOLCHAIN names the toolchain by its folder, no file changing', async ({ workspace, onTestFinished }) => {
+        await workspace.write(crates).graph(cargo);
+        const folder = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot'], { encoding: 'utf-8' })).trim();
+        vi.stubEnv('RUSTUP_TOOLCHAIN', folder);
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+
+        const graph = await workspace.graph(cargo);
+
+        const { commands } = await targetOptions(Cargo, graph, 'cli', 'install--cargo');
+        expect(commands.map(({ args }) => args[0])).toStrictEqual([`+${folder}`]);
     });
 
     it('reads the workspace again once CLIPPY_CONF_DIR names another clippy folder over an unforced [env] row, no file changing', async ({ workspace, onTestFinished }) => {
