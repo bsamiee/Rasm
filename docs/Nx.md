@@ -26,8 +26,6 @@ Plugin rules, globs, `targetDefaults` rows, and what Nx does with each:
 - `dependsOn` entries naming projects, by name or pattern, warn "misconfigured" on each task they plan no dependency for
 - `dependsOn` strings of form `<project>:<target>` naming no project warn as a target name holding `:` no project holds
 - `^<target>` entries plan over graph edges alone and never warn, so one naming a target a platform lacks plans nothing there
-- Conformance reports each `dependsOn` entry resolving to no target, an exact `^` entry excepted
-- For each cached target with outputs, conformance requires a clean executor reachable from the project's `clean` target to list it
 
 ## [02]-[HASHING]
 
