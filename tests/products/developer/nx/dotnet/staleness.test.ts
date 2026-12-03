@@ -71,7 +71,7 @@ describe('analyzer build', () => {
     it('infers no MSBuild project where the analyzer is absent and launches nothing, warning once with the command that builds it', async ({ workspace, scratch }) => {
         const { logged, launches } = reporting(scratch('dotnet-reporting-'));
 
-        const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
+        const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
 
         expect([graph.nodes, launches(), warnings(logged).filter((line) => /MsbuildAnalyzer\.dll is absent, dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj --output \S+\/analyzer\/dist builds it$/u.test(line)).length]).toStrictEqual([{}, 0, 1]);
     });
