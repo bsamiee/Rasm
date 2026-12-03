@@ -2750,26 +2750,18 @@ dependencies = [
 name = "derang-tests"
 version = "0.0.0"
 dependencies = [
- "camino",
+ "backon",
+ "claims",
  "clap",
  "derang",
  "fs-err",
- "futures",
- "insta",
  "rasm-testing",
- "regex",
  "rmcp",
  "rstest",
- "serde",
  "serde_json",
- "serde_path_to_error",
  "strum 0.28.0",
  "sysinfo",
- "tempfile",
- "thiserror 2.0.21",
  "tokio",
- "url",
- "uuid",
 ]
 
 [[package]]
@@ -5893,25 +5885,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "insta"
-version = "1.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b67d3d2e287e4b86c10b3f3b641033d1f89b74bdb39d05f34952e2b9a6fe21cd"
-dependencies = [
- "console",
- "globset",
- "once_cell",
- "pest",
- "pest_derive",
- "regex",
- "serde",
- "similar",
- "strip-ansi-escapes",
- "tempfile",
- "walkdir",
-]
-
-[[package]]
 name = "instability"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7114,11 +7087,11 @@ name = "mcp-muxer-tests"
 version = "0.0.0"
 dependencies = [
  "backon",
- "camino",
+ "claims",
  "clap",
  "fs-err",
  "futures",
- "http",
+ "itertools 0.15.0",
  "jiff 1.1.0",
  "mcp-muxer",
  "nix",
@@ -7129,15 +7102,12 @@ dependencies = [
  "rasm-testing",
  "reqwest",
  "rmcp",
- "rstest",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_path_to_error",
  "sysinfo",
- "thiserror 2.0.21",
  "tokio",
- "tokio-util",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -10472,14 +10442,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "claims",
- "clap",
- "fs-err",
  "futures",
- "nonempty-collections",
- "opentelemetry-semantic-conventions",
- "rasm-cli",
  "rasm-mcp",
- "rasm-telemetry",
  "rasm-testing",
  "rmcp",
  "rstest",
@@ -10490,8 +10454,6 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -12564,12 +12526,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
-name = "similar"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
-
-[[package]]
 name = "simplecss"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12936,15 +12892,6 @@ dependencies = [
  "unicode-bidi",
  "unicode-normalization",
  "unicode-properties",
-]
-
-[[package]]
-name = "strip-ansi-escapes"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a8f8038e7e7969abb3f1b7c2a811225e9296da208539e0f79c5251d6cac0025"
-dependencies = [
- "vte 0.14.1",
 ]
 
 [[package]]
@@ -14946,16 +14893,7 @@ checksum = "054ff75fb8fa83e609e685106df4faeffdf3a735d3c74ebce97ec557d5d36fd9"
 dependencies = [
  "itoa",
  "unicode-width 0.2.3",
- "vte 0.15.0",
-]
-
-[[package]]
-name = "vte"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "231fdcd7ef3037e8330d8e17e61011a2c244126acc0a982f4040ac3f9f0bc077"
-dependencies = [
- "memchr",
+ "vte",
 ]
 
 [[package]]

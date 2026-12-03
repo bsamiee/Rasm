@@ -2,10 +2,8 @@ use core::future::ready;
 use core::time::Duration;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use clap::ValueEnum;
-use mcp_muxer_tests::{Answer, Ask, Echo, Slow};
 use rmcp::handler::server::tool::{InputResponses, ToolCallContext, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -14,7 +12,8 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError, tool, tool_router};
-use tokio::sync::watch;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use tokio::time;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,18 +25,40 @@ pub(crate) enum Speaks {
     Legacy,
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Echo {
+    text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Slow {
+    millis: u64,
+    steps: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct Ask {
+    question: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Answer {
+    answer: String,
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub(crate) struct Fixture {
     tools: ToolRouter<Self>,
     speaks: Speaks,
-    reading: Arc<watch::Sender<bool>>,
 }
 
 #[tool_router]
 impl Fixture {
-    pub(crate) fn new(speaks: Speaks, reading: watch::Sender<bool>) -> Self { Self { tools: Self::tool_router(), speaks, reading: Arc::new(reading) } }
+    pub(crate) fn new(speaks: Speaks) -> Self { Self { tools: Self::tool_router(), speaks } }
 
     #[tool(description = "Return the text")]
     fn echo(Parameters(Echo { text }): Parameters<Echo>) -> String { text }
@@ -53,18 +74,6 @@ impl Fixture {
             }
         }
         Ok("done".to_owned())
-    }
-
-    #[tool(description = "Stop reading standard input, report progress once its notice is written, and read again after the time given")]
-    async fn stall(&self, Parameters(Slow { millis, .. }): Parameters<Slow>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
-        self.reading.send_replace(false);
-        tracing::info!(millis, "reading no request");
-        if let Some(token) = context.meta.get_progress_token() {
-            context.peer.notify_progress(ProgressNotificationParam::new(token, 0.0)).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-        }
-        time::sleep(Duration::from_millis(millis)).await;
-        self.reading.send_replace(true);
-        Ok("resumed".to_owned())
     }
 
     #[tool(description = "Ask the client a question and return its answer: an input-required result on 2026-07-28, an elicitation request before it")]

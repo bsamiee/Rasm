@@ -1,201 +1,94 @@
-#![feature(default_field_values, error_reporter)]
-
 use core::future::{pending, ready};
 use core::num::NonZero;
 use core::time::Duration;
 use std::error::Report;
-use std::io;
-use std::path::Path;
-use std::process::Stdio;
 use std::sync::Arc;
 
-use futures::{FutureExt as _, StreamExt as _, stream};
-use rasm_mcp::{CompletionRouter, Elicitation, Hub, HubService, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings};
+use futures::{StreamExt as _, stream};
+use rasm_mcp::{CompletionRouter, Elicitation, Hub, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 #[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
 use rmcp::model::LoggingMessageNotificationParam;
 use rmcp::model::{
-    ArgumentInfo, CallToolResult, CancelledNotificationParam, ClientCapabilities, ClientConfig, CompletionContext, ContentBlock, ElicitRequestParams, ElicitResult, ElicitationAction, Implementation,
-    ProgressNotificationParam, PromptMessage, ProtocolVersion, Resource, ResourceContents, ResourceTemplate, ResourceUpdatedNotificationParam, Role, ServerNotification,
+    ArgumentInfo, CallToolResult, ClientCapabilities, CompletionContext, ContentBlock, ElicitRequestParams, Implementation, PromptMessage, Resource, ResourceContents, ResourceTemplate, Role,
 };
 #[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
-use rmcp::model::{CreateMessageRequestParams, CreateMessageResult, SamplingMessage};
-use rmcp::service::{ClientLifecycleMode, ClientServiceExt as _, NotificationContext, RequestContext, RunningService, ServiceExt as _};
-use rmcp::transport::StreamableHttpServerConfig;
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use rmcp::{ClientHandler, ErrorData, RoleClient, RoleServer, ServerHandler, Service, prompt, prompt_router, tool, tool_router};
+use rmcp::model::{CreateMessageRequestParams, SamplingMessage};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, prompt, prompt_router, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Number, Value};
-use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf};
-use tokio::net::TcpListener;
-use tokio::process::Command;
-use tokio::sync::{Semaphore, broadcast, mpsc, watch};
+use serde_json::Value;
+use tokio::sync::{Semaphore, watch};
 use tokio::time;
 use tokio_stream::wrappers::WatchStream;
-use tokio_util::task::AbortOnDropHandle;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-pub const IMAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
-pub const AUDIO: &str = "UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAAB9AAACABAAZGF0YQIAAAA=";
-pub const WATCHED: &str = "test://watched-resource";
+pub(super) const WATCHED: &str = "test://watched-resource";
+const IMAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 const TEXT: &str = "text/plain";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct Prompted {
-    pub prompt: String,
+struct Prompted {
+    prompt: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct Asked {
-    pub message: String,
+struct Asked {
+    message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct Identity {
+struct Identity {
     #[schemars(description = "User's response")]
-    pub username: String,
+    username: String,
     #[schemars(description = "User's email address")]
-    pub email: String,
+    email: String,
 }
 
 rmcp::elicit_safe!(Identity);
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct Arguments {
-    pub arg1: String,
-    pub arg2: String,
+struct Arguments {
+    arg1: String,
+    arg2: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct Embedded {
+struct Embedded {
     #[serde(rename = "resourceUri")]
-    pub resource_uri: String,
+    resource_uri: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct Greeted {
+struct Greeted {
     #[serde(rename = "Name")]
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct Input {
-    #[serde(rename = "In")]
-    pub input: String,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct Output {
-    #[serde(rename = "Out")]
-    pub output: String,
+    name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Row {
-    pub id: String,
+struct Row {
+    id: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Templated {
-    pub id: String,
+struct Templated {
+    id: String,
     #[serde(rename = "templateTest")]
-    pub template_test: bool,
-    pub data: String,
+    template_test: bool,
+    data: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Fault {
-    pub code: i32,
-    pub message: String,
-    #[serde(default)]
-    pub data: Option<Value>,
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+struct Confirmed {
+    ok: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Id {
-    Number(u64),
-    Signed(i64),
-    Text(String),
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct Block {
-    pub text: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct Reported {
-    pub progress: Option<Number>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Message {
-    #[serde(default)]
-    pub id: Option<Id>,
-    #[serde(default)]
-    pub params: Option<Reported>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Check {
-    pub id: String,
-    pub status: String,
-    #[serde(default, rename = "errorMessage")]
-    pub error_message: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Conformed {
-    pub code: Option<i32>,
-    pub checks: Vec<Check>,
-    pub output: String,
-}
-
-#[derive(Debug, Clone)]
-pub enum Seen {
-    Progress(ProgressNotificationParam),
-    Updated(String),
-    Cancelled(CancelledNotificationParam),
-    Elicited(ElicitRequestParams),
-    #[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
-    Sampled(CreateMessageRequestParams),
-    ToolsChanged,
-    PromptsChanged,
-    ResourcesChanged,
-}
-
-#[derive(Debug)]
-pub struct Wire<R, W> {
-    lines: Lines<BufReader<R>>,
-    writer: W,
-}
-
-impl<R, W> Wire<R, W>
-where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
-{
-    pub fn new(reader: R, writer: W) -> Self { Self { lines: BufReader::new(reader).lines(), writer } }
-
-    pub async fn send(&mut self, line: &str) -> io::Result<()> {
-        self.writer.write_all(line.as_bytes()).await?;
-        self.writer.write_all(b"\n").await?;
-        self.writer.flush().await
-    }
-
-    pub async fn next(&mut self) -> io::Result<Option<Message>> {
-        let line = self.lines.next_line().await?;
-        line.map(|line| decode(line.as_bytes()).map_err(io::Error::other)).transpose()
-    }
-}
+rmcp::elicit_safe!(Confirmed);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -207,17 +100,17 @@ impl Drop for Left {
 }
 
 #[derive(Debug, Clone)]
-pub struct Everything {
-    pub routers: Routers<Self>,
-    pub entered: Arc<Semaphore>,
-    pub cancelled: Arc<Semaphore>,
-    pub kept: Arc<Semaphore>,
-    pub watched: watch::Sender<u64>,
+pub(super) struct Everything {
+    pub(super) routers: Routers<Self>,
+    pub(super) entered: Arc<Semaphore>,
+    pub(super) cancelled: Arc<Semaphore>,
+    pub(super) kept: Arc<Semaphore>,
+    pub(super) watched: watch::Sender<u64>,
 }
 
 impl Server for Everything {}
 
-#[tool_router(vis = "pub")]
+#[tool_router(vis = "pub(super)")]
 #[prompt_router]
 impl Everything {
     #[tool(description = "Tests simple text response")]
@@ -227,7 +120,7 @@ impl Everything {
     fn test_image_content() -> CallToolResult { CallToolResult::success(vec![ContentBlock::image(IMAGE, "image/png")]) }
 
     #[tool(description = "Tests audio content response")]
-    fn test_audio_content() -> CallToolResult { CallToolResult::success(vec![ContentBlock::audio(AUDIO, "audio/wav")]) }
+    fn test_audio_content() -> CallToolResult { CallToolResult::success(vec![ContentBlock::audio("UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAAB9AAACABAAZGF0YQIAAAA=", "audio/wav")]) }
 
     #[tool(description = "Tests embedded resource content response")]
     fn test_embedded_resource() -> CallToolResult {
@@ -293,6 +186,25 @@ impl Everything {
         Ok(username)
     }
 
+    #[tool(description = "Pauses for one confirmation")]
+    async fn test_input_required_result_request_state(Extension(elicitation): Extension<Elicitation>) -> Result<String, ErrorData> {
+        let Confirmed { ok } = elicitation.elicit("Please confirm").await?;
+        Ok(format!("state-ok: {ok}"))
+    }
+
+    #[tool(description = "Pauses under a state a client cannot alter")]
+    async fn test_input_required_result_tampered_state(Extension(elicitation): Extension<Elicitation>) -> Result<String, ErrorData> {
+        let Confirmed { ok } = elicitation.elicit("Please confirm").await?;
+        Ok(format!("confirmed: {ok}"))
+    }
+
+    #[tool(description = "Pauses for a confirmation in each of two rounds")]
+    async fn test_input_required_result_multi_round(Extension(elicitation): Extension<Elicitation>) -> Result<String, ErrorData> {
+        let Confirmed { ok: first } = elicitation.elicit("Step 1").await?;
+        let Confirmed { ok: second } = elicitation.elicit("Step 2").await?;
+        Ok(format!("confirmed: {first}, {second}"))
+    }
+
     #[tool(description = "Logs one message when the request set a log level")]
     #[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
     async fn test_logging_tool(context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
@@ -322,9 +234,6 @@ impl Everything {
 
     #[tool(description = "say hi")]
     fn greet(Parameters(Greeted { name }): Parameters<Greeted>) -> String { format!("hi {name}") }
-
-    #[tool(description = "structured output")]
-    fn structured(Parameters(Input { input }): Parameters<Input>) -> Json<Output> { Json(Output { output: format!("Ack {input}") }) }
 
     #[tool(description = "Holds its call open until the client cancels it")]
     async fn test_held(&self, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
@@ -364,78 +273,16 @@ impl Everything {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Recorder {
-    pub seen: mpsc::UnboundedSender<Seen>,
-    pub action: ElicitationAction,
-    pub content: Option<Value>,
-    pub version: ProtocolVersion,
-}
-
-impl Recorder {
-    #[must_use]
-    pub fn new(version: ProtocolVersion) -> (Self, mpsc::UnboundedReceiver<Seen>) {
-        let (seen, events) = mpsc::unbounded_channel();
-        (Self { seen, action: ElicitationAction::Accept, content: serde_json::to_value(Identity { username: "testuser".to_owned(), email: "test@example.com".to_owned() }).ok(), version }, events)
-    }
-
-    fn noted(&self, seen: Seen) -> impl Future<Output = ()> + Send + use<> {
-        if let Err(mpsc::error::SendError(unread)) = self.seen.send(seen) {
-            drop(unread);
-        }
-        ready(())
-    }
-}
-
-impl ClientHandler for Recorder {
-    #[expect(deprecated, reason = "Sampling and roots under SEP-2577 are deprecated, and revision 2025-11-25 scenarios still call both")]
-    fn get_info(&self) -> ClientConfig {
-        let mut info = ClientConfig::new(ClientCapabilities::builder().enable_elicitation().enable_sampling().enable_roots().build(), Implementation::new("recorder", "1.0.0"));
-        info.protocol_version = self.version.clone();
-        info
-    }
-
-    fn create_elicitation(&self, request: ElicitRequestParams, _: RequestContext<RoleClient>) -> impl Future<Output = Result<ElicitResult, ErrorData>> + Send + '_ {
-        let answer = ElicitResult::new(self.action.clone());
-        self.noted(Seen::Elicited(request)).map(move |()| Ok(self.content.clone().into_iter().fold(answer, ElicitResult::with_content)))
-    }
-
-    #[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
-    fn create_message(&self, params: CreateMessageRequestParams, _: RequestContext<RoleClient>) -> impl Future<Output = Result<CreateMessageResult, ErrorData>> + Send + '_ {
-        let answer = CreateMessageResult::new(SamplingMessage::assistant_text("This is a test response from the client"), "test-model".to_owned());
-        self.noted(Seen::Sampled(params)).map(|()| Ok(answer.with_stop_reason(CreateMessageResult::STOP_REASON_END_TURN)))
-    }
-
-    fn on_cancelled(&self, params: CancelledNotificationParam, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::Cancelled(params)) }
-
-    fn on_progress(&self, params: ProgressNotificationParam, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::Progress(params)) }
-
-    fn on_resource_updated(&self, params: ResourceUpdatedNotificationParam, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::Updated(params.uri)) }
-
-    fn on_resource_list_changed(&self, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::ResourcesChanged) }
-
-    fn on_tool_list_changed(&self, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::ToolsChanged) }
-
-    fn on_prompt_list_changed(&self, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::PromptsChanged) }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn decode<'de, T>(bytes: &'de [u8]) -> Result<T, serde_path_to_error::Error<serde_json::Error>>
-where T: Deserialize<'de> {
-    let mut decoder = serde_json::Deserializer::from_slice(bytes);
-    let value = serde_path_to_error::deserialize(&mut decoder)?;
-    decoder.end().map(|()| value).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source))
-}
-
 async fn asked(context: RequestContext<RoleServer>, message: &str, schema: &str) -> Result<String, ErrorData> {
-    let requested_schema = decode(schema.as_bytes()).map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+    let requested_schema = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(schema)).map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
     let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.to_owned(), requested_schema };
     let answered = context.peer.create_elicitation(params).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
     Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))
 }
 
-pub async fn routed(notifier: broadcast::Sender<ServerNotification>) -> Result<(Router<Everything>, Everything), McpError> {
+pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everything), McpError> {
     let settings = Settings { instructions: Some("Everything server for the MCP suites".to_owned()), page: const { NonZero::new(50).unwrap() }, retention: Duration::from_mins(1), .. };
     let listed = |uri: &str, name: &str, mime: &str| Resource::new(uri, name).with_mime_type(mime);
     let binary = || ready(vec![ResourceContents::BlobResourceContents { uri: "test://static-binary".to_owned(), mime_type: Some("image/png".to_owned()), blob: IMAGE.to_owned(), meta: None }]);
@@ -465,65 +312,6 @@ pub async fn routed(notifier: broadcast::Sender<ServerNotification>) -> Result<(
         built = Some(app.clone());
         Ok(app)
     };
-    let router = Router::new(Implementation::new("everything", "1.0.0"), settings, notifier, registered).await?;
-    built.map(|app| (router, app)).ok_or(McpError::Stopping)
-}
-
-pub async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everything), McpError> {
-    let mut built = None;
-    let hub = Hub::new(async |notifier| {
-        let (router, app) = routed(notifier).await?;
-        built = Some(app);
-        Ok::<_, McpError>(router)
-    });
-    let hub = hub.await?;
+    let hub = Hub::new(async |notifier| Router::new(Implementation::new("everything", "1.0.0"), settings, notifier, registered).await).await?;
     built.map(|app| (hub, app)).ok_or(McpError::Stopping)
-}
-
-pub fn accepted<S>(service: S) -> (DuplexStream, AbortOnDropHandle<io::Result<()>>)
-where S: Service<RoleServer> + Send + 'static {
-    let (near, far) = tokio::io::duplex(64 << 10);
-    let serving = async move {
-        let running = service.serve(far).await.map_err(io::Error::other)?;
-        running.waiting().await.map(drop).map_err(io::Error::other)
-    };
-    (near, AbortOnDropHandle::new(tokio::spawn(serving)))
-}
-
-pub async fn paired<S>(service: S, client: Recorder, lifecycle: ClientLifecycleMode) -> io::Result<(RunningService<RoleClient, Recorder>, AbortOnDropHandle<io::Result<()>>)>
-where S: Service<RoleServer> + Send + 'static {
-    let (near, serving) = accepted(service);
-    client.serve_with_lifecycle(near, lifecycle).await.map(|running| (running, serving)).map_err(io::Error::other)
-}
-
-pub fn wired<S>(service: S) -> (Wire<ReadHalf<DuplexStream>, WriteHalf<DuplexStream>>, AbortOnDropHandle<io::Result<()>>)
-where S: Service<RoleServer> + Send + 'static {
-    let (near, serving) = accepted(service);
-    let (reader, writer) = tokio::io::split(near);
-    (Wire::new(reader, writer), serving)
-}
-
-pub async fn served<S>(hub: &Arc<Hub<S>>) -> io::Result<(String, AbortOnDropHandle<io::Result<()>>)>
-where S: ServerHandler + HubService + Send + Sync + 'static {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let address = listener.local_addr()?;
-    let service = hub.http(address, LocalSessionManager::default().into(), StreamableHttpServerConfig::default());
-    let serving = axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future();
-    Ok((format!("http://{address}/mcp"), AbortOnDropHandle::new(tokio::spawn(serving))))
-}
-
-pub async fn conformed(url: &str, scenario: &str, revision: &str, baseline: &Path, results: &Path) -> io::Result<Conformed> {
-    let mut command = Command::new("conformance");
-    command.args(["server", "--url", url, "--scenario", scenario, "--spec-version", revision, "--expected-failures"]).arg(baseline).arg("--output-dir").arg(results);
-    let output = command.current_dir(results).stdin(Stdio::null()).output().await?;
-    let mut checks = Vec::new();
-    let mut runs = fs_err::tokio::read_dir(results).await?;
-    while let Some(run) = runs.next_entry().await? {
-        match fs_err::tokio::read(run.path().join("checks.json")).await {
-            Ok(written) => checks.extend(decode::<Vec<Check>>(&written).map_err(io::Error::other)?),
-            Err(absent) if absent.kind() == io::ErrorKind::NotFound => (),
-            Err(unread) => return Err(unread),
-        }
-    }
-    Ok(Conformed { code: output.status.code(), checks, output: format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)) })
 }

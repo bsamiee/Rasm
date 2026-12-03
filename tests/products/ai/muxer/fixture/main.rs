@@ -14,9 +14,7 @@ use rasm_cli::{CommandError, Invocation};
 use rasm_telemetry::process::Program;
 use rmcp::ServiceExt as _;
 use tokio::runtime::Builder;
-use tokio::sync::watch;
 use tokio::time;
-use tokio_util::io::{ReaderStream, StreamReader};
 use tracing_subscriber::layer::Identity;
 
 use self::tools::{Fixture, Speaks};
@@ -24,7 +22,7 @@ use self::tools::{Fixture, Speaks};
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
-#[command(about = "Stdio MCP server with settable protocol versions, start failure, progress, input requests, unread requests, and time past end of input")]
+#[command(about = "Stdio MCP server with settable protocol versions, start failure, progress, input requests, and time past end of input")]
 struct Arguments {
     #[arg(long, help = "Exit with status 7 before serving, after one event on standard error")]
     fail_start: bool,
@@ -51,19 +49,7 @@ fn main() -> ExitCode {
                 tracing::error!("fixture refuses to start");
                 return Ok::<_, NEVec<CommandError>>(ExitCode::from(7));
             }
-            let (reading, open) = watch::channel(true);
-            let (stdin, stdout) = rmcp::transport::stdio();
-            let gated = ReaderStream::new(stdin).then(move |chunk| {
-                let mut open = open.clone();
-                async move {
-                    match open.wait_for(|held| *held).await {
-                        Ok(_) => chunk,
-                        Err(watch::error::RecvError { .. }) => Err(io::ErrorKind::BrokenPipe.into()),
-                    }
-                }
-            });
-            let fixture = Fixture::new(speaks, reading);
-            let running = match fixture.serve((StreamReader::new(gated.boxed()), stdout)).await {
+            let running = match Fixture::new(speaks).serve(rmcp::transport::stdio()).await {
                 Ok(running) => running,
                 Err(error) => {
                     tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");

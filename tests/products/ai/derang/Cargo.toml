@@ -3,7 +3,7 @@
 [package]
 name              = "derang-tests"
 edition.workspace = true
-description       = "Debugger suite: the debugger row of the tool plugin started as its built derang binary, driving one fixture program per language"
+description       = "Debugger suite: the built derang binary driving one fixture program per language"
 
 [package.metadata.cargo-shear]
 ignored = ["derang"] # Artifact dependency the suite reads through `CARGO_BIN_FILE_DERANG`, no source names it
@@ -15,7 +15,6 @@ tags                 = ["os:darwin"]
 [package.metadata.nx.targets.test--nextest]
 inputs = [
     "...",
-    "{workspaceRoot}/plugins/shared/tool/.mcp.json",
     "{workspaceRoot}/.config/mise*.toml",
     "{workspaceRoot}/.config/mise*.lock",
     "{workspaceRoot}/.config/mise/locks/**/*",
@@ -25,12 +24,6 @@ inputs = [
 ]
 
 # --- [TARGETS] --------------------------------------------------------------------------
-
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
 
 [[test]]
 name = "derang"
@@ -44,25 +37,17 @@ test = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-tokio               = { workspace = true }
-sysinfo             = { workspace = true }
-serde               = { workspace = true }
-serde_json          = { workspace = true }
-serde_path_to_error = { workspace = true }
-camino              = { workspace = true }
-clap                = { workspace = true }
-thiserror           = { workspace = true }
-fs-err              = { workspace = true, features = ["tokio"] }
-tempfile            = { workspace = true }
-regex               = { workspace = true }
-url                 = { workspace = true }
-insta               = { workspace = true }
-strum               = { workspace = true }
-rmcp                = { workspace = true, features = ["client", "transport-child-process"] }
+clap = { workspace = true }
 
 [dev-dependencies]
-futures      = { workspace = true }
-uuid         = { workspace = true }
+backon       = { workspace = true }
+tokio        = { workspace = true }
+sysinfo      = { workspace = true }
+claims       = { workspace = true }
+strum        = { workspace = true }
+serde_json   = { workspace = true }
+fs-err       = { workspace = true, features = ["tokio"] }
+rmcp         = { workspace = true, features = ["client", "transport-child-process"] }
 rstest       = { workspace = true }
 rasm-testing = { workspace = true }
 derang       = { workspace = true }

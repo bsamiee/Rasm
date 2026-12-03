@@ -9,12 +9,6 @@ ignored = ["mcp-muxer"] # Artifact dependency the suite reads through `CARGO_BIN
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[test]]
 name = "muxer"
 path = "main.rs"
@@ -28,23 +22,14 @@ test = false
 
 [dependencies]
 tokio                              = { workspace = true, features = ["io-std"] }
-tokio-util                         = { workspace = true, features = ["io"] }
 futures                            = { workspace = true }
-backon                             = { workspace = true }
-sysinfo                            = { workspace = true }
 nonempty-collections               = { workspace = true }
-thiserror                          = { workspace = true }
 serde                              = { workspace = true }
 serde_json                         = { workspace = true }
 serde_path_to_error                = { workspace = true }
 schemars                           = { workspace = true }
 jiff                               = { workspace = true }
-camino                             = { workspace = true }
-fs-err                             = { workspace = true, features = ["tokio"] }
-http                               = { workspace = true }
-url                                = { workspace = true }
-reqwest                            = { workspace = true }
-rmcp                               = { workspace = true, features = ["client", "server", "macros", "elicitation", "transport-io", "transport-streamable-http-client-reqwest"] }
+rmcp                               = { workspace = true, features = ["server", "macros", "elicitation", "transport-io"] }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
 tracing-subscriber                 = { workspace = true }
@@ -53,7 +38,14 @@ rasm-cli                           = { workspace = true }
 rasm-telemetry                     = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-rstest       = { workspace = true }
+backon       = { workspace = true }
+sysinfo      = { workspace = true }
+itertools    = { workspace = true }
+fs-err       = { workspace = true, features = ["tokio"] }
+url          = { workspace = true }
+reqwest      = { workspace = true }
+claims       = { workspace = true }
+rmcp         = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 rasm-testing = { workspace = true }
 mcp-muxer    = { workspace = true }
 
