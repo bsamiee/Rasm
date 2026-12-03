@@ -15,9 +15,6 @@
     ],
     "type": "module",
     "sideEffects": false,
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "exports": {
         "./catalogs.node": "./catalogs.node.ts",
         "./preferences.node": "./preferences.node.ts",
@@ -26,9 +23,6 @@
         "./package.json": "./package.json"
     },
     "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
         "exports": {
             "./catalogs.node": "./dist/catalogs.node.js",
             "./preferences.node": "./dist/preferences.node.js",
