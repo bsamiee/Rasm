@@ -1,6 +1,6 @@
-use core::iter;
 use core::net::SocketAddr;
 use core::time::Duration;
+use core::{iter, mem};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
@@ -375,13 +375,15 @@ pub(crate) struct Derang {
     sessions: Arc<Sessions>,
 }
 
-impl Server for Derang {}
+impl Server for Derang {
+    async fn drain(&self) { drop(self.sessions.store.with_mut(mem::take)); }
+}
 
 #[tool_router(vis = "pub(crate)")]
 impl Derang {
-    pub(crate) fn build(routers: &Routers<Self>, tracker: TaskTracker, folder: Utf8PathBuf) -> Result<Self, McpError> {
+    pub(crate) fn build(routers: &Routers<Self>, folder: Utf8PathBuf) -> Result<Self, McpError> {
         routers.tools(Self::tool_router())?;
-        Ok(Self { folder, sessions: Arc::new(Sessions { store: Mutex::default(), started: Timestamp::now(), tracker }) })
+        Ok(Self { folder, sessions: Arc::new(Sessions { store: Mutex::default(), started: Timestamp::now(), tracker: routers.tracker() }) })
     }
 
     #[tool(

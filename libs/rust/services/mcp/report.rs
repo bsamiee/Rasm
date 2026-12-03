@@ -50,16 +50,22 @@ impl Row {
     pub fn cut(self, level: usize) -> Self { Self { cut: Some(level), ..self } }
 }
 
-#[derive(Debug)]
+#[derive(derive_more::Debug)]
 pub struct Report {
-    pub rows: Vec<Row>,
+    rows: Vec<Row>,
+    #[debug(skip)]
+    rest: Option<Box<dyn Fn(usize) -> Call + Send + Sync>>,
 }
 
 impl Report {
     #[must_use]
+    pub fn rest(self, rest: impl Fn(usize) -> Call + Send + Sync + 'static) -> Self { Self { rest: Some(Box::new(rest)), ..self } }
+
+    #[must_use]
     pub fn render(&self, budget: NonZero<usize>) -> String {
+        type Rest<'rest> = Option<&'rest (dyn Fn(usize) -> Call + Send + Sync)>;
         fn gather_levels(rows: &[Row]) -> BTreeSet<usize> { rows.iter().flat_map(|row| iter::chain(row.cut.map(|cut| cut + 1), gather_levels(&row.rows))).collect() }
-        fn print(rows: &[Row], depth: usize, level: usize, budget: Option<NonZero<usize>>, used: usize) -> (Vec<String>, usize) {
+        fn print(rows: &[Row], rest: Rest<'_>, depth: usize, level: usize, budget: Option<NonZero<usize>>, used: usize) -> (Vec<String>, usize) {
             let indent = "  ".repeat(depth);
             let shown = rows.iter().filter(|row| row.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, row)| {
                 let head = row.head.join(" ");
@@ -70,19 +76,21 @@ impl Report {
                 let line = Some(text.lines().join(&format!("\n{indent}  "))).filter(|joined| !joined.is_empty()).map(|joined| format!("{indent}{joined}"));
                 let cost = *tally + line.as_ref().map_or(0, |own| own.chars().count() + 1);
                 let fits = at == 0 || budget.is_none_or(|limit| cost <= limit.get());
-                let (nested, total) = fits.then(|| print(&row.rows, depth + usize::from(line.is_some()), level, budget, cost))?;
+                let (nested, total) = fits.then(|| print(&row.rows, None, depth + usize::from(line.is_some()), level, budget, cost))?;
                 *tally = total;
                 Some((iter::chain(line, nested).collect_vec(), total))
             });
             let blocks = shown.collect_vec();
             let tally = blocks.last().map_or(used, |(_, total)| *total);
-            let more = (blocks.len() < rows.len()).then(|| format!("{indent}more: {}", rows.len() - blocks.len()));
-            let total = tally + more.as_ref().map_or(0, |hidden| hidden.chars().count() + 1);
+            let hidden = rows.len() - blocks.len();
+            let more = (hidden > 0).then(|| rest.map_or_else(|| format!("{indent}more: {hidden} rows past the answer budget"), |rest| format!("{indent}more: {hidden} rows - {}", rest(blocks.len()))));
+            let total = tally + more.as_ref().map_or(0, |line| line.chars().count() + 1);
             (blocks.into_iter().flat_map(|(lines, _)| lines).chain(more).collect(), total)
         }
         let levels = gather_levels(&self.rows);
-        let fitting = iter::once(0).chain(levels.iter().copied()).map(|level| print(&self.rows, 0, level, None, 0)).find(|(_, used)| *used <= budget.get());
-        let (lines, _) = fitting.unwrap_or_else(|| print(&self.rows, 0, levels.last().copied().unwrap_or_default(), Some(budget), 0));
+        let rest = self.rest.as_deref();
+        let fitting = iter::once(0).chain(levels.iter().copied()).map(|level| print(&self.rows, rest, 0, level, None, 0)).find(|(_, used)| *used <= budget.get());
+        let (lines, _) = fitting.unwrap_or_else(|| print(&self.rows, rest, 0, levels.last().copied().unwrap_or_default(), Some(budget), 0));
         lines.join("\n")
     }
 }
@@ -90,7 +98,7 @@ impl Report {
 impl FromIterator<Row> for Report {
     fn from_iter<T>(iter: T) -> Self
     where T: IntoIterator<Item = Row> {
-        Self { rows: iter.into_iter().collect() }
+        Self { rows: iter.into_iter().collect(), rest: None }
     }
 }
 

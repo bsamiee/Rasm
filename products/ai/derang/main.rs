@@ -25,9 +25,7 @@ use rmcp::model::Implementation;
 use rmcp::service::ServerInitializeError;
 use serde::de::value;
 use tokio::runtime::Builder;
-use tokio::time;
 use tokio::time::error::Elapsed;
-use tokio_util::task::TaskTracker;
 use tracing_subscriber::layer::Identity;
 
 use crate::adapter::{CODE, Language, NodeActivation, Step, Unreachable};
@@ -269,7 +267,6 @@ fn main() -> ExitCode {
         async |Invocation { args: Arguments { folder }, executable: _, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ }| {
             rasm_process::detach().map_err(|source| Serving::Attachment { attachment: Attachment::Terminal, source })?;
             let mut signals = rasm_cli::signals().map_err(Serving::from)?;
-            let tracker = TaskTracker::new();
             let settings = Settings {
                 instructions: Some(
                     concat!(
@@ -282,8 +279,8 @@ fn main() -> ExitCode {
                 always_load: true,
                 ..
             };
-            let identity = Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
-            let built = Hub::new(async |notifier| Router::new(identity, settings, notifier, async |routers| Derang::build(&routers, tracker.clone(), folder.clone())).await);
+            let identity = Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")).with_description(env!("CARGO_PKG_DESCRIPTION"));
+            let built = Hub::new(async |notifier| Router::new(identity, settings, notifier, async |routers| Derang::build(&routers, folder.clone())).await);
             let hub = built.await.map_err(|source| Serving::Router { source })?;
             let streams = rasm_process::standard(None).map_err(|source| Serving::Attachment { attachment: Attachment::Streams, source })?;
             let running = Box::pin(hub.connection().serve(streams)).await.map_err(|source| Serving::Initialize { source: Box::new(source) })?;
@@ -291,12 +288,9 @@ fn main() -> ExitCode {
                 _ = signals.next() => (),
                 waited = running.waiting() => waited.map_or_else(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(error), "derang service task failed"), drop),
             }
-            drop(hub);
-            tracker.close();
             tokio::select! {
                 _ = signals.next() => tracing::warn!("signal cut the sessions' release short"),
-                () = tracker.wait() => (),
-                () = time::sleep(Duration::from_secs(20)) => tracing::warn!("sessions outlived their release"),
+                () = hub.drain() => (),
             }
             Ok::<_, NEVec<Serving>>(ExitCode::SUCCESS)
         },

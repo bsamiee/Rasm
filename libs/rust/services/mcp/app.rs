@@ -39,6 +39,8 @@ use crate::{HubService, McpError};
 
 pub trait Server: Clone + Send + Sync + 'static {
     type Error: Error + Send + Sync + From<McpError> + 'static = McpError;
+
+    fn drain(&self) -> impl Future<Output = ()> + Send { ready(()) }
 }
 
 type Completer<A> = Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>;
@@ -125,7 +127,7 @@ where A: Server
 
     pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), McpError> {
         self.resources.store(Some(Arc::new(Resources::try_from(router)?)));
-        self.resources_list_changed();
+        self.notify_resource_list_changed();
         Ok(())
     }
 
@@ -142,9 +144,9 @@ where A: Server
         Ok(())
     }
 
-    pub fn resources_list_changed(&self) { drop(self.notifier.send(ResourceListChangedNotification::default().into())); }
+    pub fn notify_resource_list_changed(&self) { drop(self.notifier.send(ResourceListChangedNotification::default().into())); }
 
-    pub fn resource_updated(&self, uri: String) { drop(self.notifier.send(ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(uri)).into())); }
+    pub fn notify_resource_updated(&self, uri: String) { drop(self.notifier.send(ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(uri)).into())); }
 
     #[must_use]
     pub fn tracker(&self) -> TaskTracker { self.tracker.clone() }
@@ -328,14 +330,15 @@ where A: Server
         let subscribing = resources.resolve(self.app.clone(), uri, |route| &route.subscribe)?;
         let routers = self.routers.clone();
         let uri = uri.to_owned();
-        Ok(subscribing.map(move |()| routers.resource_updated(uri.clone())).collect())
+        Ok(subscribing.map(move |()| routers.notify_resource_updated(uri.clone())).collect())
     }
 
-    fn drain(&self) -> impl Future<Output = ()> + Send {
+    async fn drain(&self) {
         self.tasks.shutdown();
         drop(self.paused.with_mut(mem::take));
+        self.app.drain().await;
         self.routers.tracker.close();
-        self.routers.tracker.wait()
+        self.routers.tracker.wait().await;
     }
 }
 
