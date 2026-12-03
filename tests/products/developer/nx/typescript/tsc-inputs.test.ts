@@ -24,6 +24,20 @@ const LAYERED = {
     'libs/down/index.ts': "import { side } from '../side/index';\nimport { up } from '../up/index';\nexport const down: string = up(side);\n",
 };
 const TYPESCRIPT = { 'npm:typescript': { type: 'npm', name: 'npm:typescript', data: { packageName: 'typescript', version: '7.0.0' } } } as const;
+const PLUGINS = {
+    'node_modules/eslint-plugin-x/package.json': '{"name":"eslint-plugin-x","type":"module","exports":"./index.js"}',
+    'node_modules/eslint-plugin-x/index.js': 'export default { meta: { name: "x" }, rules: {} };\n',
+    'node_modules/eslint-plugin-y/package.json': '{"name":"eslint-plugin-y","type":"module","exports":"./index.js"}',
+    'node_modules/eslint-plugin-y/index.js': 'export default { meta: { name: "y" }, rules: {} };\n',
+    'node_modules/eslint-plugin-z/package.json': '{"name":"eslint-plugin-z","type":"module","exports":"./index.js"}',
+    'node_modules/eslint-plugin-z/index.js': 'export default { meta: { name: "z" }, rules: {} };\n',
+};
+const OXLINT = {
+    'npm:oxlint': { type: 'npm', name: 'npm:oxlint', data: { packageName: 'oxlint', version: '1.0.0' } },
+    'npm:eslint-plugin-x': { type: 'npm', name: 'npm:eslint-plugin-x', data: { packageName: 'eslint-plugin-x', version: '1.0.0' } },
+    'npm:eslint-plugin-y': { type: 'npm', name: 'npm:eslint-plugin-y', data: { packageName: 'eslint-plugin-y', version: '1.0.0' } },
+    'npm:eslint-plugin-z': { type: 'npm', name: 'npm:eslint-plugin-z', data: { packageName: 'eslint-plugin-z', version: '1.0.0' } },
+} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -223,5 +237,40 @@ describe('check--tsc hashes the files tsc reads', () => {
         expect(body.built).not.toBe(before.built);
         expect({ ...body, built: before.built }).toStrictEqual(before);
         expect({ declarations: signature.declarations === body.declarations, hash: signature.hash === body.hash, diagnostics: signature.diagnostics }).toStrictEqual({ declarations: false, hash: false, diagnostics: '' });
+    });
+});
+
+describe('check--oxlint hashes each configuration file and JS plugin oxlint reads', () => {
+    it.for([
+        {
+            case: 'an extended config names a plugin file beside itself',
+            files: { '.oxlintrc.json': '{"extends":["./lint/base.json"]}', 'lint/base.json': '{"jsPlugins":["./local.mjs"]}', 'lint/local.mjs': 'export default { meta: { name: "local" }, rules: {} };\n' },
+            printed: ['./local.mjs'],
+            read: ['.oxlintrc.json', 'lint/base.json', 'lint/local.mjs'],
+            packages: [],
+        },
+        {
+            case: 'an override names a plugin package beside a null plugin list',
+            files: { '.oxlintrc.json': '{"jsPlugins":null,"overrides":[{"files":["**/*.ts"],"jsPlugins":["eslint-plugin-x"]}]}' },
+            printed: ['eslint-plugin-x'],
+            read: ['.oxlintrc.json'],
+            packages: ['npm:eslint-plugin-x'],
+        },
+        {
+            case: 'a JS config exports a plugin package and extends a config object naming another',
+            files: { 'oxlint.config.mts': "export default { jsPlugins: ['eslint-plugin-y'], extends: [{ jsPlugins: ['eslint-plugin-z'] }] };\n" },
+            printed: ['eslint-plugin-y', 'eslint-plugin-z'],
+            read: ['oxlint.config.mts'],
+            packages: ['npm:eslint-plugin-y', 'npm:eslint-plugin-z'],
+        },
+    ])('hashes every config file, plugin file, and plugin package oxlint --print-config resolves when $case', async ({ files, printed, read, packages }, { workspace }) => {
+        workspace.install(typescript, import.meta.resolve('oxlint/package.json')).write({ ...LIB, ...PLUGINS, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/index.ts': 'export const value = 1;\n', ...files });
+        const graph = await workspace.graph({ createNodes });
+
+        const resolved = spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/oxlint'), ['--print-config'], { encoding: 'utf-8' }));
+        const { files: hashed, external } = await workspace.planned({ ...graph, externalNodes: OXLINT }, 'lib', 'check--oxlint');
+
+        expect({ status: resolved.status, unprinted: printed.filter((specifier) => !resolved.stdout.includes(`"${specifier}"`)) }).toStrictEqual({ status: 0, unprinted: [] });
+        expect({ files: read.filter((file) => !hashed.includes(file)), packages: packages.filter((name) => !external.includes(name)) }).toStrictEqual({ files: [], packages: [] });
     });
 });
