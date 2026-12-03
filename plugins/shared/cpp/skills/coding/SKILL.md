@@ -268,6 +268,7 @@ Error types follow how their callers respond:
 
 Expected failures are values, and a defect is a state its caller cannot act on (a precondition its caller's bug alone violates, a broken invariant, an enumeration past its cases):
 - Defects end the process where they are found, through `__builtin_verbose_trap("<package>", "<message>")`, constant text a debugger and a crash report show
+- Native code a CoreCLR process loads on macOS ends a defect through `std::abort` after writing its message, as the runtime resumes a trap forever
 - Checks run where a value enters and in every build, and a hot loop takes them once per span
 - Preconditions an input can violate stay `std::expected`
 - Constant evaluation fails at a call to a declared, undefined function, as `throw` fails to compile where exceptions are off
@@ -275,19 +276,19 @@ Expected failures are values, and a defect is a state its caller cannot act on (
 
 ### [05.4]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                 | [CORRECT_FORM]                                |
-| :-----: | :----------------------------------------------------------- | :-------------------------------------------- |
-|  [01]   | `has_value()` test, then `*result`, between pipeline steps   | `transform`, `and_then`, one test at an entry |
-|  [02]   | `if (!step) return std::unexpected{step.error()};` per step  | `and_then` chain                              |
-|  [03]   | `bool` return beside an output parameter                     | `std::expected<T, E>`                         |
-|  [04]   | `value_or` with an arbitrary default hiding absence          | `std::expected` naming the error              |
-|  [05]   | Message text built at the failing call                       | Error value, text from its `std::formatter`   |
-|  [06]   | Separate result and error fields, or a default on failure    | One `std::expected`                           |
-|  [07]   | Fields meaningful together under one flag                    | `std::optional` of an aggregate, or a variant |
-|  [08]   | Error code compared against an integer or message text       | `std::errc` or the error enumerator           |
-|  [09]   | `std::expected` of a failure no caller can act on            | Trap naming the defect                        |
-|  [10]   | `assert`, `abort`, or `std::terminate` standing for a defect | Trap naming the defect, in every build        |
-|  [11]   | `catch` in `main` returning a status with no text            | `what()` printed, then the status             |
+| [INDEX] | [WRONG_FORM]                                                        | [CORRECT_FORM]                                |
+| :-----: | :------------------------------------------------------------------ | :-------------------------------------------- |
+|  [01]   | `has_value()` test, then `*result`, between pipeline steps          | `transform`, `and_then`, one test at an entry |
+|  [02]   | `if (!step) return std::unexpected{step.error()};` per step         | `and_then` chain                              |
+|  [03]   | `bool` return beside an output parameter                            | `std::expected<T, E>`                         |
+|  [04]   | `value_or` with an arbitrary default hiding absence                 | `std::expected` naming the error              |
+|  [05]   | Message text built at the failing call                              | Error value, text from its `std::formatter`   |
+|  [06]   | Separate result and error fields, or a default on failure           | One `std::expected`                           |
+|  [07]   | Fields meaningful together under one flag                           | `std::optional` of an aggregate, or a variant |
+|  [08]   | Error code compared against an integer or message text              | `std::errc` or the error enumerator           |
+|  [09]   | `std::expected` of a failure no caller can act on                   | Trap naming the defect                        |
+|  [10]   | `assert`, `std::terminate`, or `abort` with no message for a defect | Trap naming the defect, in every build        |
+|  [11]   | `catch` in `main` returning a status with no text                   | `what()` printed, then the status             |
 
 Entry points (`main`, a C entry, a host callback) test an outcome once and read `*result` or `error()` to translate it to their caller's vocabulary, as imperative code at the boundary.
 

@@ -94,7 +94,7 @@ Code after each suspension point runs at another time, and on another thread whe
 ## [04]-[GENERATORS]
 
 Lazy sequences of values are a range first, and a generator where producing each value suspends between others' work:
-- `std::generator` is absent from both libc++ releases, and `tl::generator` (port `tl-generator`) implements its proposal
+- `std::generator` is absent from both libc++ releases, and no maintained package implements its proposal (`tl-generator` stopped in 2023)
 - Ranges, views, and an output callable state most producers without a frame, and a frame costs an allocation and an indirect call per value
 - Generators that own a resource end when their last range ends, so a caller stopping early destroys the frame with the loop
 

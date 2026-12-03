@@ -262,7 +262,7 @@ constexpr auto line_motion(const Line& line, std::span<const Point3d> snaps [[cl
 - Hosts and suites pass their own callables to one consumer, with no single-implementation interface between them
 - Template consumers keep each callable as a type parameter, and `std::function` holds callables of differing types in one member or container
 - `std::function` copies its target, which must be copyable, and allocates one larger than libc++'s three-pointer buffer
-- Callables a source unit reads before it returns arrive as `std::function_ref` (port `tl-function-ref`), which instantiates nothing and owns nothing
+- Callables a source unit reads before it returns arrive as `std::function_ref`, or `std23::function_ref` of `zhihaoy/nontype_functional` where a library lacks it, which instantiates nothing and owns nothing
 
 ## [07]-[CONSUMED_CAPTURES]
 

@@ -419,7 +419,8 @@ inline auto unpremultiply(std::span<std::array<float, 4>> pixels) noexcept -> vo
 `unpremultiply` divides color by alpha in every lane, keeps zero where alpha is zero, and restores alpha from lane 7 of the joined pair, as `__builtin_shufflevector` numbers the second vector's lanes after the first's. Apple-hosted units call `vImageUnpremultiplyData_RGBAFFFF` for this pass.
 
 - Floating-point sums keep source order without `-ffast-math`, so a reduction loop runs one lane unless it accumulates explicit lanes
-- Portable lanes come from `highway`, `xsimd`, or `eve`, where vector types of Clang and GCC serve one compiler family
+- Portable lanes come from `highway` or `xsimd`, where vector types of Clang and GCC serve one compiler family
+- `HWY_DYNAMIC_DISPATCH` indexes its table in the calling unit, so a dispatch call sits in an `unsafe_buffer_usage` region and calls into `hwy::HWY_NAMESPACE` stay outside it
 - NEON registers hold 4 floats on arm64, and a wider vector type splits into one operation per register
 
 ## [10]-[PARALLEL_ACCUMULATION]

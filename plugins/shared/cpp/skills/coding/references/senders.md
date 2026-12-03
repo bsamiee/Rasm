@@ -85,6 +85,7 @@ auto main() -> int try {
 - `sync_wait` throws an error's value, or calls `std::terminate` with exceptions off, so a root folds each error into a value through `upon_error` first
 - `sync_wait` returns a disengaged `std::optional` for the stopped completion
 - `sync_wait` runs a loop on its calling thread, so it runs at a composition root alone, never on a pool or host main thread
+- Apple-hosted `bulk` runs on `exec::libdispatch_queue`, which posts each chunk to a global Grand Central Dispatch queue, so a library a host loads starts no thread of its own
 - `when_all` takes one value completion per child and `sync_wait` one in total, and their `_with_variant` forms take more as a variant
 
 ## [02]-[ENVIRONMENT]

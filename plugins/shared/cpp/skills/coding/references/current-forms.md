@@ -46,27 +46,27 @@ Code more than one standard library compiles takes the members each of them hold
 
 ## [03]-[ABSENT_MEMBERS]
 
-Members a library lacks come from the package implementing their proposal, named by vcpkg port, or from the standard form beside them:
+Members a library lacks come from the package implementing their proposal, named by vcpkg port or repository, or from the standard form beside them:
 
-| [INDEX] | [MEMBER]                               | [ABSENT_FROM] | [TAKES_ITS_PLACE]                                       |
-| :-----: | :------------------------------------- | :------------ | :------------------------------------------------------ |
-|  [01]   | `std::function_ref`                    | All           | `tl-function-ref`                                       |
-|  [02]   | `std::move_only_function`              | Both libc++   | `function2` (`fu2::unique_function`)                    |
-|  [03]   | `std::copyable_function`               | All           | `function2` (`fu2::function`), `std::function`          |
-|  [04]   | `std::generator`                       | Both libc++   | `tl-generator`                                          |
-|  [05]   | `std::execution` senders               | All           | `stdexec`                                               |
-|  [06]   | `std::indirect`, `std::polymorphic`    | All           | `jbcoe-value-types`, `std::unique_ptr` with a deep copy |
-|  [07]   | `std::submdspan`                       | All           | `mdspan` (Kokkos), `std::layout_stride` over `subspan`  |
-|  [08]   | `std::simd`                            | All           | `highway`, `xsimd`, `eve`, Clang vector types           |
-|  [09]   | `<stacktrace>`                         | Both libc++   | `cpptrace`, `boost-stacktrace`                          |
-|  [10]   | `std::inplace_vector`                  | All           | `std::array` with a count                               |
-|  [11]   | `std::atomic<std::shared_ptr<T>>`      | Both libc++   | `std::shared_ptr` swapped under a mutex                 |
-|  [12]   | `std::hazard_pointer`, RCU             | All           | `std::shared_ptr` swapped under a mutex, `liburcu`      |
-|  [13]   | `std::start_lifetime_as`               | Both libc++   | `std::bit_cast` of a `std::array<std::byte, N>`         |
-|  [14]   | `views::chunk`, `slide`                | Both libc++   | `std::mdspan` rows, `adjacent<N>` of a constant width   |
-|  [15]   | `views::cartesian_product`, `as_const` | Both libc++   | Nested `for`, `std::as_const` over the range            |
-|  [16]   | Contracts                              | Clang         | Trap where the contract would sit (`results.md`)        |
-|  [17]   | `<meta>` reflection                    | Clang         | One exhaustive `switch` per table                       |
+| [INDEX] | [MEMBER]                               | [ABSENT_FROM] | [TAKES_ITS_PLACE]                                          |
+| :-----: | :------------------------------------- | :------------ | :--------------------------------------------------------- |
+|  [01]   | `std::function_ref`                    | All           | `std23::function_ref` (`zhihaoy/nontype_functional`)       |
+|  [02]   | `std::move_only_function`              | Both libc++   | `std23::move_only_function` (`zhihaoy/nontype_functional`) |
+|  [03]   | `std::copyable_function`               | All           | `std::function`                                            |
+|  [04]   | `std::generator`                       | Both libc++   | View, output callable                                      |
+|  [05]   | `std::execution` senders               | All           | `stdexec`                                                  |
+|  [06]   | `std::indirect`, `std::polymorphic`    | All           | `jbcoe-value-types`, `std::unique_ptr` with a deep copy    |
+|  [07]   | `std::submdspan`                       | All           | `mdspan` (Kokkos), `std::layout_stride` over `subspan`     |
+|  [08]   | `std::simd`                            | All           | `highway`, `xsimd`, Clang vector types                     |
+|  [09]   | `<stacktrace>`                         | Both libc++   | `cpptrace`, `boost-stacktrace`                             |
+|  [10]   | `std::inplace_vector`                  | All           | `std::array` with a count                                  |
+|  [11]   | `std::atomic<std::shared_ptr<T>>`      | Both libc++   | `std::shared_ptr` swapped under a mutex                    |
+|  [12]   | `std::hazard_pointer`, RCU             | All           | `std::shared_ptr` swapped under a mutex, `liburcu`         |
+|  [13]   | `std::start_lifetime_as`               | Both libc++   | `std::bit_cast` of a `std::array<std::byte, N>`            |
+|  [14]   | `views::chunk`, `slide`                | Both libc++   | `std::mdspan` rows, `adjacent<N>` of a constant width      |
+|  [15]   | `views::cartesian_product`, `as_const` | Both libc++   | Nested `for`, `std::as_const` over the range               |
+|  [16]   | Contracts                              | Clang         | Trap where the contract would sit (`results.md`)           |
+|  [17]   | `<meta>` reflection                    | Clang         | One exhaustive `switch` per table                          |
 
 - Stand-ins implement the whole member, and a weaker hand copy is written for none
 - Packages a project takes join its manifest, and code calling one states no second form beside it
@@ -77,7 +77,7 @@ Hosts fixing C++20 take these forms, each a member of that standard or of a name
 
 | [INDEX] | [LATER_FORM]                      | [CPP20_FORM]                                                      |
 | :-----: | :-------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | `std::expected<T, E>`             | `tl-expected`, or the host's result type                          |
+|  [01]   | `std::expected<T, E>`             | `expected-lite` (`nonstd::expected`), or the host's result type   |
 |  [02]   | `std::optional<T&>`               | `T*` its caller tests                                             |
 |  [03]   | `optional::transform`, `and_then` | Test and read in one scope                                        |
 |  [04]   | Explicit object parameter         | One `const` overload and one non-`const` overload                 |

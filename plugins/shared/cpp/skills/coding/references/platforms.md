@@ -71,7 +71,8 @@ inline auto device_of(id<MTLDevice> device) -> std::optional<Device> {
 - ARC retains a returned value as its `return` evaluates, before leaving each scope, so a function returns from inside `@autoreleasepool`
 - Objects of a device serve that device alone (`MTLResource.h`), so packages take their caller's device, never `MTLCreateSystemDefaultDevice()`
 - Headers declaring a type under `__OBJC__` and `void*` elsewhere show a `.cpp` unit `void*` where a `.mm` unit sees the protocol type
-- Targets calling a framework class or function link it through `$<LINK_LIBRARY:FRAMEWORK,<Framework>>`
+- Targets calling a framework class or function link the path `find_library(<var> <Framework> REQUIRED)` returns, as `LINK_LIBRARIES_ONLY_TARGETS` refuses a framework name
+- Apple SDK headers define `pascal` as an empty macro (`ConditionalMacros.h`), so a unit including them spells mp-units' `si::pascal` as `si::unit_symbols::Pa`
 - Protocol types bind no framework symbol, so a library naming them alone links no framework, and `-fobjc-link-runtime` supplies the runtime
 - `-Wl,-dead_strip_dylibs` drops each framework a binary binds no symbol of, and `dyld_info -imports` lists those symbols
 - ARC and selector warnings are `-Warc-repeated-use-of-weak`, `-Wimplicit-retain-self`, `-Wundeclared-selector`, and `-Wstrict-selector-match`

@@ -201,6 +201,8 @@ inline auto fade(Layers layers, std::span<const std::uint32_t> selection, float 
 - `operator[]` answers a missing key with a default record, and `at` throws, so a lookup that can miss takes `find`
 - `immer::map`, `immer::table`, and `immer::set` iterate in hash order, and immer holds no ordered map
 - `immer::diff` visits entries added, removed, and changed between versions of a hash trie
+- UBSan's `object-size` check aborts `immer::map`, `immer::set`, and `immer::table` in `hamts/node.hpp`, so their callers' sanitizer builds fail until an immer release passes it
+- Default heap policy keeps a `thread_local` free list with a destructor, and `IMMER_NO_FREE_LIST` set to `1` drops it from an image a host can unload
 - Ranges enter through the iterator and sentinel constructor, as `std::ranges::to` drops each version `push_back` returns
 - Transients (`transient()`, sealed by `persistent()`) serve an algorithm writing through `push_back`
 

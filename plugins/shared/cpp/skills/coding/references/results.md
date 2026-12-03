@@ -393,6 +393,7 @@ constexpr auto slot_of(std::span<const std::size_t> order, std::size_t node) noe
 - Expected failures come from input, the environment, or a peer, and a caller that cannot act on one receives a trap in place of an `expected`
 - Messages name a violated rule in constant text, as `__builtin_verbose_trap` takes string literals alone, and a build keeps them in its debug info
 - Checks run in every build, as `assert` compiles away under `NDEBUG` and leaves the state it guards
+- Hardened libc++ checks end in a trap, and `-D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE` makes them abort with their message, which libc++ 22 accepts under `-fexperimental-library` alone
 - Hot loops check a span once before the loop, and hardened containers check what the span holds
 - Constant evaluation reaching a trap fails to compile, so one function serves both
 - C++26 contracts take the trap's place once every compiler of the code implements them, at the same site in the same form
