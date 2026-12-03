@@ -15,40 +15,26 @@ interface Placement<K extends keyof HTMLElementTagNameMap> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sheet = (css: string): CSSStyleSheet => {
-    const built = new CSSStyleSheet();
-    built.replaceSync(css);
-    return built;
+const removed = (host: HTMLElement, surface: HTMLElement) => (): Promise<void> | undefined => {
+    const exiting = surface.getAnimations().flatMap(({ playState, finished }) => (playState === 'finished' ? [] : [finished]));
+    if (exiting.length === 0 && !surface.matches(':popover-open')) {
+        host.remove();
+    }
+    return exiting.length === 0 ? undefined : Promise.allSettled(exiting).then(removed(host, surface));
 };
 
-const removed =
-    (host: HTMLElement, surface: HTMLElement) =>
-    ({ newState }: ToggleEvent): void => {
-        const exiting = surface.getAnimations();
-        const left = () => {
-            if (newState === 'closed' && !surface.matches(':popover-open') && exiting.every(({ playState }) => playState === 'finished' || playState === 'idle')) {
-                host.remove();
-            }
-        };
-        exiting.forEach((animation) => {
-            Object.assign(animation, { onfinish: left, oncancel: left });
-        });
-        left();
-    };
+const focused = ({ activeElement }: DocumentOrShadowRoot): Element | null => {
+    const root = activeElement instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(activeElement) : null;
+    return root === null ? activeElement : (focused(root) ?? activeElement);
+};
 
 const returning =
     (host: HTMLElement, previous: EventTarget | null) =>
     ({ newState }: ToggleEvent): void => {
-        if (newState === 'closed' && document.activeElement === host && previous instanceof HTMLElement) {
-            previous.focus();
+        if (newState === 'closed' && document.activeElement === host && (previous instanceof HTMLElement || previous instanceof SVGElement || previous instanceof MathMLElement)) {
+            previous.focus({ preventScroll: true });
         }
     };
-
-const dismissed = ({ key, currentTarget }: KeyboardEvent): void => {
-    if (key === 'Escape' && currentTarget instanceof HTMLElement) {
-        currentTarget.hidePopover();
-    }
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -57,18 +43,35 @@ const Overlay = {
         const host = document.querySelector<HTMLElement>(tag) ?? document.createElement(tag);
         const root = browser.dom.openOrClosedShadowRoot(host) ?? host.attachShadow({ mode });
         const element = root.querySelector(surface) ?? document.createElement(surface);
-        const entered = (previous: EventTarget | null) => {
-            Object.assign(element, { onbeforetoggle: returning(host, previous) });
+        const outer = document.activeElement;
+        const inner = focused(document);
+        const returned = (previous: EventTarget | null): void => {
+            Object.assign(element, { onbeforetoggle: returning(host, previous) } satisfies Partial<HTMLElement>);
         };
-        root.adoptedStyleSheets = [sheet(reset), sheet(css)];
-        Object.assign(element, { popover: 'manual', lang, dir, ontoggle: removed(host, element), onkeydown: dismissed });
-        if (!host.isConnected) {
-            host.addEventListener('focusin', ({ relatedTarget }) => entered(relatedTarget));
+        root.adoptedStyleSheets = [reset, css].map((text) => {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(text);
+            return sheet;
+        });
+        Object.assign(element, {
+            popover: 'manual',
+            lang,
+            dir,
+            ontoggle: removed(host, element),
+            onkeydown: ({ key }) => {
+                if (key === 'Escape') {
+                    element.hidePopover();
+                }
+            },
+        } satisfies Partial<HTMLElement>);
+        if (!element.isConnected) {
             root.append(element);
             document.documentElement.append(host);
         }
-        if (document.activeElement !== host) {
-            entered(document.activeElement);
+        if (outer !== host) {
+            const framed = outer instanceof HTMLIFrameElement;
+            returned(inner);
+            Object.assign(host, { onfocus: ({ relatedTarget }) => returned(relatedTarget === outer || (relatedTarget === null && framed) ? inner : relatedTarget) } satisfies Partial<HTMLElement>);
         }
         Overlay.zoom(tag, zoom);
         element.togglePopover(true);
@@ -79,6 +82,10 @@ const Overlay = {
         return (host && browser.dom.openOrClosedShadowRoot(host))?.querySelector<HTMLElement>('[popover]') ?? undefined;
     },
     close: (tag: Tag): void => Overlay.surface(tag)?.hidePopover(),
+    remove: (tag: Tag): void => {
+        Overlay.close(tag);
+        document.querySelector(tag)?.remove();
+    },
     zoom: (tag: Tag, zoom: number): void => document.querySelector<HTMLElement>(tag)?.style.setProperty('--page-zoom', `${zoom}`, 'important'),
 };
 

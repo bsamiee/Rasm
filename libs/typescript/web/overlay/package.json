@@ -39,5 +39,8 @@
         "@types/chrome": "catalog:",
         "@types/web": "catalog:",
         "vite": "catalog:"
+    },
+    "engines": {
+        "node": ">=27"
     }
 }
