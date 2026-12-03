@@ -1,5 +1,5 @@
 import { join, posix } from 'node:path';
-import { arch, env, platform } from 'node:process';
+import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext } from '@nx/devkit';
 import { type Anchor, anchored, caching, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
@@ -36,7 +36,7 @@ const createNodes: CreateNodes = [
             name: 'cmake.hash',
             modules: [import.meta.resolve('#/workspace')],
             depth: 2,
-            extra: (entry) => Effect.map(Effect.provideService(watched(workspaceRoot, entry), FileSystem.FileSystem, fs), (replies) => [platform, arch, ...entry.variables.map((name) => `${name}=${env[name] ?? ''}`), ...replies]),
+            extra: (entry) => Effect.map(Effect.provideService(watched(workspaceRoot, entry), FileSystem.FileSystem, fs), (replies) => [platform, ...entry.variables.map((name) => `${name}=${env[name] ?? ''}`), ...replies]),
         });
         const [entries, failures] = yield* Effect.partition(trees, (file) => Effect.mapBoth(pass.recall(file, evaluated(workspaceRoot, file)), { onFailure: (error): [string, Error] => [file, error], onSuccess: (entry) => ({ file, entry }) }), { concurrency: 'unbounded' });
         const results = yield* Effect.forEach(entries, ({ file, entry }) => Effect.map(treeProjects(entry, settings, context, anchor), (projects) => [file, { projects }] as const));
