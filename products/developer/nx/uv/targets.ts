@@ -1,7 +1,6 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import type { Workspace } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Glob, identity, Option, Record, Schema, UndefinedOr } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -116,7 +115,7 @@ class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schem
 
 const flagged = (flag: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [flag, value]);
 
-const targets = (member: Member, { outputPath, environmentPath }: Options, platform: Workspace['platform'], pruning: boolean): Record<string, TargetConfiguration> => {
+const targets = (member: Member, { outputPath, environmentPath }: Options, platform: NonNullable<TargetConfiguration['inputs']>[number], pruning: boolean): Record<string, TargetConfiguration> => {
     const distributions = Option.fromUndefinedOr(outputPath);
     const folder = Option.getOrElse(distributions, () => posix.join(member.workspace, 'dist'));
     const environed = Option.fromUndefinedOr(environmentPath);
@@ -215,7 +214,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, platf
                 }),
                 metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
             },
-            'attach--gh': { dependsOn: ['build--uv'] },
+            'attach--gh': { dependsOn: ['build--uv'], metadata: { help: { command: 'gh release upload --help', example: { options: { dryRun: true } } } } },
         }),
         ...(member.scripted && {
             'install--uv': {

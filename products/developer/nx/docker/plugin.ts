@@ -2,7 +2,7 @@ import { join, posix, relative, resolve } from 'node:path';
 import { type CreateNodesResultArray, detectPackageManager, hashArray, normalizePath } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { within } from '@rasm/nx/files';
-import { caching, infer } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import { Array, Config, Effect, FileSystem, Filter, Option, Record, Schema, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -30,7 +30,7 @@ const Imaged = Schema.fromJsonString(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, `**/${MANIFEST}`, Options, function* (files, { clients, ...sizes }, { workspaceRoot, holds }) {
+const { createNodes } = infer(import.meta.url, `**/${MANIFEST}`, Options, function* (files, { clients, ...sizes }, { workspaceRoot, holds, caching }) {
     const fs = yield* FileSystem.FileSystem;
     const sized = Object.entries(sizes)
         .map(([flag, size]) => `--${flag} ${size} `)

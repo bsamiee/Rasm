@@ -2,16 +2,16 @@ import { posix } from 'node:path';
 import { env } from 'node:process';
 import { hashObject } from '@nx/devkit/internal';
 import { globbed } from '@rasm/nx/files';
-import { caching, infer } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
-import { Array, Effect, Order, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Order, Record, Schema, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
 import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
-    const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({
+    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({
         modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
         extra: ({ environment, scanned }, root) => globbed(root, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
     });
@@ -23,19 +23,8 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
             const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* pass.recall(file, read(workspace.workspaceRoot, file, outputPath !== undefined));
             const to = posix.relative(home, outputPath ?? home);
             const routed = outputPath === undefined ? [] : ['test-results', ...routes].map((leaf) => posix.join(outputPath, leaf));
-            const unrouted = (entry: string, folders: readonly string[]) =>
-                matchOutputPaths(
-                    [entry, ...routed.map((at) => `!${at}`)].map((at) => at.replaceAll('{projectName}', '{*,*/*}')),
-                    [...folders],
-                );
-            const apart =
-                outputPath === undefined
-                    ? []
-                    : unrouted(
-                          outputPath,
-                          suites.map(({ outputDir }) => outputDir),
-                      );
-            const packed = suites.filter(({ found }, index) => found && apart[index] === true);
+            const unrouted = (under: string, folders: readonly string[]) => matchOutputPaths(Array.map([under, ...routed.map((at) => `!${at}`)], String.replaceAll('{projectName}', '{*,*/*}')), [...folders]);
+            const packed = suites.filter(({ found, outputDir }) => found && outputPath !== undefined && unrouted(outputPath, [outputDir]).includes(true));
             const reached = new Set(packed.flatMap(Struct.get('closure')));
             const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, found }) => selectable && found && !reached.has(name)) : suites;
             const test = (chosen: typeof suites, ...flags: readonly string[]) => `playwright test --forbid-only {args} ${line([...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags])}`.trimEnd();
@@ -45,10 +34,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                 inputs: [
                     'default',
                     ...(workspace.input(home) === 'production' ? ['^production', '^{projectRoot}/tsconfig*.json'] : ['^default']),
-                    ...(yield* workspace.compilerOptions(home)),
-                    ...Array.dedupe([...loaded, ...scanned])
-                        .filter((at) => posix.dirname(at) !== home)
-                        .map((at) => posix.join('{workspaceRoot}', at)),
+                    ...(yield* workspace.configInputs(home, Array.dedupe([...loaded, ...scanned]))),
                     ...environment.filter((name) => name !== 'CI').map((name) => ({ env: name })),
                     { dependentTasksOutputFiles: '**/*', transitive: true },
                     { externalDependencies: packages },
@@ -59,15 +45,9 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                 ...(tested.length > 0 && {
                     'test--playwright': {
                         command: test(tested, ...(outputPath === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`])),
-                        options: { cwd: home, ...(routed.length > 0 && routes.length > 0 && { env: Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }) },
+                        options: { cwd: home, ...(routes.length > 0 && { env: Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }) },
                         ...needs,
-                        outputs: Array.dedupe([
-                            ...routed,
-                            ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []),
-                            ...Array.zip(reported, unrouted('**', reported))
-                                .filter(([, kept]) => kept)
-                                .map(([at]) => at),
-                        ]).map((at) => posix.join('{workspaceRoot}', at)),
+                        outputs: Array.dedupe([...routed, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter((at) => unrouted('**', [at]).includes(true))]).map((at) => posix.join('{workspaceRoot}', at)),
                         metadata: {
                             description:
                                 'Runs with playwright test every Playwright project of the config that a run without --project selects and pack--playwright does not run, with the projects each depends on and its teardown, after the Vite build of each project the suite depends on and once the Nx task each reused webServer row runs is ready',

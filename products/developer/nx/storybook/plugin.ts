@@ -1,6 +1,6 @@
 import { dirname, posix } from 'node:path';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { caching, infer } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Effect, Schema } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
@@ -10,7 +10,7 @@ import { read } from '#/config';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedExtensions.join(',')}}`, Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
-    const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')] });
+    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')] });
     return yield* workspace.forEach(
         files.filter((file) => workspace.holds(dirname(dirname(file)))),
         Effect.fnUntraced(function* (file) {
@@ -18,8 +18,8 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
             const { packages, linked, globs, loaded } = yield* pass.recall(file, read(workspace.workspaceRoot, file));
             const inputs = [
                 ...(workspace.input(root) === 'production' ? ['production', '{workspaceRoot}/{projectRoot}/.storybook/**/*', '^production'] : ['default', '^default']),
-                ...[...globs, ...loaded.filter((at) => posix.dirname(at) !== root)].map((at) => posix.join('{workspaceRoot}', at)),
-                ...(yield* workspace.compilerOptions(root)),
+                ...globs.map((at) => posix.join('{workspaceRoot}', at)),
+                ...(yield* workspace.configInputs(root, loaded)),
                 ...(Array.isReadonlyArrayNonEmpty(linked)
                     ? [
                           { input: 'default', projects: linked },

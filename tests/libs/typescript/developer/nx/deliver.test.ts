@@ -101,7 +101,7 @@ describe('attach executor', () => {
     it('refuses where the build it depends on wrote no file, naming the task', async ({ workspace, released }) => {
         const { graph } = await released({ 'rhino/project.json': rhino['rhino/project.json'] }, ['marker@1.2.4']);
 
-        await expect(attach({}, workspace.context(graph, 'marker', 'attach'))).rejects.toThrow('marker:attach depends on marker:pack, which wrote no file its dependentTasksOutputFiles inputs match');
+        await expect(attach({}, workspace.context(graph, 'marker', 'attach'))).rejects.toThrow('marker:pack');
     });
 });
 

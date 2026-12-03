@@ -2,7 +2,7 @@ import { existsSync, readFileSync, utimesSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
-import { caching, infer } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { it } from '@rasm/testing/nx';
 import { Cause, Effect, Schema } from 'effect';
@@ -39,7 +39,7 @@ const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
 const executing = (executor: string) => stating({ 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } });
 
 const reading = (sources: readonly string[], modules: readonly string[]) =>
-    infer(import.meta.url, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot }) {
+    infer(import.meta.url, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot, caching }) {
         const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: string }>({ modules: modules.map((at) => pathToFileURL(join(workspaceRoot, at)).href) });
         const { read } = yield* pass.recall(
             'tool.lock',
@@ -54,7 +54,7 @@ const inferred = async ({ createNodes: [, nodes] }: ReturnType<typeof stating>, 
 };
 
 const { createNodes: refusing } = infer(import.meta.url, '**/project.json', Schema.Struct({}), function* (files, _, workspace) {
-    return yield* workspace.forEach(files, (file) => (file.startsWith('refused/') ? new Cause.NoSuchElementError(file) : Effect.succeed({ projects: { [dirname(file)]: { metadata: { description: workspace.input(dirname(file)) } } } })));
+    return yield* workspace.forEach(files, (file) => (file.startsWith('refused/') ? new Cause.NoSuchElementError(file) : Effect.sync(() => ({ projects: { [dirname(file)]: { metadata: { description: workspace.input(dirname(file)) } } } }))));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -137,12 +137,12 @@ describe('cache passes', () => {
 });
 
 describe('inferred projects', () => {
-    it('keeps the projects of every other file beside each file it refuses, read under the root and named inputs of its Nx context', async ({ workspace }) => {
-        workspace.write({ 'lib/project.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }', 'nested/nx.json': '{}', 'nested/lib/project.json': '{ "namedInputs": { "production": ["{projectRoot}/src/**"] } }' });
+    it('keeps the projects of every other file beside each file it refuses or whose manifest Nx cannot read, under the root and named inputs of its Nx context', async ({ workspace }) => {
+        workspace.write({ 'nested/broken/project.json': '{', 'lib/project.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }', 'nested/nx.json': '{}', 'nested/lib/project.json': '{ "namedInputs": { "production": ["{projectRoot}/src/**"] } }' });
 
-        const failure = await Promise.resolve(refusing[1](['lib/project.json', 'refused/project.json'], {}, { workspaceRoot: join(workspace.root, 'nested'), nxJsonConfiguration: {} })).catch((error: unknown) => error);
+        const failure = await Promise.resolve(refusing[1](['lib/project.json', 'broken/project.json', 'refused/project.json'], {}, { workspaceRoot: join(workspace.root, 'nested'), nxJsonConfiguration: {} })).catch((error: unknown) => error);
 
-        expect(failure).toMatchObject({ errors: [['refused/project.json', { message: 'refused/project.json' }]], partialResults: [['lib/project.json', { projects: { lib: { metadata: { description: 'production' } } } }]] });
+        expect(failure).toMatchObject({ errors: ['broken', 'refused'].map((at) => [`${at}/project.json`, { message: expect.stringContaining(join(at, 'project.json')) as unknown }]), partialResults: [['lib/project.json', { projects: { lib: { metadata: { description: 'production' } } } }]] });
     });
 
     it("gives each verb one target running its tool targets with the run's parameters forwarded and hashing what Nx hashes for each", async ({ workspace }) => {

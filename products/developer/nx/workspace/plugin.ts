@@ -68,6 +68,7 @@ const targets = (environments: readonly string[], manifests: Array.NonEmptyReado
             'clean--nx': {
                 dependsOn: [{ projects: '*', target: 'clean--!(nx)', params: 'forward' }],
                 options: { folders: [{ variable: 'ARTIFACTS_DIR' }] },
+                inputs: [],
                 configurations: { cache: { folders: [{ variable: 'ARTIFACTS_DIR' }, { variable: 'CACHE_DIR' }] } },
                 metadata: {
                     technologies: ['nx'],
@@ -120,15 +121,14 @@ const targets = (environments: readonly string[], manifests: Array.NonEmptyReado
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, settings, context) {
-    const { workspaceRoot } = context;
-    const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), globbed(workspaceRoot, [posix.join(posix.dirname(MISE), 'mise.*.lock')])]);
-    const manifests = Option.match(manifest, { onNone: () => Array.make('pixi.toml', 'pyproject.toml'), onSome: (at) => Array.of(normalizePath(relative(workspaceRoot, resolve(workspaceRoot, at)))) });
+const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, settings, workspace) {
+    const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), globbed(workspace.workspaceRoot, [posix.join(posix.dirname(MISE), 'mise.*.lock')])]);
+    const manifests = Option.match(manifest, { onNone: () => Array.make('pixi.toml', 'pyproject.toml'), onSome: (at) => Array.of(normalizePath(relative(workspace.workspaceRoot, resolve(workspace.workspaceRoot, at)))) });
     const environments = locks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
     const rows = Record.filter(targets(environments, manifests), (_, at) => within(at));
-    const held = yield* Effect.filter(Record.toEntries(rows), ([at]) => fs.exists(join(workspaceRoot, at)));
+    const held = yield* Effect.filter(Record.toEntries(rows), ([at]) => fs.exists(join(workspace.workspaceRoot, at)));
     const projects = files.filter((file) => posix.basename(file) === 'project.json');
-    const overrides = yield* Effect.promise(() => Promise.all([packageNodes[1](files, settings, context), ProjectJsonProjectsPlugin.createNodes?.[1](projects, settings, context) ?? []]));
+    const overrides = yield* Effect.promise(() => Promise.all([packageNodes[1](files, settings, workspace), ProjectJsonProjectsPlugin.createNodes?.[1](projects, settings, workspace) ?? []]));
     return [
         ...overrides.flat().map(([file, { projects: stated = {} }]): CreateNodesResultArray[number] => [file, { projects: Record.map(stated, (project) => ({ targets: aggregates(project.targets ?? {}) })) }]),
         ...files.filter((file) => file === 'package.json' && Array.isReadonlyArrayNonEmpty(held)).map((file): CreateNodesResultArray[number] => [file, { projects: { '.': { metadata: { technologies: ['mise'] }, targets: Record.fromEntries(held.flatMap(([, row]) => Record.toEntries(row))) } } }]),

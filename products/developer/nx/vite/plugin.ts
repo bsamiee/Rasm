@@ -1,24 +1,17 @@
 import { join, posix } from 'node:path';
 import process from 'node:process';
-import { getReadyCheckReadyWhen, hashFile } from '@nx/devkit/internal';
-import { caching, infer } from '@rasm/nx/inference';
+import { getReadyCheckReadyWhen, hashFile, hashObject } from '@nx/devkit/internal';
+import { infer } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
-import { Array, Effect, Glob, Schema, UndefinedOr } from 'effect';
+import { Array, Effect, Glob, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
-    const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({
+    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({
         modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
-        extra: ({ env: { files: held, prefixes } }, root) =>
-            Effect.sync(() => [
-                ...held.flatMap((file) => [file, ...Array.fromNullishOr(hashFile(join(root, file)))]),
-                ...Array.cartesian(['NODE_ENV', ...prefixes], Object.entries(process.env))
-                    .filter(([prefix, [name]]) => name.startsWith(prefix))
-                    .map(([, variable]) => variable.join('='))
-                    .toSorted(),
-            ]),
+        extra: ({ env: { files: held, prefixes } }, root) => Effect.succeed([...held.flatMap((file) => [file, ...Array.fromNullishOr(hashFile(join(root, file)))]), hashObject(Record.filter(process.env, (_, name) => name === 'NODE_ENV' || prefixes.some((prefix) => name.startsWith(prefix))))]),
     });
     return yield* workspace.forEach(
         files.filter((file) => workspace.holds(posix.dirname(file))),
@@ -32,8 +25,7 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
                 inputs: [
                     workspace.input(root),
                     `^${workspace.input(root)}`,
-                    ...(yield* workspace.compilerOptions(root)),
-                    ...loaded.filter((at) => posix.dirname(at) !== root).map((at) => posix.join('{workspaceRoot}', at)),
+                    ...(yield* workspace.configInputs(root, loaded)),
                     ...Array.fromNullishOr(env.directory).map((at) => ({ fileset: posix.join('{workspaceRoot}', at, '.env*'), includeIgnored: true })),
                     { runtime: line(['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes]) },
                     { env: 'NODE_ENV' },

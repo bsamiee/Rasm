@@ -41,7 +41,7 @@ import {
     readModulePackageJson,
 } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Clock, Context, Effect, Equal, FileSystem, Function, flow, identity, Match, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Function, flow, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
@@ -57,7 +57,7 @@ import { run } from '#/runtime';
 
 type Verbs = Readonly<Record<string, Readonly<Record<string, TargetConfiguration>>>>;
 type Anchor = ReturnType<typeof anchored>;
-type Workspace = ReturnType<typeof opened>;
+type Workspace = ReturnType<typeof openWorkspace>;
 interface Read {
     readonly sources: readonly string[];
     readonly installed?: readonly string[];
@@ -80,7 +80,6 @@ const Named = Schema.fromJsonString(Schema.Struct({ name: Schema.String })).anno
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const Root = Context.Reference<string>('@rasm/nx/Root', { defaultValue: cwd });
-const Plugin = Context.Reference<{ readonly name: string; readonly settings: unknown }>('@rasm/nx/Plugin', { defaultValue: () => ({ name: plugin.name, settings: undefined }) });
 const evaluated = Effect.runSync(Clock.currentTimeMillis);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -95,14 +94,14 @@ const namedInput = (root: string, context: CreateNodesContext) => ('production' 
 
 const tagged = ({ release }: NxJsonConfiguration) => Array.dedupe([...Array.ensure(release?.projects ?? []), ...Object.values(release?.groups ?? {}).flatMap(({ projects }) => Array.ensure(projects))].filter((selector) => selector.startsWith('tag:')).map((selector) => selector.slice('tag:'.length)));
 
-const imported = (workspaceRoot: string, files: readonly string[], seen: ReadonlySet<string> = new Set(files)): readonly string[] => {
+const resolveImports = (workspaceRoot: string, files: readonly string[], seen: ReadonlySet<string> = new Set(files)): readonly string[] => {
     const expressions = findImports({ [workspaceRoot]: [...files] }).flatMap(({ file, staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => ({ file, specifier })));
     const resolutions = expressions.map(({ file, specifier }) => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => UndefinedOr.liftThrowable(findPackageJSON)(specifier, file) }));
     const [modules, unresolved] = Array.partition(resolutions, identity);
     const held = (at: string) => isAbsolute(at) && within(relative(workspaceRoot, at));
     const next = Array.dedupe(modules).filter((at) => held(at) && !seen.has(at));
     const packages = unresolved.filter(Predicate.isNotUndefined).map((at) => dirname(realpathSync(at)));
-    const rest = Array.isReadonlyArrayNonEmpty(next) ? imported(workspaceRoot, next, seen.union(new Set(next))) : [];
+    const rest = Array.isReadonlyArrayNonEmpty(next) ? resolveImports(workspaceRoot, next, seen.union(new Set(next))) : [];
     return [...files, ...packages.filter(held).map((folder) => join(folder, '**/*')), ...rest];
 };
 
@@ -122,7 +121,7 @@ const anchored = (workspaceRoot: string) => {
                 onNone: Array.empty<string>,
                 onSome: (root) => {
                     const entries = readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
-                    const modules = imported(
+                    const modules = resolveImports(
                         workspaceRoot,
                         entries.map((entry) => join(entry.parentPath, entry.name)),
                     );
@@ -161,7 +160,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     keep = ({ sources, installed = [] }) => sources.length + installed.length > 0,
     depth = 2,
 }: {
-    readonly name?: string;
+    readonly name: string;
     readonly modules: readonly string[];
     readonly options?: unknown;
     readonly extra?: (entry: C, root: string) => Effect.Effect<readonly string[], X>;
@@ -169,13 +168,13 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     readonly keep?: (entry: C) => boolean;
     readonly depth?: number;
 }) {
-    const [root, owner] = yield* Effect.all([Root, Plugin]);
+    const root = yield* Root;
     const files = [import.meta.filename, ...modules.map((module) => fileURLToPath(module))];
-    const digest = hashArray([...files.flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options: options ?? owner.settings })]);
+    const digest = hashArray([...files.flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options })]);
     const current = yield* Effect.sync(() => files.every((file) => statSync(file).mtimeMs <= evaluated));
     const [stored, reading] = [MutableRef.make(false), steady()];
     const cache = yield* Effect.acquireRelease(
-        Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectoryForWorkspace(root), name ?? `${posix.basename(owner.name)}.hash`))),
+        Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectoryForWorkspace(root), name))),
         (opened) => Effect.sync(() => opened.writeToDisk()).pipe(Effect.when(Effect.sync(() => MutableRef.get(stored) && steady() === reading))),
     );
     const slot = (key: string) => hashArray([root, digest, key]);
@@ -308,50 +307,41 @@ const aggregated = (verbs: Verbs, technology: string, anchor: Anchor, own: Reado
 
 const projected = (root: string, technology: string, verbs: Verbs, anchor: Anchor, extra: Partial<ProjectConfiguration> = {}) => ({ root, metadata: { technologies: [technology] }, ...extra, targets: aggregated(verbs, technology, anchor) }) satisfies ProjectConfiguration;
 
-const opened = (context: CreateNodesContext) => {
+const openWorkspace = (context: CreateNodesContext, name: string, options: unknown, link: ReturnType<typeof linking>['link']) => {
     const anchor = anchored(context.workspaceRoot);
-    const linked: ((context: CreateDependenciesContext) => readonly RawProjectGraphDependency[])[] = [];
     const failures: [file: string | null, error: Error][] = [];
     return {
         ...context,
         ...Struct.pick(anchor, ['exec', 'holds', 'executed']),
         failures,
-        linked,
         platform: PLATFORM,
         input: (root: string) => namedInput(root, context),
-        link: (edges: (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]) =>
-            Effect.sync(() => {
-                linked.push(edges);
-            }),
-        compilerOptions: (root: string, folders?: readonly string[]) => extended(anchor, root, folders),
-        forEach: <A, E extends Error, R>(files: readonly string[], infer: (file: string) => Effect.Effect<A, E, R>) =>
-            Effect.partition(files, (file) => Effect.mapBoth(infer(file), { onFailure: (error): [string, Error] => [file, error], onSuccess: (value): readonly [string, A] => [file, value] }), { concurrency: 'unbounded' }).pipe(
+        caching: <C extends Read, X = never>(cache: Omit<Parameters<typeof caching<C, X>>[0], 'name' | 'options'>) => caching<C, X>({ ...cache, name, options }),
+        link: (edges: Parameters<typeof link>[1]) => link(context.workspaceRoot, edges),
+        configInputs: (root: string, loaded: readonly string[], folders?: readonly string[]) => Effect.map(extended(anchor, root, folders), (configs) => [...loaded.filter((at) => posix.dirname(at) !== root).map((at) => posix.join('{workspaceRoot}', at)), ...configs]),
+        forEach: <A, E, R>(files: readonly string[], infer: (file: string) => Effect.Effect<A, E, R>) =>
+            Effect.partition(files, (file) => Effect.mapBoth(Effect.sandbox(infer(file)), { onFailure: (cause) => Cause.prettyErrors(cause).map((error): [string, Error] => [file, error]), onSuccess: (value): readonly [string, A] => [file, value] }), { concurrency: 'unbounded' }).pipe(
                 Effect.map(([results, refused]) => {
-                    failures.push(...refused);
+                    failures.push(...refused.flat());
                     return results;
                 }),
             ),
     };
 };
 
-const completed =
-    (workspace: Workspace, { name: owner, exports }: PackageJson, collections: Readonly<Record<string, { readonly executor: string; readonly description: string }>>) =>
+const completeProject =
+    (workspace: Workspace, { name: owner, exports }: PackageJson, provided: Readonly<Record<string, { readonly executor: string; readonly description: string }>>) =>
     ({ targets: stated = {}, release, ...project }: NonNullable<CreateNodesResult['projects']>[string]) => {
-        const written = Record.keys(Record.filter(stated, ({ outputs = [] }) => outputs.length > 0));
+        const written = Record.keys(Record.filter(stated, ({ outputs = [] }, name) => name.includes('--') && outputs.length > 0));
         const tools = Array.dedupe(written.map((target) => target.slice(target.indexOf('--') + '--'.length)));
         const [technology = tools[0]] = project.metadata?.technologies ?? [];
-        const derived: Record<string, TargetConfiguration> = written.length === 0 || Record.keys(stated).some((target) => target.startsWith('clean--')) ? {} : { [`clean--${Predicate.isTupleOf(tools, 1) ? tools[0] : technology}`]: {} };
-        const rows = Record.filter({ ...stated, ...derived }, ({ executor }, name) => executor !== undefined || /--|^nx-/u.test(name));
+        const cleaning = Record.filter(stated, (_, name) => name.startsWith('clean--'));
+        const cleaned = Record.map(written.length > 0 && Record.isEmptyRecord(cleaning) ? { [`clean--${Predicate.isTupleOf(tools, 1) ? tools[0] : technology}`]: {} } : cleaning, (row) => mergeTargetConfigurations(row, { options: { ...(written.length > 0 && { targets: written }) } }));
+        const rows = Record.filter({ ...stated, ...cleaned }, (_, name) => /--|^nx-/u.test(name));
         const targets = Record.map(rows, (target, name): TargetConfiguration => {
-            const verb = name.replaceAll(/^nx-|--.*$/gu, '');
-            const { executor = target.command === undefined ? verb : undefined } = target;
-            const owned = executor === undefined ? undefined : collections[executor];
-            const row = Match.value(verb).pipe(
-                Match.when('clean', (): TargetConfiguration => ({ inputs: [], options: { ...(written.length > 0 && { targets: written }) } })),
-                Match.whenOr('attach', 'release-publish', (): TargetConfiguration => ({ inputs: [{ dependentTasksOutputFiles: '**/*' }] })),
-                Match.orElse((): TargetConfiguration => ({})),
-            );
-            const held = mergeTargetConfigurations({ ...target, ...(owned !== undefined && { executor: owned.executor }) }, { ...row, ...(owned !== undefined && { executor: owned.executor, metadata: { description: owned.description, help: { command: `${workspace.exec} nx run --help`, example: {} } } }) });
+            const owned = target.command === undefined ? provided[target.executor ?? name.replaceAll(/^nx-|--.*$/gu, '')] : undefined;
+            const held =
+                owned === undefined ? target : mergeTargetConfigurations({ ...target, executor: owned.executor }, { inputs: target.dependsOn === undefined ? [] : [{ dependentTasksOutputFiles: '**/*' }], metadata: { description: owned.description, help: { command: `${workspace.exec} nx run --help`, example: {} } } });
             const modules = UndefinedOr.match(held.executor, { onUndefined: Array.empty<string>, onDefined: workspace.executed });
             const inputs = held.inputs === undefined || held.inputs.some(Predicate.hasProperty('externalDependencies')) ? held.inputs : [...held.inputs, { externalDependencies: [] }];
             return {
@@ -360,47 +350,31 @@ const completed =
                 metadata: { ...(technology !== undefined && { technologies: [technology] }), ...held.metadata },
             };
         });
+        const versioned = release !== undefined && Predicate.hasProperty(exports, './release/version-actions') ? { ...release, version: { versionActions: `${owner}/release/version-actions`, ...release.version } } : release;
         return {
             ...project,
-            ...(release !== undefined && {
-                tags: [...(project.tags ?? []), ...tagged(workspace.nxJsonConfiguration)],
-                release: Predicate.hasProperty(exports, './release/version-actions') ? { ...release, version: { versionActions: `${owner}/release/version-actions`, ...release.version } } : release,
-            }),
-            targets: { ...aggregates(targets), ...stated, ...targets },
+            ...(versioned !== undefined && { tags: [...(project.tags ?? []), ...tagged(workspace.nxJsonConfiguration)], ...(Struct.keys(versioned).length > 0 && { release: versioned }) }),
+            targets: Record.union(aggregates(targets), { ...stated, ...targets }, (aggregate, own) => mergeTargetConfigurations(own, aggregate)),
         };
     };
 
 const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: string, options: S, body: (files: readonly string[], settings: S['Type'], workspace: Workspace) => Effect.fn.Return<CreateNodesResultArray, Error, NodeServices | Scope.Scope>) => {
-    const inferred = Effect.fnUntraced(body);
-    const passes = new Map<string, Workspace['linked']>();
+    const inferProjects = Effect.fnUntraced(body);
+    const { link, createDependencies } = linking();
     const nodes: CreateNodesFunction = (files, raw, context) =>
         run(
             Effect.gen(function* () {
                 const [manifest, settings] = yield* Effect.all([Effect.fromNullishOr(findPackageJSON(module)), Schema.decodeEffect(options)(raw ?? {})]);
-                const [workspace, owner] = [opened(context), readJsonFile<PackageJson>(manifest)];
-                passes.set(context.workspaceRoot, workspace.linked);
+                const owner = readJsonFile<PackageJson>(manifest);
                 const own: Readonly<Record<string, { readonly description: string }>> = owner.executors === undefined ? {} : readJsonFile<typeof collection>(join(dirname(manifest), owner.executors)).executors;
-                const collections = Record.fromEntries(
-                    [[plugin.name, collection.executors] as const, [owner.name, own] as const].flatMap(([name, entries]) => Record.collect(entries, (executor, { description }): [string, { readonly executor: string; readonly description: string }] => [executor, { executor: `${name}:${executor}`, description }])),
-                );
-                const inputs = yield* inferred(files, settings, workspace).pipe(Effect.provideService(Root, context.workspaceRoot), Effect.provideService(Plugin, { name: owner.name, settings }));
-                const results = inputs.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [file, { ...result, projects: Record.map(projects, completed(workspace, owner, collections)) }]);
+                const provided = { ...Record.map(collection.executors, ({ description }, name) => ({ description, executor: EXECUTORS[name] })), ...Record.map(own, ({ description }, name) => ({ description, executor: `${owner.name}:${name}` })) };
+                const workspace = openWorkspace(context, `${posix.basename(owner.name)}.hash`, settings, link);
+                yield* workspace.link(() => []);
+                const inputs = yield* inferProjects(files, settings, workspace).pipe(Effect.provideService(Root, context.workspaceRoot));
+                const results = inputs.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [file, { ...result, projects: Record.map(projects, completeProject(workspace, owner, provided)) }]);
                 return workspace.failures.length === 0 ? results : yield* Effect.fail(new AggregateCreateNodesError(workspace.failures, results));
             }),
         );
-    const createDependencies: CreateDependencies = (_, context) => {
-        const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
-        const named = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
-        return Array.getSomes(
-            (passes.get(context.workspaceRoot) ?? [])
-                .flatMap((edges) => edges(context))
-                .map((edge) =>
-                    Option.map(Option.all({ source: named(edge.source), target: named(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
-                        edge.type === DependencyType.static && edge.sourceFile !== undefined && findProjectForPath(edge.sourceFile, names) !== source ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
-                    ),
-                ),
-        );
-    };
     return { createNodes: [pattern, nodes] satisfies CreateNodes, createDependencies };
 };
 
@@ -408,7 +382,7 @@ const linking = () => {
     const held = new Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>();
     const createDependencies: CreateDependencies = (_, context) => {
         const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
-        const named = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in (context.externalNodes ?? {})));
+        const named = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
         return Array.getSomes(
             (held.get(context.workspaceRoot)?.(context) ?? []).map((edge) =>
                 Option.map(Option.all({ source: named(edge.source), target: named(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
@@ -428,4 +402,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { aggregated, aggregates, type Anchor, anchored, caching, EXECUTORS, executors, extended, hashable, infer, inferring, inferringFiles, joined, linking, Named, namedInput, parsed, type Pass, PLATFORM, projected, required, Root, tagged, templated, type Verbs, type Workspace };
+export { aggregated, aggregates, type Anchor, anchored, caching, EXECUTORS, executors, extended, hashable, infer, inferring, inferringFiles, joined, linking, Named, namedInput, parsed, type Pass, PLATFORM, projected, required, Root, tagged, templated, type Verbs };

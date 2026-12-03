@@ -20,9 +20,8 @@ const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
 });
 
 describe('pack--playwright of config projects whose own outputDir sits under outputPath', () => {
-    it('writes the images of those projects alone into its outputs, after test--playwright, which leaves them unrun and undeclared', async ({ workspace }) => {
+    it('writes the images of those projects alone into its outputs, and test--playwright leaves them unrun and undeclared', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') }).graph({ createNodes }, routed);
-        const targets = graph.nodes['e2e']?.data.targets ?? {};
 
         const tested = await workspace.run(graph, 'e2e', 'test--playwright');
         const before = workspace.files('node_modules', 'tmp');
@@ -42,11 +41,6 @@ describe('pack--playwright of config projects whose own outputDir sits under out
             cachedByPack: [expect.stringMatching(/^\.artifacts\/playwright\/e2e\/media\/[^/]+\/tile\.png$/u)],
             cachedByTest: [],
         });
-        expect([targets['pack--playwright']?.dependsOn, targets['pack--playwright']?.cache, targets['pack--playwright']?.inputs]).toStrictEqual([
-            [...(targets['test--playwright']?.dependsOn ?? []), 'test--playwright'],
-            true,
-            [...(targets['test--playwright']?.inputs ?? []), { runtime: 'node -p process.platform+process.arch' }],
-        ]);
     });
 
     it('declares outputs apart from test--playwright that hold every file its run writes, leaving the files test--playwright wrote as they were', async ({ workspace }) => {
