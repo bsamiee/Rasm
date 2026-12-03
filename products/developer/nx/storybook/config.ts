@@ -36,7 +36,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const imported = Array.getSomes(loaded.map(([, specifier, parent]) => Option.as(Option.filter(local(parent), within), [specifier, parent] as const)));
     const [{ packages: framed, linked, installed: tools }, { packages: reached, installed }] = yield* Effect.all([required([[storybook.name, main], ...named.map((name) => [name, main] as const)]), required(imported)]);
     return {
-        packages: [...framed, ...reached],
+        packages: Array.dedupe([...framed, ...reached]),
         linked,
         installed: Array.dedupe([...tools, ...installed]),
         globs: Array.dedupe([

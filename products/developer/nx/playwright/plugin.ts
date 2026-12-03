@@ -49,7 +49,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
             ...Object.values(outside),
             ...environment.filter((name) => name !== 'CI').map((name) => ({ env: name })),
             { dependentTasksOutputFiles: '**/*', transitive: true },
-            { externalDependencies: Array.dedupe(['@playwright/test', ...packages]) },
+            { externalDependencies: [...packages] },
         ],
     };
     const help = { command: `${anchor.exec} playwright test --help`, example: { args: ['--project', '<name>'] } };

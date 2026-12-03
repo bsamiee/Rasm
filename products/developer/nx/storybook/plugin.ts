@@ -29,7 +29,7 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
                   { input: 'default', projects: [...linked], dependencies: true as const },
               ]
             : []),
-        { externalDependencies: Array.dedupe([storybook.name, ...packages]) },
+        { externalDependencies: [...packages] },
     ];
     const written = Option.getOrElse(output, () => posix.join(root, 'storybook-static'));
     const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };
