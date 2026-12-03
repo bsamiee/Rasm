@@ -411,6 +411,7 @@ impl Scene {
         settings.add_filter(r"\\u001b\[[0-9;]*m", "");
         settings.add_filter("thread [0-9]{5,}", "thread [thread]");
         settings.add_filter("process [0-9]+", "process [pid]");
+        settings.add_filter("127\\.0\\.0\\.1:[0-9]+", "127.0.0.1:[port]");
         settings.add_filter(r"\[[0-9]{3,}\]", "[pid]");
         settings.add_filter(r#"[^\s"]*/\.rustup/toolchains/[^\s"]+"#, "[toolchain]");
         settings.add_filter(r#"[^\s"]*/mise/installs/[^\s"]+"#, "[tool]");

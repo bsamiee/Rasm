@@ -1,4 +1,3 @@
-use core::error::Error;
 use core::hash::BuildHasher as _;
 use core::mem::{self, DropGuard};
 use core::pin::pin;
@@ -11,15 +10,15 @@ use backon::{BackoffBuilder as _, ExponentialBackoff, ExponentialBuilder};
 use futures::stream::FuturesUnordered;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rasm_mcp::{HubService, McpError, Progress, ToolError, resync, uses_legacy_lifecycle};
+use rasm_mcp::{HubService, McpError, Progress, ToolError, fail, refuse, resync, uses_legacy_lifecycle};
 use rmcp::handler::client::progress::ProgressDispatcher;
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResponse, CancelTaskParams, CancelTaskRequest, ClientRequest, CompleteRequest, CompleteRequestParams, CompleteResult, CustomRequest, CustomResult,
     DEFAULT_MRTR_MAX_ROUNDS, DiscoverResult, GetMeta as _, GetPromptRequest, GetPromptRequestParams, GetPromptResponse, GetSkillRequest, GetSkillRequestParams, GetSkillResult, GetTaskParams,
     GetTaskRequest, GetTaskResult, InitializeRequestParams, InitializeResult, InputRequest, InputRequiredResult, InputResponses, ListPromptsRequest, ListPromptsResult, ListResourceTemplatesRequest,
     ListResourceTemplatesResult, ListResourcesRequest, ListResourcesResult, ListSkillsRequest, ListSkillsResult, ListToolsRequest, ListToolsResult, NotificationMetaObject, PaginatedRequestParams,
-    ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject, ServerConfig,
-    ServerNotification, ServerRequest, ServerResult, SubscriptionFilter, UpdateTaskParams, UpdateTaskRequest,
+    ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject,
+    ServerConfig, ServerNotification, ServerRequest, ServerResult, SubscriptionFilter, UpdateTaskParams, UpdateTaskRequest,
 };
 use rmcp::service::{PeerRequestOptions, RequestContext, SubscriptionEnd};
 use rmcp::{ErrorData, Peer, RoleClient, RoleServer, ServerHandler, ServiceError};
@@ -274,15 +273,6 @@ impl HubService for Relay {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(super) fn refuse(error: ServiceError) -> ErrorData {
-    match error {
-        ServiceError::McpError(data) => data,
-        other => fail(other),
-    }
-}
-
-fn fail(error: impl Error) -> ErrorData { ErrorData::internal_error(Report::new(error).to_string(), None) }
 
 fn acknowledge(result: &ServerResult) -> Result<(), ErrorData> {
     match result {

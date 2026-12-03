@@ -40,22 +40,24 @@ redis = { version = "2.0.0-rc.4", features = ["tokio-rustls-comp", "tls-rustls-n
 
 # --- [SYSTEM]
 
-dirs             = "7.0.0"                                                             # Per-user cache, configuration, state, and runtime folders each platform names
-libproc          = "0.15.0"                                                            # Darwin process group membership and process information
-netstat2         = "0.11.2"                                                            # TCP sockets with their states, ports, and owning processes on every platform
-nix              = { version = "0.32.0", features = ["resource", "user"] }             # Account identity, home directories, and process resource usage from the operating system
-objc2-app-kit    = { version = "0.3.2", default-features = false, features = ["std"] } # Applications LaunchServices finds by bundle identifier through NSWorkspace
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std"] } # Bundle folders and executables NSBundle reads, with NSString and NSURL values
-process-wrap     = { version = "11.0.0", features = ["tokio1"] }                       # Child processes in groups and job objects that die with their owner
-rustix           = { version = "1.1.6", features = ["fs", "process"] }                 # Typed POSIX calls returning errno values where std stops
-sd-notify        = "0.5.0"                                                             # Readiness and watchdog signals to systemd
-socket2          = "0.6.5"                                                             # Socket options tokio sockets lack, IPv6-only binding
-which            = "8.0.6"                                                             # Executables resolved against a given PATH and working directory
-windows          = "0.101.0"                                                            # Win32 process creation flags whose bits process-wrap wrappers take, and the environment block of a logon
-stacksafe        = "1.0.3"                                                             # Stack growth for recursive operations over nested values
-velopack         = "1.2.161"                                                           # Product installation and in-place updates
-wasmtime         = "51.0.0"                                                            # In-process WebAssembly sandbox around untrusted guest code
-windows-service  = "0.8.1"                                                             # Windows service installation and control events
+dirs                  = "7.0.0"                                                             # Per-user cache, configuration, state, and runtime folders each platform names
+libproc               = "0.15.0"                                                            # Darwin process group membership and process information
+netstat2              = "0.11.2"                                                            # TCP sockets with their states, ports, and owning processes on every platform
+nix                   = { version = "0.32.0", features = ["resource", "user"] }             # Account identity, home directories, and process resource usage from the operating system
+objc2-app-kit         = { version = "0.3.2", default-features = false, features = ["std"] } # Applications LaunchServices finds by bundle identifier through NSWorkspace
+objc2-foundation      = { version = "0.3.2", default-features = false, features = ["std"] } # Bundle folders and executables NSBundle reads, with NSString and NSURL values
+objc2-security        = { version = "0.3.2", default-features = false, features = ["std"] } # Code signing flags, entitlements, and platform identity Security.framework reads from a binary
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] } # CFURL, CFDictionary, and CFNumber values Security.framework takes and answers
+process-wrap          = { version = "11.0.0", features = ["tokio1"] }                       # Child processes in groups and job objects that die with their owner
+rustix                = { version = "1.1.6", features = ["fs", "process"] }                 # Typed POSIX calls returning errno values where std stops
+sd-notify             = "0.5.0"                                                             # Readiness and watchdog signals to systemd
+socket2               = "0.6.5"                                                             # Socket options tokio sockets lack, IPv6-only binding
+which                 = "8.0.6"                                                             # Executables resolved against a given PATH and working directory
+windows               = "0.101.0"                                                           # Win32 process creation flags whose bits process-wrap wrappers take, and the environment block of a logon
+stacksafe             = "1.0.3"                                                             # Stack growth for recursive operations over nested values
+velopack              = "1.2.161"                                                           # Product installation and in-place updates
+wasmtime              = "51.0.0"                                                            # In-process WebAssembly sandbox around untrusted guest code
+windows-service       = "0.8.1"                                                             # Windows service installation and control events
 
 # --- [ERRORS]
 
@@ -103,6 +105,7 @@ binrw               = "0.15.2"                                                  
 bytes               = { version = "1.12.2", features = ["serde"] }                                           # Shared immutable byte buffers
 memchr              = "2.8.3"                                                                                # Vectorized byte search, line delimiters found without a per-byte loop
 object              = { version = "0.41.0", default-features = false, features = ["read", "std"] }           # Object file kinds and headers read from Mach-O, ELF, PE, and archive bytes
+gimli               = { version = "0.34.0", default-features = false, features = ["read", "std"] }           # DWARF units, line programs, and their file digests read from object debug sections
 cbor4ii             = { version = "1.2.5", features = ["serde1", "use_std"] }                                # CBOR codec
 csv                 = "1.4.0"                                                                                # CSV records decoded into and encoded from typed rows
 data-encoding       = "2.11.1"                                                                               # Base64, base32, and hex codecs
@@ -120,7 +123,7 @@ serde-content       = "0.1.2"                                                   
 serde_json          = { version = "1.0.154", features = ["raw_value", "float_roundtrip", "preserve_order"] } # JSON codec with values, raw passthrough, and objects kept in insertion order
 serde_path_to_error = "0.1.20"                                                                               # Boundary decode errors that name failing field path
 serde_urlencoded    = "0.7.1"                                                                                # Typed decode of form-encoded fields, numbers and booleans parsed from text
-serde_with          = { version = "3.25.0", features = ["base64", "hex", "schemars_1"] }         # Field codecs declared on records that schema derivation reads
+serde_with          = { version = "3.25.0", features = ["base64", "hex", "schemars_1"] }                     # Field codecs declared on records that schema derivation reads
 zmij                = "1.0.23"                                                                               # Shortest round-trip float text, the form serde_json writes floats in
 toml                = { version = "1.2.3", features = ["preserve_order"] }                                   # Typed TOML decode and encode, tables in file order
 toml_edit           = { version = "0.25.21", features = ["serde"] }                                          # TOML edits that keep comments and layout
@@ -128,7 +131,7 @@ yaml-edit           = "0.3.6"                                                   
 
 # --- [SCHEMA]
 
-jsonschema = { version = "0.64.1", default-features = false, features = ["resolve-file", "idna"] }                             # JSON Schema validation, sync `validator_for` panics inside tokio fetching a remote `$ref` through default `resolve-http` and `tls-aws-lc-rs`
+jsonschema = { version = "0.64.1", default-features = false, features = ["resolve-file", "idna"] }                   # JSON Schema validation, sync `validator_for` panics inside tokio fetching a remote `$ref` through default `resolve-http` and `tls-aws-lc-rs`
 schemars   = { version = "1.2.3", features = ["uuid1", "indexmap2", "url2", "semver1", "bytes1", "preserve_order"] } # JSON Schema derived from record types in field declaration order
 
 # --- [NEWTYPES]
@@ -242,6 +245,7 @@ rsa                      = { version = "0.10.0", features = ["pkcs1v15"] }      
 rustls                   = "0.24.0-dev.3"                                                                      # TLS stack with process-wide aws-lc-rs provider each binary installs
 rustls-platform-verifier = "0.7.1"                                                                             # Certificate verification through OS trust store
 sha2                     = "0.11.2"                                                                            # SHA-2 digests in pure Rust
+md-5                     = "0.11.0"                                                                            # MD5 digests in pure Rust
 sigstore                 = { version = "0.15.1", default-features = false, features = ["full", "rustls-tls"] } # Keyless signing and transparency-log verification, default `native-tls` links platform TLS beside rustls
 x509-parser              = { version = "0.18.1", features = ["verify-aws"] }                                   # X.509 certificate parsing and signature checks
 

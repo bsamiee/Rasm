@@ -12,11 +12,11 @@ use itertools::Itertools as _;
 use jsonschema::{ValidationError, paths::Location};
 #[cfg(feature = "app")]
 use nonempty_collections::NEVec;
-use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ConstString as _, ContentBlock, ErrorCode, ListResourcesRequestMethod};
 #[cfg(feature = "app")]
 use rmcp::model::{ElicitationAction, ListResourceTemplatesRequestMethod};
+use rmcp::{ErrorData, ServiceError};
 use serde::Serialize;
 #[cfg(feature = "app")]
 use serde::de::value;
@@ -200,8 +200,36 @@ pub enum McpError {
     #[error("elicitation undelivered")]
     Service {
         #[serde(skip)]
-        source: rmcp::ServiceError,
+        source: ServiceError,
     },
+}
+
+#[cfg(feature = "stdio")]
+#[derive(Debug, Clone, Copy, derive_more::Display)]
+pub enum Attachment {
+    #[display("controlling terminal unreleased")]
+    Terminal,
+    #[display("standard streams unattached")]
+    Streams,
+}
+
+#[cfg(feature = "stdio")]
+#[derive(Debug, thiserror::Error)]
+pub enum StdioError {
+    #[error("{attachment}")]
+    Attachment { attachment: Attachment, source: std::io::Error },
+    #[error("MCP initialize failed")]
+    Initialize { source: Box<rmcp::service::ServerInitializeError> },
+}
+
+#[cfg(feature = "stdio")]
+impl From<StdioError> for sysexits::ExitCode {
+    fn from(value: StdioError) -> Self {
+        match value {
+            StdioError::Attachment { attachment: _, source } => source.into(),
+            StdioError::Initialize { source: _ } => Self::Protocol,
+        }
+    }
 }
 
 impl From<McpError> for ErrorData {
@@ -244,4 +272,13 @@ const fn classify(error: &McpError) -> (ErrorCode, Option<Next>) {
     }
 }
 
-pub(crate) fn fail(error: impl Error) -> ErrorData { ErrorData::internal_error(Report::new(error).to_string(), None) }
+#[must_use]
+pub fn fail(error: impl Error) -> ErrorData { ErrorData::internal_error(Report::new(error).to_string(), None) }
+
+#[must_use]
+pub fn refuse(error: ServiceError) -> ErrorData {
+    match error {
+        ServiceError::McpError(data) => data,
+        other => fail(other),
+    }
+}

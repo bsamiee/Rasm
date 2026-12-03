@@ -1,7 +1,8 @@
+use core::fmt::Write as _;
 use core::future::ready;
 use core::mem::{self, DropGuard};
 use core::str;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::error::Report;
 use std::io;
 use std::sync::Arc;
@@ -23,10 +24,6 @@ use tokio_util::task::TaskTracker;
 
 use crate::{DerangError, Fault};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Undecoded = serde_path_to_error::Error<serde_json::Error>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LENGTH: &str = "Content-Length:";
@@ -47,7 +44,7 @@ struct Framing;
 
 impl Decoder for Framing {
     type Error = io::Error;
-    type Item = Result<Message, Undecoded>;
+    type Item = Result<Message, serde_path_to_error::Error<serde_json::Error>>;
 
     fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, io::Error> {
         let Some(end) = memchr::memmem::find(src, SEPARATOR.as_bytes()) else { return Ok(None) };
@@ -70,7 +67,7 @@ impl Encoder<Message> for Framing {
 
     fn encode(&mut self, item: Message, dst: &mut BytesMut) -> Result<(), io::Error> {
         let body = serde_json::to_vec(&item).map_err(io::Error::other)?;
-        dst.extend_from_slice(format!("{LENGTH} {}{SEPARATOR}", body.len()).as_bytes());
+        write!(dst, "{LENGTH} {}{SEPARATOR}", body.len()).map_err(io::Error::other)?;
         dst.extend_from_slice(&body);
         Ok(())
     }
@@ -81,7 +78,7 @@ struct Link {
     outgoing: Result<mpsc::UnboundedSender<Message>, Option<Arc<io::Error>>>,
     sent: u64,
     cancels: bool,
-    waiters: BTreeMap<u64, oneshot::Sender<Result<Response, DerangError>>>,
+    waiters: HashMap<u64, oneshot::Sender<Result<Response, DerangError>>>,
 }
 
 impl Link {
@@ -122,7 +119,7 @@ impl Connection {
         W: AsyncWrite + Send + Unpin + 'static,
     {
         let (outgoing, queued) = mpsc::unbounded_channel();
-        let link = Arc::new(Mutex::new(Link { outgoing: Ok(outgoing), sent: 0, cancels: false, waiters: BTreeMap::new() }));
+        let link = Arc::new(Mutex::new(Link { outgoing: Ok(outgoing), sent: 0, cancels: false, waiters: HashMap::new() }));
         let written = UnboundedReceiverStream::new(queued).map(Ok).forward(FramedWrite::new(writer, Framing));
         tracker.spawn(written.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter message unwritten")));
         let answering = Arc::clone(&link);
@@ -157,6 +154,8 @@ impl Connection {
 
     pub(crate) fn is_closed(&self) -> bool { self.0.lock().outgoing.as_ref().map_or(true, mpsc::UnboundedSender::is_closed) }
 
+    pub(crate) fn close(&self) { self.0.with_mut(|link| link.close(None)); }
+
     pub(crate) fn declare(&self, capabilities: &Capabilities) { self.0.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
 
     pub(crate) fn request<R>(&self, arguments: R::Arguments) -> impl Future<Output = Result<R::Response, DerangError>> + Send
@@ -171,7 +170,7 @@ impl Connection {
             let unreadable = |source| DerangError::from(Fault::Answer { command: R::COMMAND, source });
             match (success, body) {
                 (true, Some(body)) => serde_path_to_error::deserialize(body).map_err(unreadable),
-                (true, None) => serde_path_to_error::deserialize(Value::Null).or_else(|_null: Undecoded| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(unreadable),
+                (true, None) => serde_path_to_error::deserialize(Value::Null).or_else(|_null| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(unreadable),
                 (false, body) => {
                     let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(unreadable)?.and_then(|refused| refused.error);
                     let variables = refusal.as_ref().and_then(|held| held.variables.as_ref()).map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose().map_err(unreadable)?;

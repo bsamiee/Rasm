@@ -16,12 +16,13 @@ WAKE = 0.1
 
 def lines() -> Iterator[str]:
     """Yield each line of standard input, returning to Python every `WAKE` seconds so code `sys.remote_exec` schedules runs while it waits."""
-    while True:
-        if not select.select([sys.stdin], [], [], WAKE)[0]:
-            continue
-        if not (line := sys.stdin.readline()):
-            return
-        yield line
+    with open(sys.stdin.fileno(), encoding="utf-8", closefd=False) as standard:
+        while True:
+            if not select.select([standard], [], [], WAKE)[0]:
+                continue
+            if not (line := standard.readline()):
+                return
+            yield line
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

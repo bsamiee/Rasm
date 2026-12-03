@@ -1,6 +1,5 @@
 ---
 source: tests/products/ai/derang/main.rs
-assertion_line: 23
 expression: transcript
 ---
 [
@@ -36,6 +35,11 @@ expression: transcript
       "local value: 0, type usize, memory [address]",
       "output: [console] Console is in 'commands' mode, prefix expressions with '?'.",
       "output: [console] Loading Rust formatters from [toolchain]",
+      "output: [console] Executing script: preRunCommands",
+      "output: [console] NAME         PASS     STOP     NOTIFY",
+      "output: [console] ===========  =======  =======  =======",
+      "output: [console] SIGUSR1      true     false    false  ",
+      "output: [console] ",
       "output: [console] Launching: [repo]/.artifacts/cargo/debug/derang-fixture",
       "output: [console] Launched process [pid] from '[repo]/.artifacts/cargo/debug/derang-fixture'"
     ]
@@ -60,7 +64,7 @@ expression: transcript
     },
     "failed": true,
     "answer": [
-      "session [uuid] unknown to this process, which started at [time]",
+      "session: [uuid] unknown to this process, which started at [time]",
       "next: session {\"action\":\"list\"}"
     ]
   },
@@ -73,7 +77,7 @@ expression: transcript
     },
     "failed": true,
     "answer": [
-      "session [uuid] unknown to this process, which started at [time]",
+      "session: [uuid] unknown to this process, which started at [time]",
       "next: session {\"action\":\"list\"}"
     ]
   },
@@ -125,6 +129,11 @@ expression: transcript
       "local value: 0, type usize, memory [address]",
       "output: [console] Console is in 'commands' mode, prefix expressions with '?'.",
       "output: [console] Loading Rust formatters from [toolchain]",
+      "output: [console] Executing script: preRunCommands",
+      "output: [console] NAME         PASS     STOP     NOTIFY",
+      "output: [console] ===========  =======  =======  =======",
+      "output: [console] SIGUSR1      true     false    false  ",
+      "output: [console] ",
       "output: [console] Launching: [repo]/.artifacts/cargo/debug/derang-fixture",
       "output: [console] Launched process [pid] from '[repo]/.artifacts/cargo/debug/derang-fixture'"
     ]
@@ -152,7 +161,7 @@ expression: transcript
     },
     "failed": true,
     "answer": [
-      "session [uuid] ended at [time], detached",
+      "session: [uuid] ended at [time], closed",
       "next: session {\"action\":\"list\"}"
     ]
   },
@@ -182,6 +191,11 @@ expression: transcript
       "unhit [repo]/tests/products/ai/derang/fixtures/rust/main.rs:27: bound, Resolved locations: 1",
       "output: [console] Console is in 'commands' mode, prefix expressions with '?'.",
       "output: [console] Loading Rust formatters from [toolchain]",
+      "output: [console] Executing script: preRunCommands",
+      "output: [console] NAME         PASS     STOP     NOTIFY",
+      "output: [console] ===========  =======  =======  =======",
+      "output: [console] SIGUSR1      true     false    false  ",
+      "output: [console] ",
       "output: [console] Launching: [repo]/.artifacts/cargo/debug/derang-fixture --help",
       "output: [console] Launched process [pid] from '[repo]/.artifacts/cargo/debug/derang-fixture'",
       "output: Debuggee of the derang suite, counting past a stated list",

@@ -38,6 +38,8 @@ use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use tracing::Instrument as _;
 
 use crate::telemetry::{Instrumentation, Session, Target};
+#[cfg(feature = "stdio")]
+use crate::{Attachment, StdioError};
 use crate::{HubService, McpError, uses_legacy_lifecycle};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -162,6 +164,22 @@ where S: HubService
         let origins = Vec::from_iter(authorities.cartesian_product(["http", "https"]).map(|(authority, scheme)| format!("{scheme}://{authority}")));
         let hub = Arc::clone(self);
         StreamableHttpService::new(move || Ok(hub.connection()), sessions, config.with_allowed_hosts(hosts).with_allowed_origins(origins))
+    }
+
+    #[cfg(feature = "stdio")]
+    pub async fn stdio(self: &Arc<Self>, stop: impl Future<Output = ()>) -> Result<(), StdioError>
+    where S: ServerHandler {
+        let attached = |attachment| move |source| StdioError::Attachment { attachment, source };
+        #[cfg(unix)]
+        rasm_process::detach().map_err(attached(Attachment::Terminal))?;
+        let streams = rasm_process::standard(None).map_err(attached(Attachment::Streams))?;
+        let running = Box::pin(rmcp::ServiceExt::serve(self.connection(), streams)).await.map_err(|source| StdioError::Initialize { source: Box::new(source) })?;
+        tokio::select! {
+            () = stop => (),
+            waited = running.waiting() => waited.map_or_else(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(error), "service task failed"), drop),
+        }
+        self.drain().await;
+        Ok(())
     }
 
     pub async fn drain(&self) {

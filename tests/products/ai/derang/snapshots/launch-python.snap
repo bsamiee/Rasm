@@ -1,6 +1,5 @@
 ---
 source: tests/products/ai/derang/main.rs
-assertion_line: 23
 expression: transcript
 ---
 [
@@ -23,10 +22,10 @@ expression: transcript
     "failed": false,
     "answer": [
       "session: [uuid]",
-      "tracer: compiled",
+      "python: [repo]/.venv/bin/python, 3.15.2final0",
       "state: stopped, breakpoint, thread 1",
-      "frame 0: main, [repo]/tests/products/ai/derang/fixtures/python/app.py:39",
-      "frame 1: <module>, [repo]/tests/products/ai/derang/fixtures/python/app.py:45",
+      "frame 0: main, [repo]/tests/products/ai/derang/fixtures/python/app.py:40",
+      "frame 1: <module>, [repo]/tests/products/ai/derang/fixtures/python/app.py:46",
       "local names: ['ada', 'grace', 'linus'], type list, ref 6",
       "local paced: False, type bool",
       "local ticks: repeat(None), type repeat, ref 7",
@@ -76,8 +75,8 @@ expression: transcript
     "failed": false,
     "answer": [
       "state: stopped, breakpoint, thread 1",
-      "frame 0: main, [repo]/tests/products/ai/derang/fixtures/python/app.py:39",
-      "frame 1: <module>, [repo]/tests/products/ai/derang/fixtures/python/app.py:45",
+      "frame 0: main, [repo]/tests/products/ai/derang/fixtures/python/app.py:40",
+      "frame 1: <module>, [repo]/tests/products/ai/derang/fixtures/python/app.py:46",
       "changed following: (none) -> 3",
       "changed value: 0 -> 1",
       "output: 3"

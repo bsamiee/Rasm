@@ -33,7 +33,7 @@ use validated::Validated;
 use self::resources::{ResourceRouter, Resources};
 use self::tools::PausedCalls;
 use crate::error::fail;
-use crate::{HubService, McpError};
+use crate::{Hub, HubService, McpError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -339,6 +339,14 @@ where A: Server
         self.app.drain().await;
         self.routers.tracker.close();
         self.routers.tracker.wait().await;
+    }
+}
+
+impl<A> Hub<Router<A>>
+where A: Server
+{
+    pub async fn routed(identity: Implementation, settings: Settings, build: impl AsyncFnOnce(Routers<A>) -> Result<A, A::Error>) -> Result<Arc<Self>, A::Error> {
+        Self::new(async |notifier| Router::new(identity, settings, notifier, build).await).await
     }
 }
 

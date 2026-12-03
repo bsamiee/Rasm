@@ -25,6 +25,13 @@ pub trait HubService: Service<RoleServer> {
 
 pub const TARGET: &str = env!("CARGO_CRATE_NAME");
 
+#[macro_export]
+macro_rules! implementation {
+    () => {
+        ::rmcp::model::Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")).with_description(env!("CARGO_PKG_DESCRIPTION"))
+    };
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
@@ -78,6 +85,7 @@ pub fn uses_legacy_lifecycle(context: &RequestContext<RoleServer>) -> bool { con
 #[cfg(feature = "app")]
 mod app;
 mod error;
+mod handles;
 mod report;
 mod shared;
 mod telemetry;
@@ -92,6 +100,9 @@ pub use app::{
 };
 #[cfg(feature = "app")]
 pub use error::Violation;
-pub use error::{McpError, Next, Remedy, ToolError};
+#[cfg(feature = "stdio")]
+pub use error::{Attachment, StdioError};
+pub use error::{McpError, Next, Remedy, ToolError, fail, refuse};
+pub use handles::{Ending, Handle, HandleError, Handles};
 pub use report::{Call, Report, Row};
 pub use shared::{Connection, Hub, resync};

@@ -32,7 +32,6 @@ use rasm_http::HttpError;
 use rasm_mcp::Connection;
 use rasm_telemetry::metrics;
 use rasm_telemetry::process::Program;
-use rmcp::model::Implementation;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Serialize;
@@ -275,7 +274,7 @@ async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
     let daemon = Arc::new(Daemon {
         bound: listeners.first().0,
         policy: Policy {
-            client: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")).with_description(env!("CARGO_PKG_DESCRIPTION")),
+            client: rasm_mcp::implementation!(),
             root: home,
             restart: ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(Duration::from_mins(5)).without_max_times(),
             handshake: Duration::from_secs(30),

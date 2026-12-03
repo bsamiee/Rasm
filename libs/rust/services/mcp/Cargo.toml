@@ -18,8 +18,9 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-http = ["rmcp/transport-streamable-http-server"]
-app  = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:url", "dep:strsim", "rmcp/elicitation"]
+http  = ["rmcp/transport-streamable-http-server"]
+stdio = ["dep:rasm-process", "dep:sysexits"]
+app   = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:strsim", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -44,15 +45,17 @@ serde_path_to_error                = { workspace = true, optional = true }
 serde_urlencoded                   = { workspace = true, optional = true }
 jsonschema                         = { workspace = true, optional = true }
 uuid                               = { workspace = true }
+jiff                               = { workspace = true }
+sysexits                           = { workspace = true, optional = true }
 form_urlencoded                    = { workspace = true, optional = true }
 matchit                            = { workspace = true, optional = true }
 percent-encoding                   = { workspace = true, optional = true }
-url                                = { workspace = true, optional = true }
 rmcp                               = { workspace = true, features = ["server"] }
 opentelemetry                      = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
 rasm-telemetry                     = { workspace = true }
+rasm-process                       = { workspace = true, optional = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rasm_mcp::{Hub, ToolError};
+use rasm_mcp::{Hub, ToolError, refuse};
 use rmcp::model::{ClientCapabilities, ClientConfig, ClientResult, ConstString as _, ServerNotification, ServerRequest};
 #[expect(deprecated, reason = "rmcp deprecates roots under SEP-2577, and servers opened with initialize still ask for them")]
 use rmcp::model::{ListRootsResult, Root};
@@ -9,7 +9,6 @@ use rmcp::{ErrorData, RoleClient, Service, ServiceError};
 use tokio::sync::{broadcast, oneshot};
 use url::Url;
 
-use super::relay::refuse;
 use super::{ProxyError, Relay, RouteRefusal};
 
 // --- [SERVICES] ------------------------------------------------------------------------

@@ -1,6 +1,5 @@
 ---
 source: tests/products/ai/derang/main.rs
-assertion_line: 23
 expression: transcript
 ---
 [
@@ -22,7 +21,7 @@ expression: transcript
     "failed": false,
     "answer": [
       "session: [uuid]",
-      "state: running - resume {\"action\":\"wait\",\"session\":\"[uuid]\"}",
+      "state: running - resume {\"action\":\"wait\",\"session\":\"[uuid]\",\"wait_seconds\":30}",
       "output: [console] Setting source map:",
       "output: [console] (lldb) settings set target.source-map \".\" \"[repo]\" "
     ]
