@@ -1,3 +1,6 @@
+#include <fuzzer/FuzzedDataProvider.h>
+#include <magic_enum/magic_enum.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -10,12 +13,10 @@
 #include <optional>
 #include <print>
 #include <ranges>
-#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
 
-#include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/status.hpp"
@@ -28,6 +29,13 @@ using rasm::rhino::Refusal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 using Outcome = std::expected<int, Refusal>;
+
+enum class Command : std::uint8_t {
+    Accept,
+    Decline,
+    Remove,
+    Take,
+};
 
 struct Order {
     auto operator()(RasmRhinoHandle left, RasmRhinoHandle right) const -> bool { return std::tie(left.index, left.generation, left.pool) < std::tie(right.index, right.generation, right.pool); }
@@ -46,7 +54,7 @@ struct Model {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto described(const Outcome& outcome) -> std::string { return outcome ? std::format("value {}", *outcome) : std::format("refusal {}", std::to_underlying(outcome.error())); }
+auto described(const Outcome& outcome) -> std::string { return outcome ? std::format("value {}", *outcome) : std::format("refusal {}", magic_enum::enum_name(outcome.error())); }
 
 auto wanted(const Model& model, RasmRhinoHandle handle) -> Outcome {
     const auto record = model.issued.find(handle);
@@ -97,7 +105,8 @@ auto disagreement(const Model& model, std::size_t step) -> std::optional<std::st
     return listed(model, step);
 }
 
-auto issue(Model& model, bool accepted, int value, std::size_t step) -> std::optional<std::string> {
+auto issue(Model& model, bool accepted, std::size_t step) -> std::optional<std::string> {
+    const int value = static_cast<int>(step) + 1;
     std::optional<RasmRhinoHandle> given;
     int calls = 0;
     const std::expected<RasmRhinoHandle, Refusal> added = model.pool.add([&given, &calls, accepted, value](RasmRhinoHandle handle) {
@@ -115,11 +124,11 @@ auto issue(Model& model, bool accepted, int value, std::size_t step) -> std::opt
     return std::nullopt;
 }
 
-auto retire(Model& model, bool taking, std::uint8_t pick, std::size_t step) -> std::optional<std::string> {
+auto retire(Model& model, bool taking, FuzzedDataProvider& input, std::size_t step) -> std::optional<std::string> {
     if (model.issued.empty()) {
         return std::nullopt;
     }
-    const auto chosen = std::next(model.issued.begin(), static_cast<std::ptrdiff_t>(pick % model.issued.size()));
+    const auto chosen = std::next(model.issued.begin(), static_cast<std::ptrdiff_t>(input.ConsumeIntegralInRange<std::size_t>(0UZ, model.issued.size() - 1UZ)));
     const RasmRhinoHandle handle = chosen->first;
     const Outcome want = wanted(model, handle);
     const Outcome answered = taking ? model.pool.take(handle) : model.pool.remove(handle).transform([held = want.value_or(0)] { return held; });
@@ -129,18 +138,17 @@ auto retire(Model& model, bool taking, std::uint8_t pick, std::size_t step) -> s
                : std::optional{std::format("step {}: {} of {}:{} gave {}, model holds {}", step, taking ? "take" : "remove", handle.index, handle.generation, described(answered), described(want))};
 }
 
-auto replayed(std::span<const std::uint8_t> program) -> std::optional<std::string> {
-    Model model;
-    for (const std::size_t step : std::views::iota(0UZ, program.size() / 2UZ)) {
-        const std::uint8_t command = program[2UZ * step];
-        const std::uint8_t argument = program[(2UZ * step) + 1UZ];
-        std::optional<std::string> failed = command % 4U < 2U ? issue(model, command % 4U == 0U, static_cast<int>(step) + 1, step) : retire(model, command % 4U == 3U, argument, step);
-        failed = failed ? std::move(failed) : disagreement(model, step);
-        if (failed) {
-            return failed;
-        }
+auto applied(Model& model, FuzzedDataProvider& input, std::size_t step) -> std::optional<std::string> {
+    switch (input.PickValueInArray(magic_enum::enum_values<Command>())) {
+    case Command::Accept:
+        return issue(model, true, step);
+    case Command::Decline:
+        return issue(model, false, step);
+    case Command::Remove:
+        return retire(model, false, input, step);
+    case Command::Take:
+        return retire(model, true, input, step);
     }
-    return std::nullopt;
 }
 
 }
@@ -150,9 +158,13 @@ auto replayed(std::span<const std::uint8_t> program) -> std::optional<std::strin
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size);
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    if (const std::optional<std::string> failed = rasm::rhino::elements_of(data, size).transform(replayed).value_or(std::string{"null input with a size"})) {
-        std::println(stderr, "{}", *failed);
-        std::abort();
+    FuzzedDataProvider input{data, size};
+    Model model;
+    for (std::size_t step = 0UZ; input.remaining_bytes() != 0UZ; ++step) {
+        if (const std::optional<std::string> failed = applied(model, input, step).or_else([&model, step] { return disagreement(model, step); })) {
+            std::println(stderr, "{}", *failed);
+            std::abort();
+        }
     }
     return 0;
 }

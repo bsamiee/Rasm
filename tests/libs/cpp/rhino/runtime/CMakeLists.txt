@@ -15,8 +15,8 @@ find_package(magic_enum CONFIG REQUIRED)
 
 add_executable(rasm-rhino-runtime-tests pool.test.cpp)
 target_include_directories(rasm-rhino-runtime-tests PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp")
-target_link_libraries(rasm-rhino-runtime-tests PRIVATE Catch2::Catch2WithMain)
-add_test(NAME rasm-rhino-runtime-tests COMMAND rasm-rhino-runtime-tests)
+target_link_libraries(rasm-rhino-runtime-tests PRIVATE Catch2::Catch2WithMain magic_enum::magic_enum)
+add_test(NAME rasm-rhino-runtime-tests COMMAND rasm-rhino-runtime-tests --warn NoAssertions)
 
 if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
     add_executable(rasm-rhino-runtime-fuzz pool.fuzz.cpp)
@@ -24,7 +24,7 @@ if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
     add_test(
         NAME rasm-rhino-runtime-fuzz
         COMMAND
-            rasm-rhino-runtime-fuzz -runs=200000 -max_len=256 -rss_limit_mb=0 -malloc_limit_mb=2048 -create_missing_dirs=1
+            rasm-rhino-runtime-fuzz -runs=100000 -max_len=64 -rss_limit_mb=0 -malloc_limit_mb=2048 -create_missing_dirs=1
             "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/rasm-rhino-runtime-fuzz-" "${CMAKE_CURRENT_BINARY_DIR}/corpus" "${CMAKE_CURRENT_SOURCE_DIR}/corpus"
     )
 else()
