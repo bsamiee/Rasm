@@ -2,58 +2,15 @@
 
 function(set_member_options)
     set(compile
-        -Wall
-        -Wextra
-        -Wpedantic
-        -Wshadow-all
-        -Wconversion
-        -Wdouble-promotion
-        -Wold-style-cast
-        -Wcast-align
-        -Wcast-qual
-        -Wnon-virtual-dtor
-        -Wformat=2
-        -Wimplicit-fallthrough
-        -Wthread-safety
-        -Wextra-semi
-        -Wcomma
-        -Wundef
-        -Wcovered-switch-default
-        -Wswitch-enum
-        -Wmissing-noreturn
-        -Wmissing-prototypes
-        -Wmissing-variable-declarations
-        -Wunused-member-function
-        -Wunused-template
-        -Wunreachable-code-aggressive
-        -Wloop-analysis
-        -Wsuggest-override
-        -Winconsistent-missing-destructor-override
-        -Wdeprecated
-        -Wexit-time-destructors
-        -Wglobal-constructors
-        -Wcast-function-type-strict
-        -Wassign-enum
-        -Wnullable-to-nonnull-conversion
-        -Wunsafe-buffer-usage
-        -Wfunction-effects
-        -Wperf-constraint-implies-noexcept
-        -Wlifetime-safety
-        -Wextra-semi-stmt
-        -Wfloat-equal
-        -Wunused-macros
-        -Wredundant-parens
-        -Wformat-signedness
-        -Wunique-object-duplication
-        -Wweak-vtables
-        -Wnrvo
-        -Wctad-maybe-unsupported
-        -Wstrict-prototypes
-        -Wheader-hygiene
-        -Wshift-sign-overflow
-        -Wundefined-reinterpret-cast
-        "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-nullability-extension>"
-        "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler;-Wobjc-interface-ivars;-Wdirect-ivar-access;-Wobjc-messaging-id>"
+        -Weverything
+        -Wno-c++98-compat-pedantic
+        -Wno-nullability-extension
+        -Wno-objc-missing-property-synthesis
+        -Wno-padded
+        -Wno-switch-default
+        "$<$<AND:$<CXX_COMPILER_ID:Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wno-lifetime-safety-lifetimebound-violation>"
+        -ferror-limit=0
+        "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
     )
     set(interfaced
         OBJECT_LIBRARY

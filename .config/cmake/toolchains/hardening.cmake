@@ -1,7 +1,7 @@
 # --- [HARDENING] ------------------------------------------------------------------------
 
 foreach(language IN ITEMS C CXX)
-    string(APPEND CMAKE_${language}_FLAGS_INIT " -fstack-protector-strong -fstrict-flex-arrays=3 -ffp-contract=off -fzero-call-used-regs=used-gpr")
+    string(APPEND CMAKE_${language}_FLAGS_INIT " -fstack-protector-strong -fstrict-flex-arrays=3 -ffp-contract=off")
     string(APPEND CMAKE_${language}_FLAGS_DEBUG_INIT " -ftrivial-auto-var-init=pattern")
 endforeach()
 if(CMAKE_HOST_WIN32)
