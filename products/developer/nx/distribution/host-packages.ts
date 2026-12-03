@@ -25,7 +25,6 @@ interface Fields {
     readonly platforms?: readonly string[];
     readonly folders?: readonly string[];
     readonly references?: readonly { readonly name: string; readonly enabled: boolean }[];
-    readonly installed?: boolean;
     readonly packages?: typeof Linked.Type;
 }
 
@@ -64,7 +63,7 @@ interface Host {
         >
     >;
     readonly output: string;
-    readonly read: (text: string, file: string) => Effect.Effect<Option.Option<Fields>, Cause.UnknownError>;
+    readonly read: (text: string, file: string) => Effect.Effect<Option.Option<Fields>, Error>;
     readonly write?: (text: string, version: string, file: string) => Effect.Effect<string, Error>;
     readonly pack?: (folder: Found & { readonly tags: readonly string[] }, file: string, stated: Stated) => Effect.Effect<void, Error, NodeServices>;
     readonly install?: { readonly command: string; readonly help?: string; readonly platforms?: readonly string[]; readonly unpacked?: true; readonly run: (found: Found, words: readonly string[]) => Effect.Effect<void, Error, NodeServices> };
@@ -174,8 +173,12 @@ const webstore = Effect.fnUntraced(function* ({ at, text, version }: Found, stor
 
 const route = (file: string, text: string) =>
     Effect.findFirstFilter(
-        HOSTS.filter(({ manifest }) => Glob.match(Glob.make(`**/${manifest}`), file)),
-        (host) => Effect.map(host.read(text, file), Option.match({ onNone: () => Result.failVoid, onSome: (fields) => Result.succeed({ file, host, fields }) })),
+        HOSTS.filter(({ manifest }) => Glob.match(Glob.make(`**/${manifest}`, { dot: true }), file)),
+        (host) =>
+            Effect.mapBoth(host.read(text, file), {
+                onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
+                onSuccess: Option.match({ onNone: () => Result.failVoid, onSome: (fields) => Result.succeed({ file, host, fields }) }),
+            }),
     );
 
 const copy = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'names'>, to: string) {
@@ -233,20 +236,17 @@ const HOSTS: readonly Host[] = [
         technology: 'blender',
         archive: '.zip',
         output: '.',
-        read: (text, file) =>
+        read: (text) =>
             Effect.fromResult(Toml.parse(text)).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(Extension)),
-                Effect.mapBoth({
-                    onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
-                    onSuccess: ({ id, version, platforms, build }) => Option.some({ name: id, version, ...UndefinedOr.match(build?.generated?.platforms ?? platforms, { onUndefined: () => ({}), onDefined: (supported) => ({ platforms: supported, foreign: !supported.includes(`${BLENDER[platform]}-${arch}`) }) }) }),
-                }),
+                Effect.map(({ id, version, platforms, build }) => Option.some({ name: id, version, ...UndefinedOr.match(build?.generated?.platforms ?? platforms, { onUndefined: () => ({}), onDefined: (supported) => ({ platforms: supported, foreign: !supported.includes(`${BLENDER[platform]}-${arch}`) }) }) })),
             ),
         write: (text, version) => Effect.map(Effect.fromResult(Toml.parse(text)), (document) => patch(text, { ...document, version })),
         lock: 'uv.lock',
         runtime: [line(['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${LOCATED}, 'rb'), 'sha256').hexdigest())`])],
         operations: {
             build: { executor: 'extension-build', command: 'blender_ext.py build', help: line(['uv', ...BUILDER, 'build', '--help']), options: ({ outputPath, descriptor }) => ({ outputPath, manifest: descriptor, builder: BUILDER }) },
-            check: { command: 'blender_ext.py validate', options: ({ root }) => ({ command: line(['uv', ...BUILDER, 'validate', root]) }) },
+            check: { command: 'blender_ext.py validate', help: line(['uv', ...BUILDER, 'validate', '--help']), options: ({ root }) => ({ command: line(['uv', ...BUILDER, 'validate', root]) }) },
         },
         install: {
             command: 'blender --command extension install-file',
@@ -409,11 +409,7 @@ const HOSTS: readonly Host[] = [
         technology: 'unreal',
         output: 'Saved',
         standalone: true,
-        read: (text, file) =>
-            Effect.mapBoth(Schema.decodeEffect(Project)(text), {
-                onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
-                onSuccess: ({ Plugins, AdditionalPluginDirectories = [] }) => Option.some({ name: basename(file, '.uproject'), folders: ['Plugins', ...AdditionalPluginDirectories], references: Plugins }),
-            }),
+        read: (text, file) => Effect.map(Schema.decodeEffect(Project)(text), ({ Plugins, AdditionalPluginDirectories = [] }) => Option.some({ name: basename(file, '.uproject'), folders: ['Plugins', ...AdditionalPluginDirectories], references: Plugins })),
         outputs: ({ folders = [] }) => ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))],
         operations: {
             build: { executor: 'unreal-build', command: 'UnrealBuildTool', options: ({ descriptor, hosts }) => ({ descriptor, hosts, arguments: ['Development'] }) },
@@ -428,15 +424,10 @@ const HOSTS: readonly Host[] = [
         output: 'Saved',
         standalone: true,
         read: (text, file) =>
-            Effect.mapBoth(Schema.decodeEffect(Plugin)(text), {
-                onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
-                onSuccess: ({ VersionName, Installed, Plugins, nx }) => Option.some({ name: basename(file, '.uplugin'), ...(VersionName !== undefined && { version: VersionName }), ...(nx !== undefined && { packages: nx.packages }), installed: Installed === true, references: Plugins }),
-            }),
-        write: (text, version, file) =>
-            Effect.mapBoth(Schema.decodeEffect(Plugin)(text), {
-                onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
-                onSuccess: ({ Version }) => applyEdits(text, [...modify(text, ['VersionName'], version, {}), ...modify(text, ['Version'], (Version ?? 0) + 1, {})]),
-            }),
+            Effect.map(Schema.decodeEffect(Plugin)(text), ({ VersionName, Installed, Plugins, nx }) =>
+                Option.liftPredicate({ name: basename(file, '.uplugin'), ...(VersionName !== undefined && { version: VersionName }), ...(nx !== undefined && { packages: nx.packages }), references: Plugins }, () => Installed !== true),
+            ),
+        write: (text, version) => Effect.map(Schema.decodeEffect(Plugin)(text), ({ Version = 0 }) => applyEdits(text, [...modify(text, ['VersionName'], version, {}), ...modify(text, ['Version'], Version + 1, {})])),
         runtime: ['node -p process.platform+process.arch'],
         operations: {
             build: { executor: 'unreal-build', command: 'AutomationTool BuildPlugin -StrictIncludes', options: ({ outputPath, descriptor, hosts, dependencies, packages = {} }) => ({ descriptor, hosts, dependencies, packages, package: posix.join(outputPath, 'package') }) },
