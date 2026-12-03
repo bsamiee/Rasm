@@ -36,23 +36,25 @@ const Imaged = Schema.fromJsonString(
 const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, { workspaceRoot }) {
     const [fs, anchor] = [yield* FileSystem.FileSystem, anchored(workspaceRoot)];
     const sized = Object.entries(sizes).map(([flag, size]) => `--${flag} ${size} `).join('');
+    const started = (forwarded: string) =>
+        `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${sized}--cpus "$(($(getconf _NPROCESSORS_ONLN) / 2))"${forwarded} && colima update && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'; }; }`;
     const engines = new Set(clients);
     const colima = {
         install: {
             [ENGINE]: {
-                command: `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${sized}--cpus "$(($(getconf _NPROCESSORS_ONLN) / 2))" && colima update; }; } && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'`,
+                command: started(' {args}'),
                 inputs: [{ externalDependencies: [] }],
                 metadata: {
-                    description: `Starts the Colima VM of profile COLIMA_PROFILE holding the Docker Engine DOCKER_HOST names on half the cores of this machine${UndefinedOr.match(sizes.disk, { onUndefined: () => '', onDefined: (size) => ` with a data disk capped at ${size} GiB` })}, in the COLIMA_HOME folder it creates first as Colima reads that variable only once the folder exists, returning once the engine answers and leaving the VM up after the run, with colima start where colima status finds no VM running followed by colima update, which moves the guest's container runtime to its newest release, as the Colima core image pins an older Docker Engine, then stores discard as a default mount option of the disk holding /var/lib/docker with tune2fs and remounts it with it, so blocks the VM frees return to this machine as it frees them`,
+                    description: `Starts the Colima VM of profile COLIMA_PROFILE holding the Docker Engine DOCKER_HOST names on half the cores of this machine${UndefinedOr.match(sizes.disk, { onUndefined: () => '', onDefined: (size) => ` with a data disk capped at ${size} GiB` })}, in the COLIMA_HOME folder it creates first as Colima reads that variable only once the folder exists, returning once the engine answers and leaving the VM up after the run, with colima start where colima status finds no VM running, followed by colima update, which moves the guest's container runtime to its newest release, as the Colima core image pins an older Docker Engine, then by storing discard as a default mount option of the disk holding /var/lib/docker with tune2fs and remounting it with it, so blocks the VM frees return to this machine as it frees them`,
                     help: { command: 'colima start --help', example: { args: ['--verbose'] } },
                 },
             },
         },
         clean: {
             [ENGINE]: {
-                dependsOn: [`install--${ENGINE}`],
                 options: {
                     commands: [
+                        ['sh', '-c', started('')],
                         ['docker', 'image', 'prune', '--all', '--force'],
                         ['docker', 'builder', 'prune', '--force'],
                     ],
@@ -67,7 +69,7 @@ const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, {
                 },
                 metadata: {
                     description:
-                        'Removes images no container uses and dangling build cache with docker image prune and docker builder prune, their blocks returning to this machine through the discard mount option install--docker sets on the disk holding /var/lib/docker, and under configuration cache deletes the VM with its data with colima delete --data, then the guest images and Lima assets Colima downloaded with colima prune --all',
+                        'Starts the VM as install--docker does, then removes images no container uses and dangling build cache with docker image prune and docker builder prune, their blocks returning to this machine through the discard mount option that start sets on the disk holding /var/lib/docker, and under configuration cache deletes the VM with its data with colima delete --data, which needs no running VM, then the guest images and Lima assets Colima downloaded with colima prune --all',
                     help: { command: 'colima delete --help', example: { args: [] } },
                 },
             },
