@@ -93,17 +93,18 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
             .flatMap((name) => Array.fromNullishOr(packages[name]?.folder)),
     ]);
     const tracked = new Set((yield* Effect.forEach(folders, (folder) => Effect.promise(() => getFilesInDirectoryUsingContext(context.workspaceRoot, folder)), { concurrency: 'unbounded' })).flat());
-    const exported = Record.map(packages, ({ folder, manifest: { exports, main } }, name) => {
-        const entry = Option.liftThrowable((subpath: string) => resolved({ name, exports }, subpath) ?? []);
-        const subpaths = ['.', ...(Predicate.isObject(exports) ? Record.keys(exports).filter(String.startsWith('.')) : [])];
-        const loaded = exports === undefined ? [main ?? 'index.js'] : subpaths.flatMap((subpath) => Option.getOrElse(entry(subpath), Array.empty<string>));
-        return loaded.map((at) => posix.join(folder, at));
-    });
+    const exported = (name: string) =>
+        Array.fromNullishOr(packages[name]).flatMap(({ folder, manifest: { exports, main } }) => {
+            const entry = Option.liftThrowable((subpath: string) => resolved({ name, exports }, subpath) ?? []);
+            const subpaths = ['.', ...(Predicate.isObject(exports) ? Record.keys(exports).filter(String.startsWith('.')) : [])];
+            const loaded = exports === undefined ? [main ?? 'index.js'] : subpaths.flatMap((subpath) => Option.getOrElse(entry(subpath), Array.empty<string>));
+            return loaded.map((at) => posix.join(folder, at));
+        });
     const present = (at: string) => {
         const [head = '', tail = ''] = at.split('*');
         return at.includes('*') ? [...tracked].some((file) => file.startsWith(head) && file.endsWith(tail)) : tracked.has(at);
     };
-    const built = Record.map(imported, (names) => !names.flatMap((name) => exported[name] ?? []).every(present));
+    const built = Record.map(imported, (names) => !names.flatMap(exported).every(present));
     const hosting = Array.getSomes(Record.values(programs).map((host) => Option.map(host.hosts, ({ config }) => [config, host] as const)));
     const patterns = hosting.map(([at]) => `**/${at}`);
     const found = new Set(Array.isReadonlyArrayNonEmpty(patterns) ? yield* Effect.promise(() => globWithWorkspaceContext(context.workspaceRoot, patterns)) : []);
