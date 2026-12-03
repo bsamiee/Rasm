@@ -97,7 +97,7 @@ struct AnalyzerSmokeTests {
             plans: [],
             tests: false,
             launch: "Debug",
-            archive: Archive(configuration: "Release", bundles: ["Viewer.app"], feed: false),
+            archive: Archive(configuration: "Release", feed: false),
         )
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(schemes: [scheme])], failures: [:]))
@@ -137,7 +137,7 @@ struct AnalyzerSmokeTests {
             plans: [TestPlan(name: "Viewer", default: true), TestPlan(name: "Performance", default: false)],
             tests: true,
             launch: "Debug",
-            archive: Archive(configuration: "Release", bundles: ["Viewer.app"], feed: false),
+            archive: Archive(configuration: "Release", feed: false),
         )
 
         let inputs = ["Performance.xctestplan", "Viewer.xctestplan"].map { file in workspace[file] }
@@ -200,7 +200,7 @@ struct AnalyzerSmokeTests {
         let debug = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: settings), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme([archiving])])
 
         #expect(report([skipped.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) == [nil])
-        #expect(report([debug.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) == [Archive(configuration: "Debug", bundles: ["Viewer.app"], feed: false)])
+        #expect(report([debug.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) == [Archive(configuration: "Debug", feed: false)])
     }
 
     @Test
@@ -212,7 +212,7 @@ struct AnalyzerSmokeTests {
         let unfed = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: settings), scheme: Workspace.scheme(), "Info.plist": Workspace.plist()])
         let archives = [fed, unfed].flatMap { workspace in report([workspace.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) }
 
-        #expect(archives == [Archive(configuration: "Release", bundles: ["Viewer.app"], feed: true), Archive(configuration: "Release", bundles: ["Viewer.app"], feed: false)])
+        #expect(archives == [Archive(configuration: "Release", feed: true), Archive(configuration: "Release", feed: false)])
     }
 
     @Test

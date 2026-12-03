@@ -32,7 +32,6 @@ struct Versioned: Encodable {
 
 struct Archive: Encodable, Equatable {
     let configuration: String
-    let bundles: [String]
     let feed: Bool
 }
 
@@ -65,14 +64,9 @@ struct Report: Encodable, Equatable {
     let failures: [String: String]
 }
 
-struct Installed {
-    let bundle: String
-    let feed: Bool
-}
-
 struct Built {
     let configuration: String
-    let products: [String: [String: Installed]]
+    let products: [String: [String: Bool]]
 }
 
 struct Reference {

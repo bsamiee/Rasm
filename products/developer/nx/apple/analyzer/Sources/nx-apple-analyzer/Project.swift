@@ -123,13 +123,10 @@ func analysis(_ container: FilePath, _ decoded: XCSchema.Project) throws(Analyze
                 }
             }
         }
-        let bundle = target.productTypeID == application ? target.product.flatMap(tree.node(of:)).map(\.file) : nil
         let installed =
-            try bundle.map { (file: String) throws(AnalyzerError) in
-                try settings.filter { held in held.resolved(skipInstall) != enabled }.map { (held: Settings) throws(AnalyzerError) in
-                    (held.configuration, Installed(bundle: file, feed: try fed(held, root: root)))
-                }
-            } ?? []
+            try target.productTypeID == application
+            ? settings.filter { held in held.resolved(skipInstall) != enabled }.map { (held: Settings) throws(AnalyzerError) in (held.configuration, try fed(held, root: root)) }
+            : []
         return (
             id: target.objectID.rawValue,
             installed: Dictionary(installed) { first, _ in first },

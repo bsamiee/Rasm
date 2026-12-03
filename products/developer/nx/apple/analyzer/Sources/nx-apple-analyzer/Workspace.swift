@@ -42,9 +42,9 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
         let archived = zip(try values("\(archiving)/@BlueprintIdentifier", in: parsed, at: file), try values("\(archiving)/@ReferencedContainer", in: parsed, at: file))
             .compactMap { id, owner in built[place(owner).string].map { held in (id: id, built: held) } }
         let configuration = try values("/Scheme/ArchiveAction/@buildConfiguration", in: parsed, at: file).first ?? archived.first?.built.configuration
-        let archive = configuration.map { chosen in
-            let installed = archived.compactMap { product in product.built.products[product.id]?[chosen] }
-            return Archive(configuration: chosen, bundles: Set(installed.map(\.bundle)).sorted(), feed: installed.contains(where: \.feed))
+        let archive = configuration.flatMap { chosen in
+            let feeds = archived.compactMap { product in product.built.products[product.id]?[chosen] }
+            return feeds.isEmpty ? nil : Archive(configuration: chosen, feed: feeds.contains(true))
         }
         let name = file.stem ?? entry
         return (
@@ -54,7 +54,7 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
                 plans: plans.compactMap { plan in plan.stem.map { stem in TestPlan(name: stem, default: primary.contains(plan)) } },
                 tests: !plans.isEmpty || !testables.isEmpty,
                 launch: launch,
-                archive: archive.flatMap { held in held.bundles.isEmpty ? nil : held },
+                archive: archive,
             ),
             plans.map { plan in Reference(owner: "scheme \(name)", setting: "TestPlanReference", path: plan) }
                 + zip(ids, owners).filter { id, owner in built[owner].map { held in held.products[id] == nil } ?? false }
