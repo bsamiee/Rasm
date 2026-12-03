@@ -2,32 +2,29 @@ import { posix, resolve } from 'node:path';
 import { type CreateNodesContext, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getNamedInputs } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/files';
-import { type Anchor, EXECUTORS, executors, PLATFORM, projected, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { PLATFORM } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Option, Record, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-import collection from '#/executors.json' with { type: 'json' };
-import plugin from '#/package.json' with { type: 'json' };
 import type { Entry } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CMAKE = executors(plugin.name, collection.executors);
-const SOURCES: NonNullable<TargetConfiguration['inputs']> = ['default', '^default', { externalDependencies: [] }];
+const SOURCES = ['default', '^default'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const locate = (base: string, at: string) => posix.relative(base, at) || '.';
 
-const vary = <R extends { readonly configuration: { readonly name: string } }>(tool: string, rows: readonly R[], options: (row: R) => object, target: TargetConfiguration): Readonly<Record<string, TargetConfiguration>> =>
+const vary = <R extends { readonly configuration: { readonly name: string } }>(name: string, rows: readonly R[], options: (row: R) => object, target: TargetConfiguration): Readonly<Record<string, TargetConfiguration>> =>
     Array.match(rows, {
         onEmpty: () => ({}),
         onNonEmpty: (held) => ({
-            [tool]: { executor: CMAKE.cmake, options: options(held[0]), configurations: Record.fromIterableWith(held, (row) => [row.configuration.name, options(row)] as const), defaultConfiguration: held[0].configuration.name, parallelism: false, inputs: SOURCES, ...target },
+            [name]: { executor: 'cmake', options: options(held[0]), configurations: Record.fromIterableWith(held, (row) => [row.configuration.name, options(row)] as const), defaultConfiguration: held[0].configuration.name, parallelism: false, inputs: SOURCES, ...target },
         }),
     });
 
-const inferProjects = ({ tree, name: top, presets, planned, configures, readings }: Entry, outputPath: string | undefined, context: CreateNodesContext, anchor: Anchor) => {
+const inferProjects = ({ tree, name: top, presets, planned, configures, readings }: Entry, outputPath: string | undefined, context: CreateNodesContext) => {
     const configurations = planned.flatMap((plan) => readings.filter(({ preset }) => preset === plan.configure).map((reading) => ({ ...reading, ...plan, lint: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, reading.folder)] : ['--preset', plan.build] } })));
     const roots = new Map([tree, ...configurations.flatMap(({ members }) => members.map(Struct.get('root')))].map((root) => [root, root] as const));
     const projects = Record.fromIterableWith(roots.keys(), (root) => {
@@ -57,59 +54,65 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                       .filter(inside('.')),
         );
         const configuring = root === tree && configures.length > 0;
-        const linting = { executor: CMAKE['clang-tidy'], configurations: Record.fromIterableWith(linted, ({ configuration }) => [configuration.name, { presets: [configuration.lint] }] as const), parallelism: false, inputs: SOURCES };
+        const linting = { executor: 'clang-tidy', configurations: Record.fromIterableWith(linted, ({ configuration }) => [configuration.name, { presets: [configuration.lint] }] as const), parallelism: false, inputs: SOURCES };
         const linters = { tree, presets: linted.map(({ configuration }) => configuration.lint) };
-        const tools: Verbs = {
-            build: vary('cmake', building, ({ built, member }) => ({ ...built, outputs: member.artifacts.map(templated('.')) }), {
-                outputs: Array.makeBy(Math.max(0, ...building.map(({ member }) => member.artifacts.length)), (index) => `{options.outputs.${index}}`),
+        const targets: Readonly<Record<string, TargetConfiguration>> = {
+            ...vary('build--cmake', building, ({ built, member }) => ({ ...built, outputs: member.artifacts.map((at) => posix.join('{workspaceRoot}', at)) }), {
+                outputs: Array.dedupe(building.flatMap(({ member }) => member.artifacts.map((_, index) => `{options.outputs.${index}}`))),
                 cache: true,
                 metadata: building.some(({ member }) => member.targets.length > 0)
                     ? { description: `Configures the tree of its configure preset with cmake --preset, then builds the targets of ${name} there with cmake --build`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } }
                     : { description: `Configures the tree of its configure preset with cmake --preset, whose vcpkg install builds port ${name} and installs the files vcpkg lists for it`, help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
             }),
-            check: {
-                ...(configuring && {
-                    cmake: {
-                        executor: CMAKE.configure,
-                        options: { tree, presets: configures, graphed: true },
-                        parallelism: false,
-                        inputs: [...Array.dedupe([...presets, ...configurations.flatMap(({ inputs, globs }) => [...inputs, ...globs])]).map(templated('.')), { externalDependencies: [] }],
-                        metadata: { description: 'Configures the tree of each available configure preset at once with cmake --preset, and fails where one lists a project the graph of the run lacks, as the run selected none of its tasks', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
+            ...(configuring && {
+                'check--cmake': {
+                    executor: 'configure',
+                    options: { tree, presets: configures, graphed: true },
+                    parallelism: false,
+                    inputs: Array.dedupe([...presets, ...configurations.flatMap(({ inputs, globs }) => [...inputs, ...globs])]).map((at) => posix.join('{workspaceRoot}', at)),
+                    metadata: { description: 'Configures the tree of each available configure preset at once with cmake --preset, and fails where one lists a project the graph of the run lacks, as the run selected none of its tasks', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
+                },
+                'typegen--cmake': {
+                    executor: 'configure',
+                    options: { tree, presets: configures },
+                    configurations: Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [plan.configure] }] as const),
+                    parallelism: false,
+                    inputs: SOURCES,
+                    metadata: {
+                        description:
+                            'Configures the tree of each available configure preset at once with cmake --preset, or of the one a configuration names, which installs the packages the preset states, writes the compile_commands.json clangd and clang-tidy read, and records the tree whose File API reply the graph reads',
+                        help: { command: 'cmake --help', example: { args: ['--fresh'] } },
                     },
-                }),
-                ...(linted.length > 0 && {
-                    'clang-tidy': {
-                        ...linting,
-                        options: linters,
-                        cache: true,
-                        inputs: [...SOURCES, ...Array.dedupe(configs).map(templated('.')), ...programs.map((program) => ({ runtime: line([program, '--version']) }))],
-                        metadata: {
-                            description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`,
-                            help: { command: 'cmake --build', example: { args: ['--verbose'] } },
-                        },
+                },
+            }),
+            ...(linted.length > 0 && {
+                'check--clang-tidy': {
+                    ...linting,
+                    options: linters,
+                    cache: true,
+                    inputs: [...SOURCES, ...Array.dedupe(configs).map((at) => posix.join('{workspaceRoot}', at)), ...programs.map((program) => ({ runtime: line([program, '--version']) }))],
+                    metadata: {
+                        description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`,
+                        help: { command: 'cmake --build', example: { args: ['--verbose'] } },
                     },
-                }),
-            },
-            fix: {
-                ...(linted.length > 0 && {
-                    'clang-tidy': {
-                        ...linting,
-                        options: { ...linters, fixes: true },
-                        metadata: {
-                            description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then a tree of its own under its build folder, with clang-tidy findings as warnings and fixes exported through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, builds the targets of ${name} there, and applies the fixes with clang-apply-replacements --format`,
-                            help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } },
-                        },
+                },
+                'fix--clang-tidy': {
+                    ...linting,
+                    options: { ...linters, fixes: true },
+                    metadata: {
+                        description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then a tree of its own under its build folder, with clang-tidy findings as warnings and fixes exported through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, builds the targets of ${name} there, and applies the fixes with clang-apply-replacements --format`,
+                        help: { command: 'clang-apply-replacements --help', example: { args: ['--ignore-insert-conflict'] } },
                     },
-                }),
-            },
-            test: vary('ctest', tested, ({ preset, member, configuration: { configure } }) => ({ tree, configure, commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] }), {
+                },
+            }),
+            ...vary('test--ctest', tested, ({ preset, member, configuration: { configure } }) => ({ tree, configure, commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] }), {
                 cache: true,
                 dependsOn: [...(building.length > 0 ? ['build--cmake'] : []), ...(covered.length > 0 ? [{ projects: covered, target: 'build--cmake' }] : [])],
                 inputs: [...SOURCES, ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
                 metadata: { description: `Configures the tree of its configure preset with cmake --preset, then runs the tests of the build folder of ${name} with ctest under the test preset of its workflow`, help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
             }),
-            install: vary(
-                'cmake',
+            ...vary(
+                'install--cmake',
                 building.filter(({ member }) => member.install),
                 ({ member, configuration: { configure } }) => ({ tree, configure, commands: [['cmake', '--install', locate(tree, member.directory)]] }),
                 {
@@ -120,8 +123,8 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     },
                 },
             ),
-            pack: vary(
-                'cpack',
+            ...vary(
+                'pack--cpack',
                 packing,
                 ({ preset, built, member: { directory }, configuration: { folder } }) => {
                     const archives = outputPath === undefined ? posix.join(directory, 'packages') : posix.join(outputPath, 'cpack');
@@ -137,43 +140,26 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     },
                 },
             ),
-            typegen: {
-                ...(configuring && {
-                    cmake: {
-                        executor: CMAKE.configure,
-                        options: { tree, presets: configures },
-                        configurations: Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [plan.configure] }] as const),
-                        parallelism: false,
-                        inputs: SOURCES,
-                        metadata: {
-                            description:
-                                'Configures the tree of each available configure preset at once with cmake --preset, or of the one a configuration names, which installs the packages the preset states, writes the compile_commands.json clangd and clang-tidy read, and records the tree whose File API reply the graph reads',
-                            help: { command: 'cmake --help', example: { args: ['--fresh'] } },
-                        },
-                    },
-                }),
-            },
-            upgrade: {
-                ...(manifests.length > 0 && {
-                    vcpkg: {
-                        executor: EXECUTORS.upgrade,
-                        options: { cwd: root, commands: manifests.map((manifest) => ['vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`]).map((apply) => ({ apply, preview: [...apply, '--dry-run', '--quiet'] })) },
-                        inputs: [...registries.map(templated('.')), { externalDependencies: [] }],
-                        metadata: { description: `Moves the baselines of ${manifests.join(', ')} to the newest commit of each registry with vcpkg x-update-baseline`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
-                    },
-                }),
-            },
-            attach: { ...(packing.length > 0 && { gh: { dependsOn: ['pack--cpack'] } }) },
+            ...(packing.length > 0 && { 'attach--gh': { dependsOn: ['pack--cpack'] } }),
+            ...(manifests.length > 0 && {
+                'upgrade--vcpkg': {
+                    options: { cwd: root, commands: manifests.map((manifest) => ['vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`]).map((apply) => ({ apply, preview: [...apply, '--dry-run', '--quiet'] })) },
+                    inputs: registries.map((at) => posix.join('{workspaceRoot}', at)),
+                    metadata: { description: `Moves the baselines of ${manifests.join(', ')} to the newest commit of each registry with vcpkg x-update-baseline`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
+                },
+            }),
         };
         const released = packing.some(({ member }) => member.versioned);
         const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration, member }) => [...configuration.inputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree), ...member.inputs])]).filter((file) => !inside(root)(file));
-        const project = projected(root, 'cmake', tools, anchor, {
+        const project = {
             ...(name !== undefined && { name }),
-            tags: [...(building.length + linted.length > 0 ? ['technology:cmake'] : []), ...(released ? tagged(context.nxJsonConfiguration) : [])],
-            ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
-            namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map(templated('.')), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM] },
-        });
-        return [root, Option.liftPredicate(project, () => rows.some(({ member }) => member.hasAbstractTargets) || Object.values(tools).some((held) => !Record.isEmptyRecord(held)))] as const;
+            tags: building.length + linted.length > 0 ? ['technology:cmake'] : [],
+            metadata: { technologies: ['cmake'] },
+            ...(released && { release: {} }),
+            namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map((at) => posix.join('{workspaceRoot}', at)), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM] },
+            targets,
+        };
+        return [root, Option.liftPredicate(project, () => rows.some(({ member }) => member.hasAbstractTargets) || !Record.isEmptyRecord(targets))] as const;
     });
     return Record.getSomes(projects);
 };

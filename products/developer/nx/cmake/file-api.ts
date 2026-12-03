@@ -127,7 +127,7 @@ const readReply = Effect.fnUntraced(function* (workspaceRoot: string, tree: stri
 });
 
 const configure = Effect.fnUntraced(function* ({ root, project }: { readonly root: string; readonly project: ProjectGraphProjectNode }, tree: string, preset: string, words: readonly string[]) {
-    yield* spawned(['cmake', '--preset', preset, '-C', fileURLToPath(import.meta.resolve('#/file-api.cmake')), ...words], { cwd: join(root, tree), env: { NX_CMAKE_RECORD: record(root, tree, preset) }, stdout: 'inherit', stderr: 'inherit' });
+    yield* spawned(['cmake', '--preset', preset, '-C', fileURLToPath(import.meta.resolve('#/executors/configure/file-api.cmake')), ...words], { cwd: join(root, tree), env: { NX_CMAKE_RECORD: record(root, tree, preset) }, stdout: 'inherit', stderr: 'inherit' });
     const { folder, targets, tidy } = yield* readReply(root, tree, preset);
     const built = Array.dedupe(targets.filter((target) => target.root === project.data.root && target.abstract !== true).map(Struct.get('name')));
     return { folder, tidy, targets: Effect.fromOption(Option.liftPredicate(built, Array.isArrayNonEmpty), () => new Cause.NoSuchElementError(`${folder} holds no target of ${project.data.root}, as its configure adds none`)) };

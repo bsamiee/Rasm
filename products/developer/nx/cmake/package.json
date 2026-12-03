@@ -11,8 +11,8 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "file-api.cmake",
         "executors.json",
+        "executors/configure/file-api.cmake",
         "executors/*/schema.json"
     ],
     "type": "module",
