@@ -2,8 +2,10 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chdir } from 'node:process';
 import { Cmake } from '@rasm/nx-cmake/executors/cmake';
+import { NxError } from '@rasm/nx/runtime';
+import { refused } from '@rasm/testing/errors';
 import { it as nx, pathed, targetOptions } from '@rasm/testing/nx';
-import { Record } from 'effect';
+import { Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { cmake, configuredGraph, presets, tree, typegens } from '#/fixtures';
@@ -57,9 +59,9 @@ describe('inferred projects', () => {
     });
 
     it('fails typegen--cmake alone where cmake refuses the configure, the graph keeping the tree project that runs it', async ({ workspace }) => {
-        const refused = typegens(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
+        const configuring = typegens(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
 
-        await expect(refused).rejects.toThrow(/^cmake --preset default exited/u);
+        await expect(configuring).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, subject: Schema.Literal('cmake --preset default'), reason: Schema.TaggedStruct('Exited', {}) })));
         const kept = await workspace.graph(cmake);
         expect(Record.keys(kept.nodes)).toStrictEqual(['Fixture']);
     });

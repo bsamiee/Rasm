@@ -10,6 +10,9 @@
         },
         {
             "path": "../../../../../products/developer/nx/cmake"
+        },
+        {
+            "path": "../../../../../libs/typescript/developer/nx"
         }
     ]
 }

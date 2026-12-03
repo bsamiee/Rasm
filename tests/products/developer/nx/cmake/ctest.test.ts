@@ -1,4 +1,7 @@
+import { NxError } from '@rasm/nx/runtime';
+import { refused } from '@rasm/testing/errors';
 import { it, taskGraph } from '@rasm/testing/nx';
+import { Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { configuredGraph, presets, ran } from '#/fixtures';
 
@@ -29,23 +32,20 @@ describe('test--ctest', () => {
         ]);
     });
 
+    it('passes a built project holding a passing test, running no test of another project', async ({ workspace }) => {
+        const graph = await configuredGraph(workspace.write(tree));
+        await ran(workspace, graph, 'passing', 'build--cmake');
+
+        await expect(ran(workspace, graph, 'passing', 'test--ctest')).resolves.toStrictEqual({ success: true });
+    });
+
     it.for([
-        { case: 'holds a passing test', member: 'passing', tests: {}, passed: true },
-        { case: 'holds a failing test', member: 'failing', tests: {}, passed: false },
-        { case: 'holds tests its test preset filters out, stating no tests an error', member: 'passing', tests: { filter: { include: { name: 'absent' } }, execution: { noTestsAction: 'error' } }, passed: false },
-    ])('decides ($passed) a built project that $case, running no test of another project', async ({ member, tests, passed }, { workspace }) => {
+        { case: 'holds a failing test', member: 'failing', tests: {} },
+        { case: 'holds tests its test preset filters out, stating no tests an error', member: 'passing', tests: { filter: { include: { name: 'absent' } }, execution: { noTestsAction: 'error' } } },
+    ])('refuses with the exit of ctest a built project that $case', async ({ member, tests }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }, { testPresets: [{ name: 'default', configurePreset: 'default', ...tests }] }) }));
-        const built = await ran(workspace, graph, member, 'build--cmake');
+        await ran(workspace, graph, member, 'build--cmake');
 
-        const success = await ran(workspace, graph, member, 'test--ctest')
-            .then((result) => result.success)
-            .catch((error: unknown) => {
-                if (Error.isError(error) && error.message.startsWith('ctest ')) {
-                    return false;
-                }
-                throw error;
-            });
-
-        expect([built.success, success]).toStrictEqual([true, passed]);
+        await expect(ran(workspace, graph, member, 'test--ctest')).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, subject: Schema.String.check(Schema.isPattern(/^ctest --preset default /u)), reason: Schema.TaggedStruct('Exited', {}) })));
     });
 });
