@@ -265,6 +265,7 @@ jobs:
                       .artifacts/cmake/*/*.log
                       .artifacts/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
                       .artifacts/cmake/**/Testing/Temporary/LastTest.log
+                      .cache/vcpkg/*/buildtrees/**/*.log
                       .artifacts/dotnet/test
                       .artifacts/dotnet/*.dmp
                       .artifacts/dotnet/*.dmp.txt
