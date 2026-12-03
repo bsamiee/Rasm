@@ -126,6 +126,19 @@ describe('checker targets', () => {
         expect(result.success).toBe(true);
     });
 
+    it.for([
+        { case: 'an empty pytest.toml', beside: { 'proj/library/pytest.toml': '' }, tested: true },
+        { case: 'an empty .pytest.toml', beside: { 'proj/library/.pytest.toml': '' }, tested: true },
+        { case: 'no pytest file', beside: {}, tested: false },
+    ])('infers test--pytest ($tested) for a member whose tests match only the pytest default patterns, below a uv root whose python_files match none, with $case in the member root', async ({ beside, tested }, { workspace }) => {
+        const files = workspaced(['pytest>=8']);
+        locked(workspace, { ...files, ...TESTED, ...beside, 'pyproject.toml': `${files['pyproject.toml']}\n[tool.pytest.ini_options]\npython_files = ["check_*.py"]\n` });
+
+        const graph = await workspace.graph(uv);
+
+        expect('test--pytest' in (graph.nodes['library']?.data.targets ?? {})).toBe(tested);
+    });
+
     it('holds the members of a uv root and the group stating ty in the environment of its ty check, and no other group the root installs by default', async ({ workspace }) => {
         const files = workspaced(['ty'], [], ['iniconfig']);
         locked(workspace, { ...files, 'pyproject.toml': `${files['pyproject.toml']}\n[tool.uv]\ndefault-groups = "all"\n` });
