@@ -11,7 +11,7 @@ type Flags = Readonly<Record<'config' | 'floor' | 'cache' | 'store', string | un
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MYPY = ['mypy.ini', '.mypy.ini', 'pyproject.toml', 'setup.cfg'] as const;
-const PYTEST = { 'pytest.toml': ['pytest'], '.pytest.toml': ['pytest'], 'pytest.ini': [], '.pytest.ini': [], 'pyproject.toml': ['tool', 'pytest'], 'tox.ini': ['pytest'], 'setup.cfg': ['tool:pytest'] } as const;
+const PYTEST = { 'pytest.toml': [], '.pytest.toml': [], 'pytest.ini': [], '.pytest.ini': [], 'pyproject.toml': ['tool', 'pytest'], 'tox.ini': ['pytest'], 'setup.cfg': ['tool:pytest'] } as const;
 const FIXED: Readonly<Record<string, readonly string[]>> = {};
 const CHECKERS = {
     ty: {
