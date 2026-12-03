@@ -3,71 +3,69 @@ import { run, spawned } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/versioning';
 import ast from '@xml-tools/ast';
 import xml, { type DocumentCstNode } from '@xml-tools/parser';
-import { Array, Cause, Effect, flow, identity, Option, Result, Schema, SemVer, String, Struct } from 'effect';
-import { Node } from '#/targets';
+import { Array, Cause, Effect, identity, Option, Result, Schema, SemVer, String } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ releases: Schema.Array(Node.fields.releases.members[0]) });
-const Found = Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) }));
+const Options = Schema.Struct({ releases: Schema.Array(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })) });
+const Search = Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locate = Effect.fnUntraced(function* (text: string, at: string) {
-    const { cst, tokenVector, lexErrors, parseErrors } = xml.parse(text);
-    const document = yield* Effect.fromOption(
-        Option.liftPredicate(cst, (node): node is DocumentCstNode => node.name === 'document' && lexErrors.length + parseErrors.length === 0),
-        () => new Cause.UnknownError([...lexErrors, ...parseErrors], `${at} does not parse as an MSBuild project file: ${[...lexErrors, ...parseErrors].map(({ message }) => message).join('; ')}`),
+const splitVersion = (text: string, at: string) => {
+    const { cst, tokenVector } = xml.parse(text);
+    return Option.liftPredicate(cst, (node): node is DocumentCstNode => node.name === 'document').pipe(
+        Option.flatMapNullishOr((document) => ast.buildAst(document, tokenVector).rootElement),
+        Option.map(({ subElements }) => subElements.filter(({ name }) => name === 'PropertyGroup').flatMap((group) => group.subElements.filter(({ name }) => name === 'Version'))),
+        Option.flatMap(Array.findLast(({ textContents }) => Array.head(textContents))),
+        Option.map(({ position: { startOffset, endOffset } }) => [text.slice(0, startOffset), text.slice(startOffset, endOffset + 1), text.slice(endOffset + 1)] as const),
+        Effect.fromOption(() => new Cause.NoSuchElementError(`${at} states no Version property, which nx release reads and writes in the project file`)),
     );
-    const groups = Array.fromNullishOr(ast.buildAst(document, tokenVector).rootElement).flatMap(({ subElements }) => subElements.filter(({ name }) => name === 'PropertyGroup'));
-    const stated = Array.findLast(
-        groups.flatMap(({ subElements }) => subElements.filter(({ name }) => name === 'Version')),
-        ({ textContents }) => Array.findFirst(textContents, ({ text: version, position }) => Option.all({ version: Option.fromNullOr(version), position: Option.some(position) })),
-    );
-    return yield* Effect.fromOption(stated, () => new Cause.NoSuchElementError(`${at} states no Version property, which nx release reads and writes in the project file`));
-});
+};
 
-const moveRules = Effect.fnUntraced(function* (tree: Tree, version: string, files: NonNullable<Node['releases']>) {
-    const [recorded, pending, release] = yield* Effect.all([Effect.fromNullishOr(tree.read(files.shipped, 'utf-8')), Effect.fromNullishOr(tree.read(files.unshipped, 'utf-8')), Effect.mapError(Effect.fromResult(SemVer.parse(version)), (cause) => new Cause.UnknownError(cause, `${version} is no semantic version`))]);
+const moveRules = Effect.fnUntraced(function* (tree: Tree, release: string, { shipped, unshipped }: (typeof Options.Type)['releases'][number]) {
+    const [released, pending] = yield* Effect.all([Effect.fromNullishOr(tree.read(shipped, 'utf-8')), Effect.fromNullishOr(tree.read(unshipped, 'utf-8'))]);
     const [rows, comments] = Array.partition(
         pending.split('\n'),
         Result.liftPredicate((row: string) => !row.trimStart().startsWith(';'), identity),
     );
-    const lines = rows.join('\n').trim();
-    if (String.isEmpty(lines) || SemVer.isPrerelease(release)) {
+    const rules = rows.join('\n').trim();
+    if (String.isEmpty(rules)) {
         return [];
     }
-    tree.write(files.shipped, [recorded.trimEnd(), `## Release ${release.pipe(SemVer.release, SemVer.format)}\n\n${lines}\n`].filter(String.isNonEmpty).join('\n\n'));
-    tree.write(files.unshipped, comments.map((comment) => `${comment}\n`).join(''));
-    return [`Unshipped rules of ${files.unshipped} moved to ${files.shipped} under release ${version}`];
+    tree.write(shipped, [released.trimEnd(), `## Release ${release}\n\n${rules}\n`].filter(String.isNonEmpty).join('\n\n'));
+    tree.write(unshipped, comments.map((comment) => `${comment}\n`).join(''));
+    return [`Unshipped rules of ${unshipped} moved to ${shipped} under release ${release}`];
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 class DotnetVersionActions extends versionActions({
-    read: (text, at) => Effect.map(locate(text, at), Struct.get('version')),
-    write: (text, version, at) => Effect.map(locate(text, at), ({ position }) => `${text.slice(0, position.startOffset)}${version}${text.slice(position.endOffset + 1)}`),
+    read: (text, at) => Effect.map(splitVersion(text, at), ([, version]) => version),
+    write: (text, version, at) => Effect.map(splitVersion(text, at), ([before, , after]) => `${before}${version}${after}`),
 }) {
     override readCurrentVersionFromRegistry(tree: Tree) {
-        const search = ['package', 'search', this.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'];
-        const listed = Effect.flatMap(spawned(['dotnet', ...search], { cwd: tree.root }), Schema.decodeEffect(Found));
+        const search = ['dotnet', 'package', 'search', this.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'] as const;
         return run(
-            Effect.map(listed, ({ searchResult }) => {
+            Effect.gen(function* () {
+                const { searchResult } = yield* Effect.flatMap(spawned(search, { cwd: tree.root }), Schema.decodeEffect(Search));
                 const versions = Array.getSuccesses(searchResult.flatMap(({ packages }) => packages.map(({ version }) => SemVer.parse(version))));
-                const highest = Option.map(Option.liftPredicate(versions, Array.isArrayNonEmpty), Array.max(SemVer.Order));
-                return Option.getOrNull(Option.map(highest, (version) => ({ currentVersion: SemVer.format(version), logText: `dotnet ${search.join(' ')}` })));
+                return Array.match(versions, { onEmpty: () => null, onNonEmpty: (found) => ({ currentVersion: SemVer.format(Array.max(found, SemVer.Order)), logText: search.join(' ') }) });
             }),
         );
     }
 
     override calculateNewVersion(currentVersion: string | null, newVersionInput: string, newVersionInputReason: string, newVersionInputReasonData: Record<string, unknown>, preid: string) {
-        const held = Option.fromNullOr(currentVersion).pipe(Option.flatMap(flow(SemVer.parse, Result.getSuccess)), Option.exists(SemVer.isPrerelease));
-        return super.calculateNewVersion(currentVersion, held && newVersionInputReason === 'DEPENDENCY_WAS_BUMPED' ? 'prerelease' : newVersionInput, newVersionInputReason, newVersionInputReasonData, preid);
+        const prerelease = newVersionInputReason === 'DEPENDENCY_WAS_BUMPED' && Option.exists(Result.getSuccess(SemVer.parse(currentVersion ?? '')), SemVer.isPrerelease);
+        return super.calculateNewVersion(currentVersion, prerelease ? 'prerelease' : newVersionInput, newVersionInputReason, newVersionInputReasonData, preid);
     }
 
     override updateProjectVersion(tree: Tree, newVersion: string) {
-        const moved = Effect.flatMap(Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions), ({ releases }) => Effect.forEach(releases, (files) => moveRules(tree, newVersion, files)));
-        return Promise.all([super.updateProjectVersion(tree, newVersion), run(moved)]).then(([logs, notes]) => [...logs, ...notes.flat()]);
+        const moves = Effect.gen({ self: this }, function* () {
+            const [version, { releases }] = yield* Effect.all([Effect.fromResult(SemVer.parse(newVersion)), Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions)]);
+            return yield* Effect.forEach(SemVer.isPrerelease(version) ? [] : releases, (files) => moveRules(tree, version.pipe(SemVer.release, SemVer.format), files));
+        });
+        return Promise.all([super.updateProjectVersion(tree, newVersion), run(moves)]).then(([logs, notes]) => [...logs, ...notes.flat()]);
     }
 }
 

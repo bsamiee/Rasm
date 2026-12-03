@@ -67,6 +67,17 @@ describe('release of a packable project stating its Version', () => {
         expect([evaluated(workspace), read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Lib/AnalyzerReleases.Unshipped.md')]).toStrictEqual(['1.3.0-alpha.1', FILES['libs/Lib/AnalyzerReleases.Shipped.md'], FILES['libs/Lib/AnalyzerReleases.Unshipped.md']]);
     });
 
+    it('reads and writes the version of a project file opening with a byte order mark', async ({ workspace }) => {
+        const graph = await workspace.write({ ...FILES, 'libs/Lib/Lib.csproj': `\uFEFF${FILES['libs/Lib/Lib.csproj']}` }).graph({ createNodes, createDependencies });
+        const { actions, tree } = await released(workspace.root, graph);
+        const { currentVersion } = await actions.readCurrentVersionFromSourceManifest(tree);
+
+        await actions.updateProjectVersion(tree, '1.3.0');
+        flushChanges(workspace.root, tree.listChanges());
+
+        expect([currentVersion, evaluated(workspace)]).toStrictEqual(['1.2.0', '1.3.0']);
+    });
+
     it('bumps a prerelease version by its prerelease number where a dependency was bumped', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph({ createNodes, createDependencies });
         const { actions } = await released(workspace.root, graph);
