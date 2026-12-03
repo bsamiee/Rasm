@@ -116,11 +116,11 @@ enum Fault {
     )]
     Unstarted { cause: Arc<DerangError>, output: Vec<String>, left: Left },
     #[error("{invocation} in {folder} unstarted")]
-    Tool { invocation: Invocation, folder: Utf8PathBuf, source: io::Error },
+    Tool { invocation: Box<Invocation>, folder: Utf8PathBuf, source: io::Error },
     #[error("{invocation} in {folder} ended {status}{}", stderr.lines().format_with("", |line, write| write(&format_args!("\n  {line}"))))]
-    Exit { invocation: Invocation, folder: Utf8PathBuf, status: ExitStatus, stderr: String },
+    Exit { invocation: Box<Invocation>, folder: Utf8PathBuf, status: ExitStatus, stderr: String },
     #[error("{invocation} in {folder} printed undecodable output")]
-    Decoded { invocation: Invocation, folder: Utf8PathBuf, source: serde_path_to_error::Error<serde_json::Error> },
+    Decoded { invocation: Box<Invocation>, folder: Utf8PathBuf, source: serde_path_to_error::Error<serde_json::Error> },
     #[error("dotnet absent from the PATH of {folder}, which {program} runs under; launch its apphost {}, or give cwd a folder whose environment holds dotnet", program.with_extension(""))]
     Host { program: Utf8PathBuf, folder: Utf8PathBuf },
     #[error("{name} absent from the PATH of {folder}")]

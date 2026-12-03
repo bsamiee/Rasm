@@ -291,8 +291,8 @@ where R: AsyncRead + Unpin {
     }
 }
 
+#[cfg(unix)]
 pub fn standard() -> io::Result<(impl AsyncRead + Send + Unpin + 'static, impl AsyncWrite + Send + Unpin + 'static)> {
-    #[cfg(unix)]
     fn attached<P, B>(descriptor: impl AsFd, piped: impl FnOnce(OwnedFd) -> io::Result<P>, blocking: B) -> io::Result<Either<UnixStream, Either<P, B>>> {
         let held = descriptor.as_fd().try_clone_to_owned()?;
         match FileType::from_raw_mode(fstat(&held)?.st_mode) {
@@ -305,10 +305,7 @@ pub fn standard() -> io::Result<(impl AsyncRead + Send + Unpin + 'static, impl A
             _ => Ok(Either::Right(Either::Right(blocking))),
         }
     }
-    cfg_select! {
-        unix => Ok((attached(io::stdin(), pipe::Receiver::from_owned_fd, tokio::io::stdin())?, attached(io::stdout(), pipe::Sender::from_owned_fd, tokio::io::stdout())?)),
-        windows => Ok((tokio::io::stdin(), tokio::io::stdout())),
-    }
+    Ok((attached(io::stdin(), pipe::Receiver::from_owned_fd, tokio::io::stdin())?, attached(io::stdout(), pipe::Sender::from_owned_fd, tokio::io::stdout())?))
 }
 
 #[cfg(any(target_vendor = "apple", target_os = "linux", windows))]

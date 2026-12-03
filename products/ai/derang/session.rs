@@ -551,7 +551,7 @@ impl Core {
                 let parsed = |line: String| future::ready(line.strip_prefix(announcement).map(str::parse::<SocketAddr>).transpose().map_err(io::Error::other));
                 let found = time::timeout(HANDSHAKE, printed.by_ref().try_filter_map(parsed).try_next()).await.map_err(io::Error::from).flatten();
                 let announced = found.and_then(|address| address.ok_or_else(|| io::ErrorKind::UnexpectedEof.into()));
-                let address = announced.map_err(|source| Fault::Tool { invocation: invocation.clone(), folder: self.adapter.environment.folder.clone(), source })?;
+                let address = announced.map_err(|source| Fault::Tool { invocation: Box::new(invocation.clone()), folder: self.adapter.environment.folder.clone(), source })?;
                 self.tracker.spawn(printed.try_for_each(|_| future::ready(Ok(()))).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter output unread")));
                 self.state.send_modify(|held| held.announced = Some(address));
                 self.dial(address, name).await
@@ -563,7 +563,7 @@ impl Core {
         let mut command = Command::new(&invocation.program);
         let environment = &self.adapter.environment;
         command.args(&invocation.arguments).current_dir(&environment.folder).env_clear().envs(&environment.variables).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let refused = |source: io::Error| DerangError::from(Fault::Tool { invocation: invocation.clone(), folder: environment.folder.clone(), source });
+        let refused = |source: io::Error| DerangError::from(Fault::Tool { invocation: Box::new(invocation.clone()), folder: environment.folder.clone(), source });
         let mut child = rasm_process::grouped(command, GRACE).map_err(refused)?;
         let (stdin, stdout, stderr) = (child.stdin().take(), child.stdout().take(), child.stderr().take());
         let (owner, adapter) = (Arc::clone(self), Origin { label: Some("adapter".to_owned()), quiet: true, .. });

@@ -319,18 +319,19 @@ impl Invocation {
             out.and(err)?;
             Output { status: status?, stdout, stderr }
         };
-        ended.map_err(|source| Fault::Tool { invocation: self.clone(), folder: folder.clone(), source }.into())
+        ended.map_err(|source| Fault::Tool { invocation: Box::new(self.clone()), folder: folder.clone(), source }.into())
     }
 
     async fn run(&self, environment: &Environment) -> Result<String, DerangError> {
         let Output { status, stdout, stderr } = self.output(environment).await?;
         let text = |bytes: Vec<u8>| String::from_utf8_lossy_owned(bytes).trim().to_owned();
-        status.success().then(|| text(stdout)).ok_or_else(|| Fault::Exit { invocation: self.clone(), folder: environment.folder.clone(), status, stderr: text(stderr) }.into())
+        status.success().then(|| text(stdout)).ok_or_else(|| Fault::Exit { invocation: Box::new(self.clone()), folder: environment.folder.clone(), status, stderr: text(stderr) }.into())
     }
 
     fn decoded<T>(&self, folder: &Utf8Path, text: &str) -> Result<T, DerangError>
     where T: DeserializeOwned {
-        serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text)).map_err(|source| Fault::Decoded { invocation: self.clone(), folder: folder.to_owned(), source }.into())
+        serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text))
+            .map_err(|source| Fault::Decoded { invocation: Box::new(self.clone()), folder: folder.to_owned(), source }.into())
     }
 }
 
