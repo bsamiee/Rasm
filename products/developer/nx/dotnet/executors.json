@@ -9,10 +9,8 @@
         },
         "format": {
             "implementation": "./dist/executors/format/executor#execute",
-            "batchImplementation": "./dist/executors/format/executor#batch",
-            "preferBatch": true,
             "schema": "./executors/format/schema.json",
-            "description": "Runs dotnet format commands in order on one project, or once each over a solution of every batched project, formatting the files of those projects alone"
+            "description": "Runs dotnet format on one project across its target frameworks without formatting referenced projects"
         }
     }
 }

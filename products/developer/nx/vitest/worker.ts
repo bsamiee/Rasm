@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
+import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
 import { recorded } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Filter, Option, Predicate, Record, Schema, Struct } from 'effect';
@@ -33,7 +34,7 @@ const surveyed = Effect.fnUntraced(function* ({ file, entry, name, attachmentsDi
         catch: (cause) => new Cause.UnknownError(cause, `${file} does not load as a Vitest config`),
     });
     const { root, attachmentsDir: attached, outputFile, reporters, forceRerunTriggers, projects: listed, resolvedProjects } = config.test;
-    const declared = resolvedProjects.filter(({ inline, viteConfig: { configFile } }) => inline === true || configFile === undefined || configFile === entry);
+    const declared = resolvedProjects.filter(({ inline, viteConfig: { configFile } }) => inline === true || configFile === undefined || normalizePath(configFile) === normalizePath(entry));
     const parents = new Map(declared.filter(({ hidden }) => hidden === true).map(({ viteConfig, projectConfig }) => [viteConfig, projectConfig.name] as const));
     const keyed: Readonly<Record<string, string>> = Predicate.isObject(outputFile) ? outputFile : {};
     const entries = reporters.map((reporter) => (Array.isArray(reporter) ? reporter : [reporter, {}])).map(([named, options]) => [named, Schema.decodeUnknownOption(Reported)(options)] as const);
@@ -46,6 +47,7 @@ const surveyed = Effect.fnUntraced(function* ({ file, entry, name, attachmentsDi
         ),
         triggers: Array.difference(forceRerunTriggers, defaults.configDefaults.forceRerunTriggers),
         listed: Predicate.isNotNullish(listed),
+        includesAllProjects: declared.length === resolvedProjects.length,
         dependencies: Array.dedupe([entry, ...config.configFileDependencies, ...declared.flatMap(({ viteConfig }) => viteConfig.configFileDependencies)]),
         projects: declared
             .filter(({ hidden }) => hidden !== true)

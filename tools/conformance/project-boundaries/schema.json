@@ -1,9 +1,14 @@
 {
     "$schema": "http://json-schema.org/schema",
-    "$id": "boundaries",
-    "title": "boundaries rule configuration",
+    "$id": "project-boundaries",
+    "title": "Project boundaries rule configuration",
     "type": "object",
     "properties": {
+        "inferredImplicitDependenciesFrom": {
+            "description": "Nx project selectors whose plugin-inferred implicit dependencies follow the same layer constraints as static and dynamic dependencies. Explicit project implicitDependencies keep their operational meaning.",
+            "type": "array",
+            "items": { "type": "string" }
+        },
         "layers": {
             "description": "Rows keyed by workspace folder, each holding the folders its projects depend on, the deepest folder a key or a row names that holds a project setting its layer, and a project whose layer has no row depending on any project",
             "type": "object",

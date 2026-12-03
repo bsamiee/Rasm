@@ -6,7 +6,7 @@
         "commands": {
             "type": "array",
             "minItems": 1,
-            "description": "dotnet format subcommands and their switches, run in order, which the plugin infers",
+            "description": "dotnet format subcommands and switches, in run order",
             "items": [
                 {
                     "type": "array",
@@ -36,7 +36,14 @@
         },
         "project": {
             "type": "string",
-            "description": "Project file the commands run on"
+            "description": "Project file to format"
+        },
+        "frameworks": {
+            "type": "array",
+            "description": "Target frameworks evaluated by MSBuild for a multi-targeted project",
+            "items": {
+                "type": "string"
+            }
         },
         "temporary": {
             "type": "object",
@@ -80,5 +87,5 @@
     "required": ["commands", "project"],
     "additionalProperties": true,
     "title": "Format",
-    "description": "Runs dotnet format commands in order on one project, or once each over a solution of every batched project, formatting the files of those projects alone"
+    "description": "Runs dotnet format on one project across its target frameworks without formatting referenced projects"
 }

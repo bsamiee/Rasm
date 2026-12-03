@@ -7,8 +7,6 @@ import { Cargo, execute } from '@rasm/nx-cargo/executors/cargo';
 import { it, shimmed, targetOptions } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const cargo = { createNodes, createDependencies };

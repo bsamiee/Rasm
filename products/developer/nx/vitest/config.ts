@@ -28,25 +28,26 @@ const Loaded = Schema.TaggedUnion({
         reports: Schema.Array(Schema.String),
         triggers: Schema.Array(Schema.String),
         listed: Schema.Boolean,
+        includesAllProjects: Schema.Boolean,
         dependencies: Schema.Array(Schema.String),
         projects: Schema.Array(Schema.Struct({ project: Schema.String, base: Schema.String, setup: Schema.Array(Schema.String), written: Schema.Array(Schema.String), providers: Schema.Array(Schema.String) })),
     },
 }).annotate({
     description:
-        'What the worker read from a Vite or Vitest config under the TEST, VITEST, and NODE_ENV values vitest sets: the files a Vite config stating no test block loaded, or the resolved Vitest root, attachments folder, reporter outputs, added rerun triggers, whether it lists projects, the files its load read, and each project it declares with its root, setup files, browser output folders, and browser providers',
+        'What the worker read from a Vite or Vitest config under the TEST, VITEST, and NODE_ENV values vitest sets: the files a Vite config stating no test block loaded, or the resolved Vitest root, attachments folder, reporter outputs, added rerun triggers, whether it lists projects and declares all resolved projects, the files its load read, and each project it declares with its root, setup files, browser output folders, and browser providers',
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file: string, { root, attachmentsDir, reports, triggers, listed, dependencies, projects }: typeof Loaded.cases.Suite.Type) {
+const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file: string, { root, attachmentsDir, reports, triggers, listed, includesAllProjects, dependencies, projects }: typeof Loaded.cases.Suite.Type) {
     const entry = join(workspaceRoot, file);
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
     const workspaces = buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at)));
     const probes = yield* Effect.forEach(
         projects,
         Effect.fnUntraced(function* ({ project, base, setup, written, providers }) {
-            const home = listed ? posix.join(local(base), '.') : dirname(file);
-            const folders = listed ? above(home) : [home];
+            const home = posix.join(local(base), '.');
+            const folders = listed ? above(home) : [posix.dirname(file)];
             const owner = Array.findFirst(folders, holds);
             yield* Effect.when(new Cause.UnknownError(base, `${file} declares a project under ${local(base)}, which no project root holds`), Effect.succeed(listed && Option.isNone(owner)));
             return Option.map(owner, (at) => ({ owner: at, home, project, folders, setup: setup.map(local).filter(within), written, providers }));
@@ -67,11 +68,11 @@ const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, 
             const { packages } = yield* required(imports.filter(([, from]) => held.has(local(from))));
             return {
                 root: owner,
-                projects: selected.length === selectable.length ? [] : selected,
+                projects: includesAllProjects && selected.length === selectable.length ? [] : selected,
                 setup: Array.dedupe(group.flatMap(({ setup }) => setup)).filter(Predicate.not(child(owner))),
                 providers: Array.dedupe(group.flatMap(({ providers }) => providers)),
                 written: Array.dedupe(group.flatMap(({ written }) => written).map((at) => local(resolve(root, at)))),
-                loaded: [...held, ...Array.dedupe(group.map(({ home }) => home)).flatMap((at) => (at === owner ? [] : [posix.join(at, '**/*')]))],
+                loaded: [...held, ...Array.dedupe(group.map(({ home }) => home)).flatMap((at) => (at !== owner && within(at) ? [posix.join(at, '**/*')] : []))],
                 packages,
             };
         }),

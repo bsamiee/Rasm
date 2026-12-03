@@ -1,13 +1,16 @@
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { env } from 'node:process';
+import { env, execPath } from 'node:process';
 import { createNodes } from '@rasm/nx-vitest';
+import { createNodes as workspaceNodes } from '@rasm/nx-vitest/workspace';
 import { refused } from '@rasm/testing/errors';
 import { taskGraph } from '@rasm/testing/nx';
+import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -45,30 +48,53 @@ describe('files Nx hands the plugin', () => {
     const WORKSPACE = {
         ...ROOT,
         'vitest.config.ts': "export default { test: { projects: [{ test: { name: 'b', root: 'libs/b' } }] } };\n",
-        'libs/a/package.json': '{"name":"a"}',
-        'libs/a/vitest.config.ts': 'export default {};\n',
         'libs/b/package.json': '{"name":"b"}',
         'libs/c/package.json': '{"name":"c"}',
         'libs/c/vite.config.ts': 'export default { test: {} };\n',
     };
 
-    it('infers the projects, targets, and inputs a glob matching every Vitest config infers', async ({ workspace }) => {
+    it('infers the same targets and inputs for a root Vitest config and local Vite configs with either entry', async ({ workspace }) => {
         workspace.write(WORKSPACE);
-        const inferred = async (glob: string) => {
-            const { nodes } = await workspace.graph({ createNodes: [glob, createNodes[1]] });
+        const inferred = async (entry: typeof createNodes) => {
+            const { nodes } = await workspace.graph({ createNodes: entry });
             return Object.values(nodes).map(({ name, data: { root, tags, targets } }) => ({ name, root, tags, targets }));
         };
 
-        const wide = await inferred('**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}');
-        const narrow = await inferred(createNodes[0]);
+        const project = await inferred(createNodes);
+        const rooted = await inferred(workspaceNodes);
 
         expect(
-            wide
+            project
                 .filter(({ targets = {} }) => 'test--vitest' in targets)
                 .map(({ name }) => name)
                 .toSorted(),
-        ).toStrictEqual(['a', 'b', 'c']);
-        expect(narrow).toStrictEqual(wide);
+        ).toStrictEqual(['b', 'c']);
+        expect(rooted).toStrictEqual(project);
+    });
+
+    it('honors literal config include and exclude paths across registrations of the default entry', ({ workspace }) => {
+        workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-vitest/package.json'));
+        workspace.write({
+            ...ROOT,
+            'nx.json': JSON.stringify({
+                plugins: [
+                    { plugin: '@rasm/nx-vitest', include: ['libs/a/vitest.config.ts'] },
+                    { plugin: '@rasm/nx-vitest', include: ['libs/**'], exclude: ['libs/a/vitest.config.ts', 'libs/c/vitest.config.ts'] },
+                ],
+            }),
+            'libs/a/package.json': '{"name":"a"}',
+            'libs/a/vitest.config.ts': 'export default {};\n',
+            'libs/b/package.json': '{"name":"b"}',
+            'libs/b/vitest.config.ts': 'export default {};\n',
+            'libs/c/package.json': '{"name":"c"}',
+            'libs/c/vitest.config.ts': 'export default {};\n',
+        });
+
+        const reported = execFileSync(...workspace.spawned(execPath, [join(workspace.root, 'node_modules/.bin/nx'), 'show', 'projects', '--withTarget=test--vitest', '--json'], { encoding: 'utf-8' }, { NX_ISOLATE_PLUGINS: 'false' }));
+
+        const projects: unknown = JSON.parse(reported);
+        expect(projects).toStrictEqual(expect.arrayContaining(['a', 'b']));
+        expect(projects).toHaveLength(2);
     });
 });
 
@@ -119,6 +145,61 @@ describe('task order', () => {
 });
 
 describe('test mode', () => {
+    it('recomputes the suite when another Nx client changes NODE_ENV during resolution', async ({ workspace, onTestFinished }) => {
+        const previous = { ...env };
+        onTestFinished(() => {
+            applyDaemonEnvFromClient(previous);
+        });
+        await using server = createServer((_request, response) => {
+            applyDaemonEnvFromClient({ ...previous, NODE_ENV: 'test' });
+            response.end();
+        });
+        await once(server.listen(0, '127.0.0.1'), 'listening');
+        const address = server.address();
+        if (address === null || typeof address === 'string') {
+            throw new Error('The configuration fixture did not start an HTTP server');
+        }
+        workspace.write({
+            ...ROOT,
+            'libs/a/package.json': '{"name":"a"}',
+            'libs/b/package.json': '{"name":"b"}',
+            'vitest.config.ts': `export default async () => {
+    const project = process.env.NODE_ENV === 'production' ? 'libs/a' : 'libs/b';
+    if (project === 'libs/a') await fetch('http://127.0.0.1:${address.port}');
+    return { test: { projects: [project] } };
+};\n`,
+        });
+        applyDaemonEnvFromClient({ ...previous, NODE_ENV: 'production' });
+
+        const production = await workspace.graph({ createNodes });
+        const test = await workspace.graph({ createNodes });
+
+        expect([production.nodes['a']?.data.targets?.['test--vitest']?.options, test.nodes['b']?.data.targets?.['test--vitest']?.options]).toStrictEqual([
+            { config: 'vitest.config.ts', projects: [] },
+            { config: 'vitest.config.ts', projects: [] },
+        ]);
+    });
+
+    it('infers the projects selected by NODE_ENV again after it changes', async ({ workspace, onTestFinished }) => {
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+        workspace.write({
+            ...ROOT,
+            'libs/a/package.json': '{"name":"a"}',
+            'libs/b/package.json': '{"name":"b"}',
+            'vitest.config.ts': "export default { test: { projects: [process.env.NODE_ENV === 'production' ? 'libs/a' : 'libs/b'] } };\n",
+        });
+
+        vi.stubEnv('NODE_ENV', 'production');
+        const production = await workspace.graph({ createNodes });
+        vi.stubEnv('NODE_ENV', 'test');
+        const test = await workspace.graph({ createNodes });
+
+        const owners = ({ nodes }: typeof test) => Object.values(nodes).flatMap(({ name, data }) => (data.targets?.['test--vitest'] === undefined ? [] : [name]));
+        expect([owners(production), owners(test)]).toStrictEqual([['a'], ['b']]);
+    });
+
     it.for([
         { case: 'keeping a stated NODE_ENV', stated: 'production', seen: ['true', 'true', 'production'] },
         { case: 'setting NODE_ENV test where none is stated', stated: undefined, seen: ['true', 'true', 'test'] },

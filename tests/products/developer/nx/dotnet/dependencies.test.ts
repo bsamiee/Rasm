@@ -1,8 +1,11 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { env } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { taskGraph } from '@rasm/testing/nx';
-import { Option } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { describe, expect, vi } from 'vitest';
@@ -17,6 +20,8 @@ const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.
 const locked = (version: string, contentHash: string) => JSON.stringify({ version: 2, dependencies: { 'net10.0': { Serilog: { type: 'Direct', requested: `[${version}, )`, resolved: version, contentHash } } } });
 
 const catalog = (rows: readonly (readonly [id: string, version: string])[]) => `<Project>\n  <ItemGroup>\n${rows.map(([id, version]) => `    <PackageVersion Include="${id}" Version="${version}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
+
+const nugetConfig = (feed: string) => `<configuration><packageSources><clear /><add key="feed" value="${feed}" /></packageSources></configuration>\n`;
 
 const hashed = async (root: string, graph: ProjectGraph, id: string) => {
     const [owner = '', target = ''] = id.split(':');
@@ -92,6 +97,78 @@ describe('locked packages', () => {
 });
 
 describe('central package versions', () => {
+    it.for([
+        { reference: '<ProjectReference Include="../../libs/Shared/Shared.csproj" />', lock: 'packages.lock.json', scope: 'a direct reference' },
+        { reference: `<ProjectReference Include="../../libs/Shared/Shared.csproj" Condition="'$(SolutionName)' == 'First'" />`, lock: 'first.lock.json', scope: 'a solution-conditioned reference and lock path' },
+    ])('hashes each solution restore only with its members and references, including $scope', async ({ reference, lock }, { workspace }) => {
+        const lockPath = `libs/Shared/${lock}`;
+        const graph = await workspace
+            .write({
+                'solutions/First/First.slnx': '<Solution><Project Path="../../apps/App/App.csproj" /></Solution>\n',
+                'solutions/Second/Second.slnx': '<Solution><Project Path="../../apps/Other/Other.csproj" /></Solution>\n',
+                'apps/App/App.csproj': project([]).replace('  </ItemGroup>', `    ${reference}\n  </ItemGroup>`),
+                'apps/Other/Other.csproj': project([]),
+                'libs/Shared/Shared.csproj': project([]).replace('  </PropertyGroup>', `    <NuGetLockFilePath Condition="'$(SolutionName)' == 'First'">${lock}</NuGetLockFilePath>\n  </PropertyGroup>`),
+                [lockPath]: locked('4.3.0', 'c2VyaWxvZw=='),
+            })
+            .graph({ createNodes, createDependencies });
+        const hashes = (held: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => hashed(workspace.root, held, `${solution}:check--dotnet-restore`)));
+        const before = await hashes(graph);
+
+        const after = await hashes(await workspace.write({ [lockPath]: locked('4.3.1', 'bmV4dA==') }).graph({ createNodes, createDependencies }));
+
+        expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([true, false]);
+    });
+
+    it.for(['apps/App/Directory.Build.props', 'apps/App/restore.xml', 'apps/App/NuGet.Config', 'solutions/First/Directory.Solution.props', 'solutions/First/restore-settings.xml', 'solutions/First/before.First.sln.targets'])('hashes %s into only the solution restore that reads it', async (file, { workspace }) => {
+        const graph = await workspace
+            .write({
+                'solutions/First/First.slnx': '<Solution><Project Path="../../apps/App/App.csproj" /></Solution>\n',
+                'solutions/Second/Second.slnx': '<Solution><Project Path="../../apps/Other/Other.csproj" /></Solution>\n',
+                'apps/App/App.csproj': project([]),
+                'apps/Other/Other.csproj': project([]),
+                'apps/App/Directory.Build.props': '<Project><Import Project="restore.xml" /></Project>\n',
+                'apps/App/restore.xml': '<Project />\n',
+                'apps/App/NuGet.Config': '<configuration><packageSources><clear /></packageSources></configuration>\n',
+                'solutions/First/Directory.Solution.props': '<Project><Import Project="restore-settings.xml" /></Project>\n',
+                'solutions/First/before.First.sln.targets': '<Project />\n',
+                'solutions/First/restore-settings.xml': '<Project />\n',
+            })
+            .graph({ createNodes, createDependencies });
+
+        expect(['First', 'Second'].map((solution) => graph.nodes[solution]?.data.targets?.['check--dotnet-restore']?.inputs?.includes(`{workspaceRoot}/${file}`))).toStrictEqual([true, false]);
+    });
+
+    it('keeps native restore and catalog upgrade inputs scoped to the files each reads', async ({ workspace }) => {
+        const imported = 'solutions/First/restore-settings.xml';
+        const member = 'apps/App/NuGet.Config';
+        const solution = 'solutions/First/NuGet.Config';
+        const projectPath = 'apps/App/App.csproj';
+        const graph = await workspace
+            .write({
+                'solutions/First/First.slnx': '<Solution><Project Path="../../apps/App/App.csproj" /></Solution>\n',
+                'solutions/First/Directory.Solution.props': '<Project><Import Project="restore-settings.xml" /></Project>\n',
+                [projectPath]: project([]),
+                [imported]: '<Project />\n',
+                [member]: nugetConfig('https://member.example/v3/index.json'),
+                [solution]: nugetConfig('https://solution.example/v3/index.json'),
+            })
+            .graph({ createNodes, createDependencies });
+        const restoreGraph = join(workspace.root, 'restore-graph.json');
+        execFileSync(...workspace.spawned('dotnet', ['msbuild', 'First.slnx', '-t:GenerateRestoreGraphFile', `-p:RestoreGraphOutputPath=${restoreGraph}`, '-p:RestoreLockedMode=true'], { cwd: join(workspace.root, 'solutions/First') }));
+        const layout = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ restore: Schema.Struct({ configFilePaths: Schema.Array(Schema.String) }) })) }));
+        const decoded = await Effect.runPromise(Schema.decodeEffect(layout)(readFileSync(restoreGraph, 'utf-8')));
+        const configs = decoded.projects[join(workspace.root, projectPath)]?.restore.configFilePaths ?? [];
+
+        expect([configs.includes(join(workspace.root, member)), configs.includes(join(workspace.root, solution))]).toStrictEqual([true, false]);
+        const hash = await hashed(workspace.root, graph, 'First:check--dotnet-restore');
+        const after = await workspace.write({ [solution]: nugetConfig('https://changed.example/v3/index.json') }).graph({ createNodes, createDependencies });
+        await expect(hashed(workspace.root, after, 'First:check--dotnet-restore')).resolves.toBe(hash);
+        expect(after.nodes['First']?.data.targets?.['upgrade--dotnet']?.inputs).toContain(`{workspaceRoot}/${solution}`);
+        const importedChange = await workspace.write({ [imported]: '<Project><!-- changed --></Project>\n' }).graph({ createNodes, createDependencies });
+        await expect(hashed(workspace.root, importedChange, 'First:check--dotnet-restore')).resolves.not.toBe(hash);
+    });
+
     it.for([
         {
             edited: {

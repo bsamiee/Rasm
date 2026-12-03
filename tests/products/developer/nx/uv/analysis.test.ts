@@ -9,8 +9,6 @@ import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/fixtures';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NESTED = {

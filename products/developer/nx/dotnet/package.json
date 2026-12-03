@@ -67,9 +67,31 @@
     "executors": "./executors.json",
     "nx": {
         "targets": {
+            "bootstrap--msbuild-analyzer": {
+                "command": "mise deps install msbuild-analyzer",
+                "cache": false,
+                "inputs": [
+                    {
+                        "input": "default",
+                        "projects": [
+                            "MsbuildAnalyzer"
+                        ]
+                    },
+                    {
+                        "externalDependencies": []
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/analyzer/dist"
+                ],
+                "metadata": {
+                    "description": "Publishes the MSBuild analyzer with mise when the bundle is missing or stale"
+                }
+            },
             "pack--pnpm": {
                 "dependsOn": [
                     "...",
+                    "bootstrap--msbuild-analyzer",
                     "^build--*"
                 ],
                 "inputs": [

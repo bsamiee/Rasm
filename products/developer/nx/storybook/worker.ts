@@ -1,8 +1,9 @@
-import { dirname } from 'node:path';
+import { dirname, relative } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { recorded } from '@rasm/nx/worker';
-import { Array, Cause, Effect, Schema } from 'effect';
-import { getStorybookInfo, normalizeStories } from 'storybook/internal/common';
+import { Array, Cause, Effect, Result, Schema } from 'effect';
+import { getDirectoryFromWorkingDir, getStorybookInfo, normalizeStories } from 'storybook/internal/common';
+import { mapStaticDir } from 'storybook/internal/core-server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,7 +16,19 @@ const read = Effect.gen(function* () {
     const loaded = yield* recorded;
     const configDir = dirname(main);
     const { frameworkPackage, addons, mainConfig } = yield* Effect.tryPromise({ try: () => getStorybookInfo(configDir, workingDir), catch: (cause) => new Cause.UnknownError(cause, `getStorybookInfo refuses ${main}`) });
-    return { named: [...Array.fromNullishOr(frameworkPackage), ...addons], stories: Array.isArray(mainConfig.stories) && mainConfig.stories.length > 0 ? normalizeStories(mainConfig.stories, { configDir, workingDir }) : [], loaded };
+    const staticPaths = (mainConfig.staticDirs ?? []).map((entry) =>
+        Result.try({
+            try: () => relative(workingDir, mapStaticDir(entry, configDir).staticPath),
+            catch: () => getDirectoryFromWorkingDir({ configDir, workingDir, directory: typeof entry === 'string' ? entry : entry.from }),
+        }),
+    );
+    return {
+        named: [...Array.fromNullishOr(frameworkPackage), ...addons],
+        stories: Array.isArray(mainConfig.stories) && mainConfig.stories.length > 0 ? normalizeStories(mainConfig.stories, { configDir, workingDir }) : [],
+        staticPaths: staticPaths.map(Result.merge),
+        staticReady: staticPaths.every(Result.isSuccess),
+        loaded,
+    };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

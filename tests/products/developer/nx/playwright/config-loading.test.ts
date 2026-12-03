@@ -5,9 +5,8 @@ import { createNodes } from '@rasm/nx-playwright';
 import { refused } from '@rasm/testing/errors';
 import { it as nx } from '@rasm/testing/nx';
 import { Predicate } from 'effect';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -88,7 +87,7 @@ describe('inferred Playwright targets across graph passes', () => {
     });
 
     it('loads the config and writes its cache once while edits reach neither a file it loads nor the test files its projects list, and again after either does', async ({ workspace, onTestFinished }) => {
-        const [counter, cache] = [`${workspace.root}.loads`, join(workspace.root, 'tmp/project-graph-cache/playwright.hash')];
+        const [counter, cache] = [`${workspace.root}.loads`, join(workspaceDataDirectoryForWorkspace(workspace.root), 'playwright.hash')];
         onTestFinished(() => rmSync(counter, { force: true }));
         const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
         await workspace.write({ 'tools/pw/base.js': 'module.exports = {};\n', 'apps/e2e/smoke.spec.js': 'module.exports = {};\n', 'apps/e2e/playwright.config.js': `require('node:fs').appendFileSync(${JSON.stringify(counter)}, 'x');\nrequire('../../tools/pw/base.js');\nmodule.exports = {};\n` }).graph({ createNodes });

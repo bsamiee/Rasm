@@ -17,6 +17,7 @@ const node = (file: string, stated: Record.ReadonlyRecord<string, unknown> = {})
     name: file.slice(file.lastIndexOf('/') + 1, file.lastIndexOf('.')),
     language: 'C#',
     platform: 'AnyCPU',
+    frameworks: [],
     test: false,
     packable: false,
     publishable: false,
@@ -43,7 +44,7 @@ const node = (file: string, stated: Record.ReadonlyRecord<string, unknown> = {})
     ...stated,
 });
 
-const report = (nodes: readonly Record.ReadonlyRecord<string, unknown>[]) => ({ [STUB.report]: JSON.stringify({ nodes, failures: [], evaluated: [], probed: [], variables: [] }) });
+const report = (nodes: readonly Record.ReadonlyRecord<string, unknown>[]) => ({ [STUB.report]: JSON.stringify({ nodes, solutions: {}, failures: [], evaluated: [], probed: [], variables: [] }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

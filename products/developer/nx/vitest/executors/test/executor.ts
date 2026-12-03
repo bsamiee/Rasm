@@ -60,7 +60,7 @@ const tested = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyR
     };
     const vitest = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => node.createVitest(stated), catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`) }), (started) => Effect.promise(() => started.close()));
     const homes = new Map(group.map(({ home, task }) => [home, task] as const));
-    const owner = (at: string) => Option.fromNullOr(findProjectForPath(normalizePath(relative(root, at)), homes));
+    const owner = (at: string) => (group.length === 1 ? Option.some(Array.headNonEmpty(group).task) : Option.fromNullOr(findProjectForPath(normalizePath(relative(root, at)), homes)));
     const attachments = Record.fromIterableWith(group, ({ task, options }) => [task, options.attachmentsDir] as const);
     vitest.projects.forEach((project) => {
         const held = Option.flatMapNullishOr(owner(project.config.root), (task) => attachments[task]);

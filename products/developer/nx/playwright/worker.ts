@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getCallSites } from 'node:util';
 import { parentPort, workerData } from 'node:worker_threads';
 import { recorded } from '@rasm/nx/worker';
-import { Array, Effect, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,30 +15,31 @@ const REPORTS: Readonly<Record<string, string>> = { html: 'playwright-report', b
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Task = Schema.Tuple([Schema.String, Schema.Boolean]).annotate({ description: 'The absolute path of a Playwright config and whether its run routes under outputPath the built-in reporters whose default file name lets PLAYWRIGHT_<NAME>_OUTPUT_DIR alone place their files, which json and junit lack' });
-const Loader = Schema.Struct({
-    configLoader: Schema.Struct({ loadConfigFromFile: Schema.declare((input: unknown): input is (file: string) => Promise<unknown> => Predicate.isFunction(input)) }),
-    resolveReporterOutputPath: Schema.declare((input: unknown): input is (defaultValue: string, configDir: string, configValue: string | undefined) => string => Predicate.isFunction(input)),
-    projectUtils: Schema.Struct({ collectFilesForProject: Schema.declare((input: unknown): input is (project: unknown, fsCache: Map<string, unknown>) => Promise<readonly string[]> => Predicate.isFunction(input)) }),
-}).annotate({
-    description:
-        'The configLoader member of playwright/lib/common, the loader playwright test resolves its configuration with, the resolveReporterOutputPath member of playwright/lib/util, which resolves the folder a reporter states against the config folder and places the default folder of a built-in reporter beside the package.json nearest the config, and the projectUtils member of playwright/lib/runner, whose collectFilesForProject lists the test files a project runs through its testDir, testMatch, and testIgnore, walking each testDir once across the projects sharing its fsCache',
-});
 const Server = Schema.Struct({
     command: Schema.optional(Schema.String),
     reuseExistingServer: Schema.optional(Schema.Boolean),
     env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     wait: Schema.optional(Schema.Struct({ stdout: Schema.optional(Schema.Unknown), stderr: Schema.optional(Schema.Unknown) })),
 }).annotate({ description: 'A webServer row: the command Playwright starts, whether it reuses a server already listening, and the env and output wait that bind it to the process Playwright starts' });
+const Project = Schema.Struct({ id: Schema.String, default: Schema.Boolean, project: Schema.Struct({ name: Schema.String, outputDir: Schema.String, testDir: Schema.String, webServer: Schema.Array(Server) }) }).pipe(Schema.is, Schema.declare);
 const Full = Schema.Struct({
     configDir: Schema.String,
     globalSetups: Schema.Array(Schema.String),
     globalTeardowns: Schema.Array(Schema.String),
     webServers: Schema.Array(Server),
     config: Schema.Struct({ reporter: Schema.Array(Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Unknown)])) }),
-    projects: Schema.Array(Schema.Struct({ project: Schema.Struct({ name: Schema.String, outputDir: Schema.String, testDir: Schema.String, webServer: Schema.Array(Server) }) }).pipe(Schema.is, Schema.declare)),
+    projects: Schema.Array(Project),
 }).annotate({
     description: 'The FullConfigInternal loadConfigFromFile returns: config folder, global setup and teardown scripts, webServer rows, resolved reporters, and each FullProjectInternal row kept whole for collectFilesForProject, holding the name, output folder, test folder, and webServer rows of its project',
 });
+const Loader = Schema.Struct({
+    configLoader: Schema.Struct({ loadConfigFromFile: Schema.declare((input: unknown): input is (file: string) => Promise<unknown> => Predicate.isFunction(input)) }),
+    resolveReporterOutputPath: Schema.declare((input: unknown): input is (defaultValue: string, configDir: string, configValue: string | undefined) => string => Predicate.isFunction(input)),
+    projectUtils: Schema.Struct({
+        collectFilesForProject: Schema.declare((input: unknown): input is (project: typeof Project.Type, fsCache: Map<string, unknown>) => Promise<readonly string[]> => Predicate.isFunction(input)),
+        buildProjectsClosure: Schema.declare((input: unknown): input is (projects: readonly (typeof Project.Type)[]) => ReadonlyMap<typeof Project.Type, unknown> => Predicate.isFunction(input)),
+    }),
+}).annotate({ description: 'Playwright loads configuration, resolves reporter output paths, lists project test files with a shared filesystem cache, and resolves project dependencies and teardowns.' });
 const Reported = Schema.Struct({ outputFile: Schema.optionalKey(Schema.String), outputDir: Schema.optionalKey(Schema.String), outputFolder: Schema.optionalKey(Schema.String) }).annotate({
     description: 'The file and folder options of a resolved [reporter, options] Playwright entry',
 });
@@ -90,7 +91,10 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
         routes: reports.filter(({ routes }) => routes).map(({ name }) => name),
         reported: reports.flatMap(({ written }) => written),
         commands: [...webServers, ...projects.flatMap(({ project }) => project.webServer)].flatMap(({ command, reuseExistingServer, env, wait }) => (reuseExistingServer === true && wait?.stdout === undefined && wait?.stderr === undefined && Record.isEmptyRecord(env ?? {}) ? Array.fromNullishOr(command) : [])),
-        suites: Array.zipWith(projects, found, ({ project: { name, outputDir, testDir } }, files) => ({ name, outputDir, testDir, found: Array.isReadonlyArrayNonEmpty(files) })),
+        suites: Array.zipWith(projects, found, (project, files) => {
+            const closure = routed ? projectUtils.buildProjectsClosure([project]).keys().map(Struct.get('id')).toArray() : [];
+            return { ...Struct.pick(project.project, ['name', 'outputDir', 'testDir']), id: project.id, default: project.default, closure, found: Array.isReadonlyArrayNonEmpty(files) };
+        }),
     };
 });
 

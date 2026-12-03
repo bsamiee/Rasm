@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { execute } from '@rasm/nx-apple/executors/release-publish';
-import { outputs, it as workspaced } from '@rasm/testing/nx';
+import { outputs, pathed, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
@@ -53,6 +55,42 @@ describe('release-publish', () => {
         await execute({ exports: [{ archive: 'Relay/build/Relay/Relay.xcarchive' }], dryRun: true }, workspace.context(graph, 'Relay', 'nx-release-publish'));
 
         expect(log).toHaveBeenCalledWith('Would publish the Sparkle feed of Relay.dmg for Relay-v1.0.0 through generate_appcast and cf r2 objects put');
+    });
+
+    it('uploads the generated feed using the Cloudflare CLI on PATH', async ({ workspace, tagged }) => {
+        const archive = 'Relay/build/Relay/Relay.xcarchive';
+        const graph = await tagged(
+            {
+                ...relay,
+                'Relay/build/Relay/Relay.dmg': 'image',
+                [`${archive}/Info.plist`]: JSON.stringify({ ApplicationProperties: { ApplicationPath: 'Applications/Relay.app' } }),
+                [`${archive}/Products/Applications/Relay.app/Contents/Info.plist`]: JSON.stringify({ SUFeedURL: 'https://updates.example.com/apple/relay/appcast.xml' }),
+            },
+            TAGS,
+        );
+        pathed(join(workspace.root, '.bin'), {
+            git: 'exec /usr/bin/git "$@"',
+            plutil: 'exec /usr/bin/plutil "$@"',
+            gh: `printf '%s\\n' '${JSON.stringify({ assets: [{ name: 'Relay.dmg', url: 'https://github.com/example/relay/releases/download/Relay-v1.0.0/Relay.dmg' }] })}'`,
+            generate_appcast: String.raw`printf '%s\n' "$4" > appcast-prefix
+/bin/cat > appcast-key
+printf '%s\n' '<rss />' > "$6"`,
+            cf: String.raw`printf '%s\n' "$@" > r2-args
+/bin/cat "$8" > r2-body`,
+        });
+        vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'fixture-key');
+        vi.stubEnv('SPARKLE_FEED_BUCKET', 'feeds');
+
+        const { success } = await execute({ exports: [{ archive }] }, workspace.context(graph, 'Relay', 'nx-release-publish'));
+
+        const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8').trim();
+        expect({ success, key: read('appcast-key'), prefix: read('appcast-prefix'), body: read('r2-body'), args: read('r2-args').split('\n') }).toStrictEqual({
+            success: true,
+            key: 'fixture-key',
+            prefix: 'https://github.com/example/relay/releases/download/Relay-v1.0.0/',
+            body: '<rss />',
+            args: ['r2', 'objects', 'put', 'apple/relay/appcast.xml', '--bucket-name', 'feeds', '--file', expect.stringMatching(/\/appcast\.xml$/u), '--content-type', 'application/xml'],
+        });
     });
 
     it('skips the feed of an archive with a zip and no disk image beside it, as pack--ditto writes without notary credentials', async ({ workspace, tagged, log, onTestFinished }) => {

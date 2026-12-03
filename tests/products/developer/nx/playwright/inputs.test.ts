@@ -7,8 +7,6 @@ import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INSTALLED = { '@playwright/test': '1.66.0', unread: '1.0.0' } as const;
@@ -114,5 +112,17 @@ describe('what test--playwright hashes', () => {
         const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, moved)]);
 
         expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+    });
+
+    it('hashes a config environment read that changes the test base URL', async ({ workspace, onTestFinished }) => {
+        vi.stubEnv('PW_BASE_URL', 'http://one.example');
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': 'module.exports = { use: { baseURL: process.env.PW_BASE_URL } };\n' }).graph({ createNodes });
+
+        const [before, after, unread] = await Promise.all([hashed(workspace, graph, { env: { PW_BASE_URL: 'http://one.example' } }), hashed(workspace, graph, { env: { PW_BASE_URL: 'http://two.example' } }), hashed(workspace, graph, { env: { PW_BASE_URL: 'http://one.example', PW_UNREAD: 'changed' } })]);
+
+        expect({ planned: before !== undefined && after !== undefined, changed: before !== after, unread: before !== unread }).toStrictEqual({ planned: true, changed: true, unread: false });
     });
 });

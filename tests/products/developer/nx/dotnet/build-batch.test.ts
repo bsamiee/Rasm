@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ExecutorContext, TaskGraph } from '@nx/devkit';
 import { batch } from '@rasm/nx-dotnet/executors/build';
-import { batch as formatted } from '@rasm/nx-dotnet/executors/format';
+import { execute as format } from '@rasm/nx-dotnet/executors/format';
 import { pathed, spanned } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -80,37 +80,64 @@ describe('one MSBuild run per batch', () => {
     });
 });
 
-describe('format batch', () => {
-    it('stamps every project of one dotnet format run with the span of that run, inside the batch', async ({ workspace, scratch }) => {
-        const folder = scratch('dotnet-format-');
-        pathed(folder, { dotnet: '/bin/sleep 0.2' });
-        const before = vi.getRealSystemTime();
-
-        const ran = await Array.fromAsync(formatted(graphed({ a: [], b: [] }), { 'a:build--dotnet': { project: 'a/a.csproj', commands: [['format', 'style', '--verify-no-changes']] }, 'b:build--dotnet': { project: 'b/b.csproj', commands: [['format', 'style', '--verify-no-changes']] } }, {}, context(workspace.root)));
-
-        const after = vi.getRealSystemTime();
-        const [first] = ran;
-        expect(ran).toStrictEqual([
-            { task: 'a:build--dotnet', result: spanned(before, after) },
-            { task: 'b:build--dotnet', result: { ...first?.result } },
-        ]);
+describe('format project', () => {
+    const style = [['format', 'style', '--verify-no-changes']] as const;
+    const accessibility = 'root = true\n\n[*.cs]\ndotnet_style_require_accessibility_modifiers = always\ndotnet_diagnostic.IDE0040.severity = warning\n';
+    const dependency = 'namespace Nested;\n\nstatic class Dependency;\n';
+    const linkedProject = (source: string) => ({
+        '.editorconfig': accessibility,
+        'a/a.csproj': project(['nested/nested.csproj']).replace('</ItemGroup>', '<Compile Remove="nested/**" /><Compile Include="../shared/Linked.cs" Link="Linked.cs" /></ItemGroup>'),
+        'a/nested/nested.csproj': project([]),
+        'a/nested/Dependency.cs': dependency,
+        'shared/Linked.cs': source,
     });
 
-    it('checks the files of the batched projects alone, leaving a project they reference outside the batch to its own task', async ({ workspace }) => {
+    it('rejects an implicit out type in a nested project without editing the source', async ({ workspace }) => {
+        const source = 'namespace App;\n\ninternal static class Values { internal static int Value => int.TryParse("1", out var value) ? value : 0; }\n';
         workspace.write({
-            '.editorconfig': 'root = true\n\n[*.cs]\ndotnet_style_require_accessibility_modifiers = always\ndotnet_diagnostic.IDE0040.severity = warning\n',
-            'lib/lib.csproj': project([]),
-            'lib/Shapes.cs': 'namespace Lib;\n\nstatic class Shapes;\n',
-            'a/a.csproj': project(['../lib/lib.csproj']),
-            'a/Views.cs': 'namespace A;\n\ninternal static class Views;\n',
-            'b/b.csproj': project([]),
-            'b/Cells.cs': 'namespace B;\n\ninternal static class Cells;\n',
+            '.editorconfig': 'root = true\n\n[*.cs]\ncsharp_style_var_elsewhere = false\ndotnet_diagnostic.IDE0008.severity = warning\n',
+            'nested/app/app.csproj': project([]),
+            'nested/app/Values.cs': source,
         });
-        const style = [['format', 'style', '--verify-no-changes']] as const;
 
-        const ran = await Array.fromAsync(formatted(graphed({ a: [], b: [] }), { 'a:build--dotnet': { project: 'a/a.csproj', commands: style }, 'b:build--dotnet': { project: 'b/b.csproj', commands: style } }, {}, context(workspace.root)));
+        const result = await format({ project: 'nested/app/app.csproj', commands: style }, context(workspace.root));
 
-        expect(Record.fromIterableWith(ran, ({ task, result: { success } }) => [task, success] as const)).toStrictEqual({ 'a:build--dotnet': true, 'b:build--dotnet': true });
+        expect([result, readFileSync(join(workspace.root, 'nested/app/Values.cs'), 'utf-8')]).toStrictEqual([{ success: false }, source]);
+    });
+
+    it.for([
+        { linked: 'static class Linked;', success: false },
+        { linked: 'internal static class Linked;', success: true },
+    ])('checks the linked source $linked and ignores a nested referenced project', async ({ linked, success }, { workspace }) => {
+        const source = `namespace Shared;\n\n${linked}\n`;
+        workspace.write(linkedProject(source));
+
+        const result = await format({ project: 'a/a.csproj', commands: style }, context(workspace.root));
+
+        expect([result, readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8')]).toStrictEqual([{ success }, source, dependency]);
+    });
+
+    it('fixes linked source without editing a nested referenced project', async ({ workspace }) => {
+        workspace.write(linkedProject('namespace Shared;\n\nstatic class Linked;\n'));
+
+        const result = await format({ project: 'a/a.csproj', commands: [['format', 'style']] }, context(workspace.root));
+
+        expect([result, readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8')]).toStrictEqual([{ success: true }, 'namespace Shared;\n\ninternal static class Linked;\n', dependency]);
+    });
+
+    it('checks source compiled only by the second target framework unless the run selects the first', async ({ workspace }) => {
+        workspace.write({
+            '.editorconfig': accessibility,
+            'a/a.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net11.0</TargetFrameworks><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include="$(TargetFramework).cs" /></ItemGroup></Project>\n',
+            'a/net10.0.cs': 'namespace A;\n\ninternal static class ForTen;\n',
+            'a/net11.0.cs': 'namespace A;\n\nstatic class ForEleven;\n',
+        });
+        const options = { project: 'a/a.csproj', commands: style, frameworks: ['net10.0', 'net11.0'] };
+
+        const all = await format(options, context(workspace.root));
+        const first = await format({ ...options, __unparsed__: ['--framework=net10.0'] }, context(workspace.root));
+
+        expect([all, first]).toStrictEqual([{ success: false }, { success: true }]);
     });
 });
 

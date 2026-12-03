@@ -11,7 +11,6 @@ vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';
     return { ...(await actual()), platform };
 });
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

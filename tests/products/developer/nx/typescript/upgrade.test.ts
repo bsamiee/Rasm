@@ -4,9 +4,7 @@ import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-typescript';
 import { execute } from '@rasm/nx-typescript/executors/upgrade';
 import { it, shimmed } from '@rasm/testing/nx';
-import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

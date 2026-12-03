@@ -71,7 +71,8 @@ export default defineConfig({
         attachmentsDir: join(ARTIFACTS, 'attachments'),
         silent: 'passed-only',
         projects: globSync(patterns.positive, { cwd: import.meta.dirname, exclude: ['**/node_modules/**', '**/.*/**'] })
-            .filter((file) => file !== 'package.json' && buildPackageJsonWorkspacesMatcher(patterns)(file))
+            .filter(buildPackageJsonWorkspacesMatcher(patterns))
+            .filter((file) => file !== 'package.json')
             .flatMap((file) => suites(dirname(file), readJsonFile<PackageJson>(join(import.meta.dirname, file)))),
     },
 });

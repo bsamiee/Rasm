@@ -27,6 +27,7 @@ Plugin rules, globs, `targetDefaults` rows, and what Nx does with each:
 - `dependsOn` strings of form `<project>:<target>` naming no project warn as a target name holding `:` no project holds
 - `^<target>` entries plan over graph edges alone and never warn, so one naming a target a platform lacks plans nothing there
 - Conformance reports each `dependsOn` entry resolving to no target, an exact `^` entry excepted
+- For each cached target with outputs, conformance requires a clean executor reachable from the project's `clean` target to list it
 
 ## [02]-[HASHING]
 
@@ -79,7 +80,8 @@ Remote cache clients and the inputs deciding which machines share a result:
 - .NET targets hash no `CI`, as every build writes `/_/` in place of the repository root and restores in locked mode
 - Vitest targets hash no `CI`, as their executor refuses `.only` and writes no missing snapshot on every machine
 - Vitest targets hash platform, as suites read host shells and file systems, and no Mac result of theirs serves a Linux or Windows job
-- Playwright targets hash no `CI`, as each one runs `playwright test --forbid-only`, and `pack--playwright` hashes the platform its images render on
+- Playwright test and pack targets hash environment variables their config reads during inference
+- `pack--playwright` hashes the platform its images render on
 - Swift targets hash compiler version, SDK build, and platform, as `swift --version` adds its host's macOS version, which a runner and a Mac differ in
 - Xcode targets add `xcodebuild -version` and `XCODE_XCCONFIG_FILE` content to those inputs
 - Xcode targets hash the SwiftPM targets their linked package products reach alone, and other Swift changes leave an app's result cached

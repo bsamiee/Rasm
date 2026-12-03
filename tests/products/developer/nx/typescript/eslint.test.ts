@@ -6,9 +6,7 @@ import { it, taskGraph, typescript, type Workspace } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
-import { assert, describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { assert, describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

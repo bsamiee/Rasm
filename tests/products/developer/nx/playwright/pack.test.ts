@@ -1,11 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createNodes } from '@rasm/nx-playwright';
 import { execute } from '@rasm/nx/executors/clean';
 import { environment, it as nx } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -67,6 +65,46 @@ describe('pack--playwright of config projects whose own outputDir sits under out
             undeclared: [...workspace.files('node_modules', 'tmp').difference(before)].filter((file) => !packed.has(file)),
             changed: [...tested].filter(([file, text]) => !existsSync(join(workspace.root, file)) || readFileSync(join(workspace.root, file), 'utf-8') !== text).map(([file]) => file),
         }).toStrictEqual({ succeeded: [true, true], written: [true, true], shared: [], undeclared: [], changed: [] });
+    });
+
+    it.for([
+        { case: 'used only by the media projects', dependencies: [], tested: '' },
+        { case: 'shared with ordinary tests', dependencies: ['setup'], tested: 'setup\nteardown\n' },
+    ])('runs configured setup and teardown once per invocation $case', async ({ dependencies, tested }, { workspace }) => {
+        const log = 'tmp/lifecycle.log';
+        const projects = [
+            { name: 'suite', dependencies },
+            { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media', dependencies: ['setup'] },
+            { name: 'preview', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/preview', dependencies: ['setup'] },
+            { name: 'setup', testMatch: '**/start.js', outputDir: '../../.artifacts/playwright-support/setup', teardown: 'teardown' },
+            { name: 'teardown', testMatch: '**/stop.js', outputDir: '../../.artifacts/playwright-support/teardown' },
+        ];
+        const track = (step: string) => `${drawn(step)}\ntest.afterAll(() => require('node:fs').appendFileSync('../../${log}', '${step}\\n'));`;
+        const graph = await workspace
+            .write({
+                [log]: '',
+                'apps/e2e/playwright.config.js': `module.exports = ${JSON.stringify({ reporter: 'list', projects })};`,
+                'apps/e2e/start.js': track('setup'),
+                'apps/e2e/stop.js': track('teardown'),
+                'apps/e2e/store.media.js': `${drawn('tile')}\ntest.beforeAll(() => require('@playwright/test').expect(require('node:fs').readFileSync('../../${log}', 'utf-8')).toBe(${JSON.stringify(`${tested}setup\n`)}));`,
+            })
+            .graph({ createNodes }, routed);
+        const before = await workspace.run(graph, 'e2e', 'test--playwright');
+        const phases = () => readFileSync(join(workspace.root, log), 'utf-8');
+        const afterTest = phases();
+        const after = await workspace.run(graph, 'e2e', 'pack--playwright');
+
+        const artifacts = [...workspace.cached(graph, 'e2e', 'pack--playwright')]
+            .filter((file) => file.endsWith('.png'))
+            .map((file) => dirname(dirname(file)))
+            .sort();
+        expect({ before: before.success, after: after.success, afterTest, afterPack: phases(), artifacts }).toStrictEqual({
+            before: true,
+            after: true,
+            afterTest: tested,
+            afterPack: `${tested}setup\nteardown\n`,
+            artifacts: ['.artifacts/playwright-support/setup', '.artifacts/playwright-support/teardown', '.artifacts/playwright/e2e/media', '.artifacts/playwright/e2e/preview'],
+        });
     });
 
     it('keeps under test--playwright a project inheriting the config outputDir test--playwright routes its results to', async ({ workspace }) => {

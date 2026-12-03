@@ -8,8 +8,6 @@ import { execute as publish, Publish } from '@rasm/nx-cargo/executors/release-pu
 import { outputs, shimmed, taskGraph, targetOptions, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const cargo = { createNodes, createDependencies };

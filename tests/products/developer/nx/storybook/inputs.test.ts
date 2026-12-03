@@ -7,9 +7,7 @@ import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { Predicate, Record, UndefinedOr } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,6 +66,34 @@ describe('what the Storybook targets hash', () => {
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }), 'build--storybook');
 
         expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+    });
+
+    it.for([
+        { case: 'a file under a static directory', edit: { 'shared/public/nested/logo.svg': '<svg id="updated"/>' }, changes: true },
+        { case: 'a mapped static file', edit: { 'shared/robots.txt': 'Disallow: /' }, changes: true },
+        { case: 'a static file mapped by a string', edit: { 'shared/favicon.svg': '<svg id="updated"/>' }, changes: true },
+        { case: 'a sibling of a mapped static file', edit: { 'shared/unread.txt': 'unread' }, changes: false },
+    ])('hashes build--storybook again after editing $case: $changes', async ({ edit, changes }, { workspace }) => {
+        workspace.write({
+            'shared/public/nested/logo.svg': '<svg/>',
+            'shared/robots.txt': 'Allow: /',
+            'shared/favicon.svg': '<svg/>',
+            'apps/site/.storybook/main.ts': "export default { framework: '@storybook/react-vite', stories: ['../src'], staticDirs: ['../../../shared/public', { from: '../../../shared/robots.txt', to: '/robots.txt' }, '../../../shared/favicon.svg:/icons/favicon.svg'] };\n",
+        });
+        const before = await hashed(workspace, await workspace.graph({ createNodes }), 'build--storybook');
+
+        const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }), 'build--storybook');
+
+        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+    });
+
+    it('discovers a string-mapped static file created after the first graph pass', async ({ workspace }) => {
+        await workspace.write({ 'apps/site/.storybook/main.ts': "export default { framework: '@storybook/react-vite', stories: ['../src'], staticDirs: ['../../../generated/logo.svg:/logo.svg'] };\n" }).graph({ createNodes });
+
+        const before = await hashed(workspace, await workspace.write({ 'generated/logo.svg': '<svg/>' }).graph({ createNodes }), 'build--storybook');
+        const after = await hashed(workspace, await workspace.write({ 'generated/logo.svg': '<svg id="updated"/>' }).graph({ createNodes }), 'build--storybook');
+
+        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: true });
     });
 
     it.for([

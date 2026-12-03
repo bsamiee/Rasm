@@ -2,9 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-typescript';
 import { it, typescript } from '@rasm/testing/nx';
-import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,6 +39,16 @@ describe('running the tsc targets', () => {
             target: 'build--tsc',
             files: { 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./src"}]}', 'libs/lib/src/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}', 'libs/lib/src/index.ts': 'export {};' },
             emitted: 'libs/lib/src/dist/index.js',
+        },
+        {
+            case: 'a solution tsconfig reaches its composite program through another solution',
+            target: 'build--tsc',
+            files: {
+                'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.solution.json"}]}',
+                'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.lib.json"}]}',
+                'libs/lib/tsconfig.lib.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}',
+            },
+            emitted: 'libs/lib/dist/index.js',
         },
         {
             case: 'a program references another program it builds first',

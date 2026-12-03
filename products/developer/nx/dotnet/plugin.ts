@@ -3,7 +3,7 @@ import { basename, dirname, extname, format, join, parse, posix, relative } from
 import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, workspaceDataDirectory } from '@nx/devkit/internal';
-import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, line, linking, manifested, Named, type Stated } from '@rasm/nx/inference';
+import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, line, linking, manifested, Named, type Stated, within } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, Tuple } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -23,8 +23,17 @@ const SUMS = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Report extends Schema.Opaque<Report>()(Schema.Struct({ nodes: Schema.Array(Node), failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })), evaluated: Schema.Array(Schema.String), probed: Schema.Array(Schema.String), variables: Schema.Array(Schema.String) })) {
-    static readonly empty: Report = { nodes: [], failures: [], evaluated: [], probed: [], variables: [] };
+class Report extends Schema.Opaque<Report>()(
+    Schema.Struct({
+        nodes: Schema.Array(Node),
+        solutions: Schema.Record(Schema.String, Schema.Struct({ members: Schema.Array(Schema.String), inputs: Schema.Array(Schema.String), upgrade: Schema.Array(Schema.String) })),
+        failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })),
+        evaluated: Schema.Array(Schema.String),
+        probed: Schema.Array(Schema.String),
+        variables: Schema.Array(Schema.String),
+    }),
+) {
+    static readonly empty: Report = { nodes: [], solutions: {}, failures: [], evaluated: [], probed: [], variables: [] };
 }
 const Reported = Schema.fromJsonString(Report);
 const Timeout = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600));
@@ -81,10 +90,11 @@ const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: re
         Effect.flatMap(Schema.decodeEffect(Reported)),
         Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} printed a report this plugin cannot read, as ${relative(workspaceRoot, ANALYZER)} predates the plugin, ${published(workspaceRoot)}`)),
     );
-    const known = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.dedupe(report.nodes.flatMap(({ inputs, loaded }) => [...inputs, ...loaded])))));
+    const known = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.dedupe([...report.nodes.flatMap(({ inputs, loaded }) => [...inputs, ...loaded]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]))));
     const placed = Record.fromIterableWith(report.nodes, (node) => [dirname(node.file), node] as const);
     return {
         ...report,
+        solutions: Record.map(report.solutions, ({ members, inputs, upgrade }) => ({ members, inputs: inputs.filter((input) => known.has(input)), upgrade: upgrade.filter((input) => known.has(input)) })),
         nodes: report.nodes.map((node) => ({
             ...node,
             inputs: node.inputs.filter((input) => known.has(input)),
@@ -170,7 +180,10 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
                 Effect.map(
                     pass.recall(
                         hashArray([...matched]),
-                        Effect.map(analyzed(workspaceRoot, matched), (report) => ({ sources: [...matched, SIDES, ...report.evaluated, ...report.nodes.flatMap(({ locks }) => locks)], report })),
+                        Effect.map(analyzed(workspaceRoot, matched), (report) => ({
+                            sources: Array.dedupe([...matched, SIDES, ...report.evaluated, ...report.nodes.flatMap(({ locks }) => locks), ...Record.values(report.solutions).flatMap(({ members, inputs, upgrade }) => [...members.filter(within), ...inputs, ...upgrade])]),
+                            report,
+                        })),
                     ),
                     Struct.get('report'),
                 ),
@@ -183,55 +196,57 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         (node) => Effect.flatMap(Effect.option(fs.readFileString(listing(node))), (held) => (Option.contains(held, node.external.join('\n')) ? Effect.void : Effect.andThen(fs.makeDirectory(dirname(listing(node)), { recursive: true }), fs.writeFileString(listing(node), node.external.join('\n'))))),
         { discard: true },
     );
-    const declared = Array.dedupe(report.nodes.flatMap((node) => [node.file, ...node.inputs, ...node.catalogs, ...node.locks])).map((at) => posix.join('{workspaceRoot}', at));
     const manifests = yield* Effect.forEach(report.nodes, (node) => manifested(workspaceRoot, dirname(node.file)));
     const anchor = anchored(workspaceRoot);
     const solutions = yield* Effect.forEach(
         matched.filter((file) => SOLUTIONS.includes(extname(file))),
-        (file) =>
-            Effect.map(Effect.all([Effect.option(Effect.flatMap(fs.readFileString(join(workspaceRoot, dirname(file), 'package.json')), Schema.decodeEffect(Named))), manifested(workspaceRoot, dirname(file))]), ([named, manifest]): [string, CreateNodesResult] => {
-                const moved = ['dotnet', relative(join(workspaceRoot, dirname(file)), ANALYZER), 'upgrade', basename(file)] as const;
-                const cleared = ['dotnet', 'nuget', 'locals', 'global-packages', '--clear'] as const;
-                const locked = ['dotnet', 'restore', basename(file), '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
-                const upgrade: TargetConfiguration = {
-                    executor: EXECUTORS.upgrade,
-                    options: { cwd: dirname(file), commands: [{ apply: moved, preview: [...moved, '--dry-run'], env: ENVIRONMENT }, { apply: cleared }, { apply: locked }] },
-                    inputs: [posix.join('{workspaceRoot}', file), ...declared, { externalDependencies: [] }],
-                    metadata: {
-                        description: `Moves each central package version ${basename(file)} projects read to the newest release its version range admits and its consumers' frameworks support with ${line(moved)}, then empties the global packages folder with ${line(cleared)} so the restore fetches only what the new lock files name, and rewrites lock files with ${line(locked)}`,
-                        help: { command: 'dotnet restore --help', example: { options: { dryRun: true } } },
-                    },
-                };
-                const restored = ['dotnet', 'restore', basename(file), '--locked-mode'] as const;
-                const restore: TargetConfiguration = {
-                    executor: 'nx:run-commands',
-                    options: { cwd: dirname(file), command: line(restored) },
-                    cache: true,
-                    inputs: [posix.join('{workspaceRoot}', file), ...declared, { runtime: 'dotnet --version' }, { externalDependencies: [] }],
-                    metadata: {
-                        description: `Fails where a lock file of ${basename(file)} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${line(restored)}, as task hashes reach a version change through lock files alone`,
-                        help: { command: 'dotnet restore --help', example: { args: ['--verbosity', 'detailed'] } },
-                    },
-                };
-                const purged = ['dotnet', 'nuget', 'locals', 'all', '--clear'] as const;
-                const clean: TargetConfiguration = {
-                    configurations: { cache: { commands: [purged], cwd: dirname(file) } },
-                    metadata: { description: `Under configuration cache, empties every NuGet local folder ${basename(file)} reads, the global packages, HTTP cache, temp, and plugin cache, with ${line(purged)}`, help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
-                };
-                return [
-                    file,
-                    {
-                        projects: {
-                            [dirname(file)]: {
-                                root: dirname(file),
-                                ...(Option.isSome(named) ? {} : { name: basename(file, extname(file)) }),
-                                metadata: { technologies: ['dotnet'] },
-                                targets: aggregated({ upgrade: { dotnet: upgrade }, check: { 'dotnet-restore': restore }, clean: { nuget: clean } }, manifest, 'dotnet', anchor),
-                            },
+        Effect.fnUntraced(function* (file: string) {
+            const root = dirname(file);
+            const [named, manifest] = yield* Effect.all([Effect.option(Effect.flatMap(fs.readFileString(join(workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named))), manifested(workspaceRoot, root)]);
+            const { members, inputs, upgrade: feeds } = Record.get(report.solutions, file).pipe(Option.getOrElse(() => ({ members: [], inputs: [], upgrade: [] })));
+            const declared = Array.dedupe([file, ...inputs, ...members.filter(within)]).map((at) => posix.join('{workspaceRoot}', at));
+            const moved = ['dotnet', relative(join(workspaceRoot, root), ANALYZER), 'upgrade', basename(file)] as const;
+            const cleared = ['dotnet', 'nuget', 'locals', 'global-packages', '--clear'] as const;
+            const locked = ['dotnet', 'restore', basename(file), '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
+            const upgrade: TargetConfiguration = {
+                executor: EXECUTORS.upgrade,
+                options: { cwd: root, commands: [{ apply: moved, preview: [...moved, '--dry-run'], env: ENVIRONMENT }, { apply: cleared }, { apply: locked }] },
+                inputs: [...Array.dedupe([...declared, ...feeds.map((at) => posix.join('{workspaceRoot}', at))]), { externalDependencies: [] }],
+                metadata: {
+                    description: `Moves each central package version ${basename(file)} projects read to the newest release its version range admits and its consumers' frameworks support with ${line(moved)}, then empties the global packages folder with ${line(cleared)} so the restore fetches only what the new lock files name, and rewrites lock files with ${line(locked)}`,
+                    help: { command: 'dotnet restore --help', example: { options: { dryRun: true } } },
+                },
+            };
+            const restored = ['dotnet', 'restore', basename(file), '--locked-mode'] as const;
+            const restore: TargetConfiguration = {
+                executor: 'nx:run-commands',
+                options: { cwd: root, command: line(restored) },
+                cache: true,
+                inputs: [...declared, { runtime: 'dotnet --version' }, { externalDependencies: [] }],
+                metadata: {
+                    description: `Fails where a lock file of ${basename(file)} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${line(restored)}, as task hashes reach a version change through lock files alone`,
+                    help: { command: 'dotnet restore --help', example: { args: ['--verbosity', 'detailed'] } },
+                },
+            };
+            const purged = ['dotnet', 'nuget', 'locals', 'all', '--clear'] as const;
+            const clean: TargetConfiguration = {
+                configurations: { cache: { commands: [purged], cwd: root } },
+                metadata: { description: `Under configuration cache, empties every NuGet local folder ${basename(file)} reads, the global packages, HTTP cache, temp, and plugin cache, with ${line(purged)}`, help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
+            };
+            return [
+                file,
+                {
+                    projects: {
+                        [root]: {
+                            root,
+                            ...(Option.isSome(named) ? {} : { name: basename(file, extname(file)) }),
+                            metadata: { technologies: ['dotnet'] },
+                            targets: aggregated({ upgrade: { dotnet: upgrade }, check: { 'dotnet-restore': restore }, clean: { nuget: clean } }, manifest, 'dotnet', anchor),
                         },
                     },
-                ];
-            }),
+                },
+            ] satisfies [string, CreateNodesResult];
+        }),
     );
     const results = [...projected(report.nodes, manifests, anchor), ...solutions];
     const failures = [...read.pipe(Result.getFailure, Option.toArray).map((error): [null, Error] => [null, error]), ...report.failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)])];

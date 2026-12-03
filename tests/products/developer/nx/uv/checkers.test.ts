@@ -10,8 +10,6 @@ import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { assert, describe, expect, vi } from 'vitest';
 import { it } from '#/fixtures';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const uv = { createNodes };
@@ -121,6 +119,22 @@ describe('checker targets', () => {
         const graph = await workspace.graph(uv);
 
         const result = await workspace.run(graph, 'library', 'check--mypy');
+
+        expect(result.success).toBe(true);
+    });
+
+    it.for([
+        { case: 'the test group installs the workspace package alone', dev: [], test: ['helper'], source: TESTED['proj/library/tests/test_library.py'] },
+        { case: 'an earlier group installs the workspace package and the test group declares pytest directly', dev: ['helper'], test: ['pytest>=8', 'typing-extensions'], source: 'from typing_extensions import TypeAliasType\n\ndef test_type_alias() -> None:\n    assert TypeAliasType("Item", int).__value__ is int\n' },
+    ])('runs pytest with the selected group when $case', async ({ dev, test, source }, { workspace }) => {
+        locked(workspace, {
+            ...workspaced(dev, ['helper'], test),
+            'proj/library/tests/test_library.py': source,
+            'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["pytest>=8"]\n`,
+        });
+        const graph = await workspace.graph(uv);
+
+        const result = await workspace.run(graph, 'library', 'test--pytest');
 
         expect(result.success).toBe(true);
     });

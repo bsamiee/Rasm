@@ -3,8 +3,8 @@ import { normalizePath, type ProjectConfiguration, type TargetConfiguration } fr
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
 import { type Anchor, caching, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/runtime';
-import type { API, ParsedCommandLine } from '@typescript/native/sync';
-import { Array, Cause, Effect, FileSystem, Function, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import type { API, ParsedCommandLine, Program as NativeProgram } from '@typescript/native/sync';
+import { Array, Cause, Effect, FileSystem, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { MANIFEST } from '#/workspace';
 
@@ -56,30 +56,45 @@ const connected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
     return yield* Effect.acquireDisposable(Effect.sync(() => new native.API({ cwd: workspaceRoot })));
 });
 
-const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, owners: ProjectRootMappings, configs: Array.NonEmptyReadonlyArray<string>) {
+const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, owners: ProjectRootMappings, configs: Array.NonEmptyReadonlyArray<string>, outputFiles?: (program: NativeProgram) => readonly string[]) {
     const unopened = (cause: unknown) => new Cause.UnknownError(cause, `${compiler}/sync opens no snapshot of ${workspaceRoot}`);
     const api = yield* connected(workspaceRoot, compiler, Array.headNonEmpty(configs));
     const fs = yield* FileSystem.FileSystem;
-    const linked = (at: string) => UndefinedOr.liftThrowable((file: string) => referenced(api.parseConfigFile(file)))(at) ?? [];
-    const reached = (pending: readonly string[], seen: ReadonlySet<string>): ReadonlySet<string> =>
-        Array.match(
-            pending.filter((at) => !seen.has(at)),
-            { onEmpty: () => seen, onNonEmpty: (fresh) => reached(fresh.flatMap(linked), new Set([...seen, ...fresh])) },
-        );
+    const parsedConfigs = new Map<string, ParsedCommandLine>();
+    const parsedConfig = (file: string) => parsedConfigs.getOrInsertComputed(file, (at) => api.parseConfigFile(at));
+    const linked = (at: string) => UndefinedOr.liftThrowable((file: string) => referenced(parsedConfig(file)))(at) ?? [];
+    const reached = (pending: readonly string[], following: (at: string) => readonly string[], seen: ReadonlySet<string>): ReadonlySet<string> =>
+        Array.match(Array.dedupe(pending.filter((at) => !seen.has(at))), { onEmpty: () => seen, onNonEmpty: (fresh) => reached(fresh.flatMap(following), following, new Set([...seen, ...fresh])) });
     const parsed = (config: string) => {
         const file = resolve(workspaceRoot, config);
-        const read = api.parseConfigFile(file);
-        const [owned, external] = Array.partition(referenced(read), (at) => Result.liftPredicate(at, () => (findProjectForPath(relative(workspaceRoot, at), owners) ?? '.') === dirname(config), Function.identity));
-        return { entry: { file, parsed: read, chain: [file], loaded: read.fileNames }, owned, external: [...reached([...(Array.isReadonlyArrayEmpty(read.fileNames) ? [] : external), ...owned.flatMap(linked)], new Set([file, ...owned]))].filter((at) => !(at === file || owned.includes(at))) };
+        const read = parsedConfig(file);
+        const owns = (at: string) => (findProjectForPath(normalizePath(relative(workspaceRoot, at)), owners) ?? '.') === dirname(config);
+        const local = reached(referenced(read).filter(owns), (at) => linked(at).filter(owns), new Set([file]));
+        const owned = [...local].filter((at) => at !== file);
+        const references = [...(Array.isReadonlyArrayEmpty(read.fileNames) ? [] : referenced(read)), ...owned.flatMap(linked)];
+        const external = [...reached(references, linked, local)].filter((at) => !local.has(at));
+        return { entry: { file, parsed: read, chain: [file], loaded: read.fileNames, emitted: [] as readonly string[] }, owned, external };
     };
     const reads = configs.map((config) => [config, Result.try({ try: () => parsed(config), catch: (cause) => new Cause.UnknownError(cause, `${config} does not parse as a tsconfig`) })] as const);
     const files = yield* Effect.filter(Array.dedupe(Array.getSuccesses(reads.map(([, read]) => read)).flatMap(({ entry, owned, external }) => [entry.file, ...owned, ...external])), (at) => fs.exists(at));
     const snapshot = yield* Effect.acquireDisposable(Effect.try({ try: () => api.createSnapshot({ openProjects: files }), catch: unopened }));
-    const configured = (file: string) => Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), (project) => [file, { file, parsed: project.parsedCommandLine, chain: project.program.getConfigFileNames(), loaded: project.program.getSourceFileNames() }] as const);
+    const local = new Set(Array.getSuccesses(reads.map(([, read]) => read)).flatMap(({ entry, owned }) => [entry.file, ...owned]));
+    const configured = (file: string) =>
+        Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), ({ parsedCommandLine, program }) => {
+            const emitted = local.has(file) && parsedCommandLine.options.noEmit !== true && parsedCommandLine.fileNames.length > 0 ? (outputFiles?.(program) ?? []) : [];
+            return [file, { file, parsed: parsedCommandLine, chain: program.getConfigFileNames(), loaded: program.getSourceFileNames(), emitted }] as const;
+        });
     const opened = new Map(yield* Effect.try({ try: () => Array.getSomes(files.map(configured)), catch: unopened }));
     const members = (listed: readonly string[]) => Array.getSomes(listed.map((file) => Option.fromUndefinedOr(opened.get(file))));
     return reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => ({ config, entry: opened.get(entry.file) ?? entry, members: members(owned), external: members(external), absent: Array.difference([...owned, ...external], [...opened.keys()]) }))] as const);
 }, Effect.scoped);
+
+const expectedOutputs = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, roots: readonly string[], root: string) {
+    const reads = yield* solved(workspaceRoot, compiler, new Map(roots.map((at) => [at, at] as const)), [posix.join(root, CONFIG)], (program) => [...program.emitToString().outputFiles.keys()]);
+    const [, read] = yield* Effect.fromOption(Array.head(reads));
+    const { entry, members } = yield* Effect.fromResult(read);
+    return new Set([entry, ...members].flatMap(({ emitted: files }) => files.map((file) => normalizePath(relative(workspaceRoot, file)))));
+});
 
 const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typeof solved>>[number][1]) =>
     Result.map(solution, ({ config, entry, members, external, absent }) => {
@@ -106,7 +121,7 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
             outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
             informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
             chain: entry.chain.map(local).filter(hashed),
-            sources: Array.dedupe([...[entry, ...holding].flatMap(({ chain, parsed, loaded }) => [...chain, ...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))]), ...external.flatMap(({ chain }) => chain)].map(local)).filter(within),
+            sources: Array.dedupe([...[entry, ...members, ...external].flatMap<string>(({ chain }) => chain), ...[entry, ...holding].flatMap(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(local)).filter(within),
         };
     });
 
@@ -150,7 +165,7 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
     const pass = yield* caching<Program>({
         name: 'typescript.hash',
         modules: [import.meta.url],
-        options,
+        options: { settings: options, roots: [...roots].toSorted() },
         extra: Effect.fnUntraced(function* ({ folder, included: patterns, absent, ignored }: Program) {
             const listed = yield* Array.match([...patterns, ...absent], { onEmpty: () => Effect.succeed([]), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs)) });
             return [...Array.fromNullishOr(hashFile(join(workspaceRoot, folder, MANIFEST))), ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
@@ -218,4 +233,4 @@ const compiled =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { compiled, CONFIG, connected, Declared, type Lint, programmed };
+export { compiled, CONFIG, connected, Declared, expectedOutputs, type Lint, programmed };

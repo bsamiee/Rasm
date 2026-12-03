@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, type TargetConfiguration } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, getFilesInDirectoryUsingContext, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { aggregated, anchored, executors, inferring, line, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
@@ -32,6 +32,9 @@ const RELEASE = /^https:\/\/github\.com\/(?<repository>[^/]+\/[^/]+)\/releases\/
 const Dependencies = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Package = Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 const Asset = Schema.Struct({ url: Schema.String.check(Schema.isPattern(RELEASE)), digest: Schema.String.check(Schema.isPattern(/^sha256:[\da-f]{64}$/u)) });
+const Hosts = Schema.Union([Schema.NonEmptyString, Schema.Struct({ config: Schema.NonEmptyString, buildTarget: Schema.NonEmptyString })]).annotate({
+    description: 'A config file at the hosted project root and the build target install and deploy consume. A config file name alone runs all hosted builds.',
+});
 const Compiling = Schema.Struct({ options: Schema.Struct({ compiler: Schema.String, patches: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }) });
 const Manifest = Schema.fromJsonString(
     Schema.Struct({
@@ -43,13 +46,13 @@ const Manifest = Schema.fromJsonString(
         devDependencies: Dependencies,
         nx: Schema.optionalKey(
             Schema.Struct({
-                metadata: Schema.optionalKey(Schema.Struct({ pulumi: Schema.optionalKey(Schema.Struct({ hosts: Schema.optionalKey(Schema.NonEmptyString), packages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Package)), assets: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Asset)) })) })),
+                metadata: Schema.optionalKey(Schema.Struct({ pulumi: Schema.optionalKey(Schema.Struct({ hosts: Schema.optionalKey(Hosts), packages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Package)), assets: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Asset)) })) })),
             }),
         ),
     }),
 ).annotate({
     description:
-        "The name, bin, exports, main, dependencies, and nx.metadata.pulumi hosts, packages, and assets of a package.json: a package depending on @pulumi/pulumi with one bin is a Pulumi Automation API program, a workspace package holding at its root the file the program names in hosts runs it for itself, packages names each SDK the program generates in Pulumi.yaml's packages form, assets names each GitHub release asset the program downloads by its URL and sha256 digest, and the files exports or main name are what Node loads of a workspace package the program imports",
+        "The name, bin, exports, main, dependencies, and nx.metadata.pulumi hosts, packages, and assets of a package.json: a package depending on @pulumi/pulumi with one bin is a Pulumi Automation API program, a workspace package holding the hosts config at its root runs the program, packages names each SDK the program generates in Pulumi.yaml's packages form, assets names each GitHub release asset the program downloads by its URL and sha256 digest, and the files exports or main name are what Node loads of a workspace package the program imports",
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -72,11 +75,12 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
         Record.filter(({ manifest: { dependencies, devDependencies } }) => '@pulumi/pulumi' in { ...dependencies, ...devDependencies }),
         Record.map(({ folder, manifest: { bin, nx } }, program) => {
             const commands = Predicate.isString(bin) ? [bin] : Object.values(bin ?? {});
+            const hosts = nx?.metadata?.pulumi?.hosts;
             return Option.map(Option.liftPredicate(commands, Predicate.isTupleOf(1)), ([entry]) => ({
                 program,
                 folder,
                 entry: posix.join(folder, entry),
-                hosts: Option.fromUndefinedOr(nx?.metadata?.pulumi?.hosts),
+                hosts: Option.fromUndefinedOr(Predicate.isString(hosts) ? { config: hosts, buildTarget: undefined } : hosts),
                 sdks: Record.toEntries(nx?.metadata?.pulumi?.packages ?? {}),
                 pinned: !Record.isEmptyRecord({ ...nx?.metadata?.pulumi?.packages, ...nx?.metadata?.pulumi?.assets }),
             }));
@@ -105,7 +109,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
         return at.includes('*') ? [...tracked].some((file) => file.startsWith(head) && file.endsWith(tail)) : tracked.has(at);
     };
     const built = Record.map(imported, (names) => !names.flatMap((name) => exported[name] ?? []).every(present));
-    const hosting = Array.getSomes(Record.values(programs).map((host) => Option.map(host.hosts, (at) => [at, host] as const)));
+    const hosting = Array.getSomes(Record.values(programs).map((host) => Option.map(host.hosts, ({ config }) => [config, host] as const)));
     const patterns = hosting.map(([at]) => `**/${at}`);
     const found = new Set(Array.isReadonlyArrayNonEmpty(patterns) ? yield* Effect.promise(() => globWithWorkspaceContext(context.workspaceRoot, patterns)) : []);
     const selected = Array.getSomes(
@@ -116,8 +120,10 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
         }),
     );
     const stated = yield* Effect.forEach(selected, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
-    const results = Array.zipWith(selected, stated, ({ root, file, program, entry, folder, sdks, pinned }, held): readonly [string, CreateNodesResult] => {
+    const results = Array.zipWith(selected, stated, ({ root, file, program, entry, folder, hosts, sdks, pinned }, held): readonly [string, CreateNodesResult] => {
         const [named, ran, hosted] = [namedInput(root, context), namedInput(folder, context), root !== folder];
+        const hostBuild = hosted ? Option.getOrUndefined(hosts)?.buildTarget : undefined;
+        const projects = [`directory:${escapeGlob(folder)}`];
         const table = { json: '{projectRoot}/package.json', fields: [TABLE] };
         const packaged: Verbs = {
             ...(Array.isReadonlyArrayNonEmpty(sdks)
@@ -157,7 +163,9 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                 : {}),
         };
         const written = Record.keys(packaged['codegen'] ?? {}).map((tool) => `codegen--${tool}`);
-        const generated = hosted ? written.map((target) => ({ projects: [program], target })) : ['codegen--*'];
+        const generated = hosted ? written.map((target) => ({ projects, target })) : ['codegen--*'];
+        const buildEntry = !tracked.has(entry);
+        const builds = hosted ? [hostBuild ?? 'build--*'] : [...(buildEntry ? ['build--*'] : []), ...(buildEntry || built[program] === true ? ['^build--*'] : [])];
         const verbs = Record.map(VERBS, ({ args, ordered, configurations }, verb): Readonly<Record<string, TargetConfiguration>> => {
             const command = line(['node', posix.relative(root, entry), ...args]);
             return {
@@ -165,17 +173,18 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                     command,
                     options: { cwd: root },
                     configurations,
-                    dependsOn: [...generated, ...(ordered ? [...(hosted || !tracked.has(entry) ? ['build--*'] : []), ...(!hosted && (!tracked.has(entry) || built[program] === true) ? ['^build--*'] : []), `^${verb}--*`, ...(hosted ? [{ projects: [program], target: `${verb}--*` }] : [])] : [])],
+                    dependsOn: ordered ? [...generated, ...builds, `^${verb}--*`, ...(hosted ? [{ projects, target: `${verb}--*` }] : [])] : generated,
                     parallelism: false,
                     inputs: [
                         named,
                         `^${named}`,
                         ...(hosted
                             ? [
-                                  { input: ran, projects: [program] },
-                                  { input: ran, projects: [program], dependencies: true as const },
+                                  { input: ran, projects },
+                                  { input: ran, projects, dependencies: true as const },
                               ]
                             : []),
+                        ...(ordered && hostBuild !== undefined ? [{ dependentTasksOutputFiles: '**/*' }] : []),
                         { externalDependencies: [] },
                     ],
                     metadata: { description: `Runs the Pulumi Automation API program ${hosted ? `${program} for the project` : 'of the project'} with ${command}` },

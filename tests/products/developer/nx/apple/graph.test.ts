@@ -7,6 +7,7 @@ import { NxError } from '@rasm/nx/runtime';
 import { refused } from '@rasm/testing/errors';
 import { it as nx, pathed, shimmed } from '@rasm/testing/nx';
 import { Effect, Option, Record, Schema } from 'effect';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => {
@@ -122,7 +123,7 @@ describe('graph cache', () => {
         swift.shim('upgraded');
         const upgraded = await workspace.graph({ createNodes, createDependencies });
         const afterUpgrade = swift.described().length;
-        const { entries } = Effect.runSync(Schema.decodeEffect(Stored)(readFileSync(join(workspace.root, 'tmp/project-graph-cache/apple.hash'), 'utf-8')));
+        const { entries } = Effect.runSync(Schema.decodeEffect(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'apple.hash'), 'utf-8')));
 
         expect({ afterCold, afterWarm, afterEdit, afterUpgrade, cold: Record.keys(cold.nodes).toSorted(), warm: Record.keys(warm.nodes).toSorted(), upgraded: Record.keys(upgraded.nodes).toSorted(), stored: Record.size(entries) }).toStrictEqual({
             afterCold: 1,
@@ -167,7 +168,7 @@ describe('graph cache', () => {
     });
 
     it('describes again after XCODE_XCCONFIG_FILE names another file, as every Xcode target hashes the file it names', async ({ workspace, swift, onTestFinished }) => {
-        workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'One.xcconfig': '', 'Two.xcconfig': '' });
+        workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'One.xcconfig': '', 'Two.xcconfig': '', 'Fixture.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"/>\n' });
         onTestFinished(() => {
             vi.unstubAllEnvs();
         });
@@ -203,6 +204,16 @@ describe('Xcode containers the core cannot read', () => {
 });
 
 describe('a core built inside the workspace', () => {
+    it('infers a SwiftPM-only workspace even if the unused Xcode core is stale', async ({ workspace, core }) => {
+        workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
+        built(workspace.root, core);
+        core(join(workspace.root, 'core'), { 'Sources/analyzer/main.swift': 'print("edited")\n' });
+
+        const graph = await workspace.graph({ createNodes, createDependencies });
+
+        expect([graph.nodes['Proj']?.data.root, existsSync(join(workspace.root, 'analyzed'))]).toStrictEqual(['proj', false]);
+    });
+
     it('reads the containers through it after an edit to a file outside its stamped sources, a test edit included', async ({ workspace, core }) => {
         workspace.write(APPS);
         built(workspace.root, core);

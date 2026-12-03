@@ -9,8 +9,6 @@ vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
     return windows(await actual());
 });
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const uv = { createNodes };

@@ -114,6 +114,8 @@ describe('remote cache read before a run', () => {
         { case: 'NX_DISABLE_REMOTE_CACHE', variables: { NX_DISABLE_REMOTE_CACHE: 'true' }, flags: [] },
         { case: '--skip-nx-cache', variables: {}, flags: ['--skip-nx-cache'] },
         { case: '--skipRemoteCache', variables: {}, flags: ['--skipRemoteCache'] },
+        { case: '--disable-remote-cache', variables: {}, flags: ['--disable-remote-cache'] },
+        { case: '--skip-nx-cache=true', variables: {}, flags: ['--skip-nx-cache=true'] },
     ])('sends no read for a run $case keeps off the cache', async ({ variables, flags }, { cache, warned }) => {
         const { address, requests } = await cache(Function.constant(Option.some(500)));
         Object.entries(variables).forEach(([name, value]) => {
@@ -125,10 +127,10 @@ describe('remote cache read before a run', () => {
         expect([requests, env[server], warned.mock.calls]).toStrictEqual([[], address, []]);
     });
 
-    it('reads where --skip-nx-cache follows -- as words for the executor', async ({ cache, warned }) => {
+    it.for([{ flags: ['--', '--skip-nx-cache'] }, { flags: ['--skip-nx-cache', 'false'] }, { flags: ['--skip-nx-cache', '--skipNxCache=false'] }])('reads where the run arguments $flags leave the cache enabled', async ({ flags }, { cache, warned }) => {
         const { requests } = await cache(Function.constant(Option.some(404)));
 
-        await preTasksExecution({ remoteCacheTimeout: '10 seconds' }, { ...context, argv: [...context.argv, '--', '--skip-nx-cache'] });
+        await preTasksExecution({ remoteCacheTimeout: '10 seconds' }, { ...context, argv: [...context.argv, ...flags] });
 
         expect([requests, warned.mock.calls]).toStrictEqual([['GET /v1/cache/run-7f3a'], []]);
     });

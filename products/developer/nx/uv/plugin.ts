@@ -1,5 +1,5 @@
 import { join, posix } from 'node:path';
-import { AggregateCreateNodesError, type CreateNodes, type ProjectConfiguration } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, escapeGlob, type ProjectConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
@@ -78,7 +78,7 @@ const createNodes: CreateNodes = [
                             ...(member.packaged && { tags: ['release'], release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { lock: member.lock } } } }),
                             implicitDependencies: Array.dedupe([...member.linked, ...checks.flatMap(Struct.get('paths'))])
                                 .filter((root) => root !== member.root && roots.has(root))
-                                .map((root) => `directory:${root}`),
+                                .map((root) => `directory:${escapeGlob(root)}`),
                             targets: targets({ ...member, checks }, settings, manifest, anchor, Option.contains(pruning, member.root)),
                         },
                     },

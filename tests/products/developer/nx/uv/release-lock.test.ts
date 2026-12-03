@@ -8,7 +8,6 @@ import UvVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-uv/release
 import { assert, describe, expect, vi } from 'vitest';
 import { it } from '#/fixtures';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 vi.mock(import('@nx/devkit'), async (actual) => ({ ...(await actual()), readCachedProjectGraph: vi.fn<() => ProjectGraph>() }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

@@ -66,7 +66,8 @@
             }
         },
         {
-            "plugin": "@rasm/nx-vitest",
+            "plugin": "@rasm/nx-vitest/workspace",
+            "include": ["package.json"],
             "options": {
                 "outputPath": ".artifacts/vitest/{projectName}"
             }
@@ -138,12 +139,13 @@
     "conformance": {
         "outputPath": ".artifacts/conformance/result.json",
         "rules": [
-            { "rule": "./tools/conformance/workspace/rule.ts" },
-            { "rule": "./tools/conformance/targets/rule.ts" },
-            { "rule": "./tools/conformance/tasks/rule.ts" },
+            { "rule": "./tools/conformance/workspace-configuration/index.ts" },
+            { "rule": "./tools/conformance/project-targets/index.ts" },
+            { "rule": "./tools/conformance/task-graph/index.ts", "options": { "requireCleanCoverage": true } },
             {
-                "rule": "./tools/conformance/boundaries/rule.ts",
+                "rule": "./tools/conformance/project-boundaries/index.ts",
                 "options": {
+                    "inferredImplicitDependenciesFrom": ["tag:technology:rust"],
                     "layers": {
                         "libs": { "dependsOn": ["libs", "tests/support"] },
                         "tools": { "dependsOn": ["libs"] },

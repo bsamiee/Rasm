@@ -9,10 +9,8 @@ import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build
 import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { it } from '#/fixtures';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -127,6 +125,19 @@ describe('uv workspace members', () => {
         const graph = await workspace.graph({ createNodes });
 
         expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['renamed']);
+    });
+
+    it('links the literal dependency folder when its name is also a glob', async ({ workspace }) => {
+        locked(
+            workspace.write({
+                ...Record.mapKeys(MEMBERS, (file) => file.replace('proj/library/', 'proj/[infra]/')),
+                'proj/i/pyproject.toml': '[project]\nname = "unrelated"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n',
+            }),
+        );
+
+        const graph = await workspace.graph({ createNodes });
+
+        expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['library']);
     });
 
     it.for([

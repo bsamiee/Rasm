@@ -4,8 +4,6 @@ import { it as nx, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIB = "lib: { entry: 'index.ts', name: 'lib' }";
@@ -80,6 +78,26 @@ describe('projects the Vite targets join', () => {
                 .toSorted(),
             type: inferred,
         }).toStrictEqual({ targets, type });
+    });
+
+    it.for([
+        { case: 'the config', source: 'const mode = process.env.NODE_ENV;\n' },
+        { case: 'an imported module', source: "import { mode } from 'fixture-environment';\n" },
+    ])('infers a library server under Vite default NODE_ENV when $case reads it', async ({ source }, { workspace, onTestFinished }) => {
+        vi.stubEnv('NODE_ENV', undefined);
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+        const graph = await workspace
+            .write({
+                'apps/web/package.json': '{"name":"web","type":"module"}',
+                'apps/web/vite.config.ts': `${source}\nexport default { build: { ${LIB} }, server: mode === 'development' ? { port: 4312 } : undefined };\n`,
+                'node_modules/fixture-environment/package.json': '{"name":"fixture-environment","type":"module","exports":"./index.js"}',
+                'node_modules/fixture-environment/index.js': 'export const mode = process.env.NODE_ENV;\n',
+            })
+            .graph({ createNodes });
+
+        expect(graph.nodes['web']?.data.targets?.['serve--vite']).toBeDefined();
     });
 
     it('builds the project and the build--vite of each project it depends on before preview--vite serves the build', async ({ workspace }) => {

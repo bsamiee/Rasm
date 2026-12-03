@@ -1,6 +1,8 @@
-import { posix } from 'node:path';
+import { globSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { env as processEnv } from 'node:process';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
-import { getReadyCheckReadyWhen } from '@nx/devkit/internal';
+import { getDaemonClientEnvGeneration, getReadyCheckReadyWhen, hashFile, hashObject } from '@nx/devkit/internal';
 import { type Anchor, child, extended, inferringFiles, line, manifested, namedInput, type Pass, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
@@ -71,7 +73,32 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes: CreateNodes = ['**/vite.config.{js,mjs,ts,cjs,mts,cts}', inferringFiles(Options, run, { name: 'vite.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')] }, (files, { holds }) => Effect.succeed(files.filter((file) => holds(posix.dirname(file)))), inferred)];
+const createNodes: CreateNodes = [
+    '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
+    inferringFiles(
+        Options,
+        run,
+        {
+            name: 'vite.hash',
+            modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
+            extra: ({ env: { directory, prefixes } }, root) =>
+                Effect.sync(() => {
+                    const files = Array.fromNullishOr(directory)
+                        .map((folder) => join(root, folder))
+                        .flatMap((cwd) =>
+                            globSync(['.env', '.env.*'], { cwd })
+                                .toSorted()
+                                .map((file) => [file, hashFile(join(cwd, file))]),
+                        );
+                    const exposed = Record.filter(processEnv, (_value, name) => prefixes.some((prefix) => name.startsWith(prefix)));
+                    return [hashObject({ files, exposed, node: processEnv['NODE_ENV'] ?? null })];
+                }),
+            steady: getDaemonClientEnvGeneration,
+        },
+        (files, { holds }) => Effect.succeed(files.filter((file) => holds(posix.dirname(file)))),
+        inferred,
+    ),
+];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

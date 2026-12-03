@@ -8,11 +8,15 @@ import { aggregated, type Anchor, anchored, EXECUTORS, inferring, inside, joined
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
+import { splitArgsIntoNxArgsAndOverrides } from 'nx/src/utils/command-line-utils';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SERVER = 'NX_SELF_HOSTED_REMOTE_CACHE_SERVER';
-const UNCACHED = { flags: ['skip-nx-cache', 'skipNxCache', 'skip-remote-cache', 'skipRemoteCache'], variables: ['NX_SKIP_NX_CACHE', 'NX_DISABLE_NX_CACHE', 'NX_SKIP_REMOTE_CACHE', 'NX_DISABLE_REMOTE_CACHE'] } as const;
+const CACHE_FLAGS = {
+    skipNxCache: ['skip-nx-cache', 'skipNxCache', 'disable-nx-cache', 'disableNxCache'],
+    skipRemoteCache: ['skip-remote-cache', 'skipRemoteCache', 'disable-remote-cache', 'disableRemoteCache'],
+};
 const ANNOTATED = Config.withDefault(Config.Boolean('GITHUB_ACTIONS'), false);
 const FAILED: ReadonlySet<TaskResult['status']> = new Set(['failure', 'stopped']);
 const PACKAGE = 'package.json';
@@ -180,25 +184,30 @@ const createNodes: CreateNodes = [
     }),
 ];
 
-const preTasksExecution: PreTasksExecution = (options, { id, argv }) =>
+const preTasksExecution: PreTasksExecution = (options, { id, argv, nxJsonConfiguration }) =>
     run(
         Effect.gen(function* () {
-            const [{ remoteCacheTimeout = Duration.infinity }, server, nested, token, annotated, uncached, client] = yield* Effect.all([
+            const [{ remoteCacheTimeout = Duration.infinity }, server, nested, token, annotated, client] = yield* Effect.all([
                 Schema.decodeEffect(Options)(options ?? {}),
                 Config.option(Config.String(SERVER)),
                 Config.option(Config.String('NX_TASK_TARGET_PROJECT')),
                 Config.option(Config.Redacted('NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN')),
                 ANNOTATED,
-                Config.all(UNCACHED.variables.map((name) => Config.withDefault(Config.Boolean(name), false))),
                 HttpClient.HttpClient,
             ]);
-            const { values } = parseArgs({ args: argv.slice(2), strict: false, allowPositionals: true, allowNegative: true, options: Record.fromIterableWith(UNCACHED.flags, (flag) => [flag, { type: 'boolean' }] as const) });
+            const args = argv.slice(2);
+            const { tokens } = parseArgs({ args, strict: false, allowPositionals: true, allowNegative: true, tokens: true, options: Record.fromIterableWith(Object.values(CACHE_FLAGS).flat(), (flag) => [flag, { type: 'boolean' }] as const) });
+            const parsed = Record.map(CACHE_FLAGS, (aliases) => {
+                const flag = tokens.findLast((argument) => argument.kind === 'option' && aliases.includes(argument.name));
+                return flag?.kind === 'option' && !flag.rawName.startsWith('--no-') && (flag.value === undefined ? args[flag.index + 1] !== 'false' : flag.value === 'true');
+            });
+            const { nxArgs } = splitArgsIntoNxArgsAndOverrides(parsed, 'run-one', { printWarnings: false }, nxJsonConfiguration);
             const reader = client.pipe(
                 HttpClient.mapRequest(Option.match(token, { onNone: () => Function.identity<HttpClientRequest.HttpClientRequest>, onSome: (held) => HttpClientRequest.bearerToken(held) })),
                 HttpClient.filterStatus((status) => status === 200 || status === 404),
                 HttpClient.transformResponse(Effect.timeout(remoteCacheTimeout)),
             );
-            const reached = Option.toArray(server).filter((url) => String.isNonEmpty(url) && Option.isNone(nested) && !uncached.includes(true) && !UNCACHED.flags.some((flag) => values[flag] === true));
+            const reached = Option.toArray(server).filter((url) => String.isNonEmpty(url) && Option.isNone(nested) && nxArgs.skipNxCache !== true && nxArgs.skipRemoteCache !== true);
             const [, refused] = yield* Effect.partition(reached, (url) => Effect.mapError(reader.get(`${url}/v1/cache/${id}`, { accept: 'application/octet-stream' }), (error) => `Remote cache ${url} serves no read, so this run uses the local cache alone: ${Formatter.format(error)}`));
             yield* Effect.forEach(refused, (text) => Effect.all([Effect.sync(() => Object.assign(process.env, { [SERVER]: '' })), Effect.sync(() => emitPluginWorkerLog('warn', annotated ? `::warning title=Nx remote cache::${text}` : text))]), { discard: true });
         }).pipe(Effect.provide(FetchHttpClient.layer)),

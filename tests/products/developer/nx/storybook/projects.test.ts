@@ -1,9 +1,7 @@
 import { createNodes } from '@rasm/nx-storybook';
 import { it as nx } from '@rasm/testing/nx';
 import { supportedExtensions } from 'storybook/internal/common';
-import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { describe, expect } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

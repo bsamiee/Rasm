@@ -1,15 +1,16 @@
+import { execFileSync } from 'node:child_process';
 import { join, relative } from 'node:path';
-import { env } from 'node:process';
+import { env, execPath } from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from '@cloudflare/config';
+import { parseJson } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
 import { it, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
-import { assert, describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { assert, describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -83,5 +84,21 @@ describe('Worker binding type generation', () => {
         workspace.install(import.meta.resolve('cf/package.json')).write({ ...EDGE, 'apps/broken/package.json': '{"name":"broken","type":"module"}', 'apps/broken/cloudflare.config.ts': "throw new Error('broken on load');\n" });
 
         await expect(workspace.graph({ createNodes })).rejects.toSatisfy(refused(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/u));
+    });
+
+    it('keeps unrelated projects out of affected after a Cloudflare config is deleted', ({ workspace }) => {
+        const target = { command: 'node --version' };
+        workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-typescript/package.json')).write({
+            'nx.json': '{"plugins":["@rasm/nx-typescript"]}',
+            'package.json': EDGE['package.json'],
+            'package-lock.json': '{"name":"root","lockfileVersion":3,"packages":{}}',
+            'apps/edge/package.json': JSON.stringify({ name: 'edge', nx: { targets: { check: target } } }),
+            'libs/up/package.json': JSON.stringify({ name: 'up', nx: { targets: { check: target } } }),
+        });
+
+        const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
+        const output = execFileSync(...workspace.spawned(execPath, [nx, 'affected', '-t', 'check', '--files=apps/edge/cloudflare.config.ts', '--explain=stdout'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }, { NX_ISOLATE_PLUGINS: 'false' }));
+
+        expect(Object.keys(parseJson<{ readonly affected: Readonly<Record<string, unknown>> }>(output).affected)).toStrictEqual(['edge:check']);
     });
 });

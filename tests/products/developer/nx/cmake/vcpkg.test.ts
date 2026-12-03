@@ -3,8 +3,6 @@ import { it, outputs } from '@rasm/testing/nx';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 import { configuredGraph } from '#/fixtures';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ported = (cacheVariables: Readonly<Record<string, string>>, configuration: Readonly<Record<string, unknown>>) => ({

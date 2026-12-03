@@ -1,17 +1,16 @@
-import { globSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { globSync, readFileSync, readdirSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-distribution';
 import { execute, Package } from '@rasm/nx-distribution/executors/package';
-import { it, type Workspace, targetOptions } from '@rasm/testing/nx';
+import { it, shimmed, type Workspace, targetOptions } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';
     return { ...(await actual()), platform };
 });
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,6 +28,8 @@ const clipper = {
     'clipper/worker.ts': 'chrome.runtime.id;\n',
     'clipper/project.json': '{ "name": "Clipper", "targets": { "build--vite": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/clipper"] } } }',
 };
+const yak = 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n';
+const YAK_BUILD = 'contents=$(find . -type f | sort)\nprintf "%s\\n" "$contents" > marker-1.2.3-any-any.yak';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,6 +64,22 @@ describe('build--uxp and build--chrome', () => {
         expect(written.size).toBe(1);
     });
 
+    it('packs only the source files owned by the extension when another extension is nested inside it', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                ...panel,
+                'panel/nested/manifest.json': panel['panel/manifest.json'].replace('com.example.panel', 'com.example.nested'),
+                'panel/nested/index.html': '<!doctype html><title>Nested panel</title>\n',
+            })
+            .graph({ createNodes }, settings);
+
+        await packed(workspace, graph, 'com.example.panel', 'build--uxp');
+
+        const archives = globSync('.artifacts/distribution/com.example.panel/*.ccx', { cwd: workspace.root });
+        expect(archives).toHaveLength(1);
+        expect(archives.flatMap((archive) => listed(workspace, archive))).toStrictEqual(['index.html', 'manifest.json', 'scripts/main.js']);
+    });
+
     it('replaces every earlier archive of its kind in the output folder and keeps other files', async ({ workspace }) => {
         const graph = await workspace.write({ ...panel, '.artifacts/distribution/com.example.panel/com.example.panel-1.2.2.ccx': 'stale', '.artifacts/distribution/com.example.panel/notes.txt': 'kept' }).graph({ createNodes }, settings);
 
@@ -92,5 +109,64 @@ describe('build--uxp and build--chrome', () => {
         const graph = await workspace.write({ ...clipper, '.artifacts/vite/clipper/worker-loader.js': "import './assets/worker.js';\n" }).graph({ createNodes }, settings);
 
         await expect(packed(workspace, graph, 'Clipper', 'build--chrome')).rejects.toThrow('Clipper finds none of manifest.yml, manifest.json, .claude-plugin/plugin.json in what its builds wrote');
+    });
+});
+
+describe('build--yak', () => {
+    it.for([
+        {
+            case: 'source files owned by the project',
+            files: {
+                'rhino/marker.dll': 'native library',
+                'rhino/debug.log': 'ignored log',
+                'rhino/nested/manifest.yml': yak.replace('marker', 'nested'),
+                'rhino/nested/nested.dll': 'nested library',
+            },
+        },
+        {
+            case: 'files an upstream target declares',
+            files: {
+                'rhino/project.json': JSON.stringify({ targets: { 'build--native': { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/native/manifest.yml', '{workspaceRoot}/.artifacts/native/marker.dll'] } } }),
+                '.artifacts/native/manifest.yml': yak,
+                '.artifacts/native/marker.dll': 'native library',
+                '.artifacts/native/private.dll': 'undeclared library',
+            },
+        },
+    ])('stages only $case for yak build', async ({ files }, { workspace }) => {
+        const variable = 'FIXTURE_RHINO_SDK';
+        const log = join(workspace.root, 'otool.log');
+        vi.stubEnv(variable, join(workspace.root, 'sdk'));
+        vi.stubEnv('FIXTURE_OTOOL_LOG', log);
+        shimmed(join(workspace.root, '.bin'), {
+            yak: YAK_BUILD,
+            otool: 'printf "%s\\n" "$@" > "$FIXTURE_OTOOL_LOG"\nprintf "\\t@rpath/libRhino.dylib (compatibility version 1.0.0)\\n"',
+        });
+        const graph = await workspace
+            .write({
+                '.gitignore': '.artifacts\n.bin\n*.log\n',
+                'rhino/manifest.yml': yak,
+                'sdk/Version.h': '#define VERSION_WITH_PERIODS 9.2.1\n',
+                'sdk/lib/Rhino.tbd': '{"main_library":{"install_names":[{"name":"@rpath/libRhino.dylib"}]}}',
+                ...files,
+            })
+            .graph({ createNodes }, { ...settings, nativeSdks: { yak: [{ variable, segments: ['Version.h'] }] } });
+
+        await packed(workspace, graph, 'marker', 'build--yak');
+
+        const [flag, ...inspected] = readFileSync(log, 'utf-8').trim().split('\n');
+        expect(flag).toBe('-L');
+        expect(inspected.map((file) => basename(file))).toStrictEqual(['manifest.yml', 'marker.dll']);
+        expect(new Set(inspected.map((file) => dirname(file))).size).toBe(1);
+        expect(inspected.every((file) => !file.startsWith(workspace.root))).toBe(true);
+        expect(readFileSync(join(workspace.root, '.artifacts/distribution/marker/marker-1.2.3-rh9_2-any.yak'), 'utf-8').trim().split('\n')).toStrictEqual(['./manifest.yml', './marker.dll']);
+    });
+
+    it('replaces an earlier archive when the default output folder is also the source folder', async ({ workspace }) => {
+        shimmed(join(workspace.root, '.bin'), { yak: YAK_BUILD });
+        const graph = await workspace.write({ 'rhino/manifest.yml': yak, 'rhino/marker-1.2.2-any-any.yak': 'earlier archive' }).graph({ createNodes });
+
+        await packed(workspace, graph, 'marker', 'build--yak');
+
+        expect(readFileSync(join(workspace.root, 'rhino/marker-1.2.3-any-any.yak'), 'utf-8').trim()).toBe('./manifest.yml');
     });
 });

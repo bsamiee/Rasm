@@ -4,6 +4,7 @@ import web from '@nx/web/package.json' with { type: 'json' };
 import { type Anchor, child, extended, inferringFiles, line, manifested, namedInput, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Schema } from 'effect';
+import { supportedExtensions } from 'storybook/internal/common';
 import { read } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -75,8 +76,8 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createNodes: CreateNodes = [
-    '**/.storybook/main.{js,ts,jsx,tsx,mjs,mts,mtsx,cjs,cts,ctsx}',
-    inferringFiles(Options, run, { name: 'storybook.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')] }, (files, { holds }) => Effect.succeed(files.filter((file) => holds(dirname(dirname(file))))), inferred),
+    `**/.storybook/main{${supportedExtensions.join(',')}}`,
+    inferringFiles(Options, run, { name: 'storybook.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')], keep: ({ staticReady }: Resolved) => staticReady }, (files, { holds }) => Effect.succeed(files.filter((file) => holds(dirname(dirname(file))))), inferred),
 ];
 
 // --- [EXPORTS] -------------------------------------------------------------------------

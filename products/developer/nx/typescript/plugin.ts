@@ -81,7 +81,8 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const { workspaceRoot } = context;
     const [listed, anchor] = [new Set(files), anchored(workspaceRoot)];
     const held = new Set(Array.dedupe(files.map(dirname)).filter(Predicate.and((root: string) => root !== '.', anchor.holds)));
-    const nested = files.filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));
+    const workers = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [`**/${CLOUDFLARE}`]));
+    const nested = [...files, ...workers].filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));
     const anchors = new Set(Object.values(Array.groupBy(nested, dirname)).map(Array.min(Order.String)));
     const manager = detectPackageManager(workspaceRoot);
     const synced = resolvable('@nx/js', join(workspaceRoot, MANIFEST));
@@ -93,6 +94,10 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const standalone = yield* Effect.findFirst(listed.has(MANIFEST) ? ['src', 'lib'] : [], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at))));
     const lints = yield* linted(workspaceRoot, settings.compiler, anchor.exec, resolvable('eslint', join(workspaceRoot, MANIFEST)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
     const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => Array.cartesianWith(['{workspaceRoot}'], chain.filter(Predicate.not(child(root))), posix.join));
+    const compiler = (root: string) => {
+        const program = programs.get(posix.join(root, CONFIG));
+        return program !== undefined && Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.outputs) ? settings.compiler : undefined;
+    };
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
         const lint = Option.map(oxlint, Function.apply(root));
@@ -106,11 +111,11 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
             Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, [settings.compiler, ...settings.patches], synced, anchor, lint))),
             Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(resolvable('cf', join(workspaceRoot, file))))),
-            Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor))),
+            Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor, compiler(root)))),
         );
         return { projects: Record.getSomes({ [root]: merged.combine(linting, branch) }) };
     });
-    return yield* Effect.promise(() => createNodesFromFiles((file) => run(read(file)), nested, settings, context));
+    return yield* Effect.promise(() => createNodesFromFiles((file) => run(Effect.provideService(read(file), Root, workspaceRoot)), nested, settings, context));
 });
 
 const aliased = Effect.fnUntraced(function* (workspaceRoot: string, projects: Record<string, ProjectConfiguration>) {
@@ -147,7 +152,7 @@ const aliased = Effect.fnUntraced(function* (workspaceRoot: string, projects: Re
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes: CreateNodes = [`**/{${CONFIG},${MANIFEST},${CLOUDFLARE},${PROJECT}}`, nodes];
+const createNodes: CreateNodes = [`**/{${CONFIG},${MANIFEST},${PROJECT}}`, nodes];
 
 const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) => run(aliased(workspaceRoot, projects).pipe(Effect.provideService(Root, workspaceRoot)));
 

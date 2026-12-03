@@ -4,8 +4,6 @@ import { it as nx } from '@rasm/testing/nx';
 import { Array, Filter, Option, Order, pipe, Predicate, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const projects = (servers: Record.ReadonlyRecord<string, string>) =>

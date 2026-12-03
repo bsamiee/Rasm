@@ -36,7 +36,10 @@
     "nx": {
         "metadata": {
             "pulumi": {
-                "hosts": "hosting.config.ts",
+                "hosts": {
+                    "config": "hosting.config.ts",
+                    "buildTarget": "build--vite"
+                },
                 "packages": {
                     "hostinger": {
                         "source": "terraform-provider",

@@ -9,8 +9,6 @@ import { it, spanned, targetOptions, taskGraph } from '@rasm/testing/nx';
 import { Effect, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const cargo = { createNodes, createDependencies };

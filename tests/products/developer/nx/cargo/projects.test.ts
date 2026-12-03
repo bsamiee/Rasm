@@ -1,17 +1,22 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import { env } from 'node:process';
 import { type ProjectGraph, workspaceRoot } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import { refused } from '@rasm/testing/errors';
 import { it, outputs, pathed, taskGraph, type Workspace } from '@rasm/testing/nx';
-import { Effect, Predicate, Schema } from 'effect';
+import { Effect, Predicate, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
+import { LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
+import { createNodes as packageJsonNodes, name as packageJsonName } from 'nx/src/plugins/package-json';
+import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
+import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
+import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
+import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
+import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { assert, describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -48,6 +53,15 @@ const hashed = (workspace: Workspace, graph: ProjectGraph, task: string) => {
     return createTaskHasher(graph, readNxJson(workspace.root)).hashTask(found, tasks, env);
 };
 
+const built = async (root: string, cache: FileMapCache | null) => {
+    resetWorkspaceContext();
+    const plugin = new LoadedNxPlugin({ name: 'plugin-under-test', ...cargo }, { plugin: 'plugin-under-test' });
+    const defaults = [new LoadedNxPlugin({ name: packageJsonName, createNodes: packageJsonNodes }, { plugin: packageJsonName }), new LoadedNxPlugin(ProjectJsonProjectsPlugin, { plugin: ProjectJsonProjectsPlugin.name })];
+    const read = await retrieveProjectConfigurations({ specifiedPlugins: [plugin], defaultPlugins: defaults }, root, readNxJson(root));
+    const { fileMap, rustReferences } = await retrieveWorkspaceFiles(root, read.projectRootMap);
+    return buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, cache, [plugin], read.sourceMaps);
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('inferred projects', () => {
@@ -74,6 +88,23 @@ describe('inferred projects', () => {
         expect(outputs(graph, 'nested', 'build--cargo')).toStrictEqual(['ws/out/debug/nested']);
     });
 
+    it('replaces a cached dependency when only the workspace manifest remaps its inherited alias', async ({ workspace }) => {
+        workspace.write({
+            ...crates,
+            'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.dependencies]\nselection = { package = "core-kit", path = "crates/core-kit" }\n`,
+            'crates/cli/Cargo.toml': '[package]\nname = "cli"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nselection.workspace = true\n',
+            'crates/cli/src/main.rs': 'fn main() { selection::one(); }\n',
+            'crates/replacement/Cargo.toml': '[package]\nname = "replacement"\nversion = "0.1.0"\nedition = "2024"\n',
+            'crates/replacement/src/lib.rs': 'pub fn one() -> u32 { 1 }\n',
+        });
+        const before = await built(workspace.root, null);
+
+        workspace.write({ 'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.dependencies]\nselection = { package = "replacement", path = "crates/replacement" }\n` });
+        const after = await built(workspace.root, before.projectFileMapCache);
+
+        expect([before, after].map(({ projectGraph }) => projectGraph.dependencies['cli']?.map(Struct.get('target')).toSorted())).toStrictEqual([['core_kit'], ['replacement']]);
+    });
+
     it('hashes in check each input a package.json target row states for a tool target of the crate', async ({ workspace }) => {
         const graph = await workspace
             .write({
@@ -86,6 +117,16 @@ describe('inferred projects', () => {
             .graph(cargo);
 
         expect(graph.nodes['cli']?.data.targets?.['check']?.inputs).toContain('{projectRoot}/lints/**/*');
+    });
+
+    it('retains Cargo inputs alongside the project default from an Nx workspace outside the working directory', async ({ workspace }) => {
+        workspace.write(Record.mapKeys({ ...crates, 'crates/cli/project.json': '{ "namedInputs": { "default": ["{projectRoot}/lints/**/*"] } }' }, (file) => posix.join('elsewhere', file)));
+
+        const { projectGraph } = await built(join(workspace.root, 'elsewhere'), null);
+
+        const project = projectGraph.nodes['cli']?.data;
+        expect(project?.targets?.['build--cargo']?.inputs).toContain('cargo');
+        expect(project?.namedInputs?.['cargo']).toStrictEqual(expect.arrayContaining(['{projectRoot}/lints/**/*', '{workspaceRoot}/Cargo.lock']));
     });
 });
 

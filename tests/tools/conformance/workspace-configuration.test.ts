@@ -1,5 +1,5 @@
 import type { ProjectNodesWithFiles } from '@nx/conformance/testing';
-import rule from '@rasm/conformance/workspace';
+import rule from '@rasm/conformance/workspace-configuration';
 import { Record } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { project, reported, violations } from '#/workspace';
@@ -12,7 +12,11 @@ const checked = (nxJson: Readonly<Record<string, unknown>>, packages: Record.Rea
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('workspace', () => {
+describe('workspace configuration', () => {
+    it('allows a valid workspace with no release configuration', async () => {
+        await expect(checked({ parallel: 4 }, {}, project('private-tool'))).resolves.toStrictEqual([]);
+    });
+
     it('accepts valid settings, nx and its migration group at one version beside packages outside it, selected projects with or without release configuration, and empty release configuration outside the selection', async () => {
         await expect(
             checked(
@@ -25,9 +29,17 @@ describe('workspace', () => {
         ).resolves.toStrictEqual([]);
     });
 
-    it('reports settings outside the schema against nx.json and every version the migration group splits into', async () => {
-        const rows = ['nx.json | nx.json ', 'workspace | Installs nx and its migration group at 24.1.0 (nx, @nx/devkit); 24.0.6 (@nx/devkit); 23.0.0 (create-nx-workspace),'];
-        expect(reported(await checked({ parallel: 'many', release: { projects: ['lib'] } }, { nx: '24.1.0', '@nx/devkit': '24.1.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }, project('lib', { release: {} })), rows)).toStrictEqual(rows);
+    it('reports schema, version alignment, and release selection findings independently', async () => {
+        const rows = ['nx.json | nx.json data/parallel must be number', 'workspace | Installs nx and its migration group at 24.1.0 (nx, @nx/devkit); 24.0.6 (@nx/devkit); 23.0.0 (create-nx-workspace),', 'nx.json | nx.json release RELEASE_GROUP_MATCHES_NO_PROJECTS'];
+        expect(reported(await checked({ parallel: 'many', release: { projects: ['missing'] } }, { nx: '24.1.0', '@nx/devkit': '24.1.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }, project('lib')), rows)).toStrictEqual(rows);
+    });
+
+    it.each([
+        { release: null, path: '/release' },
+        { release: { groups: { libraries: null } }, path: '/release/groups/libraries' },
+    ])('reports an invalid release object at $path without losing the version finding', async ({ release, path }) => {
+        const rows = [`nx.json | nx.json data${path} must be object`, 'workspace | Installs nx and its migration group at 24.1.0 (nx); 24.0.6 (@nx/devkit),'];
+        expect(reported(await checked({ release }, { nx: '24.1.0', '@nx/devkit': '24.0.6' }, project('lib')), rows)).toStrictEqual(rows);
     });
 
     it('reports release configuration outside the selection', async () => {

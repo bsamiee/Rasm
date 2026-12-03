@@ -1,8 +1,6 @@
 import { createNodes } from '@rasm/nx-vite';
 import { listen, it as nx } from '@rasm/testing/nx';
-import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { describe, expect } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

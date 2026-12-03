@@ -3,9 +3,7 @@ import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-workspace';
 import { execute, Upgrade } from '@rasm/nx/executors/upgrade';
 import { it, shimmed, targetOptions } from '@rasm/testing/nx';
-import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

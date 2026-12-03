@@ -4,8 +4,6 @@ import { createNodes } from '@rasm/nx-vite';
 import { it as nx } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
@@ -15,6 +13,35 @@ const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
 
 describe('declared outputs of build--vite', () => {
     const lib = "lib: { entry: 'index.ts', formats: ['es'] }";
+
+    it('infers the output Vite selects after NODE_ENV changes', async ({ workspace, onTestFinished }) => {
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+        workspace.write({ 'apps/web/vite.config.ts': `export default { build: { ${lib}, outDir: process.env.NODE_ENV === 'production' ? 'production' : 'other' } };\n` });
+
+        vi.stubEnv('NODE_ENV', 'production');
+        const production = await workspace.graph({ createNodes });
+        vi.stubEnv('NODE_ENV', 'test');
+        const test = await workspace.graph({ createNodes });
+
+        expect([production, test].map((graph) => graph.nodes['web']?.data.targets?.['build--vite']?.outputs)).toStrictEqual([['{projectRoot}/production'], ['{projectRoot}/other']]);
+    });
+
+    it('infers the output again as an ignored dotenv file appears, changes, and disappears', async ({ workspace }) => {
+        const file = 'apps/web/.env.production';
+        workspace.write({
+            '.gitignore': '.env*\n',
+            'apps/web/vite.config.ts': `import { loadEnv } from 'vite';\n\nexport default ({ mode }) => ({ build: { ${lib}, outDir: loadEnv(mode, import.meta.dirname).VITE_RASM_FIXTURE_OUT_DIR ?? 'dist' } });\n`,
+        });
+
+        const absent = await workspace.graph({ createNodes });
+        const added = await workspace.write({ [file]: 'VITE_RASM_FIXTURE_OUT_DIR=first\n' }).graph({ createNodes });
+        const edited = await workspace.write({ [file]: 'VITE_RASM_FIXTURE_OUT_DIR=second\n' }).graph({ createNodes });
+        const deleted = await workspace.remove(file).graph({ createNodes });
+
+        expect([absent, added, edited, deleted].map((graph) => graph.nodes['web']?.data.targets?.['build--vite']?.outputs)).toStrictEqual([['{projectRoot}/dist'], ['{projectRoot}/first'], ['{projectRoot}/second'], ['{projectRoot}/dist']]);
+    });
 
     it.for([
         { case: 'in the default outDir', options: {}, config: `export default { build: { ${lib} } };\n` },

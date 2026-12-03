@@ -4,7 +4,7 @@ import { basename, dirname, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
 import type { ExecutorContext } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { createProjectRootMappings, findProjectForPath, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { below, line, PLATFORM } from '@rasm/nx/inference';
 import { installed, packaged } from '@rasm/nx/release';
 import { type Folder, located as resolved, spawned, toml } from '@rasm/nx/runtime';
@@ -194,6 +194,14 @@ const routed = (file: string, text: string) =>
         (host) => Effect.map(host.read(text, file), Option.match({ onNone: () => Result.failVoid, onSome: (fields) => Result.succeed({ file, host, fields }) })),
     );
 
+const copied = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'names'>, to: string) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    return yield* Effect.forEach(names, (name) => {
+        const destination = path.join(to, name);
+        return fs.makeDirectory(path.dirname(destination), { recursive: true }).pipe(Effect.andThen(fs.copyFile(path.join(at, name), destination)), Effect.as(destination));
+    });
+});
+
 const zipped = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'names'>, file: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const entries = yield* Effect.forEach(names.toSorted(), (name) => Effect.map(fs.stat(path.join(at, name)), (info) => ({ name, info })));
@@ -252,9 +260,12 @@ const located = Effect.fnUntraced(function* (context: ExecutorContext, sdks: rea
     const placed = { sdks: Array.getSomes(yield* Effect.forEach(sdks, resolved)), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
     const files = listed.map((file) => path.join(context.root, file));
     const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);
+    const owners = createProjectRootMappings(context.projectGraph.nodes);
     const sources = Array.isReadonlyArrayNonEmpty(outputs)
         ? files
-        : (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(context.root, [posix.join(node.data.root, '**')]), catch: (cause) => new Cause.UnknownError(cause, `${node.data.root} does not list through the workspace glob`) })).map((file) => path.join(context.root, file));
+        : (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(context.root, [posix.join(node.data.root, '**')]), catch: (cause) => new Cause.UnknownError(cause, `${node.data.root} does not list through the workspace glob`) }))
+              .filter((file) => findProjectForPath(file, owners) === project)
+              .map((file) => path.join(context.root, file));
     const packages = yield* Effect.filterMapEffect(
         Array.cartesian(files, rows).filter(([file, { archive }]) => archive !== undefined && file.endsWith(archive)),
         ([file, host]) => Effect.flatMap(entry(file, `{,*/}${host.manifest}`), Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), [], placed) })),
@@ -340,20 +351,17 @@ const HOSTS: readonly Host[] = [
             executor: 'package',
             command: 'yak build',
             help: 'yak build --help',
-            pack: Effect.fnUntraced(function* ({ at, os, names, sdks }, file, words) {
+            pack: Effect.fnUntraced(function* (found, file, words) {
                 const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                 const stage = yield* fs.makeTempDirectoryScoped();
                 const flags = pipe(
-                    Option.liftPredicate(os, Predicate.isTupleOf(1)),
+                    Option.liftPredicate(found.os, Predicate.isTupleOf(1)),
                     Option.flatMap(([system]) => Record.get(YAK, system)),
                     Option.toArray,
                     Array.flatMap((named) => ['--platform', named]),
                 );
-                const wanted = yield* required(
-                    sdks,
-                    names.map((name) => path.join(at, name)),
-                );
-                yield* fs.copy(at, stage);
+                const files = yield* copied(found, stage);
+                const wanted = yield* required(found.sdks, files);
                 yield* spawned(['yak', 'build', ...flags, ...words], { cwd: stage });
                 yield* Effect.forEach(
                     (yield* fs.readDirectory(stage)).filter((name) => path.extname(name) === '.yak'),
@@ -396,14 +404,10 @@ const HOSTS: readonly Host[] = [
             platforms: UxpPackage.platforms,
             unpacked: true,
             run: Effect.fnUntraced(function* (found) {
-                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+                const fs = yield* FileSystem.FileSystem;
                 const manifest = yield* Effect.mapError(Schema.decodeEffect(UxpManifest.Package)(found.text), (cause) => new Cause.UnknownError(cause, `${found.at} holds no UXP manifest`));
                 const [{ target, registry, earlier }, plugin] = yield* Effect.all([UxpPackage.placement(manifest), fs.makeTempDirectoryScoped()]);
-                yield* Effect.forEach(
-                    found.names.map((file) => [path.join(found.at, file), path.join(plugin, file)] as const),
-                    ([from, to]) => Effect.andThen(fs.makeDirectory(path.dirname(to), { recursive: true }), fs.copyFile(from, to)),
-                    { discard: true },
-                );
+                yield* copied(found, plugin);
                 const listed = yield* Effect.forEach(Option.toArray(registry), ({ file, text }) =>
                     Effect.map(
                         Effect.tap(fs.makeTempFileScoped(), (written) => fs.writeFileString(written, text)),

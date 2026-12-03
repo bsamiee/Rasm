@@ -25,6 +25,7 @@ class Node extends Schema.Opaque<Node>()(
         name: Schema.String,
         language: Schema.String,
         platform: Schema.String,
+        frameworks: Schema.Array(Schema.String),
         test: Schema.Boolean,
         packable: Schema.Boolean,
         publishable: Schema.Boolean,
@@ -91,7 +92,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
     }));
     const formatted = (commands: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<string>>, description: string): TargetConfiguration => ({
         executor: DOTNET.format,
-        options: { commands, project, temporary: TEMPORARY },
+        options: { commands, project, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }), temporary: TEMPORARY },
         dependsOn: ['build--dotnet'],
         inputs,
         metadata: metadata(Array.headNonEmpty(Array.headNonEmpty(commands)), description),
@@ -128,7 +129,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
                 inputs: compiled,
                 metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
             },
-            'dotnet-format': { ...formatted([['format', 'style', '--verify-no-changes']], `Fails on each IDE code style finding in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes, as no build runs IDE rules`), cache: true },
+            'dotnet-format': { ...formatted([['format', 'style', '--verify-no-changes']], `Fails if dotnet format style finds code style changes to apply in ${node.name} at warning severity or higher by default`), cache: true },
         },
         test: {
             ...(node.test && {
@@ -148,13 +149,16 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
             }),
         },
         fix: {
-            'dotnet-format': formatted(
-                [
-                    ['format', 'style'],
-                    ['format', 'analyzers'],
-                ],
-                `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers`,
-            ),
+            'dotnet-format': {
+                ...formatted(
+                    [
+                        ['format', 'style'],
+                        ['format', 'analyzers'],
+                    ],
+                    `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers`,
+                ),
+                parallelism: false,
+            },
         },
         clean: {
             dotnet: {

@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assert, effect } from '@effect/vitest';
-import { type ProjectGraph, type readCachedProjectGraph, type Tree, workspaceRoot } from '@nx/devkit';
+import { DependencyType, type ProjectGraph, type readCachedProjectGraph, type Tree, workspaceRoot } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import CargoVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-cargo/release/version-actions';
 import { it } from '@rasm/testing/nx';
 import { Arbitrary, Effect, Schema } from 'effect';
@@ -30,7 +31,7 @@ const independent: ReleaseGroupWithName = { name: 'crates', projects: ['my-lib']
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const actioned = async (tree: Tree, versionActionsOptions: Readonly<Record<string, unknown>>) => {
+const actioned = async (tree: Tree, versionActionsOptions: Readonly<Record<string, unknown>>, projectName = 'my-lib') => {
     const settled: FinalConfigForProject = {
         specifierSource: 'prompt',
         currentVersionResolver: 'disk',
@@ -45,7 +46,7 @@ const actioned = async (tree: Tree, versionActionsOptions: Readonly<Record<strin
         manifestRootsToUpdate: [],
         dockerOptions: {},
     };
-    const actions = new CargoVersionActions(independent, { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib' } }, settled);
+    const actions = new CargoVersionActions(independent, { name: projectName, type: 'lib', data: { root: 'packages/my-lib' } }, settled);
     await actions.init(tree);
     return actions;
 };
@@ -96,6 +97,28 @@ describe('requirement edits', () => {
         }),
         { arbitrary: { size: 15 } },
     );
+
+    it('includes a renamed inherited crate in release and updates the workspace row selected by its alias', async ({ workspace }) => {
+        const member = '[package]\nname = "my-lib"\nversion = "1.0.0"\nedition = "2024"\n\n[package.metadata.nx]\nimplicitDependencies = ["unrelated"]\n\n[target.\'cfg(unix)\'.dependencies]\nchosen.workspace = true\n';
+        const shared = '[workspace]\nmembers = ["packages/*"]\nresolver = "3"\n\n[workspace.dependencies]\nunused = { package = "dependency", path = "packages/dependency", version = "~1.0.0" }\nchosen = { package = "dependency", path = "packages/dependency", version = "^1.0.0" }\n';
+        const manifests = {
+            'Cargo.toml': shared,
+            [MANIFEST]: member,
+            'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\nedition = "2024"\n',
+            'packages/unrelated/Cargo.toml': '[package]\nname = "unrelated"\nversion = "1.0.0"\nedition = "2024"\n',
+        };
+        const inferred = await workspace.write({ ...manifests, 'packages/my-lib/src/lib.rs': '', 'packages/dependency/src/lib.rs': '', 'packages/unrelated/src/lib.rs': '' }).graph({ createNodes, createDependencies });
+        const tree = written(manifests);
+        const actions = await actioned(tree, { workspace: 'Cargo.toml', lock: 'Cargo.lock' }, 'my_lib');
+
+        const dependencies = await actions.readDependencies(tree, inferred);
+        const current = await actions.readCurrentVersionOfDependency(tree, inferred, 'dependency');
+        await actions.updateProjectDependencies(tree, inferred, { dependency: '^2.0.0' });
+
+        expect(dependencies.map(({ target, type }) => [target, type])).toStrictEqual([['dependency', DependencyType.implicit]]);
+        expect(current).toStrictEqual({ currentVersion: '^1.0.0', dependencyCollection: 'target.cfg(unix).dependencies' });
+        expect([tree.read(MANIFEST, 'utf-8'), tree.read('Cargo.toml', 'utf-8')]).toStrictEqual([member, shared.replace('^1.0.0', '^2.0.0')]);
+    });
 });
 
 describe('package versions', () => {

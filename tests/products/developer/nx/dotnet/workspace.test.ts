@@ -95,7 +95,7 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
 describe('solution folders', () => {
     it.for([
         { beside: 'the root package.json', files: { 'Workspace.slnx': '<Solution />\n' }, named: '@fixture/root', root: '.' },
-        { beside: 'no package.json', files: { 'tools/Tools.sln': '\n' }, named: 'Tools', root: 'tools' },
+        { beside: 'no package.json', files: { 'tools/Tools.sln': '\nMicrosoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n' }, named: 'Tools', root: 'tools' },
     ])('gives a solution folder with $beside upgrade--dotnet, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
         const graph = await workspace.write({ 'package.json': JSON.stringify({ name: '@fixture/root', workspaces: ['tools'] }), ...files }).graph({ createNodes, createDependencies });
 

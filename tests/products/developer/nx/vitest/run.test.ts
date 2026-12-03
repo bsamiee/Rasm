@@ -8,8 +8,6 @@ import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
@@ -42,7 +40,10 @@ describe('test--vitest runs', () => {
         expect([...undeclared]).toStrictEqual([]);
     });
 
-    it('runs only the Vitest project of the package its task names', async ({ workspace }) => {
+    it.for([
+        { case: 'the other project gets its target from the same config', other: {} },
+        { case: 'the other project has its own config', other: { 'packages/b/vitest.config.ts': 'export default {};\n' } },
+    ])('runs only the Vitest project of the package its task names when $case', async ({ other }, { workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
@@ -51,6 +52,7 @@ describe('test--vitest runs', () => {
                 'packages/a/a.test.ts': passing,
                 'packages/b/package.json': '{"name":"b","type":"module"}',
                 'packages/b/b.test.ts': "import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('records its run', () => writeFileSync('b-ran', ''));\n",
+                ...other,
             })
             .graph({ createNodes });
 
@@ -58,6 +60,19 @@ describe('test--vitest runs', () => {
 
         expect(result).toStrictEqual({ success: true });
         expect(existsSync(join(workspace.root, 'b-ran'))).toBe(false);
+    });
+
+    it('returns the test result of a standalone configuration with a root outside its package', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                ...ROOT,
+                'libs/a/package.json': '{"name":"a","type":"module"}',
+                'libs/a/vitest.config.ts': "export default { root: '../../suite' };\n",
+                'suite/sum.test.ts': passing,
+            })
+            .graph({ createNodes });
+
+        await expect(executed(workspace, graph, 'a')).resolves.toStrictEqual({ success: true });
     });
 
     it.for([

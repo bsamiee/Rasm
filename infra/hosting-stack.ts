@@ -17,7 +17,8 @@ const Stored = Schema.Struct(Struct.Record(['server', 'within', 'origin', 'regio
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode, released: Option.Option<{ readonly production: boolean; readonly rows: Record.ReadonlyRecord<string, string> }>) {
-    const [config, project] = [join(node.data.root, manifest.nx.metadata.pulumi.hosts), node.name];
+    const { config: configFile, buildTarget } = manifest.nx.metadata.pulumi.hosts;
+    const [config, project] = [join(node.data.root, configFile), node.name];
     const app = yield* Effect.tryPromise({ try: () => import(pathToFileURL(join(workspaceRoot, config)).href), catch: (cause) => new Cause.UnknownError(cause, `Cannot load ${config}`) }).pipe(
         Effect.map(Struct.get('default')),
         Effect.filterOrFail(
@@ -32,10 +33,10 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
             const [port, name, reference] = [8080, WebApp.resource(app, mode), new StackReference(`${getOrganization()}/${getProject()}/${host}`)];
             const [machine, storage] = [Machine.on(host, Option.some(reference.requireOutput('network'))), reference.requireOutput('storage').apply(Schema.decodeUnknownPromise(Stored))];
             const [outputs, { resolveConfig }] = yield* Effect.all([
-                Effect.try({ try: () => getOutputsForTargetAndConfiguration({ project, target: 'build--vite' }, {}, node), catch: (cause) => new Cause.UnknownError(cause, `${project} states no build--vite outputs`) }),
+                Effect.try({ try: () => getOutputsForTargetAndConfiguration({ project, target: buildTarget }, {}, node), catch: (cause) => new Cause.UnknownError(cause, `${project} states no ${buildTarget} outputs`) }),
                 Effect.tryPromise({ try: () => import('vite'), catch: (cause) => new Cause.UnknownError(cause, 'vite does not load') }),
             ]);
-            const outDir = yield* Effect.fromOption(Array.head(outputs), () => new Cause.NoSuchElementError(`${project} build--vite declares no output`));
+            const outDir = yield* Effect.fromOption(Array.head(outputs), () => new Cause.NoSuchElementError(`${project} ${buildTarget} declares no output`));
             const { root, environments } = yield* Effect.tryPromise({
                 try: () =>
                     resolveConfig({ root: join(workspaceRoot, node.data.root), logLevel: 'silent', build: { outDir: join(workspaceRoot, outDir) } }, 'build', 'production', 'production', false, undefined, (plugins) => {

@@ -18,17 +18,15 @@ const Package = Schema.Struct({
 const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __unparsed__: words = [] }, context) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { project, folders } = yield* located(context, nativeSdks);
-    const packed = Array.getSomes(folders.map((found) => Option.zipWith(Option.fromUndefinedOr(found.host.build?.pack), Option.fromUndefinedOr(found.host.archive), (pack, archive) => ({ found, pack, file: path.join(context.root, outputPath, `${found.name}${archive}`) }))));
-    yield* fs.makeDirectory(path.join(context.root, outputPath), { recursive: true });
+    const destination = path.join(context.root, outputPath);
+    const packed = Array.getSomes(folders.map((found) => Option.zipWith(Option.fromUndefinedOr(found.host.build?.pack), Option.fromUndefinedOr(found.host.archive), (pack, archive) => ({ found, pack, file: path.join(destination, `${found.name}${archive}`) }))));
+    yield* fs.makeDirectory(destination, { recursive: true });
     const archives = new Set(packed.map(({ file }) => path.extname(file)));
-    yield* Effect.forEach(
-        (yield* fs.readDirectory(path.join(context.root, outputPath))).filter((name) => archives.has(path.extname(name))),
-        (name) => fs.remove(path.join(context.root, outputPath, name)),
-        { discard: true },
-    );
+    const previous = new Set((yield* fs.readDirectory(destination)).filter((name) => archives.has(path.extname(name))).map((name) => path.join(destination, name)));
+    yield* Effect.forEach(previous, (file) => fs.remove(file), { discard: true });
     yield* Array.match(packed, {
         onEmpty: () => new Cause.UnknownError(folders, `${project} finds none of ${Array.dedupe(HOSTS.flatMap(({ manifest, build }) => (build?.pack === undefined ? [] : [manifest]))).join(', ')} in what its builds wrote`),
-        onNonEmpty: Effect.forEach(({ found, pack, file }) => pack(found, file, words), { discard: true }),
+        onNonEmpty: Effect.forEach(({ found, pack, file }) => pack({ ...found, names: found.names.filter((name) => !previous.has(path.join(found.at, name))) }, file, words), { discard: true }),
     });
     return { success: true };
 });

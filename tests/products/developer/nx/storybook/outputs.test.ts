@@ -7,8 +7,6 @@ import { Effect, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Indexed = Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Struct({ id: Schema.String })) }).annotate({ description: 'The index.json storybook build writes, one entry per story it indexed' });

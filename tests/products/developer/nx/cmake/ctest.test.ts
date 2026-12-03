@@ -1,8 +1,6 @@
 import { it, taskGraph } from '@rasm/testing/nx';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { configuredGraph, presets, ran } from '#/fixtures';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

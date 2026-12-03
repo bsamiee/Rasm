@@ -1,4 +1,4 @@
-import { dirname, join, posix, relative } from 'node:path';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
 import { getNamedInputs, globWithWorkspaceContext, mergeTargetConfigurations } from '@nx/devkit/internal';
@@ -27,11 +27,11 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
         const delivery = Option.map(member, (held) => released(held, workspace));
         const targets = Record.union(projectTargets(workspace, member, stated, anchor, Option.match(delivery, { onNone: () => ({}), onSome: Struct.get('targets') })), declared, (derived, own) => mergeTargetConfigurations(own, derived));
         const crate = Option.zipWith(member, delivery, (held, shipped) => {
-            const { default: sources } = getNamedInputs(root, context);
+            const { default: sources } = getNamedInputs(resolve(context.workspaceRoot, root), context);
             const { implicitDependencies: implicit, tags = [] } = held.crate.metadata?.nx ?? {};
             return {
                 name: String.kebabToSnake(held.crate.name),
-                namedInputs: { default: crateInputs(workspace, held, sources) },
+                namedInputs: crateInputs(workspace, held, sources),
                 ...(implicit !== undefined && { implicitDependencies: [...implicit] }),
                 ...shipped,
                 tags: ['technology:rust', ...(shipped.tags ?? []), ...tags],
@@ -86,17 +86,25 @@ const createNodes: CreateNodes = [
             }),
         );
         const resolutions = readings.map((reading) => resolved(workspaceRoot, loaded(reading), files, new Set(panicking)));
-        const members = resolutions.flatMap(Struct.get('members'));
+        const members = resolutions.flatMap(({ root, members: crates }) => {
+            const workspaceManifest = posix.join(root, MANIFEST);
+            return crates.map((member) => ({ ...member, workspaceManifest }));
+        });
         const located = new Map(members.map((member) => [dirname(member.crate.manifest_path), member] as const));
-        const required = members.flatMap((member) => member.crate.dependencies.map(({ path }) => ({ member, path })));
+        const required = members.flatMap((member) => member.crate.dependencies.map((dependency) => ({ member, dependency })));
         yield* link(
             workspaceRoot,
             Function.constant(
                 Array.getSomes(
-                    required.map(({ member, path }) =>
+                    required.map(({ member, dependency: { path, rename, name } }) =>
                         Option.fromUndefinedOr(path).pipe(
                             Option.flatMapNullishOr((at) => located.get(at)),
-                            Option.map((linked): RawProjectGraphDependency => ({ source: member.root, target: linked.root, type: DependencyType.static, sourceFile: member.manifest })),
+                            Option.map((linked): RawProjectGraphDependency => ({
+                                source: member.root,
+                                target: linked.root,
+                                type: DependencyType.static,
+                                sourceFile: member.inherited.includes(rename ?? name) ? member.workspaceManifest : member.manifest,
+                            })),
                         ),
                     ),
                 ),

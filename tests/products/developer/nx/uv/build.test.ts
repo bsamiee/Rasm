@@ -8,10 +8,8 @@ import { createNodes } from '@rasm/nx-uv';
 import { taskGraph, type Workspace } from '@rasm/testing/nx';
 import { Array, Effect } from 'effect';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { assert, describe, expect, vi } from 'vitest';
+import { assert, describe, expect } from 'vitest';
 import { it } from '#/fixtures';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

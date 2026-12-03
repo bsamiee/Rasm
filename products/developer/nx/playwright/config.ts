@@ -5,7 +5,7 @@ import { normalizePath } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { required, within } from '@rasm/nx/inference';
 import { NxError, request } from '@rasm/nx/runtime';
-import { Array, Effect, Filter, flow, Option, Result, Schema, String } from 'effect';
+import { Array, Effect, Filter, flow, Option, Result, Schema, String, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -23,10 +23,9 @@ const Loaded = Schema.Struct({
     routes: Schema.Array(Schema.String),
     reported: Schema.Array(Schema.String),
     commands: Schema.Array(Schema.String),
-    suites: Schema.Array(Schema.Struct({ name: Schema.String, outputDir: Schema.String, testDir: Schema.String, found: Schema.Boolean })),
+    suites: Schema.Array(Schema.Struct({ id: Schema.String, default: Schema.Boolean, name: Schema.String, outputDir: Schema.String, testDir: Schema.String, closure: Schema.Array(Schema.String), found: Schema.Boolean })),
 }).annotate({
-    description:
-        'What the worker read from a Playwright config through Playwright: the resolved URL, specifier, and importing module URL of every import its load resolved, the environment variables its load and test file listing read, the global setup and teardown scripts, the built-in reporters the run routes under outputPath, the files and folders every other reporter writes, the command of each webServer row whose server Playwright reuses and does not bind, and the name, output folder, test folder, and test file presence of each project',
+    description: "Playwright config imports, environment reads, global scripts, reporter outputs, reusable web server commands, and each project's default selection, project closure, folders, and test file presence.",
 });
 const Task = Schema.Struct({ project: Schema.String, target: Schema.String }).annotate({ description: 'The project and target of an nx run command' });
 
@@ -65,7 +64,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, r
         scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(local(testDir), '**/*'))).filter(within),
         servers: Array.dedupe(tasks),
         reported: Array.dedupe(reported.map(local)),
-        suites: suites.map(({ name, outputDir, found }) => ({ name, outputDir: local(outputDir), found })),
+        suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: local(suite.outputDir) })),
         routes,
         sources: loaded,
     };

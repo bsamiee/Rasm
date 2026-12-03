@@ -99,10 +99,12 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const resolved = (id: string) => Option.all({ root: Record.get(sited, id), name: Option.fromUndefinedOr(resolution[id]?.name) });
     const named = (ids: readonly string[]) => Array.dedupe(Array.getSomes(ids.map(resolved)).map(({ name }) => name)).toSorted();
     const distributed = (name: string) => (id: string) => resolution[id]?.name === name && !Record.has(sited, id);
-    const offering =
-        (name: string) =>
-        ({ id }: { readonly id: string }) =>
-            (resolution[id]?.dependencies ?? []).some(distributed(name));
+    const groupPackages = new Map<string, ReadonlySet<string>>();
+    const groupHas = (id: string, tool: (id: string) => boolean) =>
+        groupPackages
+            .getOrInsertComputed(id, (group) => reach([group]))
+            .values()
+            .some(tool);
     const declaring = (id: string) => Option.flatMap(Record.get(sited, id), (root) => Option.map(Schema.decodeUnknownOption(Declared)(stated(root)), ({ project }) => project));
     const loaded = (group: string | undefined) => (id: string) => Option.match(declaring(id), { onNone: () => true, onSome: (project) => Record.isEmptyRecord(project['entry-points']) || Record.keys(project['entry-points']).some((kind) => kind === group || !LOADERS.has(kind)) });
     const packages = new Set(
@@ -127,16 +129,18 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             base: packages.has(member.root) ? posix.dirname(member.root) : member.root,
             own: new Map(own.map(({ name, id }) => [name, id] as const)),
             groups: [...own, ...shared],
-            installs: [member.id, ...(owning ? listed.map(({ id }) => id) : [])].flatMap((id) => [id, ...(resolution[id]?.optional_dependencies ?? []).map(Struct.get('id'))]),
+            installed: reach([member.id, ...(owning ? listed.map(({ id }) => id) : [])].flatMap((id) => [id, ...(resolution[id]?.optional_dependencies ?? []).map(Struct.get('id'))])),
             every: owning ? leaves : [],
         };
     });
     const checks = Array.groupBy(
         Array.filterMap(Array.cartesian(placed, Record.toEntries(CHECKERS)), ([member, [key, row]]) => {
-            const group = Array.findFirst(member.groups, offering(key));
+            const tool = distributed(key);
+            const installed = member.installed.values().some(tool);
+            const direct = Array.findFirst(member.groups, ({ id }) => (resolution[id]?.dependencies ?? []).some(tool));
+            const group = installed || Option.isSome(direct) ? direct : Array.findFirst(member.groups, ({ id }) => groupHas(id, tool));
             const shadowed = Option.exists(group, ({ id, name }) => member.own.has(name) && member.own.get(name) !== id);
             const from = Option.match(group, { onNone: () => [], onSome: ({ id }) => resolution[id]?.dependencies ?? [] });
-            const installed = reach([...member.installs, ...from]);
             const [cwd, checked] = [row.folder(workspace, member.base), row.once ? member.every : member.alone];
             const settings = Array.findFirst(Array.cartesian(above(member.root), Record.toEntries(row.settings)), ([folder, [file, keys]]) => Option.flatMap(drilled(posix.join(folder, file), keys), Schema.decodeUnknownOption(Patterned)));
             const matches = Option.getOrElse(
@@ -144,7 +148,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
                 (): readonly string[] => row.matches,
             );
             const config = Array.findFirst(Array.cartesian(Array.fromNullishOr(row.table), above(member.root)), ([table, folder]) => Option.isSome(drilled(posix.join(folder, MANIFEST), ['tool', table])));
-            return Array.isReadonlyArrayNonEmpty(checked) && [...installed].some(distributed(key))
+            return Array.isReadonlyArrayNonEmpty(checked) && (installed || Option.isSome(group))
                 ? Result.succeed({
                       root: member.root,
                       key,

@@ -1,8 +1,6 @@
 import { it } from '@rasm/testing/nx';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { configuredGraph, presets } from '#/fixtures';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,6 +36,23 @@ describe('link edges', () => {
     it('hashes the headers of an interface library a project links, which no project of its own builds', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...members, 'CMakeLists.txt': root, 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_link_libraries(core PRIVATE headers)\n' }));
 
-        expect(graph.nodes['core']?.data.namedInputs?.['default']).toContain('{workspaceRoot}/headers/headers.hpp');
+        expect(graph.nodes['core']?.data.namedInputs?.['cmake']).toContain('{workspaceRoot}/headers/headers.hpp');
+    });
+
+    it('links a project to the project owning its interface library without inferring a build for the library', async ({ workspace }) => {
+        const graph = await configuredGraph(
+            workspace.write({
+                ...members,
+                'CMakeLists.txt': `${root}add_subdirectory(base_headers)\n`,
+                'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_link_libraries(core PRIVATE headers)\n',
+                'headers/CMakeLists.txt': `project(headers LANGUAGES CXX)\nadd_library(headers INTERFACE)\ntarget_include_directories(headers INTERFACE \${CMAKE_CURRENT_SOURCE_DIR})\ntarget_link_libraries(headers INTERFACE base_headers)\n`,
+                'base_headers/CMakeLists.txt': 'project(base_headers LANGUAGES CXX)\nadd_library(base_headers INTERFACE)\n',
+            }),
+        );
+
+        expect(graph.nodes['headers']?.data.root).toBe('headers');
+        expect(graph.nodes['headers']?.data.targets).not.toHaveProperty('build--cmake');
+        expect(graph.dependencies['core']).toStrictEqual([{ source: 'core', target: 'headers', type: 'static' }]);
+        expect(graph.dependencies['headers']).toStrictEqual([{ source: 'headers', target: 'base_headers', type: 'static' }]);
     });
 });

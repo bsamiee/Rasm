@@ -1,9 +1,7 @@
 import { createNodes } from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
 import { it, taskGraph, typescript } from '@rasm/testing/nx';
-import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

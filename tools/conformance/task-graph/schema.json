@@ -1,0 +1,13 @@
+{
+    "$schema": "http://json-schema.org/schema",
+    "$id": "task-graph",
+    "title": "Task graph rule configuration",
+    "type": "object",
+    "properties": {
+        "requireCleanCoverage": {
+            "type": "boolean",
+            "description": "Require each project clean task to reach a @rasm/nx:clean executor naming its cached targets with declared outputs."
+        }
+    },
+    "additionalProperties": false
+}

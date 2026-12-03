@@ -35,10 +35,10 @@ const PACKAGES = {
     'apps/Tool/Info.plist': VERSIONED,
     'apps/Tool/server/main.ts': 'console.log("server");\n',
     'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsOne() { #expect(one() == 1) }\n',
-    'packages/kit/Package.swift': `${TOOLS}let package = Package(name: "KitPackage", products: [.executable(name: "Kit", targets: ["Kit"])], targets: [.executableTarget(name: "Kit")])\n`,
-    'packages/kit/Sources/Kit/main.swift': 'print("kit")\n',
-    'packages/consumer/Package.swift': `${TOOLS}let package = Package(name: "Consumer", dependencies: [.package(path: "../kit")], targets: [.executableTarget(name: "Consumer")])\n`,
-    'packages/consumer/Sources/Consumer/main.swift': 'print("consumer")\n',
+    'packages/kit/Package.swift': `${TOOLS}let package = Package(name: "KitPackage", products: [.library(name: "Kit", targets: ["Kit"])], targets: [.target(name: "Kit")])\n`,
+    'packages/kit/Sources/Kit/Kit.swift': 'public let kit = "kit"\n',
+    'packages/consumer/Package.swift': `${TOOLS}let package = Package(name: "Consumer", dependencies: [.package(path: "../kit")], targets: [.executableTarget(name: "Consumer", dependencies: [.product(name: "Kit", package: "kit")])])\n`,
+    'packages/consumer/Sources/Consumer/main.swift': 'import Kit\nprint(kit)\n',
     'packages/remote/Package.swift': `${TOOLS}let package = Package(name: "Remote", dependencies: [.package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0")], targets: [.executableTarget(name: "Remote", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser")])])\n`,
     'packages/remote/Sources/Remote/main.swift': 'print("remote")\n',
     'packages/signer/Package.swift': `${TOOLS}let package = Package(name: "Signer", products: [.executable(name: "signer-cli", targets: ["Signer"])], targets: [.executableTarget(name: "Signer", exclude: ["Info.plist", "Signer.entitlements"])])\n`,
@@ -158,10 +158,49 @@ describe('SwiftPM packages as swift package describe reports them', () => {
     });
 
     it('records a local package dependency as static on its manifest and each module dependency SwiftPM reports as implicit', ({ fixture: { graph } }) => {
-        expect({ Consumer: graph.dependencies['Consumer'], Middle: graph.dependencies['Middle'], Tool: graph.dependencies['Tool'] }).toStrictEqual({
-            Consumer: [{ source: 'Consumer', target: 'KitPackage', type: 'static' }],
+        expect({ Consumer: new Set(graph.dependencies['Consumer']), Middle: graph.dependencies['Middle'], Tool: graph.dependencies['Tool'] }).toStrictEqual({
+            Consumer: new Set([
+                { source: 'Consumer', target: 'KitPackage', type: 'static' },
+                { source: 'Consumer', target: 'Kit', type: 'implicit' },
+            ]),
             Middle: [{ source: 'Middle', target: 'Core', type: 'implicit' }],
             Tool: [{ source: 'Tool', target: 'Middle', type: 'implicit' }],
+        });
+    });
+
+    it('links an executable module to the package node that owns a local product target with the package name', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'packages/provider/Package.swift': `${TOOLS}let package = Package(name: "Provider", products: [.library(name: "Shared", targets: ["Provider"])], targets: [.target(name: "Provider")])\n`,
+                'packages/provider/Sources/Provider/Provider.swift': 'public let shared = 1\n',
+                'packages/consumer/Package.swift': `${TOOLS}let package = Package(name: "Consumer", dependencies: [.package(path: "../provider")], targets: [.executableTarget(name: "Tool", dependencies: [.product(name: "Shared", package: "provider")])])\n`,
+                'packages/consumer/Sources/Tool/main.swift': 'import Provider\nprint(shared)\n',
+                'PackageOwner.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"><FileRef location="group:packages/provider"/></Workspace>\n',
+                'PackageOwner.xcworkspace/xcshareddata/xcschemes/Provider-Package.xcscheme': `<Scheme version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry>${PACKAGED('Provider').replace('container:', 'container:packages/provider')}</BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`,
+            })
+            .graph({ createNodes, createDependencies });
+
+        expect(graph.dependencies['Tool']).toStrictEqual([{ source: 'Tool', target: 'Provider-Package', type: 'implicit' }]);
+    });
+
+    it('links each product to its qualified package and hashes only the source of local products it uses, even for a product named constructor', async ({ workspace }) => {
+        const product = 'constructor';
+        const graph = await workspace
+            .write({
+                'packages/consumer/Package.swift': `${TOOLS}let package = Package(name: "Consumer", dependencies: [.package(name: "MyProvider", path: "../provider-one"), .package(path: "../provider-two"), .package(url: "https://example.org/remote", from: "1.0.0")], targets: [.target(name: "Tool", dependencies: [.product(name: "${product}", package: "MyProvider")]), .target(name: "RemoteTool", dependencies: [.product(name: "${product}", package: "remote")])])\n`,
+                'packages/consumer/Sources/Tool/Tool.swift': 'import One\npublic let tool = 1\n',
+                'packages/consumer/Sources/RemoteTool/RemoteTool.swift': 'public let tool = 2\n',
+                'packages/provider-one/Package.swift': `${TOOLS}let package = Package(name: "ProviderOne", products: [.library(name: "${product}", targets: ["One"])], targets: [.target(name: "One")])\n`,
+                'packages/provider-one/Sources/One/One.swift': 'public let one = 1\n',
+                'packages/provider-two/Package.swift': `${TOOLS}let package = Package(name: "ProviderTwo", products: [.library(name: "${product}", targets: ["Two"])], targets: [.target(name: "Two")])\n`,
+                'packages/provider-two/Sources/Two/Two.swift': 'public let two = 2\n',
+            })
+            .graph({ createNodes, createDependencies });
+        const inputs = graph.nodes['Consumer']?.data.targets?.['build--swift-build']?.inputs ?? [];
+
+        expect({ edges: [graph.dependencies['Tool'], graph.dependencies['RemoteTool']], sources: ['provider-one/Sources/One', 'provider-two/Sources/Two'].map((path) => inputs.includes(`{workspaceRoot}/packages/${path}/**/*`)) }).toStrictEqual({
+            edges: [[{ source: 'Tool', target: 'One', type: 'implicit' }], []],
+            sources: [true, false],
         });
     });
 

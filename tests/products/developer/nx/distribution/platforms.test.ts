@@ -12,7 +12,6 @@ vi.mock(import('node:process'), async (actual) => ({
         return host.platform;
     },
 }));
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -3,10 +3,9 @@ import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-vitest';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
-import { describe, expect, vi } from 'vitest';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { describe, expect } from 'vitest';
 import { it } from '#/installed';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -48,7 +47,7 @@ describe('test--vitest inference reused across graph runs', () => {
         const initial = targets(await workspace.graph({ createNodes }, { outputPath: '.artifacts/first' }));
 
         const warm = targets(await workspace.write(files).graph({ createNodes }, { outputPath: '.artifacts/first', ...options }));
-        rmSync(join(workspace.root, 'tmp/project-graph-cache'), { recursive: true, force: true });
+        rmSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'vitest.hash'));
         const cold = targets(await workspace.graph({ createNodes }, { outputPath: '.artifacts/first', ...options }));
 
         expect(cold).not.toStrictEqual(initial);
@@ -82,11 +81,12 @@ describe('test--vitest inference reused across graph runs', () => {
 
     it('leaves the plugin cache file unwritten while every configuration is reused', async ({ workspace }) => {
         await workspace.write({ ...LIB, 'libs/lib/vitest.config.ts': 'export default {};\n' }).graph({ createNodes });
-        const written = statSync(join(workspace.root, 'tmp/project-graph-cache/vitest.hash'), { bigint: true }).mtimeNs;
+        const cache = join(workspaceDataDirectoryForWorkspace(workspace.root), 'vitest.hash');
+        const written = statSync(cache, { bigint: true }).mtimeNs;
 
         await workspace.graph({ createNodes });
 
-        expect(statSync(join(workspace.root, 'tmp/project-graph-cache/vitest.hash'), { bigint: true }).mtimeNs).toBe(written);
+        expect(statSync(cache, { bigint: true }).mtimeNs).toBe(written);
     });
 });
 
@@ -97,8 +97,9 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
         { case: 'a setup file under an authored root above the project', config: "export default { root: '..', test: { setupFiles: ['../tools/vitest/setup.mts'] } };\n", loaded: 'tools/vitest/setup.mts' },
         { case: 'a file forceRerunTriggers names beyond the Vitest defaults', config: "export default { test: { forceRerunTriggers: ['**/shared/schema.json'] } };\n", loaded: 'shared/schema.json' },
         { case: 'the tsconfig the setup file compiles under', config: "export default { test: { setupFiles: ['../../tools/vitest/setup.mts'] } };\n", loaded: 'tools/tsconfig.json' },
+        { case: 'a test under an authored root outside the project', config: "export default { root: '../../suite' };\n", loaded: 'suite/a.test.ts' },
     ])('hashes $case', async ({ config, loaded }, { workspace }) => {
-        const graph = await workspace.write({ ...LIB, 'tools/vitest/setup.mts': '', 'tools/vitest/global.mts': '', 'tools/vitest/unused.mts': '', 'tools/tsconfig.json': '{"compilerOptions":{}}', 'shared/schema.json': '{}', 'libs/lib/vitest.config.ts': config }).graph({ createNodes });
+        const graph = await workspace.write({ ...LIB, 'tools/vitest/setup.mts': '', 'tools/vitest/global.mts': '', 'tools/vitest/unused.mts': '', 'tools/tsconfig.json': '{"compilerOptions":{}}', 'shared/schema.json': '{}', 'suite/a.test.ts': '', 'libs/lib/vitest.config.ts': config }).graph({ createNodes });
         const files = await hashed(graph, workspace.root, 'lib');
 
         expect([files.includes(loaded), files.includes('tools/vitest/unused.mts')]).toStrictEqual([true, false]);
@@ -147,7 +148,7 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
     });
 
     it('hashes the test files of a listed project rooted below its owner, in a folder where another plugin infers a project', async ({ workspace }) => {
-        const crated: CreateNodes = ['**/Cargo.toml', async (files, options, context) => [...(await createNodes[1]([], options, context)), ...files.map((file) => [file, { projects: { [dirname(file)]: { root: dirname(file), name: 'crate' } } }] as const)]];
+        const crated: CreateNodes = ['**/Cargo.toml', async (files, options, context) => [...(await createNodes[1](['libs/lib/vitest.config.ts'], options, context)), ...files.map((file) => [file, { projects: { [dirname(file)]: { root: dirname(file), name: 'crate' } } }] as const)]];
         const graph = await workspace
             .write({
                 ...LIB,

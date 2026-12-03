@@ -53,12 +53,12 @@ internal static partial class Catalog {
         Project Load(string path, ImmutableDictionary<string, string> properties) =>
             Project.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context });
         Seq<(ProjectElement Element, string Written, string Id, Option<Consumer> Consumer)> read =
-            from project in toSeq(SolutionFile.Parse(solution).ProjectsInOrder).Filter(static project => project.ProjectType is SolutionProjectType.KnownToBeMSBuildFormat)
-            let outer = Load(project.AbsolutePath, Workspace.Defaults)
+            from project in Workspace.SolutionProjects(solution)
+            let outer = Load(project, Workspace.Defaults)
             let locked = Locked(outer)
             from evaluated in toSeq(outer.GetPropertyValue("TargetFrameworks").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) switch {
                 { IsEmpty: true } => Seq(outer),
-                var frameworks => frameworks.Map(framework => Load(project.AbsolutePath, Workspace.Defaults.SetItem("TargetFramework", framework))),
+                var frameworks => frameworks.Map(framework => Load(project, Workspace.Defaults.SetItem("TargetFramework", framework))),
             }
             let framework = NuGetFramework.Parse(evaluated.GetPropertyValue("TargetFramework"))
             let consumed = locked.Find(framework).IfNone([])

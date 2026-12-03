@@ -3,8 +3,11 @@
     "private": true,
     "description": "Nx conformance rules over project graph and workspace files that other checkers leave unchecked",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
-        "./*": "./*/rule.ts",
+        "./*": "./*/index.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

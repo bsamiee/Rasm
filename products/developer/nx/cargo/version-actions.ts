@@ -1,20 +1,26 @@
+import { posix, relative, resolve } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
-import type { ProjectGraph, Tree } from '@nx/devkit';
+import { DependencyType, joinPathFragments, normalizePath, type ProjectGraph, type ProjectGraphDependency, type Tree } from '@nx/devkit';
 import { relocked, texted } from '@rasm/nx/release';
 import { run, toml } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Option, Record, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Effect, Equivalence, Option, Record, Schema, SemVer, Struct } from 'effect';
 import { VersionActions } from 'nx/release';
 import { CRATES_IO, indexed, listed } from '#/registry';
-import { ACTIONS, MANIFEST, Table } from '#/workspace';
+import { ACTIONS, DependencyTables, MANIFEST, Table } from '#/workspace';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type ManifestReading = Effect.Success<ReturnType<typeof read>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TABLES = ['dependencies', 'dev-dependencies', 'build-dependencies'];
+const IMPLICIT: ProjectGraphDependency['type'] = DependencyType.implicit;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({ workspace: Schema.String, lock: Schema.String, registry: Schema.optionalKey(Schema.String) });
-const Requirement = Schema.Union([Schema.String, Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean) })]);
+const Specifier = Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean) });
+const Requirement = Schema.Union([Schema.String, Specifier]);
 const Dependencies = Schema.Record(Schema.String, Requirement);
 const Manifest = Schema.Struct({
     package: Schema.optionalKey(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ workspace: Schema.Literal(true) })])) })),
@@ -40,8 +46,9 @@ const versioned = Effect.fnUntraced(function* (tree: Tree, manifest: string, sha
 });
 
 const crated = (tree: Tree, projectGraph: ProjectGraph, project: string) => {
-    const manifest = `${projectGraph.nodes[project]?.data.root}/${MANIFEST}`;
-    return tree.exists(manifest) ? Effect.map(read(tree, manifest), (held) => held.manifest.package?.name ?? project) : Effect.succeed(project);
+    const root = projectGraph.nodes[project]?.data.root;
+    const manifest = root === undefined ? undefined : joinPathFragments(root, MANIFEST);
+    return manifest !== undefined && tree.exists(manifest) ? Effect.map(read(tree, manifest), (held) => held.manifest.package?.name ?? project) : Effect.succeed(project);
 };
 
 const assigned = (value: Record<string, unknown>, [key, ...rest]: readonly string[], next: unknown): Record<string, unknown> => (key === undefined ? value : { ...value, [key]: rest.length === 0 ? next : assigned(table(value[key]), rest, next) });
@@ -49,17 +56,35 @@ const assigned = (value: Record<string, unknown>, [key, ...rest]: readonly strin
 const patched = (tree: Tree, edits: readonly { readonly file: string; readonly text: string; readonly raw: Readonly<Record<string, unknown>>; readonly field: readonly string[]; readonly value: string }[]) =>
     Record.collect(Array.groupBy(edits, Struct.get('file')), (file, group) => {
         const { text, raw } = Array.headNonEmpty(group);
-        const value = group.reduce((held, edit) => assigned(held, edit.field, edit.value), raw);
+        const sameField = Array.makeEquivalence(Equivalence.String);
+        const fields = Array.dedupeWith(group, (left, right) => sameField(left.field, right.field));
+        const value = fields.reduce((held, edit) => assigned(held, edit.field, edit.value), raw);
         tree.write(file, patch(text, value));
-        return `Updated ${group.length} fields in ${file}`;
+        return `Updated ${fields.length} fields in ${file}`;
     });
 
-const requirements = (raw: Readonly<Record<string, unknown>>, crates: ReadonlySet<string>) =>
-    [...TABLES.map((kind) => [kind]), ...Record.keys(table(raw['target'])).flatMap((platform) => TABLES.map((kind) => ['target', platform, kind])), ['workspace', 'dependencies']].flatMap((at) =>
-        Record.collect(Option.getOrElse(Schema.decodeUnknownOption(Dependencies)(at.reduce<unknown>((value, key) => table(value)[key], raw)), Record.empty), (key, requirement) =>
-            typeof requirement === 'string' ? { crate: key, at, field: [...at, key], current: requirement, inherited: false } : { crate: requirement.package ?? key, at, field: [...at, key, 'version'], current: requirement.version, inherited: requirement.workspace === true },
-        ).filter(({ crate }) => crates.has(crate)),
+const requirements = (manifest: ManifestReading, collections: readonly (readonly string[])[]) =>
+    collections.flatMap((at) =>
+        Record.collect(Option.getOrElse(Schema.decodeUnknownOption(Dependencies)(at.reduce<unknown>((value, key) => table(value)[key], manifest.raw)), Record.empty), (key, requirement) => {
+            const specifier: typeof Specifier.Type = typeof requirement === 'string' ? { version: requirement } : requirement;
+            const { package: crate = key, version: current, workspace: inherited = false, path } = specifier;
+            const field = typeof requirement === 'string' ? [...at, key] : [...at, key, 'version'];
+            return { ...manifest, key, crate, field, collection: at.join('.'), current, inherited, path };
+        }),
     );
+
+const sharedRequirements = (manifest: ManifestReading) => requirements(manifest, [['workspace', 'dependencies']]);
+
+const resolvedRequirements = Effect.fnUntraced(function* (tree: Tree, manifest: ManifestReading, shared: string) {
+    const tables = Record.keys(DependencyTables.fields);
+    const declared = requirements(manifest, [...tables.map((kind) => [kind]), ...Array.cartesianWith(Record.keys(table(manifest.raw['target'])), tables, (platform, kind) => ['target', platform, kind])]);
+    if (!declared.some(({ inherited }) => inherited)) {
+        return declared;
+    }
+    const workspace = shared === manifest.file ? manifest : yield* read(tree, shared);
+    const aliases = new Map(sharedRequirements(workspace).map((row) => [row.key, row] as const));
+    return declared.flatMap((row) => (row.inherited ? Array.fromNullishOr(aliases.get(row.key)).map((owner) => ({ ...owner, inherited: true, collection: row.collection })) : [row]));
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -68,7 +93,7 @@ class CargoVersionActions extends VersionActions {
     override readonly excludeManifestsFromFormatting = true;
 
     get stated() {
-        const manifest = `${this.projectGraphNode.data.root}/${MANIFEST}`;
+        const manifest = joinPathFragments(this.projectGraphNode.data.root, MANIFEST);
         return Effect.map(Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions), ({ workspace, registry }) => ({ manifest, registry, shared: workspace }));
     }
 
@@ -109,15 +134,31 @@ class CargoVersionActions extends VersionActions {
         );
     }
 
+    override readDependencies(tree: Tree, projectGraph: ProjectGraph) {
+        return run(
+            Effect.gen({ self: this }, function* () {
+                const edges = projectGraph.dependencies[this.projectGraphNode.name] ?? [];
+                if (!edges.some(({ type }) => type === IMPLICIT)) {
+                    return edges;
+                }
+                const { manifest, shared } = yield* this.stated;
+                const declared = yield* resolvedRequirements(tree, yield* read(tree, manifest), shared);
+                const inheritedRoots = new Set(declared.flatMap(({ inherited, file, path }) => (inherited && path !== undefined ? [normalizePath(relative(tree.root, resolve(tree.root, posix.dirname(file), path))) || '.'] : [])));
+                return edges.filter(({ type, target }) => type !== IMPLICIT || inheritedRoots.has(projectGraph.nodes[target]?.data.root ?? ''));
+            }),
+        );
+    }
+
     readCurrentVersionOfDependency(tree: Tree, projectGraph: ProjectGraph, dependencyProjectName: string) {
         return run(
             Effect.gen({ self: this }, function* () {
                 const { manifest, shared } = yield* this.stated;
-                const crates = new Set([yield* crated(tree, projectGraph, dependencyProjectName)]);
-                const declared = Array.head(requirements((yield* read(tree, manifest)).raw, crates));
-                const source = Option.exists(declared, ({ inherited }) => inherited) ? Array.head(requirements((yield* read(tree, shared)).raw, crates)) : declared;
-                const current = Option.flatMap(source, (requirement) => Option.fromUndefinedOr(requirement.current));
-                return { currentVersion: Option.getOrNull(current), dependencyCollection: current.pipe(Option.andThen(Option.map(declared, ({ at }) => at.join('.'))), Option.getOrNull) };
+                const crate = yield* crated(tree, projectGraph, dependencyProjectName);
+                const rows = yield* resolvedRequirements(tree, yield* read(tree, manifest), shared);
+                return Option.getOrElse(
+                    Array.findFirst(rows, ({ crate: name, current, collection }) => (name === crate ? Option.map(Option.fromUndefinedOr(current), (currentVersion) => ({ currentVersion, dependencyCollection: collection })) : Option.none())),
+                    () => ({ currentVersion: null, dependencyCollection: null }),
+                );
             }),
         );
     }
@@ -131,7 +172,7 @@ class CargoVersionActions extends VersionActions {
                     Effect.fnUntraced(function* ({ manifestPath }) {
                         const owner = yield* versioned(tree, manifestPath, shared);
                         const held = owner.file === shared ? owner : yield* read(tree, shared);
-                        const rows = requirements(held.raw, new Set(Array.fromNullishOr(owner.name))).filter(({ at, current }) => at[0] === 'workspace' && current !== undefined);
+                        const rows = sharedRequirements(held).filter(({ crate, current }) => crate === owner.name && current !== undefined);
                         patched(tree, [{ ...owner, value: newVersion }, ...rows.map(({ field }) => ({ ...held, field, value: newVersion }))]);
                         return `New version ${newVersion} written to ${owner.file}`;
                     }),
@@ -144,9 +185,16 @@ class CargoVersionActions extends VersionActions {
         return run(
             Effect.gen({ self: this }, function* () {
                 const versions = new Map(yield* Effect.forEach(Record.toEntries(dependenciesToUpdate), ([project, version]) => Effect.map(crated(tree, projectGraph, project), (crate) => [crate, version] as const)));
-                const crates = new Set(versions.keys());
-                const own = yield* Effect.forEach(this.manifestsToUpdate, ({ manifestPath }) => read(tree, manifestPath));
-                const rows = own.flatMap((held) => requirements(held.raw, crates).map((requirement) => ({ ...held, ...requirement })));
+                const { shared } = yield* this.stated;
+                const rows = yield* Effect.map(
+                    Effect.forEach(
+                        this.manifestsToUpdate,
+                        Effect.fnUntraced(function* ({ manifestPath }) {
+                            return yield* resolvedRequirements(tree, yield* read(tree, manifestPath), shared);
+                        }),
+                    ),
+                    Array.flatten,
+                );
                 const edits = Array.getSomes(rows.map(({ crate, current, ...row }) => Option.map(Option.all([Option.fromUndefinedOr(current), Option.fromUndefinedOr(versions.get(crate))]), ([, value]) => ({ ...row, value }))));
                 return patched(tree, edits);
             }),

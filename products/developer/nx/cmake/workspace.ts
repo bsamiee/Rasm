@@ -2,10 +2,11 @@ import { type as system } from 'node:os';
 import { basename, delimiter, dirname, join, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
 import { hashArray, normalizePath } from '@nx/devkit';
-import { emitPluginWorkerLog, workspaceDataDirectory } from '@nx/devkit/internal';
+import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Option, Order, Record, Result, Schema, SemVer, Stdio, String, Struct } from 'effect';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,13 +74,15 @@ const Target = Schema.fromJsonString(
         backtraceGraph: Backtraced,
         artifacts: Schema.Struct({ path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
         linkLibraries: Referenced,
+        interfaceLinkLibraries: Referenced,
         compileDependencies: Referenced,
+        interfaceCompileDependencies: Referenced,
         dependencies: Referenced,
         sources: Sourced,
         interfaceSources: Sourced,
     }),
 );
-const Inputs = Schema.fromJsonString(Schema.Struct({ inputs: Schema.Array(Schema.Struct({ path: Schema.String, isGenerated: Schema.optionalKey(Schema.Boolean), isExternal: Schema.optionalKey(Schema.Boolean), isCMake: Schema.optionalKey(Schema.Boolean) })) }));
+const Inputs = Schema.fromJsonString(Schema.Struct({ inputs: Schema.Array(Schema.Struct({ path: Schema.String, isGenerated: Schema.optionalKey(Schema.Boolean), isCMake: Schema.optionalKey(Schema.Boolean) })) }));
 const Toolchains = Schema.fromJsonString(Schema.Struct({ toolchains: Schema.Array(Schema.Struct({ language: Schema.String })) }));
 const Cache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })) }));
 const Tests = Schema.fromJsonString(Schema.Struct({ backtraceGraph: Backtraced, tests: Schema.Array(Schema.Struct({ backtrace: Schema.optionalKey(Schema.Int) })) }));
@@ -107,7 +110,7 @@ const included = (workspaceRoot: string, tree: string, file: string): Effect.Eff
         return [{ file, text, presets }, ...nested.flat()];
     });
 
-const recorded = (workspaceRoot: string, tree: string, preset: string) => resolve(workspaceRoot, workspaceDataDirectory, 'cmake', `${hashArray([tree, preset])}.json`);
+const recorded = (workspaceRoot: string, tree: string, preset: string) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'cmake', `${hashArray([tree, preset])}.json`);
 
 const folderOf = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -318,7 +321,7 @@ const reduced = (scope: Scope, references: typeof Referenced.Type = []) =>
     );
 
 const referenced = (scope: Scope, index: number) => (target: typeof Target.Type) =>
-    [...(target.linkLibraries ?? []), ...(target.compileDependencies ?? []), ...reduced(scope, target.dependencies)].flatMap(({ id, backtrace }) =>
+    [...(target.linkLibraries ?? []), ...(target.interfaceLinkLibraries ?? []), ...(target.compileDependencies ?? []), ...(target.interfaceCompileDependencies ?? []), ...reduced(scope, target.dependencies)].flatMap(({ id, backtrace }) =>
         Option.fromUndefinedOr(id).pipe(
             Option.flatMapNullishOr((key) => scope.ids.get(key)),
             Option.filter((other) => other.projectIndex !== index),
@@ -354,6 +357,7 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
                 root,
                 directory,
                 targets: Array.dedupe(own.filter(({ id }) => buildable.has(id)).map(Struct.get('name'))),
+                hasAbstractTargets: made.some(({ listed }) => abstract.includes(listed)),
                 artifacts: Array.dedupe(produced(scope, buildable)),
                 install: project.directoryIndexes.some((at) => scope.first.directories[at]?.hasInstallRule === true),
                 tested: project.directoryIndexes.some((at) => Option.exists(Array.get(scope.first.directories, at), (folder) => tested.has(scope.source(folder.source)) || tested.has(scope.built(folder.build)))),
@@ -370,13 +374,14 @@ const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { r
     const scope = scoped(workspaceRoot, reading);
     const members = Array.getSomes(scope.first.projects.map(member(scope, new Set(plan.test === undefined ? [] : reading.tested.map((at) => located(workspaceRoot)(at)('.'))))));
     const packed = new Set(yield* Effect.filter(members.map(Struct.get('directory')), (directory) => fs.exists(join(workspaceRoot, directory, 'CPackConfig.cmake')), { concurrency: 'unbounded' }));
-    const inputs = Array.dedupe(reading.files.inputs.filter(({ isGenerated, isExternal, isCMake }) => isGenerated !== true && isExternal !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned);
+    const inputs = Array.dedupe(reading.files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned);
     const ports = Option.toArray(reading.vcpkg).flatMap(({ installed, ports: listed }) =>
         listed.map(({ name, root, artifacts }) => ({
             name,
             root: scope.source(root),
             directory: scope.source(installed),
             targets: Array.empty<string>(),
+            hasAbstractTargets: false,
             artifacts: artifacts.map(scope.source),
             install: false,
             tested: false,

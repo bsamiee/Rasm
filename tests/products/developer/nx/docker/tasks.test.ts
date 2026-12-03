@@ -1,15 +1,14 @@
+import { readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { env, stderr } from 'node:process';
+import { env, platform, stderr } from 'node:process';
 import type { NxPlugin } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-docker';
-import { it, taskGraph, type Workspace } from '@rasm/testing/nx';
+import { it, shimmed, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { workspaceRoot } from 'nx/src/utils/workspace-root';
 import { describe, expect, onTestFinished, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,6 +20,7 @@ const HOSTED = {
     '.gitignore': '.cache/\ntmp/\n',
 };
 const CLIENT = { 'node_modules/@testcontainers/postgresql/package.json': '{"name":"@testcontainers/postgresql","dependencies":{"testcontainers":"12.2.2"}}' };
+const WRAPPER = { 'node_modules/database-tests/package.json': '{"name":"database-tests","dependencies":{"@testcontainers/postgresql":"12.2.2"}}' };
 const SUITE = (folder: string, required: object, targets: readonly string[] = ['test--vitest']) => ({
     [`${folder}/project.json`]: JSON.stringify({ name: folder, targets: Object.fromEntries(targets.map((target) => [target, { command: 'true' }])) }),
     [`${folder}/package.json`]: JSON.stringify({ name: folder, private: true, ...required }),
@@ -70,6 +70,20 @@ describe('engine project', () => {
     });
 
     it.for([
+        { status: 'running', code: 0, steps: ['status', 'ssh'] },
+        { status: 'stopped', code: 1, steps: ['status', 'start', 'update', 'ssh'] },
+    ])('starts and updates Colima only when the VM is stopped, with status $status', { skip: platform === 'win32' }, async ({ code, steps }, { workspace }) => {
+        const home = join(workspace.root, '.cache/colima');
+        homed(home);
+        shimmed(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$1" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit ${code}; fi` });
+        const graph = await workspace.write(HOSTED).graph({ createNodes });
+
+        const { success } = await workspace.run(graph, 'docker', 'install--docker');
+
+        expect({ success, steps: readFileSync(join(home, 'commands'), 'utf-8').trimEnd().split('\n') }).toStrictEqual({ success: true, steps });
+    });
+
+    it.for([
         { home: 'unset', at: () => undefined },
         { home: 'empty', at: () => '' },
         { home: 'outside the workspace', at: () => join(tmpdir(), 'colima') },
@@ -92,10 +106,13 @@ describe('engine clients', () => {
     it.for([
         { client: 'testcontainers named directly', required: { devDependencies: { testcontainers: '12.2.2' } }, tagged: true },
         { client: 'testcontainers through a module requiring it', required: { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }, tagged: true },
+        { client: 'testcontainers through two modules', required: { devDependencies: { 'database-tests': '1.0.0' } }, tagged: true },
+        { client: 'testcontainers installed under an alias', required: { devDependencies: { 'integration-runtime': 'npm:testcontainers@12.2.2' } }, tagged: true },
         { client: '@pulumi/docker', required: { dependencies: { '@pulumi/docker': '5.4.0' } }, tagged: true },
         { client: 'no engine client', required: { devDependencies: { vitest: '4.1.0' } }, tagged: false },
     ])('tags a package requiring $client: $tagged', async ({ required, tagged }, { workspace }) => {
-        const graph = await workspace.write({ ...HOSTED, ...CLIENT, ...SUITE('suite', required) }).graph({ createNodes });
+        const alias = { 'node_modules/integration-runtime/package.json': '{"name":"testcontainers","version":"12.2.2"}' };
+        const graph = await workspace.write({ ...HOSTED, ...CLIENT, ...WRAPPER, ...alias, ...SUITE('suite', required) }).graph({ createNodes });
 
         expect(graph.nodes['suite']?.data.tags?.includes('host:docker')).toBe(tagged);
     });
@@ -147,6 +164,45 @@ describe('engine edges', () => {
 });
 
 describe('inference cache', () => {
+    it('tags a package by the current client options with an unchanged workspace', async ({ workspace }) => {
+        workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) });
+        const bare = await workspace.graph({ createNodes }, { clients: [] });
+        const opted = await workspace.graph({ createNodes }, { clients: ['vitest'] });
+
+        expect([bare, opted].map((graph) => graph.nodes['suite']?.data.tags?.includes('host:docker'))).toStrictEqual([false, true]);
+    });
+
+    it('rechecks a dependency installed or removed without a manifest or lockfile edit', async ({ workspace }) => {
+        workspace.write({ ...HOSTED, ...CLIENT, ...SUITE('suite', { devDependencies: { 'database-tests': '1.0.0' } }) });
+        const bare = await workspace.graph({ createNodes });
+        const installed = await workspace.write(WRAPPER).graph({ createNodes });
+        const removed = await workspace.remove('node_modules/database-tests/package.json').graph({ createNodes });
+
+        expect([bare, installed, removed].map((graph) => graph.nodes['suite']?.data.tags?.includes('host:docker'))).toStrictEqual([false, true, false]);
+    });
+
+    it('follows a package link retargeted to identical metadata with different resolved dependencies', async ({ workspace }) => {
+        const outer = '{"name":"outer","exports":{".":"./index.js"},"dependencies":{"inner":"*"}}';
+        workspace.write({
+            ...HOSTED,
+            ...SUITE('suite', { devDependencies: { outer: '1.0.0' } }),
+            'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+            'node_modules/.pnpm/a/node_modules/outer/package.json': outer,
+            'node_modules/.pnpm/a/node_modules/inner/package.json': '{"name":"inner"}',
+            'node_modules/.pnpm/b/node_modules/outer/package.json': outer,
+            'node_modules/.pnpm/b/node_modules/inner/package.json': '{"name":"inner","dependencies":{"testcontainers":"12.2.2"}}',
+        });
+        const link = join(workspace.root, 'node_modules/outer');
+        symlinkSync(join(workspace.root, 'node_modules/.pnpm/a/node_modules/outer'), link, 'junction');
+        const bare = await workspace.graph({ createNodes });
+
+        rmSync(link);
+        symlinkSync(join(workspace.root, 'node_modules/.pnpm/b/node_modules/outer'), link, 'junction');
+        const tagged = await workspace.graph({ createNodes });
+
+        expect([bare, tagged].map((graph) => graph.nodes['suite']?.data.tags?.includes('host:docker'))).toStrictEqual([false, true]);
+    });
+
     it('tags a package that gains an engine client after the last graph', async ({ workspace }) => {
         await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph({ createNodes });
 

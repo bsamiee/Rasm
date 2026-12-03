@@ -27,5 +27,21 @@
         "executableFiles": [
             "./dist/out/Products/Release/nx-apple-analyzer"
         ]
+    },
+    "nx": {
+        "targets": {
+            "bootstrap--nx-apple": {
+                "command": "mise deps install nx-apple",
+                "cache": false,
+                "outputs": [
+                    "{projectRoot}/dist/out/Products/Release/nx-apple-analyzer"
+                ]
+            },
+            "pack--pnpm": {
+                "dependsOn": [
+                    "bootstrap--nx-apple"
+                ]
+            }
+        }
     }
 }
