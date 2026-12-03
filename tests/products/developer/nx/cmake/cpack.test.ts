@@ -27,7 +27,13 @@ const packaged = {
 describe('release of a packaged project', () => {
     it.for([
         { case: 'names its configure preset', packagePresets: [archive] },
-        { case: 'inherits its configure preset from a hidden package preset', packagePresets: [{ name: 'base', hidden: true, configurePreset: 'default' }, { name: 'archive', inherits: 'base', generators: ['TGZ'] }] },
+        {
+            case: 'inherits its configure preset from a hidden package preset',
+            packagePresets: [
+                { name: 'base', hidden: true, configurePreset: 'default' },
+                { name: 'archive', inherits: 'base', generators: ['TGZ'] },
+            ],
+        },
     ])('releases a project whose folder holds CPack configuration and whose project() states VERSION, attaching after it packs, where the package preset $case', async ({ packagePresets }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': presets({ default: {} }, { packagePresets }) }));
 
