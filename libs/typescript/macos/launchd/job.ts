@@ -19,13 +19,13 @@ class Job extends Context.Service<Job>()('@rasm/launchd/job', {
     make: Effect.gen(function* () {
         const [darwin, files] = yield* Effect.all([Darwin, FileSystem.FileSystem]);
         const location = resolve(process.execPath, '..', '..', '..');
-        const { info: declared, executable } = yield* darwin.bundle(location).pipe(Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${location} bundle executable`))));
+        const { info: declared, executable } = yield* darwin.bundle(location).pipe(Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${location}: bundle executable`))));
         const info = yield* Schema.decodeUnknownEffect(Info)(declared);
         const agents = join(location, 'Contents', 'Library', 'LaunchAgents');
         const agent = yield* files.readDirectory(agents).pipe(
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
             Effect.map(Array.filter((file) => extname(file) === '.plist')),
-            Effect.flatMap(Effect.forEach((file) => files.readFile(join(agents, file)).pipe(Effect.flatMap(darwin.propertyList), Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${join(agents, file)} property list`))), Effect.flatMap(Schema.decodeUnknownEffect(Agent))))),
+            Effect.flatMap(Effect.forEach((file) => files.readFile(join(agents, file)).pipe(Effect.flatMap(darwin.propertyList), Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${join(agents, file)}: plist`))), Effect.flatMap(Schema.decodeUnknownEffect(Agent))))),
             Effect.map(Array.findFirst(({ BundleProgram }) => BundleProgram !== undefined && join(location, BundleProgram) === process.execPath)),
         );
         const sockets = Option.flatMapNullishOr(agent, ({ Sockets }) => Sockets);

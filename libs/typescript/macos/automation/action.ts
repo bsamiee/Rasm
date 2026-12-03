@@ -22,9 +22,14 @@ const pointed = Schema.makeFilter(
         const reach = by === undefined ? 1 : Math.round(Math.max(Math.abs(by[0]), Math.abs(by[1])));
         return planar && reach >= 1 && reach < PLANE && (path.length === 0 || (by === undefined && count === 1)) && (!pens.has(true) || (points.length === path.length + 1 && !pens.has(false) && by === undefined && (button ?? 'left') === 'left'));
     },
-    { expected: 'points and a by of at least one whole unit inside ±2³¹, a path only on one press with no by, and pressure or tilt on every point of a left-button stroke or on none' },
+    { expected: 'valid pointer coordinates, scroll delta >= 1, path only on single press without scroll, and uniform pen data on left button' },
 );
-const ranged = Schema.makeFilter(({ to, range }: { readonly to?: unknown; readonly range?: unknown }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'a range replaced by text alone' });
+const keyed = Schema.makeFilter(
+    ({ key, text, modifiers, hold, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly string[]; readonly hold?: number; readonly edge?: string }) =>
+        (key !== undefined) !== (text !== undefined) && (text === undefined || ((hold ?? 0) === 0 && edge === undefined && !(modifiers ?? []).some((modifier) => modifier === 'command' || modifier === 'control'))),
+    { expected: 'either key or text (text cannot use command/control modifiers, hold, or edge)' },
+);
+const ranged = Schema.makeFilter(({ to, range }: { readonly to?: unknown; readonly range?: unknown }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'range replacement requires text' });
 const timing = {
     hold: Schema.optionalKey(Milliseconds),
     count: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
@@ -46,7 +51,14 @@ const Kind = Schema.Literals(['source', 'accessibility', 'process', 'window', 'f
 const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, process: { receiver: Schema.optionalKey(Schema.Int) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber }, system: {} }), { Kind });
 const from = Schema.optionalKey(Kind.pick(['accessibility', 'process', 'window', 'focused', 'system']));
 const Step = Schema.Union([
-    Schema.TaggedStruct('key', { ...Element.Shortcut.fields, at: Schema.optionalKey(Element.Ref), ...timing, from }),
+    Schema.TaggedStruct('key', {
+        key: Schema.optionalKey(Element.Shortcut.fields.key),
+        text: Schema.optionalKey(Schema.NonEmptyString),
+        modifiers: Element.Shortcut.fields.modifiers,
+        at: Schema.optionalKey(Element.Ref),
+        ...timing,
+        from,
+    }).check(keyed),
     Schema.TaggedStruct('pointer', { ...input(Schema.Union([Element.Ref, Sample])).fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }).check(pointed),
     Schema.TaggedStruct('press', {
         at: Element.Ref,
@@ -58,7 +70,7 @@ const Step = Schema.Union([
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Milliseconds }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const Delivery = Schema.Struct({
-    proof: Schema.Literals(['answer', 'change', 'value', 'limit', 'posting', 'unanswered', 'exit', 'standing']),
+    proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'posted', 'unanswered', 'exit', 'unchanged']),
     route: Schema.optionalKey(Route),
     tried: Schema.Array(Schema.Struct({ route: Kind, failure: ApplicationFailure.Stated })),
     activation: Schema.optionalKey(Instance.ActivationState),
@@ -66,7 +78,7 @@ const Delivery = Schema.Struct({
     scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
     resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
     evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
-    surface: Schema.optionalKey(Element.Ref),
+    openedContainer: Schema.optionalKey(Element.Ref),
     restored: Schema.optionalKey(ApplicationFailure.Stated),
 });
 const Pasteboard = Schema.Struct({
@@ -91,6 +103,7 @@ const Written = ApplicationFailure.read(Schema.Array(Schema.URL));
 const Action = {
     Route,
     Step,
+    Timing: timing,
     Input: input(Sample),
     Pasteboard,
     LogEntry,

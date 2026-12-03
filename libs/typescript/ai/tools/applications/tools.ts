@@ -25,17 +25,21 @@ const timing = {
     hold: seconds('Hold duration in seconds'),
     every: seconds('Seconds between repeated presses'),
     jitter: seconds('Random start jitter in seconds'),
-    count: Action.Step.cases.key.fields.count.annotate({ description: 'Repeat count (2 for double click)' }),
-    edge: Action.Step.cases.key.fields.edge.annotate({ description: 'Single edge to post (down or up)' }),
+    count: Action.Timing.count.annotate({ description: 'Repeat count (2 for double click)' }),
+    edge: Action.Timing.edge.annotate({ description: 'Single edge to post (down or up)' }),
 };
 const bodies = {
-    key: Action.Step.cases.key.mapFields((fields) => ({
-        ...Struct.omit(fields, ['from']),
-        _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-        key: fields.key.annotate({ description: 'Character, key name, or virtual key code' }),
-        at: Schema.optionalKey(At.annotate({ description: 'Target element (defaults to key window)' })),
-        ...timing,
-    })),
+    key: Action.Step.cases.key.mapFields(
+        (fields) => ({
+            ...Struct.omit(fields, ['from']),
+            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
+            key: fields.key.annotate({ description: 'Character, key name, or virtual key code (mutually exclusive with text)' }),
+            text: fields.text.annotate({ description: 'Text to type directly (mutually exclusive with key)' }),
+            at: Schema.optionalKey(At.annotate({ description: 'Target element (defaults to key window)' })),
+            ...timing,
+        }),
+        { unsafePreserveChecks: true },
+    ),
     pointer: Action.Step.cases.pointer.mapFields(
         (fields) => ({
             ...Struct.omit(fields, ['from', 'windows']),
@@ -144,7 +148,7 @@ const inspect = Tool.make('inspect', {
     dependencies: [Handle],
 }).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Handles.Instructions, ['Use inspect find to search remembered menus/dialogs before opening them; act accepts printed paths directly.'])));
 const act = Tool.make('act', {
-    description: 'Runs ordered interaction steps (press/set, key, pointer, or modifier hold) on the target, stopping at the first failure.',
+    description: 'Runs ordered interaction steps (press/set, key/text, pointer, or modifier hold) on the target, stopping at the first failure.',
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
         record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Record key frames while steps run' })),

@@ -27,14 +27,14 @@ type Delivered = (typeof Action.Outcome.Type)['outcomes'][number];
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROOFS = {
-    answer: 'accepted',
-    change: 'change observed',
-    value: 'value read back',
-    limit: 'at scroll limit',
-    posting: 'posted',
+    accepted: 'accepted',
+    change: 'changed',
+    value: 'verified',
+    scrollLimit: 'scroll limit',
+    posted: 'posted',
     unanswered: 'unanswered, may have run',
-    exit: 'application exited',
-    standing: 'already showing',
+    exit: 'exited',
+    unchanged: 'unchanged',
 } as const satisfies Record<Result.Result.Success<Delivered>['proof'], string>;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -58,6 +58,7 @@ const echo = (written: Record.ReadonlyRecord<string, Schema.Json>): readonly str
         Match.value({ key, value }).pipe(
             Match.when({ value: (held: Schema.Json) => Array.isArray(held) && Array.isReadonlyArrayEmpty(held) }, Array.empty<string>),
             Match.when({ key: Match.is('to', 'range'), value: Match.string }, ({ value: text }) => [key, `text of ${Report.format.count(text.length, Outline.noun('character'))}`]),
+            Match.when({ key: 'text', value: (held: Schema.Json): held is string => Predicate.isString(held) && held.length > 40 }, ({ value: text }) => [key, `text of ${Report.format.count(text.length, Outline.noun('character'))}`]),
             Match.orElse(() => [key, formatJson(value)]),
         ),
     ).flat();
@@ -153,7 +154,7 @@ const send = Effect.fnUntraced(function* (target: Current, state: Instance['stat
         Effect.succeed(Option.match(drawn, { onNone: Function.constTrue, onSome: (answer) => Result.isFailure(answer) && step._tag === 'pointer' })),
     );
     const outcomes: readonly Delivered[] = Option.match(acted, {
-        onNone: () => Option.toArray(drawn).map(Result.map((route) => ({ proof: 'answer' as const, ...(Action.Route.guards.source(route) ? { route } : {}), tried: [], popUps: [] }))),
+        onNone: () => Option.toArray(drawn).map(Result.map((route) => ({ proof: 'accepted' as const, ...(Action.Route.guards.source(route) ? { route } : {}), tried: [], popUps: [] }))),
         onSome: (held) => held.outcomes,
     });
     const frames = Option.map(
@@ -217,31 +218,31 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Interfac
             const call = Option.flatMap(known, ({ reason }) => Option.fromUndefinedOr(offered[reason]));
             return new Row({ head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [failure.message], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) });
         },
-        onSuccess: ({ proof, evidence, resolved, surface, route, activation, popUps, scrolled, restored }) => {
+        onSuccess: ({ proof, evidence, resolved, openedContainer, route, activation, popUps, scrolled, restored }) => {
             const pointing = Option.filter(sent, Action.Step.isAnyOf(['pointer']));
             const wheel = Option.exists(pointing, ({ by }) => by !== undefined);
             const aimed = Option.flatMap(sent, aim);
             const proved = Array.fromNullishOr(evidence?.ref).filter((ref) => !Option.contains(aimed, ref));
-            const said = Match.value({ resolved, proof, hover: !wheel && Option.exists(pointing, ({ button }) => button === 'none') }).pipe(
+            const status = Match.value({ resolved, proof, hover: !wheel && Option.exists(pointing, ({ button }) => button === 'none') }).pipe(
                 Match.when({ resolved: Match.defined }, ({ resolved: found }) => [found.effect, ...name(found.ref)]),
-                Match.when({ proof: 'posting', hover: true }, Array.empty<string>),
-                Match.orElse(() => [PROOFS[proof], ...[...Array.fromNullishOr(surface), ...proved].flatMap(name)]),
+                Match.when({ proof: 'posted', hover: true }, Array.empty<string>),
+                Match.orElse(() => [PROOFS[proof], ...[...Array.fromNullishOr(openedContainer), ...proved].flatMap(name)]),
             );
-            const drawn = Action.Route.match({
+            const routeFact = Action.Route.match({
                 source: ({ member, approximated }) => [`drawn by ${member}`, ...(Array.isReadonlyArrayEmpty(approximated) ? [] : [`without ${Report.format.list(approximated)}`])],
-                process: () => ['posted to application'],
-                window: () => ['posted to window'],
-                focused: () => ['posted to focused window'],
-                system: () => ['posted through system'],
+                process: () => ['to process'],
+                window: () => ['to window'],
+                focused: () => ['to focused window'],
+                system: () => ['via system'],
             });
-            const accessible = (proof === 'answer' || proof === 'change') && (resolved !== undefined || Option.exists(Option.filter(sent, Action.Step.isAnyOf(['press'])), ({ to, range }) => to === undefined && range === undefined));
+            const accessible = (proof === 'accepted' || proof === 'change') && (resolved !== undefined || Option.exists(Option.filter(sent, Action.Step.isAnyOf(['press'])), ({ to, range }) => to === undefined && range === undefined));
             const closed = Record.filter({ closed: Array.countBy(popUps, (each) => each.closed), 'left open': Array.countBy(popUps, (each) => !each.closed) }, Number.isGreaterThan(0));
             return new Row({
                 head,
-                ...Array.match(said, { onEmpty: () => ({}), onNonEmpty: (words) => ({ value: words.join(' ') }) }),
+                ...Array.match(status, { onEmpty: () => ({}), onNonEmpty: (words) => ({ value: words.join(' ') }) }),
                 facts: [
                     ...Array.fromNullishOr(scrolled).flatMap((held) => Outline.scroll(held, wheel)),
-                    ...Option.match(Option.fromUndefinedOr(route), { onNone: () => (accessible ? ['via Accessibility'] : []), onSome: drawn }),
+                    ...Option.match(Option.fromUndefinedOr(route), { onNone: () => (accessible ? ['via Accessibility'] : []), onSome: routeFact }),
                     ...Array.fromNullishOr(activation).flatMap(
                         Instance.ActivationState.match({
                             background: () => ['opened behind'],

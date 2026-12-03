@@ -88,27 +88,25 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
         const { _dyld_image_count: imageCount, _dyld_get_image_header: imageHeader, _os_log_impl: logWrite } = native;
         const [epoch, page, host, decoder, encoder] = [ffi.getFloat64(lib.getSymbol('kCFAbsoluteTimeIntervalSince1970')), Number(ffi.getUint64(lib.getSymbol('vm_kernel_page_size'))), native.mach_host_self(), new TextDecoder(), new TextEncoder()];
         const refused = (subject: string, code = ffi.getInt32(native.__error())) => DarwinError.of({ _tag: 'Refused', code, detail: getSystemErrorMessage(-code) }, subject)();
+        const withCF = <A>(ref: bigint, read: (owned: bigint) => A): A => {
+            try {
+                return read(ref);
+            } finally {
+                if (ref !== 0n) {
+                    native.CFRelease(ref);
+                }
+            }
+        };
         const released =
             <A>(read: (ref: bigint) => A) =>
             (owned: bigint) =>
-                Option.liftPredicate(owned, (ref) => ref !== 0n).pipe(
-                    Option.map((ref) => {
-                        const result = read(ref);
-                        native.CFRelease(ref);
-                        return result;
-                    }),
-                );
+                Option.liftPredicate(owned, (ref) => ref !== 0n).pipe(Option.map((ref) => withCF(ref, read)));
         const created = (text: string) => native.CFStringCreateWithCString(null, text, CF.kCFStringEncodingUTF8);
         const bytes = (data: bigint) => {
             const length = Number(native.CFDataGetLength(data));
             return length === 0 ? new Uint8Array() : ffi.toBuffer(native.CFDataGetBytePtr(data), length);
         };
-        const text = (string: bigint) => {
-            const encoded = native.CFStringCreateExternalRepresentation(null, string, CF.kCFStringEncodingUTF8, 0);
-            const decoded = decoder.decode(bytes(encoded));
-            native.CFRelease(encoded);
-            return decoded;
-        };
+        const text = (string: bigint) => withCF(native.CFStringCreateExternalRepresentation(null, string, CF.kCFStringEncodingUTF8, 0), (encoded) => decoder.decode(bytes(encoded)));
         const value = (ref: bigint): unknown => readers.get(native.CFGetTypeID(ref))?.(ref);
         const readers: ReadonlyMap<bigint, (ref: bigint) => unknown> = new Map<bigint, (ref: bigint) => unknown>([
             [native.CFStringGetTypeID(), text],
@@ -159,11 +157,14 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
             );
         const preference = (domain: string, key: string) =>
             Effect.sync(() => {
-                const [named, owner] = [created(key), created(domain)];
-                const found = released(value)(native.CFPreferencesCopyAppValue(named, owner));
-                native.CFRelease(named);
-                native.CFRelease(owner);
-                return found;
+                const named = created(key);
+                const owner = created(domain);
+                try {
+                    return released(value)(native.CFPreferencesCopyAppValue(named, owner));
+                } finally {
+                    native.CFRelease(owner);
+                    native.CFRelease(named);
+                }
             });
         const activateSocket = (name: string) =>
             Effect.suspend(() => {
@@ -186,7 +187,7 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
                     const section = native.getsectiondata(header, '__TEXT', '__oslogstring', length);
                     const at = section === 0n ? -1 : ffi.toBuffer(section, Number(length[0]), false).indexOf(literal);
                     return at < 0 ? Option.none() : Option.some({ dso: header, format: section + BigInt(at + 1) });
-                }).pipe(Effect.fromOption(DarwinError.of({ _tag: 'Unavailable' }, 'a %{public}s format in the __oslogstring section of a loaded image')));
+                }).pipe(Effect.fromOption(DarwinError.of({ _tag: 'Unavailable' }, '__oslogstring %{public}s')));
             }).pipe(
                 Effect.map(({ dso, format }) => {
                     const categories = new Map<string, bigint>();

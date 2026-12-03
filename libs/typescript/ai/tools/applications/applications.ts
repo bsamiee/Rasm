@@ -59,10 +59,9 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     const shown = new Set([...own, ...driven].map(({ row }) => row.url.href));
     const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
     const rest = installed ? new Row({ head: ['installed'], value: Report.format.list(top.filter(({ url }) => !shown.has(url.href)).map(name)) }) : new Row({ head: ['installed'], value: Report.format.count(top.length), call: Call.of(Tools.applications, { installed: true }) });
-    yield* Effect.when(
-        new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: ['documents'], value: Report.format.list(documents.map((document) => Format.quoted(Format.path(document)))), facts: ['no listed opener'] })] }))),
-        Effect.succeed(Array.isReadonlyArrayNonEmpty(documents) && shown.size === 0),
-    );
+    if (Array.isReadonlyArrayNonEmpty(documents) && shown.size === 0) {
+        return yield* new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: ['documents'], value: Report.format.list(documents.map((document) => Format.quoted(Format.path(document)))), facts: ['no listed opener'] })] })));
+    }
     return new Report({
         rows: [
             ...own.map(({ row, opens, matched }) => new Row({ head: [name(row)], facts: [...Array.take(matched, 1).flatMap((each) => describeInstance(row, Option.some(target), each)), ...opens] })),
@@ -161,11 +160,13 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
     const [instances, target, chosen] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), Effect.transposeOption(Option.map(Option.fromUndefinedOr(application), Target.resolve))]);
     const found = Option.map(chosen, ApplicationEntry.instancesOf(instances, target));
     const quit = Option.match(found, { onNone: () => Record.values(Instance.running(instances)).filter(({ instance }) => HashSet.has(target.opened, instance)), onSome: Struct.get('matched') });
-    const elsewhere = Option.flatMap(found, ({ foreign }) => Array.head(foreign));
-    const moved = Option.zipWith(chosen, elsewhere, ({ name }, { url }) => new Row({ head: [name, 'runs from', Format.path(url)], facts: ['not opened by you'], call: Call.of(Tools.applications, { action: 'close', application: Format.path(url) }) }));
-    const stopped = Option.map(chosen, ({ name }) => new Row({ head: [name, 'not running'] }));
-    const refusal = Option.getOrElse(Option.firstSomeOf([moved, stopped]), () => new Row({ head: ['application'], value: 'required', facts: ['no opened application running'] }));
-    yield* Effect.when(new Cause.NoSuchElementError(Report.text(new Report({ rows: [refusal] }))), Effect.succeed(Array.isReadonlyArrayEmpty(quit)));
+    if (Array.isReadonlyArrayEmpty(quit)) {
+        const elsewhere = Option.flatMap(found, ({ foreign }) => Array.head(foreign));
+        const moved = Option.zipWith(chosen, elsewhere, ({ name }, { url }) => new Row({ head: [name, 'runs from', Format.path(url)], facts: ['not opened by you'], call: Call.of(Tools.applications, { action: 'close', application: Format.path(url) }) }));
+        const stopped = Option.map(chosen, ({ name }) => new Row({ head: [name, 'not running'] }));
+        const refusal = Option.getOrElse(Option.firstSomeOf([moved, stopped]), () => new Row({ head: ['application'], value: 'required', facts: ['no opened application running'] }));
+        return yield* new Cause.NoSuchElementError(Report.text(new Report({ rows: [refusal] })));
+    }
     const bound = UndefinedOr.match(wait, { onUndefined: () => Duration.infinity, onDefined: Duration.seconds });
     yield* Target.hold(quit.map(({ instance }) => Target.Hold.Quitting({ instance })));
     const outcomes = yield* Effect.forEach(quit, ({ instance }) => Effect.result(Effect.timeoutOption(server.quit({ instance, ...Struct.pick(given, ['mode']) }), bound)), { concurrency: 'unbounded' });

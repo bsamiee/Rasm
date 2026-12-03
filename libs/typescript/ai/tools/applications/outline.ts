@@ -29,7 +29,7 @@ const CUTS = ['text', 'options', 'rows', 'containers'] as const;
 const KEPT = { options: 6, words: 6, showing: 8 } as const;
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 const NAMING = /[\p{L}\p{N}]/u;
-const SAY = { gone: 'not shown now', front: 'in front' } as const;
+const SAY = { gone: 'not shown', front: 'front' } as const;
 const SPECIAL: Readonly<Partial<Record<NounKey, string>>> = { web: 'web view', popUp: 'pop-up' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -152,13 +152,13 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
     });
     const joins = (stated: string) => {
         const group = Option.filter(within, () => held.group === true && held.value === undefined);
-        const names = Option.toArray(group).flatMap((sat) => [...(members(read).get(sat.ref) ?? []).flatMap((each) => Option.toArray(each.name)), ...sat.text]);
+        const names = Option.toArray(group).flatMap((scope) => [...(members(read).get(scope.ref) ?? []).flatMap((each) => Option.toArray(each.name)), ...scope.text]);
         const parts = names.filter((part) => part.length < stated.length && stated.includes(part)).toSorted((left, right) => right.length - left.length);
         return parts.length > 1 && !NAMING.test(parts.reduce((rest, part) => rest.replaceAll(part, ' '), stated));
     };
     const naming = Option.exists(name, joins) ? ['group'] : Option.toArray(Option.map(name, Format.quoted));
     const valueEntry = Option.filter(Option.fromUndefinedOr(held.value), () => Array.isReadonlyArrayEmpty(inline) && source !== 'value' && held.kind !== 'label');
-    const role = { default: Option.exists(within, (sat) => sat.default === held.ref), cancel: Option.exists(within, (sat) => sat.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
+    const role = { default: Option.exists(within, (scope) => scope.default === held.ref), cancel: Option.exists(within, (scope) => scope.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
     const kept = held.kind === 'collection' ? { cut: CUTS.indexOf('rows'), through: Tools.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
     const rows = [
         ...(held.runs ?? []).map(({ range, text: run, attributes }) => new Row({ head: [], value: print(run), facts: [...label({ range: print({ _tag: 'range', ...range }) }), ...Record.collect(attributes, (key, value) => `${key}: ${print(value)}`)] })),
@@ -216,7 +216,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
             ...Array.fromNullishOr(held.scroll).flatMap(({ verticalScrollBar = 0, horizontalScrollBar = 0 }) => scroll({ vertical: verticalScrollBar, horizontal: horizontalScrollBar, showing: [] }, true)),
             ...below.facts,
         ],
-        pinned: Record.some({ ...role, selected: held.selected !== undefined, answer: held.kind === 'action' && Option.exists(within, (sat) => sat.prompting), below: rows.some(({ pinned }) => pinned === true) }, (on) => on === true),
+        pinned: Record.some({ ...role, selected: held.selected !== undefined, answer: held.kind === 'action' && Option.exists(within, (scope) => scope.prompting), below: rows.some(({ pinned }) => pinned === true) }, (on) => on === true),
         ...(Array.isReadonlyArrayEmpty(rows) ? {} : { rows, more: inspect({ in: token }) }),
         ...(held.kind === 'label' ? { cut: CUTS.indexOf('text') } : {}),
     });
@@ -265,7 +265,7 @@ const mention =
         });
         const facts = Match.value(node).pipe(
             Match.when({ live: true }, Array.empty<string>),
-            Match.when({ element: { _tag: 'container' } }, ({ element }) => label({ [SAY.gone]: true, build: Option.isNone(build) || Equal.equals(build, element.tally.verified) ? undefined : Option.getOrElse(element.tally.verified, () => 'unversioned'), modal: element.modal })),
+            Match.when({ element: { _tag: 'container' } }, ({ element }) => label({ [SAY.gone]: true, build: Option.isNone(build) || Equal.equals(build, element.stats.verified) ? undefined : Option.getOrElse(element.stats.verified, () => 'unversioned'), modal: element.modal })),
             Match.when({ element: { _tag: 'control' } }, ({ element, value }) => [
                 ...label({
                     [SAY.gone]: gone,

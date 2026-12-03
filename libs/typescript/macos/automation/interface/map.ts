@@ -26,7 +26,7 @@ type Change = Data.TaggedEnum<{
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIMITS = { builds: 8, openers: 4, misses: 3, epochs: 2, pairing: 8 } as const;
+const LIMITS = { builds: 8, openers: 4, misses: 3, revisions: 2, pairing: 8 } as const;
 const STATIC = Struct.keys(Struct.omit(Element.ControlDescriptor.fields, ['label', 'options', 'opens']));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -37,7 +37,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
 
     static readonly #known = Function.memoize(({ application, containers: held }: InterfaceMap) => {
         const build = Array.head(application.builds);
-        const current = Record.filter(held, ({ container }) => Equal.equals(container.tally.verified, build));
+        const current = Record.filter(held, ({ container }) => Equal.equals(container.stats.verified, build));
         const labels = Record.values(current)
             .filter(({ container }) => container.kind === 'menu')
             .flatMap(({ controls }) => Record.values(controls))
@@ -49,7 +49,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
     });
     static readonly #coverage = Function.memoize(({ application, containers: held }: InterfaceMap) => {
         const build = Array.head(application.builds);
-        const current = Record.toEntries(held).filter(([, entry]) => Equal.equals(build, entry.container.tally.verified));
+        const current = Record.toEntries(held).filter(([, entry]) => Equal.equals(build, entry.container.stats.verified));
         const openers = current
             .flatMap(([container, entry]) => Record.toEntries(entry.controls).map(([control, stored]) => ({ at: { container, control }, stored })))
             .filter(({ stored }) => Option.isNone(stored.retired))
@@ -85,7 +85,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         return pipe(
             Record.get(InterfaceMap.#byOpener(this), opener),
             Option.flatMap((locator) => Option.map(Record.get(this.containers, locator), (entry) => ({ locator, entry }))),
-            Option.filter(({ entry }) => Equal.equals(Array.head(this.application.builds), entry.container.tally.verified)),
+            Option.filter(({ entry }) => Equal.equals(Array.head(this.application.builds), entry.container.stats.verified)),
         );
     }
 
@@ -122,16 +122,16 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         const application = Equal.equals(builds, this.application.builds) ? this.application : { ...this.application, builds };
         const entry = Record.get(this.containers, container);
         const { controls: stored, container: last } = Option.getOrElse(entry, (): Pick<Container, 'controls'> & { readonly container: Pick<Container['container'], 'openers' | 'scopes'> } => ({ controls: {}, container: { openers: [], scopes: [] } }));
-        const cause: typeof read.opener = Option.exists(entry, (held) => !DateTime.isGreaterThan(opened, held.container.tally.epoch)) ? Option.none() : read.opener;
-        const sight = (tally: Option.Option<Container['container']['tally']>) =>
-            Option.match(tally, {
-                onNone: () => ({ seen: 1, missed: 0, first: read.at, last: read.at, epoch: opened, since: build, verified: build, persistent: false, unexplained: [] }),
-                onSome: (held) => ({ ...held, seen: held.seen + (DateTime.isGreaterThan(opened, held.epoch) ? 1 : 0), last: read.at, epoch: DateTime.max(held.epoch, opened), verified: build }),
+        const cause: typeof read.opener = Option.exists(entry, (held) => !DateTime.isGreaterThan(opened, held.container.stats.revision)) ? Option.none() : read.opener;
+        const record = (stats: Option.Option<Container['container']['stats']>) =>
+            Option.match(stats, {
+                onNone: () => ({ seen: 1, missed: 0, first: read.at, last: read.at, revision: opened, since: build, verified: build, persistent: false, unexplained: [] }),
+                onSome: (held) => ({ ...held, seen: held.seen + (DateTime.isGreaterThan(opened, held.revision) ? 1 : 0), last: read.at, revision: DateTime.max(held.revision, opened), verified: build }),
             });
         const alike = ['parent', 'role', 'kind', 'help'] as const;
         const [, pairs] = Array.mapAccum(
             Record.toEntries(shapes).filter(([locator, shape]) => shape.positional && !Record.has(stored, locator)),
-            Record.toEntries(stored).filter(([locator, control]) => !Record.has(shapes, locator) && control.positional && Option.isNone(control.retired) && !Equal.equals(control.tally.verified, build)),
+            Record.toEntries(stored).filter(([locator, control]) => !Record.has(shapes, locator) && control.positional && Option.isNone(control.retired) && !Equal.equals(control.stats.verified, build)),
             (left, [locator, shape]) =>
                 Option.match(
                     Array.findFirst(left, ([, control]) => Equal.equals(Struct.pick(control, alike), Struct.pick(shape, alike)) && Option.exists(Option.all([control.frame, shape.frame]), ([from, to]) => Math.max(Math.abs(from[0][0] - to[0][0]), Math.abs(from[0][1] - to[0][1])) <= LIMITS.pairing)),
@@ -142,7 +142,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         const moved = new Set(Record.values(paired));
         const seen = Record.map(shapes, (shape, locator) => {
             const before = Record.get(stored, paired[locator] ?? locator);
-            const verified = Option.exists(before, ({ tally }) => Equal.equals(tally.verified, build));
+            const verified = Option.exists(before, ({ stats }) => Equal.equals(stats.verified, build));
             const options = Option.map(shape.options, (listed) => (Option.exists(Option.flatMap(before, Struct.get('options')), (held) => !Equal.equals(held, listed) && (!Array.isArray(held) || verified)) ? { count: listed.length } : listed));
             return {
                 control: {
@@ -150,7 +150,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
                     options,
                     opens: Option.orElse(shape.opens, () => Option.flatMap(before, Struct.get('opens'))),
                     presence: Option.map(Option.flatMap(before, Struct.get('presence')), (held) => ({ ...held, with: Array.union(held.with, scope) })),
-                    tally: { ...sight(Option.map(before, Struct.get('tally'))), persistent: Option.exists(before, ({ tally, retired }) => tally.persistent || Option.isSome(retired)) },
+                    stats: { ...record(Option.map(before, Struct.get('stats'))), persistent: Option.exists(before, ({ stats, retired }) => stats.persistent || Option.isSome(retired)) },
                     retired: Option.none(),
                     route: Option.flatMap(before, Struct.get('route')),
                 },
@@ -168,14 +168,14 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         const absent = Record.filter(stored, (control, locator) => !Record.has(shapes, locator) && !moved.has(locator) && !Option.exists(control.retired, (under) => !recent.includes(under)));
         const subject = Element.Condition.matchOrElse({ value: ({ _tag, at }) => ({ _tag, at }) }, ({ _tag }) => ({ _tag }));
         const missed = Record.map(absent, (control, locator) => {
-            const seeded = Option.getOrElse(control.presence, () => ({ with: last.scopes.filter((held) => Equal.equals(held.at, control.tally.last)).flatMap(Struct.get('atoms')), against: [] }));
+            const seeded = Option.getOrElse(control.presence, () => ({ with: last.scopes.filter((held) => Equal.equals(held.at, control.stats.last)).flatMap(Struct.get('atoms')), against: [] }));
             const explained = Array.isReadonlyArrayNonEmpty(Array.intersection(Array.difference(scope, seeded.with).map(subject), seeded.with.map(subject)));
-            const unexplained = explained ? control.tally.unexplained : Array.take(Array.prepend(control.tally.unexplained, opened), LIMITS.misses);
-            const retiring = !explained && (!Equal.equals(control.tally.verified, build) || (!control.tally.persistent && unexplained.length >= LIMITS.misses && Array.dedupe(unexplained).length >= LIMITS.epochs));
+            const unexplained = explained ? control.stats.unexplained : Array.take(Array.prepend(control.stats.unexplained, opened), LIMITS.misses);
+            const retiring = !explained && (!Equal.equals(control.stats.verified, build) || (!control.stats.persistent && unexplained.length >= LIMITS.misses && Array.dedupe(unexplained).length >= LIMITS.revisions));
             return Option.isSome(control.retired) || read.truncated
                 ? { control, changes: [] }
                 : {
-                      control: { ...control, presence: Option.some(explained ? { ...seeded, against: Array.union(seeded.against, scope) } : seeded), tally: { ...control.tally, missed: control.tally.missed + 1, unexplained }, retired: Option.filter(build, () => retiring) },
+                      control: { ...control, presence: Option.some(explained ? { ...seeded, against: Array.union(seeded.against, scope) } : seeded), stats: { ...control.stats, missed: control.stats.missed + 1, unexplained }, retired: Option.filter(build, () => retiring) },
                       changes: retiring ? [Change.Gone({ at: locator })] : [],
                   };
         });
@@ -184,14 +184,14 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         const pending = HashSet.fromIterable(
             Record.values(controls)
                 .filter((control) => Option.isNone(control.presence) && Option.isNone(control.retired))
-                .map((control) => control.tally.last),
+                .map((control) => control.stats.last),
         );
         const lead = Option.map(cause, (by) => ({
             ...by,
-            tally: sight(
+            stats: record(
                 Option.map(
                     Array.findFirst(last.openers, (held) => held.container === by.container && held.control === by.control),
-                    Struct.get('tally'),
+                    Struct.get('stats'),
                 ),
             ),
         }));
@@ -203,7 +203,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
                     Array.dedupeWith([...Option.toArray(lead), ...last.openers], (left, right) => left.container === right.container && left.control === right.control),
                     LIMITS.openers,
                 ),
-                tally: sight(Option.map(entry, (held) => held.container.tally)),
+                stats: record(Option.map(entry, (held) => held.container.stats)),
                 scopes: [{ at: read.at, atoms: scope }, ...last.scopes].filter((reading) => HashSet.has(pending, reading.at)),
             },
             controls,
@@ -252,7 +252,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
     prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Action.Route.Kind.Type; readonly outcome: (typeof Action.Outcome.Type)['outcomes'][number] }): InterfaceMap {
         const build = Array.head(this.application.builds);
         const attempt = Result.match(outcome, {
-            onSuccess: ({ proof, route, tried }) => (proof === 'unanswered' || proof === 'exit' || proof === 'standing' || proof === 'posting' ? Option.none() : Option.some({ passed: Option.some<typeof Action.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) })),
+            onSuccess: ({ proof, route, tried }) => (proof === 'unanswered' || proof === 'exit' || proof === 'unchanged' || proof === 'posted' ? Option.none() : Option.some({ passed: Option.some<typeof Action.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) })),
             onFailure: () => Option.some({ passed: Option.none<typeof Action.Route.Kind.Type>(), failed: Array.drop(Action.Route.Kind.literals, Action.Route.Kind.literals.indexOf(from)) }),
         });
         const proven = Option.gen(this, function* () {
@@ -266,7 +266,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         return Option.getOrElse(proven, () => this);
     }
 
-    sight(pointer: (typeof Element.InterfaceTree.Type)['pointer']): InterfaceMap {
+    observePointer(pointer: (typeof Element.InterfaceTree.Type)['pointer']): InterfaceMap {
         const seen = Option.all({
             build: Array.head(this.application.builds),
             tool: Option.fromUndefinedOr(pointer?.tool),
@@ -341,7 +341,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
             }),
             learn: (described: InterfaceDescription) => change((map) => map.learn(described)),
             prove: (proofs: readonly Parameters<InterfaceMap['prove']>[0][]) => change((map) => [undefined, proofs.reduce((proven, proof) => proven.prove(proof), map)] as const),
-            sight: (pointer: (typeof Element.InterfaceTree.Type)['pointer']) => change((map) => [undefined, map.sight(pointer)] as const),
+            observePointer: (pointer: (typeof Element.InterfaceTree.Type)['pointer']) => change((map) => [undefined, map.observePointer(pointer)] as const),
         };
     });
     static readonly layer = (folder: string) =>

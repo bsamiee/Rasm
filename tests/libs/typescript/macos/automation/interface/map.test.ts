@@ -242,7 +242,7 @@ const toolbar = (current: string, [rectangle, pen]: readonly [{ readonly label: 
     });
 const optionLabels = ({ containers }: InterfaceDescription) => Array.flatMap(containers, ({ controls }) => Array.flatMap(controls, ({ options = [] }) => Array.map(options, ({ label }) => label)));
 const optionFacts = ({ containers }: InterfaceDescription) => Array.flatMap(containers, ({ controls }) => Array.flatMap(controls, ({ options = [] }) => Array.map(options, (option) => Struct.omit(option, ['locator']))));
-const stored = (locator: string) => Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT body ->> '$.container.tally.last' AS last FROM containers WHERE locator = ${locator}`);
+const stored = (locator: string) => Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT body ->> '$.container.stats.last' AS last FROM containers WHERE locator = ${locator}`);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -264,14 +264,14 @@ describe(InterfaceMap, () => {
                 for (const read of world.readings) {
                     const [before, after] = [held(read, key), held(read + 1, key)];
                     if (before !== undefined && Option.isSome(before.retired) && world.present(read, index)) {
-                        assert.isTrue(after !== undefined && Option.isNone(after.retired) && after.tally.persistent, `${key} shown after retirement returns persistent`);
+                        assert.isTrue(after !== undefined && Option.isNone(after.retired) && after.stats.persistent, `${key} shown after retirement returns persistent`);
                         assert.isTrue(
                             states[read + 1]?.[0].some((change) => change._tag === 'Appeared' && change.at === key),
                             `${key} appears again on its return`,
                         );
                     }
-                    if (before?.tally.persistent === true && Option.isNone(before.retired) && after !== undefined && Option.isSome(after.retired)) {
-                        assert.isFalse(Option.contains(before.tally.verified, world.build(read)), `${key} held persistent retires only on a build it was not seen in`);
+                    if (before?.stats.persistent === true && Option.isNone(before.retired) && after !== undefined && Option.isSome(after.retired)) {
+                        assert.isFalse(Option.contains(before.stats.verified, world.build(read)), `${key} held persistent retires only on a build it was not seen in`);
                     }
                 }
             };
@@ -292,7 +292,7 @@ describe(InterfaceMap, () => {
                     }
                 }
                 if (condition === 'Always' && entry !== undefined) {
-                    assert.strictEqual(entry.tally.seen, epochs, `${key} is seen once per epoch it showed in`);
+                    assert.strictEqual(entry.stats.seen, epochs, `${key} is seen once per revision it showed in`);
                 }
                 if (world.present(final, index)) {
                     assert.isTrue(live, `${key} shown last is held live`);
@@ -313,7 +313,7 @@ describe(InterfaceMap, () => {
                 const [changes, twice] = once.fold(again, world.user);
                 assert.deepStrictEqual(changes, [], 'a menu level read twice in one opening changes nothing');
                 assert.deepStrictEqual(Record.keys(twice.containers).toSorted(), Record.keys(once.containers).toSorted(), 'a menu level read twice stores one structure');
-                assert.deepStrictEqual(Record.map(twice.containers[MENU]?.controls ?? {}, Struct.omit(['tally'])), Record.map(once.containers[MENU]?.controls ?? {}, Struct.omit(['tally'])), 'a second read keeps every item as the first stored it');
+                assert.deepStrictEqual(Record.map(twice.containers[MENU]?.controls ?? {}, Struct.omit(['stats'])), Record.map(once.containers[MENU]?.controls ?? {}, Struct.omit(['stats'])), 'a second read keeps every item as the first stored it');
                 return read === 0 ? twice.fold(opening, world.user)[1] : twice;
             }, last);
             const items = leveled.containers[MENU]?.controls ?? {};
@@ -321,7 +321,7 @@ describe(InterfaceMap, () => {
             assert.deepStrictEqual(items[RECENT]?.label, Option.some({ text: 'Recent' }), 'a label reads back as it was stored');
             assert.deepStrictEqual(items[CLOSE]?.separated, Option.some(true), 'a separator mark is stored');
             assert.deepStrictEqual(items[CLOSE_ALL]?.alternate, Option.some(CLOSE), 'an alternate names the item it shares a place with');
-            assert.strictEqual(leveled.containers[MENU]?.container.tally.seen, new Set(world.readings.map(world.opener)).size, 'a menu level is seen once per opening');
+            assert.strictEqual(leveled.containers[MENU]?.container.stats.seen, new Set(world.readings.map(world.opener)).size, 'a menu level is seen once per opening');
         }),
         { arbitrary: { seed: 2026, runs: 300 } },
     );
@@ -454,12 +454,12 @@ describe(InterfaceMap, () => {
         }),
     );
     it.effect(
-        'learns no route from a step whose Accessibility call went unanswered, whose instance exited, or whose surface already stood',
+        'learns no route from a step whose Accessibility call went unanswered, whose instance exited, or whose state was unchanged',
         Effect.fnUntraced(function* () {
             const observed = yield* newDocument;
             const read = observed.reduce((map, each) => map.fold(each, OWNER)[1], InterfaceMap.empty);
             const at = { container: DIALOG, control: UNITS };
-            const unproven = (['unanswered', 'exit', 'standing'] as const).map((proof) => read.prove({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [] }) }));
+            const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.prove({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [] }) }));
             assert.deepStrictEqual(unproven, [read, read, read]);
         }),
     );
@@ -608,7 +608,7 @@ describe(InterfaceMap, () => {
             const layout = yield* Effect.fromOption(Array.head(yield* newDocument));
             const read = [0, 1, 0, 1].reduce((map, opening, minute) => map.fold({ ...layout, container: DOCUMENT, opened: DateTime.add(layout.at, { minutes: opening }), at: DateTime.add(layout.at, { minutes: minute }) }, OWNER)[1], InterfaceMap.empty);
             const entry = yield* Effect.fromNullishOr(read.containers[DOCUMENT]);
-            assert.deepStrictEqual({ container: entry.container.tally.seen, control: entry.controls[NEW]?.tally.seen }, { container: 2, control: 2 });
+            assert.deepStrictEqual({ container: entry.container.stats.seen, control: entry.controls[NEW]?.stats.seen }, { container: 2, control: 2 });
         }),
     );
 });

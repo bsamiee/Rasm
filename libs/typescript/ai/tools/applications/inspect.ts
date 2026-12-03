@@ -55,7 +55,7 @@ const Inspect = {
         );
         const resolve = (at: string | undefined) => Result.transposeMapOption(Option.fromUndefinedOr(at), (given) => InterfaceIndex.resolve(read, given));
         const [scope, start] = yield* Effect.fromResult(Result.all([resolve(within), resolve(after)]));
-        const shelved = scope.pipe(
+        const rememberedContainer = scope.pipe(
             Option.flatMap((node) => (node.live && node.element._tag === 'control' ? Option.some(node.element) : Option.none())),
             Option.filter(({ opens }) => opens !== undefined && !Option.exists(InterfaceIndex.get(read, opens), ({ element }) => element.ref === opens)),
             Option.flatMap(({ locator }) => read.map.level(locator)),
@@ -65,7 +65,7 @@ const Inspect = {
             Option.flatMap((node) => (node.live && node.element._tag === 'control' ? Option.fromUndefinedOr(node.element.index) : Option.none())),
             Option.match({ onNone: () => 0, onSome: Number.increment }),
         );
-        const reading = Option.filter(scope, () => Option.isNone(shelved)).pipe(
+        const reading = Option.filter(scope, () => Option.isNone(rememberedContainer)).pipe(
             Option.flatMap((node): Option.Option<typeof Element.ReadScope.Type> =>
                 Match.value(node).pipe(
                     Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element }) => Option.some({ _tag: 'rows' as const, ref: element.ref, from: offset, count: Tools.rows })),
@@ -83,7 +83,7 @@ const Inspect = {
         );
         const menu = Option.filter(level, () => Option.exists(reading, Element.ReadScope.isAnyOf(['menu']))).pipe(Option.flatMap((held) => Option.flatMap(Array.head(held.tree.elements), ({ ref }) => InterfaceIndex.get(held, ref))));
         const page = Option.filter(reading, Element.ReadScope.isAnyOf(['rows']));
-        const at = Option.firstSomeOf([shelved, menu, scope]);
+        const at = Option.firstSomeOf([rememberedContainer, menu, scope]);
         const resume = Option.isSome(page) ? Option.none() : start;
         const pages = yield* Effect.when(InterfaceIndex.fill(target), Effect.succeed(Option.isSome(searched) && Option.isNone(scope) && !unopened));
         const unread = Option.getOrElse(pages, () => []).flatMap(({ token, count, read: fetched }) => {

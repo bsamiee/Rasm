@@ -7,12 +7,12 @@ import { InterfaceDescription } from '#/interface/description';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Tally = Schema.Struct({
+const Stats = Schema.Struct({
     seen: Schema.Natural,
     missed: Schema.Natural,
     first: Schema.DateTimeUtcFromString,
     last: Schema.DateTimeUtcFromString,
-    epoch: Schema.DateTimeUtcFromString,
+    revision: Schema.DateTimeUtcFromString,
     since: Schema.OptionFromOptionalKey(Schema.String),
     verified: Schema.OptionFromOptionalKey(Schema.String),
     persistent: Schema.Boolean,
@@ -22,8 +22,8 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
     Schema.Struct({
         container: Schema.Struct({
             ...Struct.pick(Element.Observation.fields, ['kind', 'title', 'modal', 'layer', 'size', 'default', 'cancel', 'close']),
-            openers: Schema.Array(Schema.Struct({ ...Element.Opener.fields, tally: Tally })),
-            tally: Tally,
+            openers: Schema.Array(Schema.Struct({ ...Element.Opener.fields, stats: Stats })),
+            stats: Stats,
             scopes: Schema.Array(Schema.Struct({ at: Schema.DateTimeUtcFromString, atoms })),
         }),
         controls: Schema.Record(
@@ -34,7 +34,7 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
                 frame: Schema.OptionFromOptionalKey(Element.Frame),
                 value: Schema.OptionFromOptionalKey(Element.Value),
                 presence: Schema.OptionFromOptionalKey(Schema.Struct({ with: atoms, against: atoms })),
-                tally: Tally,
+                stats: Stats,
                 retired: Schema.OptionFromOptionalKey(Schema.String),
                 route: Schema.OptionFromOptionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), passed: Schema.OptionFromOptionalKey(Action.Route.Kind), failed: Schema.Array(Action.Route.Kind) })),
             }),

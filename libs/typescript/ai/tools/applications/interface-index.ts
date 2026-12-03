@@ -134,17 +134,17 @@ const remember = Function.memoize((read: InterfaceIndex) => {
     const lead = (locator: string, seen: HashSet.HashSet<string>): readonly string[] =>
         Option.gen(function* () {
             const { container } = yield* Record.get(containers, locator);
-            const openers = Array.sortWith(container.openers, ({ tally }) => tally.first, DateTime.Order);
+            const openers = Array.sortWith(container.openers, ({ stats }) => stats.first, DateTime.Order);
             const from = yield* Array.findFirst(openers, (opener) => !HashSet.has(seen, opener.container));
             const held = yield* Record.get(containers, from.container);
             return [...lead(from.container, HashSet.add(seen, from.container)), ...Option.toArray(Option.flatMap(held.container.title, label)), ...lineage(held.controls, Option.some(from.control), HashSet.empty())];
         }).pipe(Option.getOrElse(Array.empty<string>));
-    const listed = Array.sortWith(Record.toEntries(containers), ([, entry]) => entry.container.tally.first, DateTime.Order).flatMap(([locator, entry]): readonly Extract<Node, { readonly live: false }>[] => {
+    const listed = Array.sortWith(Record.toEntries(containers), ([, entry]) => entry.container.stats.first, DateTime.Order).flatMap(([locator, entry]): readonly Extract<Node, { readonly live: false }>[] => {
         const container = { ...entry.container, _tag: 'container' as const, locator };
         const led = lead(locator, HashSet.make(locator));
         const title = Option.orElse(Option.flatMap(entry.container.title, label), () => (Array.isReadonlyArrayEmpty(led) ? Option.some<string>(entry.container.kind) : Option.none()));
         const traced = trace(led, title);
-        const controls = Array.sortWith(Record.toEntries(entry.controls), ([, control]) => control.tally.first, DateTime.Order).filter(([, control]) => Option.isNone(control.retired));
+        const controls = Array.sortWith(Record.toEntries(entry.controls), ([, control]) => control.stats.first, DateTime.Order).filter(([, control]) => Option.isNone(control.retired));
         return [
             { ...traced, live: false, element: container, containers: [container], token: traced.path, value: Option.none() },
             ...controls.map(([at, control]) => {
@@ -201,8 +201,8 @@ const seek = (read: InterfaceIndex, at: string, recalled: Option.Option<ReturnTy
             return Match.value({ exact: Option.filter(held, ({ token }) => Option.contains(token, at)), lapsed }).pipe(
                 Match.when({ exact: Option.isSome }, ({ exact }) => Result.succeed(exact.value)),
                 Match.when({ lapsed: Option.isSome }, ({ lapsed: lost }) => {
-                    const sat = Array.lastNonEmpty(lost.value.node.containers);
-                    return Result.fromOption(Array.head(again), () => refuse(read, at, sat.locator, caption(sat.kind, label(sat.title), Option.some(sat.ref))));
+                    const container = Array.lastNonEmpty(lost.value.node.containers);
+                    return Result.fromOption(Array.head(again), () => refuse(read, at, container.locator, caption(container.kind, label(container.title), Option.some(container.ref))));
                 }),
                 Match.orElse(() => miss('reference', Option.toArray(held))),
             );
@@ -353,7 +353,7 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
     const linked = Option.filter(client, () => whole || Option.isSome(within));
     const scopes: readonly (typeof Element.ReadScope.Type)[] = [...(whole || Option.isNone(linked) ? [scope] : []), ...(whole ? [{ _tag: 'menus' as const }] : [])];
     const known = Option.getOrUndefined(Option.map(map.known, (verified) => ({ known: verified })));
-    const trees = yield* Effect.forEach(scopes, (each) => server.model({ instance: live.instance, scope: each, ...(each._tag === 'application' ? known : {}) }), { concurrency: 'unbounded' });
+    const trees = yield* Effect.forEach(scopes, (each) => server.interface({ instance: live.instance, scope: each, ...(each._tag === 'application' ? known : {}) }), { concurrency: 'unbounded' });
     const accessible = Option.getOrElse(Array.head(trees), (): typeof Element.InterfaceTree.Type => ({ sequence: Option.match(last, { onNone: () => 0, onSome: (held) => held.tree.sequence }), elements: [] }));
     const described = yield* Effect.transposeOption(Option.map(linked, (from) => from.describe(Option.match(within, { onNone: () => ({}), onSome: (at) => ({ within: at }) }))));
     const { model: composed, routes } = yield* Option.match(described, {
@@ -365,7 +365,7 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
             ),
     });
     yield* Effect.when(
-        maps.use(live, ({ sight }) => sight(composed.pointer)),
+        maps.use(live, ({ observePointer }) => observePointer(composed.pointer)),
         Effect.succeed(whole),
     );
     const menus = Array.drop(trees, 1).flatMap(Struct.get('elements'));
@@ -407,13 +407,13 @@ const fill = Effect.fnUntraced(function* (target: Current) {
 const reach = Effect.fnUntraced(function* (target: Current, at: string) {
     const held = yield* lastOf(target.live.instance);
     const shown = Option.flatMap(held, (last) => Option.filter(Result.getSuccess(resolve(last, at)), ({ live }) => live));
-    const sat = Option.flatMap(held, (last) =>
+    const container = Option.flatMap(held, (last) =>
         Option.map(
             Option.flatMap(parse(at), (ref) => HashMap.get(last.left, ref)),
             ({ node }) => ({ last, ref: Array.lastNonEmpty(node.containers).ref }),
         ),
     );
-    const again = Option.match(sat, {
+    const again = Option.match(container, {
         onNone: () => Effect.map(scan(target, APPLICATION), (now) => now.held),
         onSome: ({ last, ref }) =>
             Effect.catchIf(

@@ -151,7 +151,9 @@ const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeo
         const numbers = windows(each.state).flatMap((shown) => (shown.document === id ? [shown.number] : []));
         return Array.isReadonlyArrayNonEmpty(numbers) ? Result.succeed({ each, numbers }) : Result.failVoid;
     });
-    yield* Effect.when(new Cause.NoSuchElementError(`document ${id}: shown in no window`), Effect.succeed(Array.isReadonlyArrayEmpty(showing)));
+    if (Array.isReadonlyArrayEmpty(showing)) {
+        return yield* new Cause.NoSuchElementError(`document ${id}: shown in no window`);
+    }
     yield* Target.hold(showing.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
     const drawn = yield* Effect.forEach(showing, ({ each, numbers }) => Effect.map(capture(each, { _tag: 'windows', numbers }, mode), Array.prepend<Parameters<typeof present>[0][number]>({ line: new Row({ head: [each.name ?? each.identifier] }) })), { concurrency: 'unbounded' });
     return drawn.flat();
