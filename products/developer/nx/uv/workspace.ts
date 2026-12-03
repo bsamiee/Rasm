@@ -39,7 +39,7 @@ const Patterns = Schema.Struct({
     ),
 });
 const Patterned = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
-const GroupEntries = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey);
+const GroupEntries = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.optionalKey);
 const Node = Schema.Struct({
     name: Schema.optionalKey(Schema.String),
     version: Schema.optionalKey(Schema.String),
