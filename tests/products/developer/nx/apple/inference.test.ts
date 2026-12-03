@@ -294,7 +294,7 @@ describe('Xcode projects and their shared schemes', () => {
         const { runs } = await targetOptions(Run, graph, 'Viewer', 'install--xcodebuild');
         const [tool, ...install] = runs[0] ?? [];
 
-        expect({ invocations: runs.length, tool, landed: settings(workspace, install).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 2, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
+        expect({ invocations: runs.length, tool, landed: settings(workspace, install).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
     });
 
     it('installs the application through the run executor into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ fixture: { root, graph, workspace }, onTestFinished }) => {
