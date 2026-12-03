@@ -53,6 +53,7 @@ describe('workspace root', () => {
 describe('override rows', () => {
     it.for([
         { case: 'the nx field of a package.json', file: 'lib/package.json', stated: { name: 'lib', nx: { targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } } },
+        { case: 'a package.json beside the script it runs', file: 'lib/package.json', stated: { name: 'lib', scripts: { 'check--tsc': 'tsc' }, nx: { targets: { 'check--tsc': { dependsOn: ['^build'] } } } } },
         { case: 'a project.json', file: 'lib/project.json', stated: { name: 'lib', targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } },
     ])('hash into the verb target of their project where $case states them', async ({ file, stated }, { workspace }) => {
         const held = { ...repository, 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }', 'lib/stated/one.txt': 'one\n' };

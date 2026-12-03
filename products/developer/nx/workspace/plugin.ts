@@ -1,16 +1,17 @@
 import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { type CreateNodes, createNodesFromFiles, normalizePath, type ProjectConfiguration, readJsonFile, type PostTasksExecution, type PreTasksExecution } from '@nx/devkit';
+import { type CreateNodes, normalizePath, type PostTasksExecution, type PreTasksExecution } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { globbed, inside } from '@rasm/nx/files';
-import { aggregated, aggregates, type Anchor, anchored, EXECUTORS, inferring, joined, type Verbs } from '@rasm/nx/inference';
+import { globbed, within } from '@rasm/nx/files';
+import { aggregated, aggregates, anchored, EXECUTORS, inferring, joined, type Verbs } from '@rasm/nx/inference';
 import { line, run } from '@rasm/nx/runtime';
-import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, String } from 'effect';
+import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, Record, Schema, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { withRunManyOptions } from 'nx/src/command-line/yargs-utils/shared-options';
+import { createNodes as packageNodes } from 'nx/src/plugins/package-json';
+import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
 import { splitArgsIntoNxArgsAndOverrides } from 'nx/src/utils/command-line-utils';
-import type { PackageJson } from 'nx/src/utils/package-json';
 import yargs from 'yargs';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,20 +19,6 @@ import yargs from 'yargs';
 const SERVER = 'NX_SELF_HOSTED_REMOTE_CACHE_SERVER';
 const ANNOTATED = Config.withDefault(Config.Boolean('GITHUB_ACTIONS'), false);
 const MISE = '.config/mise.toml';
-const ACTIONS: Verbs = {
-    upgrade: {
-        jactionlint: {
-            executor: EXECUTORS.upgrade,
-            options: { cwd: '.', commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
-            inputs: ['{projectRoot}/.github/**/*', { externalDependencies: [] }],
-            metadata: {
-                technologies: ['github-actions'],
-                description: 'Moves every external action and reusable workflow the workflows and composite actions of the repository use to its newest release with jactionlint update --apply, keeping commit pins and their version comments',
-                help: { command: 'jactionlint update --help', example: { options: { dryRun: true } } },
-            },
-        },
-    },
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,20 +26,18 @@ const Options = Schema.Struct({ remoteCacheTimeout: Schema.optionalKey(Schema.Du
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
-    const scoped = Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : [];
-    const lock = ['mise', ...scoped, 'lock'];
-    const locking = (...mode: readonly string[]) => [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', ...mode]));
-    const { dir } = posix.parse(MISE);
-    return [
-        MISE,
-        {
+const inferVerbs = (environments: readonly string[], manifests: Array.NonEmptyReadonlyArray<string>): Readonly<Record<string, Verbs>> => {
+    const lock = posix.join(posix.dirname(Array.headNonEmpty(manifests)), 'pixi.lock');
+    const lockAll = ['mise', ...(Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : []), 'lock'];
+    const lockEach = (...mode: readonly string[]) => ({ commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', ...mode])), parallel: false });
+    return {
+        [MISE]: {
             check: {
                 mise: {
                     executor: 'nx:run-commands',
-                    options: { cwd: '.', commands: locking('--check'), parallel: false },
+                    options: lockEach('--check'),
                     cache: true,
-                    inputs: [...['mise*.toml', 'mise*.lock', 'mise/locks/**/*'].map((files) => posix.join('{workspaceRoot}', dir, files)), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }, { externalDependencies: [] }],
+                    inputs: [...['mise*.toml', 'mise*.lock', 'mise/locks/**/*'].map((files) => posix.join('{workspaceRoot}', posix.dirname(MISE), files)), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }, { externalDependencies: [] }],
                     metadata: {
                         description: `Reports a tool row of ${MISE} or of an environment config beside it that its lock lacks for a locked platform, with mise lock --check under no environment and under each environment holding a lock`,
                         help: { command: 'mise lock --help', example: { args: ['--check'] } },
@@ -62,7 +47,7 @@ const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
             fix: {
                 mise: {
                     executor: 'nx:run-commands',
-                    options: { cwd: '.', commands: locking(), parallel: false },
+                    options: lockEach(),
                     inputs: [{ externalDependencies: [] }],
                     metadata: {
                         description: `Writes the lock rows check--mise reports missing, every locked platform of each tool row of ${MISE} and of the environment configs beside it, with mise lock under no environment and under each environment holding a lock, moving no pinned version`,
@@ -102,10 +87,7 @@ const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
                 mise: {
                     executor: EXECUTORS.upgrade,
                     dependsOn: [{ projects: '*', target: 'upgrade--!(mise)', params: 'forward' }],
-                    options: {
-                        cwd: '.',
-                        commands: [['mise', 'upgrade'], [...lock, '--bump'], lock].map((apply) => ({ apply, preview: [...apply, '--dry-run'] })),
-                    },
+                    options: { commands: [['mise', 'upgrade'], [...lockAll, '--bump'], lockAll].map((apply) => ({ apply, preview: [...apply, '--dry-run'] })) },
                     inputs: [{ externalDependencies: [] }],
                     metadata: {
                         description: `Moves every tool row of ${MISE} to its newest release with mise upgrade, then moves every row of its lock and of each environment lock beside it with mise lock --bump, rows this host installs none of included, and locks the rows that read a version from a lock that moved with mise lock, once every other upgrade target ran`,
@@ -114,14 +96,21 @@ const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
                 },
             },
         },
-    ];
-};
-
-const PIXI = (manifests: Array.NonEmptyReadonlyArray<string>): readonly [string, Verbs] => {
-    const lock = posix.join(posix.dirname(Array.headNonEmpty(manifests)), 'pixi.lock');
-    return [
-        lock,
-        {
+        '.github/workflows': {
+            upgrade: {
+                jactionlint: {
+                    executor: EXECUTORS.upgrade,
+                    options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
+                    inputs: ['{projectRoot}/.github/**/*', { externalDependencies: [] }],
+                    metadata: {
+                        technologies: ['github-actions'],
+                        description: 'Moves every external action and reusable workflow the workflows and composite actions of the repository use to its newest release with jactionlint update --apply, keeping commit pins and their version comments',
+                        help: { command: 'jactionlint update --help', example: { options: { dryRun: true } } },
+                    },
+                },
+            },
+        },
+        [lock]: {
             clean: {
                 pixi: {
                     configurations: { cache: { commands: [['pixi', 'clean']] } },
@@ -135,7 +124,7 @@ const PIXI = (manifests: Array.NonEmptyReadonlyArray<string>): readonly [string,
             upgrade: {
                 pixi: {
                     executor: EXECUTORS.upgrade,
-                    options: { cwd: '.', commands: [{ apply: ['pixi', 'update'], preview: ['pixi', 'update', '--dry-run'] }] },
+                    options: { commands: [{ apply: ['pixi', 'update'], preview: ['pixi', 'update', '--dry-run'] }] },
                     inputs: [...[...manifests, lock].map((file) => posix.join('{workspaceRoot}', file)), { externalDependencies: [] }],
                     metadata: {
                         technologies: ['pixi'],
@@ -145,26 +134,8 @@ const PIXI = (manifests: Array.NonEmptyReadonlyArray<string>): readonly [string,
                 },
             },
         },
-    ];
+    };
 };
-
-const workspace = Effect.fnUntraced(function* (files: readonly string[], anchor: Anchor) {
-    const { dir, name } = posix.parse(MISE);
-    const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), globbed(anchor.workspaceRoot, [posix.join(dir, `${name}.*.lock`)])]);
-    const pixi = pipe(
-        manifest,
-        Option.match({ onNone: () => Array.map(['pixi.toml', 'pyproject.toml'] as const, (file) => join(anchor.workspaceRoot, file)), onSome: (at) => Array.of(resolve(anchor.workspaceRoot, at)) }),
-        Option.liftPredicate(Array.every(inside(anchor.workspaceRoot))),
-        Option.map(Array.map((at) => normalizePath(relative(anchor.workspaceRoot, at)))),
-    );
-    const environments = Array.sort(
-        locks.map((file) => posix.basename(file, '.lock').slice(name.length + 1)),
-        String.Order,
-    );
-    const held = yield* Effect.filter([ROOT(environments), ['.github/workflows', ACTIONS], ...Option.toArray(Option.map(pixi, PIXI))] as const, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
-    const verbs = held.reduce<Verbs>((all, [, more]) => joined(all, more), {});
-    return files.filter((file) => file === 'package.json' && !Record.isEmptyRecord(verbs)).map((file) => [file, { projects: { '.': { targets: aggregated(verbs, 'mise', anchor) } } }] as const);
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -172,15 +143,18 @@ const createNodes: CreateNodes = [
     '**/{package,project}.json',
     inferring(Options, run, function* (files, settings, context) {
         const { workspaceRoot } = context;
-        const anchor = anchored(workspaceRoot);
-        const own = yield* workspace(files, anchor);
-        const stated = (file: string) => (posix.basename(file) === 'project.json' ? readJsonFile<ProjectConfiguration>(join(workspaceRoot, file)).targets : readJsonFile<PackageJson>(join(workspaceRoot, file)).nx?.targets);
-        const overridden = (file: string) => {
-            const targets = aggregates(stated(file) ?? {});
-            return Record.isEmptyRecord(targets) ? {} : { projects: { [posix.dirname(file)]: { targets } } };
-        };
-        const held = files.filter((file) => anchor.holds(posix.dirname(file)));
-        return [...(yield* Effect.promise(() => createNodesFromFiles(overridden, held, settings, context))), ...own];
+        const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), globbed(workspaceRoot, [posix.join(posix.dirname(MISE), 'mise.*.lock')])]);
+        const manifests = Option.match(manifest, { onNone: () => Array.make('pixi.toml', 'pyproject.toml'), onSome: (at) => Array.of(normalizePath(relative(workspaceRoot, resolve(workspaceRoot, at)))) });
+        const environments = locks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
+        const verbs = Record.filter(inferVerbs(environments, manifests), (_, at) => within(at));
+        const held = yield* Effect.filter(Record.toEntries(verbs), ([at]) => fs.exists(join(workspaceRoot, at)));
+        const targets = aggregated(held.map(([, tools]) => tools).reduce<Verbs>(joined, {}), 'mise', anchored(workspaceRoot));
+        const projects = files.filter((file) => posix.basename(file) === 'project.json');
+        const overrides = yield* Effect.promise(() => Promise.all([packageNodes[1](files, settings, context), ProjectJsonProjectsPlugin.createNodes?.[1](projects, settings, context) ?? []]));
+        return [
+            ...overrides.flat().map(([file, { projects: rows = {} }]) => [file, { projects: Record.map(rows, (project) => ({ targets: aggregates(project.targets ?? {}) })) }] as const),
+            ...files.filter((file) => file === 'package.json' && Array.isReadonlyArrayNonEmpty(held)).map((file) => [file, { projects: { '.': { targets } } }] as const),
+        ];
     }),
 ];
 
