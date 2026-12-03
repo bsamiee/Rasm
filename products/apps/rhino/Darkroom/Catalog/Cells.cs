@@ -11,12 +11,6 @@ namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct CellMeans;
-
-internal readonly record struct MosaicCells;
-
-internal readonly record struct GlyphRanks;
-
 [SmartEnum<string>]
 internal sealed partial class Separation {
     public static readonly Separation Mono = new("mono");
@@ -30,7 +24,7 @@ internal sealed partial class MosaicCell {
     public static readonly MosaicCell Square = new("square", static (state, input, context) =>
         state.Size.Pixels(context.Extent) switch {
             var cell => CellGrid.Fit(context.Extent, cell, cell).Means(input)
-                .Map(PixelPass (means) => new PixelPass.Kernel(new PixelKernel<MosaicCells>(default), [input, means], context.Extent)),
+                .Map(PixelPass (means) => new PixelPass.Kernel(PixelKernel.Named(typeof(Mosaic).Assembly, "mosaic_cells"), [input, means], context.Extent)),
         });
     public static readonly MosaicCell Cellular = new("cellular", static (state, input, context) =>
         (VoronoiNoise.TryCreate(
@@ -38,7 +32,7 @@ internal sealed partial class MosaicCell {
             ? new NoiseBasis.Voronoi(noise)
             : Fin.Fail<NoiseBasis>(fault)).Map(PixelPass (sites) => new PixelPass.Kernel(
             new PixelKernel<MosaicSites>(new MosaicSites {
-                Pitch = (float)state.Size.Pixels(context.Extent), Cells = sites.Parameters, Seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 4u).Parameters,
+                Pitch = (float)state.Size.Pixels(context.Extent), Cells = sites.Parameters, Seed = NoiseStream.Mosaic.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))).Parameters,
             }),
             [input], context.Extent)));
 
@@ -88,7 +82,7 @@ internal sealed record Halftone(
         HalftoneScreen.Key, 1f, new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), BlendingMode.Normal);
 
     public static Fin<Option<PixelPass>> Pass(Halftone state, PixelPass input, PassContext context) =>
-        from inks in RampLight.Table(RampLight.Lights(state.KeyColor.Cons(state.Paper.ToSeq()), context.Working), context)
+        from inks in RampTables.Table(RampTables.Lights(state.KeyColor.Cons(state.Paper.ToSeq()), context.Working), context)
         let pitch = state.Size.Pixels(context.Extent)
         select state.Mode.Mixed(
             input,
@@ -131,17 +125,17 @@ internal sealed record GlyphCells(
         let rows = (glyphs.Elements.Count + glyphs.Columns - 1) / glyphs.Columns
         from grid in PixelExtent.Validated(glyphs.Columns * glyphs.Side, rows * glyphs.Side)
         from row in PixelExtent.Validated(glyphs.Elements.Count, 1)
-        from colors in RampLight.Table(RampLight.Lights([state.Text, state.Background], context.Working), context)
+        from colors in RampTables.Table(RampTables.Lights([state.Text, state.Background], context.Working), context)
         from means in CellGrid.Fit(context.Extent, glyphs.Cell, glyphs.Cell).Means(input)
         let atlas = new PixelPass.Generated(grid, glyphs)
         from inked in new CellGrid(glyphs.Columns, rows).Means(atlas)
-        let ranks = new PixelPass.Kernel(new PixelKernel<GlyphRanks>(default), [inked], row)
+        let ranks = new PixelPass.Kernel(PixelKernel.Named(typeof(GlyphCells).Assembly, "glyph_ranks"), [inked], row)
         select state.Mode.Mixed(
             input,
             new PixelPass.Kernel(
                 new PixelKernel<GlyphTiles>(new GlyphTiles {
                     Luminance = context.Working.Luminance, Coloring = state.Coloring.Code, Saturation = state.Saturation, Jitter = state.Jitter, Columns = (uint)glyphs.Columns,
-                    Seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 5u).Parameters,
+                    Seed = NoiseStream.GlyphCells.Seed(state.Seed, state.Hold.Period(state.Timing.At(context))).Parameters,
                 }),
                 [input, atlas, means, ranks, colors], context.Extent),
             1f, []);
@@ -152,6 +146,6 @@ internal sealed record GlyphCells(
 internal static class CellGrids {
     extension(CellGrid grid) {
         public Fin<PixelPass> Means(PixelPass input) =>
-            PixelExtent.Validated((int)grid.Columns, (int)grid.Rows).Map(PixelPass (cells) => new PixelPass.Kernel(new PixelKernel<CellMeans>(default), [input], cells));
+            PixelExtent.Validated((int)grid.Columns, (int)grid.Rows).Map(PixelPass (cells) => new PixelPass.Kernel(PixelKernel.Named(typeof(CellGrids).Assembly, "cell_means"), [input], cells));
     }
 }

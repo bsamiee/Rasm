@@ -8,6 +8,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Metal;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Render.Settings;
@@ -109,7 +110,8 @@ internal sealed partial class TargetFile {
         from planes in channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome)
             .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Encoding)).As()
         from document in ImageFile.Document.From(
-            target.ColorDepth, beauty.Encoding, new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true).Cons(planes), static (pass, size) => pass.Unassociated(size))
+            target.ColorDepth, beauty.Encoding, new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true).Cons(planes),
+            static (pass, size) => PassEncoder.Rendered(new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()), size))
         select (ImageFile)document;
 
     private static IO<DocumentLayer> Layer(RhinoDoc doc, SaveSource source, SavedChannel channel, PixelFrame frame, Option<ColorEncoding> encoding) =>
@@ -138,20 +140,21 @@ internal sealed record OutputTarget(TargetFile FileFormat, bool Alpha, OutputDep
     }
 }
 
-internal sealed record OutputBook(Lst<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
+internal sealed record OutputCapture(Lst<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
 
     // --- [STATE]
 
-    private static readonly DictionaryCodec<OutputBook> Codec = ArchivableDictionaries.Json(nameof(OutputBook), 6, Some(new RecordUpgrade<OutputBook>(static stored =>
-        from book in ArchivableDictionaries.Json<JsonObject>(nameof(OutputBook), 5).Decode(stored)
-        from read in ArchivableDictionaries.Decoded(nameof(OutputBook), () => {
-            foreach (JsonObject target in toSeq((book[nameof(Targets)] as JsonArray)?.OfType<JsonObject>()))
-                OutputTarget.Upgrade(target);
-            return book.Deserialize<OutputBook>(ArchivableDictionaries.Options);
-        })
-        select read)));
+    private static readonly DictionaryCodec<OutputCapture> Codec = ArchivableDictionaries.Json(nameof(OutputCapture), 7, Some(new RecordUpgrade<OutputCapture>(static stored =>
+        ArchivableDictionaries.Json<OutputCapture>("OutputBook", 6).Decode(stored)
+        | (from capture in ArchivableDictionaries.Json<JsonObject>("OutputBook", 5).Decode(stored)
+           from read in ArchivableDictionaries.Decoded(nameof(OutputCapture), () => {
+               foreach (JsonObject target in toSeq((capture[nameof(Targets)] as JsonArray)?.OfType<JsonObject>()))
+                   OutputTarget.Upgrade(target);
+               return capture.Deserialize<OutputCapture>(ArchivableDictionaries.Options);
+           })
+           select read))));
 
-    public static OutputBook Empty { get; } = new([OutputTarget.Default], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
+    public static OutputCapture Empty { get; } = new([OutputTarget.Default], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
 
     // --- [NAMES]
 
@@ -167,7 +170,7 @@ internal sealed record OutputBook(Lst<OutputTarget> Targets, OutputFolder Folder
 
     // --- [ARCHIVES]
 
-    public static IO<OutputBook> Read(RhinoDoc doc) =>
+    public static IO<OutputCapture> Read(RhinoDoc doc) =>
         ArchivableDictionaries.Read(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), Codec).Map(static stored => stored.IfNone(Empty));
 
     public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), Codec, this);

@@ -7,6 +7,36 @@ using UnitsNet;
 
 namespace Darkroom.Catalog;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum NoiseStream : uint {
+    FilmGrain = 0u,
+    SensorNoise = 1u,
+    VideoSync = 2u,
+    Glitch = 3u,
+    Mosaic = 4u,
+    GlyphCells = 5u,
+    FilmMarks = 6u,
+    FilmFlicker = 7u,
+    WaveWarp = 8u,
+    Turbulence = 9u,
+    Glass = 10u,
+    CameraShake = 11u,
+    NoiseTexture = 12u,
+    Fog = 13u,
+    Starfield = 14u,
+    ParticleField = 15u,
+    Shapes = 16u,
+    Lightning = 17u,
+    Grid = 18u,
+    LensFlare = 19u,
+    LightRays = 20u,
+    StarGlare = 21u,
+    FilmWeave = 22u,
+    VideoNoise = 23u,
+    VideoSnow = 24u,
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 internal static class ReferenceFrame {
@@ -77,6 +107,12 @@ internal static class OptionalLengths {
         public float Share => length.Map(static held => (float)held).IfNone(0f);
 
         public double Pixels(PixelExtent extent) => length.Map(held => held.Pixels(extent)).IfNone(0d);
+    }
+}
+
+internal static class NoiseStreams {
+    extension(NoiseStream stream) {
+        public HashSeed Seed(int seed, uint shot = 0u) => new(seed, shot, (uint)stream);
     }
 }
 

@@ -22,7 +22,7 @@ internal sealed record PointCells(ShortSideLength Spacing, float Density, float 
 
     public double Reach => (double)(float)Spacing * Size * Largest;
 
-    public static Fin<PixelPass> Quadrature => KernelTables.Data([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
+    public static PixelTable Quadrature { get; } = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
 
     public CellParameters Parameters =>
         new() { Spacing = Spacing, Density = Density, Size = Size, Variation = Variation, Spread = Spread, Softness = Softness, Randomness = Randomness, Largest = Largest, Disc = Disc };
@@ -105,25 +105,28 @@ internal sealed record ParticleField(
 
     public static Fin<Option<PixelPass>> Pass(ParticleField state, PixelPass input, PassContext context) =>
         state.Cells.Empty || state.Layers < 1 || state.Aperture.Obstruction is 1d || (!state.Covering && state.Radiance.IsNone) ? Option<PixelPass>.None
-            : from colors in RampLight.Of(state.Colors, context.Working)
-              from coating in RampLight.Of(state.Coating, context.Working)
-              from table in RampLight.Table([.. colors.Samples, .. coating.Samples, .. state.Emission.Glow(context.Working).Samples], context)
-              from rule in KernelTables.Data(toSeq(Enumerable.Range(0, context.Integration.Order)).Map(node =>
-                  new Vector4((float)context.Integration.GetAbscissa(node), (float)context.Integration.GetWeight(node), 0f, 0f)))
-              from quadrature in PointCells.Quadrature
+            : from colors in RampTables.Of(state.Colors, context.Working)
+              from coating in RampTables.Of(state.Coating, context.Working)
+              from table in RampTables.Table([.. colors.Samples, .. coating.Samples, .. state.Emission.Glow(context.Working).Samples], context)
+              let rule = PixelTable.Row(toSeq(Enumerable.Range(0, context.Integration.Order)).Map(node =>
+                  new Vector4((float)context.Integration.GetAbscissa(node), (float)context.Integration.GetWeight(node), 0f, 0f)).AsSpan())
               let particles = state.Parameters(context)
               let lattices = toSeq(Enumerable.Range(0, state.Layers)).Bind(layer => state.Lattice(layer, context)).Strict()
-              from lattice in KernelTables.Data(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)))
+              let lattice = PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
               from extent in PixelExtent.Validated(
                   int.CreateSaturating(lattices.Fold(0d, static (width, held) => width + ((double)held.Window.Z * held.Window.W))), ((context.Extent.Height - 1) / Band) + 1)
               from order in SortOrder.Keyed.Validated(0, @descending: true)
               let motes = new PixelPass.Sorted(
                   new PixelPass.Kernel(
-                      new PixelKernel<MoteField>(new MoteField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }) { Taps = lattices.Count },
-                      [lattice], extent),
+                      new PixelKernel<DustField>(new DustField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }) {
+                          Taps = lattices.Count, Tables = [lattice],
+                      },
+                      [], extent),
                   order)
-              let layer = new PixelKernel<ParticleLayer>(new ParticleLayer { Particles = particles }) { Taps = (long)extent.Width * (context.Integration.Order + 1) }
-              select Some(state.Layer.Over(input, new PixelPass.Kernel(layer, [motes, lattice, table, rule, quadrature], context.Extent)));
+              let layer = new PixelKernel<ParticleLayer>(new ParticleLayer { Particles = particles }) {
+                  Taps = (long)extent.Width * (context.Integration.Order + 1), Tables = [lattice, rule, PointCells.Quadrature],
+              }
+              select Some(state.Layer.Over(input, new PixelPass.Kernel(layer, [motes, table], context.Extent)));
 
     private ParticleParameters Parameters(PassContext context) =>
         new() {
@@ -131,7 +134,7 @@ internal sealed record ParticleField(
             Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters,
             Cells = Cells.Parameters,
             Iris = Aperture.Parameters,
-            Seed = new HashSeed(Seed, 0u, Stream: 15u).Parameters,
+            Seed = NoiseStream.ParticleField.Seed(Seed).Parameters,
             Velocity = Velocity,
             Time = (float)Timing.At(context).TotalSeconds,
             Shutter = (float)Shutter.TotalSeconds,

@@ -22,7 +22,7 @@ internal abstract partial record LensDirt {
         public static Specks Default { get; } = new(0.2f, ShortSideLength.Create(0.05f * ReferenceFrame.GreaterSide), 0);
 
         public override PixelPass Soil(PixelExtent extent) =>
-            new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, new HashSeed(Seed, 0u, 21u)));
+            new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, NoiseStream.StarGlare.Seed(Seed)));
     }
 }
 
@@ -65,7 +65,7 @@ internal sealed record Halation(float Threshold, float Knee, ShortSideLength Rad
     public static Fin<Option<PixelPass>> Pass(Halation state, PixelPass input, PassContext context) =>
         Glare.Spread(input, state.Threshold, state.Knee,
             light => new PixelPass.Filtered(
-                new PixelPass.Point(light, new ColorTransform.Affine(Matrix4x4.CreateScale(RampLight.Lights([state.Color], context.Working)[0].AsVector3()))),
+                new PixelPass.Point(light, new ColorTransform.Affine(Matrix4x4.CreateScale(RampTables.Lights([state.Color], context.Working)[0].AsVector3()))),
                 new ImageFilter.Gaussian(state.Radius.Pixels(context.Extent) / 3d, WrapMode.Clamp)),
             BlendingMode.Add, 1f, []);
 }
@@ -157,7 +157,7 @@ internal abstract partial record Vignette : IPixelStage<Vignette> {
             natural: static (run, _) => run.Context.Camera.Bind(static camera => camera.Rectilinear)
                 .Map(PixelPass (lens) => new PixelPass.Positional(run.Input, new PositionalOperation.Pull(new SignalLight(Vector4.UnitW, run.Context.Signal.Encode), new PullField.Illumination(lens)))),
             outline: static (run, outline) => Some<PixelPass>(new PixelPass.Positional(run.Input, new PositionalOperation.Pull(
-                RampLight.Light(outline.Pull, run.Context),
+                RampTables.Light(outline.Pull, run.Context),
                 new PullField.Coverage(
                     new DistanceField.Placed(
                         new DistanceField.Box(run.Context.Extent.Point(new Vector2(outline.Width, outline.Height) / 2f), outline.Roundness), run.Context.Extent.Point(new Vector2(0.5f)), Angle.Zero),

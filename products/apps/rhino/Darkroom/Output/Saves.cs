@@ -69,7 +69,7 @@ internal sealed partial class SavedChannel {
     private static SavedChannel Wireframe(RenderWindow.StandardChannels channel) =>
         new(channel, channel.ToString(), None, associated: true, static (name, plane, _, _) => Seq(new ExrLayer<PixelPass>(name, plane, ExrChannels.Rgba)));
 
-    private static Vector3 Light(Color color) => RampLight.Lights([new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B)], ChainScene.Working.Gamut)[0].AsVector3();
+    private static Vector3 Light(Color color) => RampTables.Lights([new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B)], ChainScene.Working.Gamut)[0].AsVector3();
 
     // --- [PLANES]
 
@@ -101,7 +101,7 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
 
     public IO<PixelFrame> Linear =>
         from read in Read(RenderWindow.StandardChannels.RGBA)
-        from straight in new PixelPass.Data(new ImageSource.Frame(read)).Unassociated(read.Size)
+        from straight in PassEncoder.Rendered(new PixelPass.Positional(new PixelPass.Data(new ImageSource.Frame(read)), new PositionalOperation.Unpremultiply()), read.Size)
         from placed in IO.lift(Placed(straight))
         select placed;
 
@@ -140,11 +140,11 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
     // --- [WRITES]
 
     public IO<Seq<(OutputName Name, OutputPath Path)>> Saved(RhinoDoc doc, TimeProvider clock) =>
-        from book in OutputBook.Read(doc)
-        let named = book.Names([])
-        from placed in Destinations.Resolve(doc, book.Folder, book.Stem, book.Overwrite, OutputConvention.Default, named.Map(static held => held.Name))
+        from capture in OutputCapture.Read(doc)
+        let named = capture.Names([])
+        from placed in Destinations.Resolve(doc, capture.Folder, capture.Stem, capture.Overwrite, OutputConvention.Default, named.Map(static held => held.Name))
         from metadata in Metadata(doc, clock)
-        from written in named.Zip(placed).TraverseM(pair => pair.First.Target.FileFormat.Write(doc, this, pair.First.Target, metadata, pair.Second.Path, book.Overwrite)).As()
+        from written in named.Zip(placed).TraverseM(pair => pair.First.Target.FileFormat.Write(doc, this, pair.First.Target, metadata, pair.Second.Path, capture.Overwrite)).As()
         select placed;
 
     public static IO<FileMetadata> Metadata(RhinoDoc doc, TimeProvider clock) =>

@@ -5,10 +5,6 @@ using Rhino.Render;
 
 namespace Darkroom.Chain;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal readonly record struct UnitNormals;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class GuideRoles {
@@ -28,7 +24,7 @@ internal static class GuideRoles {
             role.Switch(
                 (Plane: plane, Extent: extent, Meters: meters),
                 depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Kernel(new PixelKernel<DepthMeters>(new DepthMeters { Meters = scale }), [held.Plane], held.Extent)).IfNone(held.Plane),
-                normal: static held => new PixelPass.Kernel(new PixelKernel<UnitNormals>(default), [held.Plane], held.Extent),
+                normal: static held => new PixelPass.Kernel(PixelKernel.Named(typeof(GuideRoles).Assembly, "unit_normals"), [held.Plane], held.Extent),
                 albedo: static held => held.Plane,
                 objectId: static held => held.Plane,
                 materialId: static held => held.Plane);

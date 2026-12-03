@@ -78,7 +78,7 @@ internal sealed record EdgeDetect(
             : Some(state.Rendering.Render(state, context, input, state.Operator.Detected(input, state.Source.Plane(context.Working), state.Softening.Pixels(context.Extent))));
 
     public PixelPass Stroked(PassContext context, PixelPass input, PixelPass edges, Unicolour ground, float floor) =>
-        Contours.Lines(input, edges, Threshold, (float)Width.Pixels(context.Extent), RampLight.Light(Line, context), RampLight.Light(ground, context), floor, Mode);
+        Contours.Lines(input, edges, Threshold, (float)Width.Pixels(context.Extent), RampTables.Light(Line, context), RampTables.Light(ground, context), floor, Mode);
 }
 
 internal sealed record ContourStroke(ShortSideLength Width, Unicolour Color) {
@@ -119,13 +119,13 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
          select (Depth: depth, Sources: sources))
         .Traverse(drawn =>
             from taper in state.TaperNear.Traverse(near =>
-                from ramp in RampLight.Of(state.TaperRamp, context.Working)
+                from ramp in RampTables.Of(state.TaperRamp, context.Working)
                 from table in KernelTables.Data(toSeq(ramp.Samples))
                 select (near.Meters.ToDouble(), table)).As()
             from lines in toSeq(LineClass.Items).Traverse(line => line.Stroke(state) switch {
                 var stroke => ContourWidth.Of(stroke.Width.Pixels(context.Extent), stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
                     .Map(width => new ContourLine(
-                        drawn.Sources.Filter(source => source.Line == line).Map(static source => source.Mark), line.Alignment(state), width, RampLight.Light(stroke.Color, context))),
+                        drawn.Sources.Filter(source => source.Line == line).Map(static source => source.Mark), line.Alignment(state), width, RampTables.Light(stroke.Color, context))),
             }).As()
-            select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.Outlines(drawn.Depth, lines.Filter(static line => !line.Sources.IsEmpty), state.Paper.Map(paper => RampLight.Light(paper, context)), state.Mode))).As();
+            select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.Outlines(drawn.Depth, lines.Filter(static line => !line.Sources.IsEmpty), state.Paper.Map(paper => RampTables.Light(paper, context)), state.Mode))).As();
 }

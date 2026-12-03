@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Catalog;
 using Darkroom.Chain;
-using Darkroom.Review;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -38,23 +37,23 @@ internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceD
     public static ReferenceChoice Default { get; } = new(ReferencePreset.Softbox, Distribution: None, Seed: 0);
 }
 
-internal sealed record OutputEdit(OutputBook Book, int Current) {
-    private Option<OutputTarget> Target => toSeq(Book.Targets).At(Current);
+internal sealed record OutputEdit(OutputCapture Capture, int Current) {
+    private Option<OutputTarget> Target => toSeq(Capture.Targets).At(Current);
 
-    public Seq<OptionSpec<StageStep<OutputEdit, OutputBook>>> Options(RhinoDoc doc, StageTransitions<OutputEdit, OutputBook> transitions) =>
+    public Seq<OptionSpec<StageStep<OutputEdit, OutputCapture>>> Options(RhinoDoc doc, StageTransitions<OutputEdit, OutputCapture> transitions) =>
         [
             OptionSpecs.Of("Add", OptionType.List(toSeq(TargetFile.Items), static file => file.Key), TargetFile.Png, file =>
-                transitions.Advance(new OutputEdit(Book with { Targets = Book.Targets.Add(OutputTarget.Default.Retyped(file)) }, Book.Targets.Count))),
-            Exports.Literal(doc, "Folder", Book.Folder.ToValue(), text => OutputFolder.Validated(text).Map(held => this with { Book = Book with { Folder = held } }), transitions),
-            Exports.Literal(doc, nameof(Stem), Book.Stem.ToValue(), text => Stem.Validated(text).Map(held => this with { Book = Book with { Stem = held } }), transitions),
-            OptionSpecs.Of(nameof(Book.Overwrite), OptionType.Toggle(LabelPair.NoYes), Book.Overwrite, overwrite => transitions.Advance(this with { Book = Book with { Overwrite = overwrite } })),
-            .. Book.Targets.IsEmpty ? [] : Seq(OptionSpecs.Of(nameof(Target), OptionType.Integer(1, Book.Targets.Count), Current + 1, index => transitions.Advance(this with { Current = index - 1 }))),
+                transitions.Advance(new OutputEdit(Capture with { Targets = Capture.Targets.Add(OutputTarget.Default.Retyped(file)) }, Capture.Targets.Count))),
+            Exports.Literal(doc, "Folder", Capture.Folder.ToValue(), text => OutputFolder.Validated(text).Map(held => this with { Capture = Capture with { Folder = held } }), transitions),
+            Exports.Literal(doc, nameof(Stem), Capture.Stem.ToValue(), text => Stem.Validated(text).Map(held => this with { Capture = Capture with { Stem = held } }), transitions),
+            OptionSpecs.Of(nameof(Capture.Overwrite), OptionType.Toggle(LabelPair.NoYes), Capture.Overwrite, overwrite => transitions.Advance(this with { Capture = Capture with { Overwrite = overwrite } })),
+            .. Capture.Targets.IsEmpty ? [] : Seq(OptionSpecs.Of(nameof(Target), OptionType.Integer(1, Capture.Targets.Count), Current + 1, index => transitions.Advance(this with { Current = index - 1 }))),
             .. Target.ToSeq().Bind(target => Targeted(target, transitions)),
         ];
 
-    private Seq<OptionSpec<StageStep<OutputEdit, OutputBook>>> Targeted(OutputTarget target, StageTransitions<OutputEdit, OutputBook> transitions) =>
+    private Seq<OptionSpec<StageStep<OutputEdit, OutputCapture>>> Targeted(OutputTarget target, StageTransitions<OutputEdit, OutputCapture> transitions) =>
         [
-            OptionSpecs.Plain("Remove", None, hidden: false, _ => transitions.Advance(new OutputEdit(Book with { Targets = Book.Targets.RemoveAt(Current) }, int.Max(Current - 1, 0)))),
+            OptionSpecs.Plain("Remove", None, hidden: false, _ => transitions.Advance(new OutputEdit(Capture with { Targets = Capture.Targets.RemoveAt(Current) }, int.Max(Current - 1, 0)))),
             OptionSpecs.Of(nameof(target.FileFormat), OptionType.List(toSeq(TargetFile.Items), static file => file.Key), target.FileFormat, file => Edited(transitions, target.Retyped(file))),
             OptionSpecs.Of(nameof(target.Alpha), OptionType.Toggle(LabelPair.NoYes), target.Alpha, alpha => Edited(transitions, target with { Alpha = alpha })),
             OptionSpecs.Of(nameof(target.ColorDepth), OptionType.List(target.FileFormat.Depths, static depth => depth.Key), target.ColorDepth, depth => Edited(transitions, target with { ColorDepth = depth })),
@@ -67,8 +66,8 @@ internal sealed record OutputEdit(OutputBook Book, int Current) {
             OptionSpecs.Of(nameof(target.Quality), OptionType.Integer(1, 100), target.Quality, quality => Edited(transitions, target with { Quality = quality })),
         ];
 
-    private IO<StageStep<OutputEdit, OutputBook>> Edited(StageTransitions<OutputEdit, OutputBook> transitions, OutputTarget target) =>
-        transitions.Advance(this with { Book = Book with { Targets = Book.Targets.SetItem(Current, target) } });
+    private IO<StageStep<OutputEdit, OutputCapture>> Edited(StageTransitions<OutputEdit, OutputCapture> transitions, OutputTarget target) =>
+        transitions.Advance(this with { Capture = Capture with { Targets = Capture.Targets.SetItem(Current, target) } });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -82,7 +81,7 @@ internal static class Exports {
         new CommandDefinition<CommandInput.Run>("DarkroomExportStMap", new CommandInput.Run(static (doc, _, _) => Exported(doc, StMap))),
         new CommandDefinition<CommandInput.Run>("DarkroomExportReference", new CommandInput.Run(static (doc, _, _) => Exported(doc, Reference))),
         new CommandDefinition<CommandInput.Run>("DarkroomFalseColorLegend", new CommandInput.Run(static (doc, _, _) => Legend(doc))),
-        new CommandDefinition<CommandInput.Run>("DarkroomOutput", new CommandInput.Run(static (doc, _, _) => Booked(doc))),
+        new CommandDefinition<CommandInput.Run>("DarkroomOutput", new CommandInput.Run(static (doc, _, _) => Captured(doc))),
     ];
 
     // --- [EXPORTS]
@@ -140,7 +139,7 @@ internal static class Exports {
                 OptionSpecs.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => transitions.Advance(choice with { Seed = seed })),
             ],
         }))
-        from pass in IO.lift(chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting).Pass(extent, chosen.Seed))
+        let pass = chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting).Pass(extent, chosen.Seed)
         from frame in PassEncoder.Rendered(pass, extent)
         let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, OutputTarget.Default.Codec, Some(ChainScene.Working.Gamut), Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
@@ -161,12 +160,12 @@ internal static class Exports {
             RhinoApp.WriteLine(LocalText.Of("{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnUiThread()
         select printed;
 
-    // --- [BOOK]
+    // --- [CAPTURE]
 
-    private static IO<Unit> Booked(RhinoDoc doc) =>
-        from book in OutputBook.Read(doc)
-        from edited in Getters.Stages<OutputEdit, OutputBook>(new OutputEdit(book, 0), (edit, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<OutputEdit, OutputBook>>("Output targets") {
-            Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<OutputEdit, OutputBook>>(None, transitions.Done(edit.Book))) },
+    private static IO<Unit> Captured(RhinoDoc doc) =>
+        from capture in OutputCapture.Read(doc)
+        from edited in Getters.Stages<OutputEdit, OutputCapture>(new OutputEdit(capture, 0), (edit, transitions) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<OutputEdit, OutputCapture>>("Output targets") {
+            Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<OutputEdit, OutputCapture>>(None, transitions.Done(edit.Capture))) },
             Options = edit.Options(doc, transitions),
         }))
         from written in edited.Written(doc)

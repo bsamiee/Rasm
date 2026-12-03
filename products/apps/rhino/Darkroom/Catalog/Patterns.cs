@@ -12,10 +12,6 @@ namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct CornerColors;
-
-internal readonly record struct RampTotals;
-
 [SmartEnum<string>]
 internal sealed partial class GradientKind {
     public static readonly GradientKind Linear = new("linear");
@@ -39,7 +35,7 @@ internal sealed record GradientFill(GradientKind Kind, FieldPlacement Placement,
     public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(1f / 2f), Presets.Grayscale, GeneratedLayer.Default);
 
     public static Fin<Option<PixelPass>> Pass(GradientFill state, PixelPass input, PassContext context) =>
-        from colors in RampLight.Integral(state.Colors, context.Working)
+        from colors in RampTables.Integral(state.Colors, context.Working)
         from sums in RampBlocks.Summed(colors, None, context)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<RampGradient>(new RampGradient { Frame = state.Placement.Frame(context.Extent), Extent = new Vector2(state.Width, state.Height), Kind = state.Kind.Code }),
@@ -54,8 +50,8 @@ internal sealed record CornerGradient(
         new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), GeneratedLayer.Default);
 
     public static Fin<Option<PixelPass>> Pass(CornerGradient state, PixelPass input, PassContext context) =>
-        RampLight.Table(RampLight.Lights([state.TopLeft, state.TopRight, state.BottomRight, state.BottomLeft], context.Working), context)
-            .Map(colors => Some(state.Layer.Over(input, new PixelPass.Kernel(new PixelKernel<CornerColors>(default), [colors], context.Extent))));
+        RampTables.Table(RampTables.Lights([state.TopLeft, state.TopRight, state.BottomRight, state.BottomLeft], context.Working), context)
+            .Map(colors => Some(state.Layer.Over(input, new PixelPass.Kernel(PixelKernel.Named(typeof(CornerGradient).Assembly, "corner_colors"), [colors], context.Extent))));
 }
 
 internal sealed record Grid(
@@ -72,13 +68,13 @@ internal sealed record Grid(
     };
 
     public static Fin<Option<PixelPass>> Pass(Grid state, PixelPass input, PassContext context) =>
-        from colors in RampLight.Table(RampLight.Lights([state.LineColor, state.CellColor, state.AlternateColor], context.Working), context)
+        from colors in RampTables.Table(RampTables.Lights([state.LineColor, state.CellColor, state.AlternateColor], context.Working), context)
         let lattice = new BrickPattern(
             state.Cell, state.Cell * state.Aspect, state.Offset, 2, 1f, 0, state.LineWidth.Share, state.Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<GridLayer>(new GridLayer {
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream: 18u).Parameters,
+                Seed = NoiseStream.Grid.Seed(state.Seed).Parameters,
                 Pattern = state.Pattern.Code,
                 RowHeight = lattice.RowHeight,
                 BrickWidth = lattice.BrickWidth,
@@ -98,7 +94,7 @@ internal sealed record Stripes(
     public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, Presets.Grayscale, GeneratedLayer.Default, Timing.Default);
 
     public static Fin<Option<PixelPass>> Pass(Stripes state, PixelPass input, PassContext context) =>
-        from colors in RampLight.Levels(state.Colors, context.Working)
+        from colors in RampTables.Levels(state.Colors, context.Working)
         from sums in RampBlocks.Summed(colors, Some(state.Profile), context)
         let start = state.Phase + ((double)state.Speed * (float)state.Timing.At(context).TotalSeconds)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
@@ -115,13 +111,13 @@ internal static class RampBlocks {
     private const int Groups = 8;
 
     public static Fin<Seq<PixelPass>> Summed(ColorRamp ramp, Option<WaveProfile> profile, PassContext context) =>
-        from table in RampLight.Table(ramp.Samples, context)
+        from table in RampTables.Table(ramp.Samples, context)
         from extent in PixelExtent.Validated(Bins, ramp.Samples.Length / Bins)
         from blocks in PixelExtent.Validated(Groups, extent.Height / Groups)
         let bins = new PixelPass.Kernel(
             new PixelKernel<RampBins>(new RampBins { HasProfile = profile.IsSome.Flag, Profile = profile.Map(static wave => wave.Code).IfNone(default(WaveProfileCode)), Offset = ramp.Sampling.Offset }),
             [table], extent)
         let within = new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true))
-        let totals = new PixelPass.Kernel(new PixelKernel<RampTotals>(default), [bins, within], blocks)
+        let totals = new PixelPass.Kernel(PixelKernel.Named(typeof(RampBlocks).Assembly, "ramp_totals"), [bins, within], blocks)
         select Seq<PixelPass>(bins, within, totals, new PixelPass.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false)));
 }

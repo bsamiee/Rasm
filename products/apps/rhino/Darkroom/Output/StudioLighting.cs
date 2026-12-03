@@ -1,10 +1,9 @@
 using System.Numerics;
-using Darkroom.Catalog;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Random;
 using Rasm.Imaging.Pixels;
 
-namespace Darkroom.Review;
+namespace Darkroom.Output;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,13 +37,14 @@ internal sealed record ReferenceLighting {
     public float Blinds { get; init; }
     public int Dapples { get; init; }
 
-    public Fin<PixelPass> Pass(PixelExtent extent, int seed) {
+    public PixelPass Pass(PixelExtent extent, int seed) {
         Xoshiro256StarStar random = new(seed, threadSafe: false);
         Seq<Highlight> highlights = Highlights + toSeq(Range(0, Dapples)).Map(_ => new Highlight(
             new Vector2(random.Uniform(-1d, 1d), random.Uniform(-1d, 1d)), random.Uniform(8d, 22d), random.Uniform(0.3d, 0.8d), Tint)).Strict();
-        return KernelTables.Data([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero])
-            .Map(PixelPass (table) => new PixelPass.Kernel(
-                new PixelKernel<ReferenceScene>(new ReferenceScene { Tint = Tint, Level = Level, Gradient = Gradient, Rim = Rim, Vignette = Vignette, Blinds = Blinds, Highlights = (uint)highlights.Count }), [table], extent));
+        PixelTable table = PixelTable.Row([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero]);
+        return new PixelPass.Kernel(
+            new PixelKernel<ReferenceScene>(new ReferenceScene { Tint = Tint, Level = Level, Gradient = Gradient, Rim = Rim, Vignette = Vignette, Blinds = Blinds, Highlights = (uint)highlights.Count }) { Tables = [table] },
+            [], extent);
     }
 }
 

@@ -88,13 +88,13 @@ internal static partial class Dispatch {
 
     private static IO<Unit> Edited(RhinoDoc doc) =>
         from listed in QueueState.Read(doc).Bind(Shown)
-        from book in OutputBook.Read(doc)
+        from capture in OutputCapture.Read(doc)
         from settings in QueueSettings.Read
         let targets = Seq<QueueTarget>(
             new QueueTarget.Local(),
-            new QueueTarget.Packaged(QueueTarget.Jobs(book.Folder), book.Stem, PackageUse.JobFile),
-            new QueueTarget.Packaged(QueueTarget.Jobs(book.Folder), book.Stem, PackageUse.Handoff),
-            new QueueTarget.Flamenco(QueueTarget.Jobs(book.Folder), book.Stem, settings.Flamenco))
+            new QueueTarget.Packaged(QueueTarget.Jobs(capture.Folder), capture.Stem, PackageUse.JobFile),
+            new QueueTarget.Packaged(QueueTarget.Jobs(capture.Folder), capture.Stem, PackageUse.Handoff),
+            new QueueTarget.Flamenco(QueueTarget.Jobs(capture.Folder), capture.Stem, settings.Flamenco))
         from send in Getters.Stages<QueueRequest, IO<Unit>>(QueueRequest.Default, (request, transitions) =>
             Getters.Choice(doc, new GetterRequest<GetOption, StageStep<QueueRequest, IO<Unit>>>("Add or send render queue entries") {
                 Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<QueueRequest, IO<Unit>>>(None, transitions.Done(IO.pure(unit)))) },
@@ -158,10 +158,10 @@ internal static partial class Dispatch {
             () => EnvIO.New(token: environment.Token, syncContext: environment.SyncContext),
             scope => (from context in QueueContext.Open
                       from queue in QueueState.Read(doc)
-                      from book in OutputBook.Read(doc)
+                      from capture in OutputCapture.Read(doc)
                       from settings in Products.Acquired(RenderSettingsSources.Snapshot(doc))
                       from saved in IO.lift(() => Conversions.Present(doc.Path))
-                      from plan in IO.lift(QueuePlan.Of(book, saved, settings, toSeq(queue.Entries).Filter(static entry => entry.Renders)))
+                      from plan in IO.lift(QueuePlan.Of(capture, saved, settings, toSeq(queue.Entries).Filter(static entry => entry.Renders)))
                       from resumed in resume ? QueueProgress.Read(context.Record).Map(static prior => prior.Filter(static record => !record.Succeeded)) : IO.pure(Option<QueueProgress>.None)
                       from stamp in IO.lift(() => context.Clock.ToZonedClock().GetCurrentLocalDateTime())
                       from check in Preflight.Check(context, doc, plan, target).OnUiThread()

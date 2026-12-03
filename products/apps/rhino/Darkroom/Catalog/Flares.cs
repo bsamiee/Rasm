@@ -51,8 +51,6 @@ internal sealed record LensFlare(
     Seq<RampStop> RingColors, ShortSideLength RingRadius, ShortSideLength RingWidth, ShortSideLength RingSoftness, float RingMagnification,
     Seq<RampStop> GhostColors, ShortSideLength GhostSize, int GhostCount, float GhostFirst, float GhostLast, float GhostVariation, float GhostSoftness,
     Iris Aperture, float Fringe, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<LensFlare> {
-    private const uint Stream = 19u;
-
     private static readonly ShortSideLength SourceRadius = ShortSideLength.Create(0.2f * 0.3f / 2f * ReferenceFrame.GreaterSide);
 
     public Option<float> Hotspot { get; init; }
@@ -73,13 +71,13 @@ internal sealed record LensFlare(
         Hotspot = 0f, Starburst = 0f, Bar = 0f, Ring = 0f, Ghosts = 0f,
     };
 
-    public static LensFlare NachoLens { get; } = Default with { Aperture = Iris.Create(3, 0.179d, 0.332d, 0d, 1d), Fringe = -0.1f };
+    public static LensFlare TriangleLens { get; } = Default with { Aperture = Iris.Create(3, 0.179d, 0.332d, 0d, 1d), Fringe = -0.1f };
     public static LensFlare RingLens { get; } = Default with { Aperture = Iris.Create(6, 0d, 0.796d, 0.902d, 1d), Fringe = 0.189f };
     public static LensFlare HexLens { get; } = Default with { Aperture = Iris.Create(6, 0d, 0d, 0.902d, 1d), Fringe = 0.052f };
     public static LensFlare RoundLens { get; } = Default with { Aperture = Iris.Create(16, 0d, 1d, 0d, 1d), Fringe = 0.012f };
 
     public static Seq<(string Name, Func<LensFlare, LensFlare> Look)> Looks { get; } = [
-        (nameof(NachoLens), static _ => NachoLens), (nameof(RingLens), static _ => RingLens), (nameof(HexLens), static _ => HexLens), (nameof(RoundLens), static _ => RoundLens)];
+        (nameof(TriangleLens), static _ => TriangleLens), (nameof(RingLens), static _ => RingLens), (nameof(HexLens), static _ => HexLens), (nameof(RoundLens), static _ => RoundLens)];
 
     public static Seq<GuideRole> Guides(LensFlare state) => state.Source.Guides;
 
@@ -89,12 +87,12 @@ internal sealed record LensFlare(
             : Option<PixelPass>.None;
 
     private Fin<PixelPass> Layered(PixelPass input, AnchorParameters anchor, Option<PixelPass> depth, PassContext context) =>
-        from hotspot in RampLight.Of(HotspotColors, context.Working)
-        from starburst in RampLight.Of(StarburstColors, context.Working)
-        from bar in RampLight.Of(BarColors, context.Working)
-        from ring in RampLight.Of(RingColors, context.Working)
-        from ghosts in RampLight.Of(GhostColors, context.Working)
-        from table in RampLight.Table([.. hotspot.Samples, .. starburst.Samples, .. bar.Samples, .. ring.Samples, .. ghosts.Samples], context)
+        from hotspot in RampTables.Of(HotspotColors, context.Working)
+        from starburst in RampTables.Of(StarburstColors, context.Working)
+        from bar in RampTables.Of(BarColors, context.Working)
+        from ring in RampTables.Of(RingColors, context.Working)
+        from ghosts in RampTables.Of(GhostColors, context.Working)
+        from table in RampTables.Table([.. hotspot.Samples, .. starburst.Samples, .. bar.Samples, .. ring.Samples, .. ghosts.Samples], context)
         from visibility in depth.Match(Some: guide => Seen(anchor, guide, context), None: static () => KernelTables.Data([new Vector4(1f, 0f, 0f, 1f)]))
         select Layer.Over(input, new PixelPass.Kernel(new PixelKernel<FlareLayer>(Parameters(anchor, context)) { Taps = Ghosts.IsSome ? 1L + int.Max(GhostCount, 0) : 1L }, [table, visibility], context.Extent));
 
@@ -110,8 +108,8 @@ internal sealed record LensFlare(
             Anchor = anchor,
             Streaks = Basis.Parameters,
             Iris = Aperture.Parameters,
-            Field = new HashSeed(Seed, 0u, Stream).Parameters,
-            Draws = new HashSeed(Seed, 1u, Stream).Parameters,
+            Field = NoiseStream.LensFlare.Seed(Seed, 0u).Parameters,
+            Draws = NoiseStream.LensFlare.Seed(Seed, 1u).Parameters,
             Frame = FieldPlacement.Default.Frame(context.Extent),
             HotspotGain = Gain(Hotspot),
             HotspotSize = HotspotSize,
@@ -154,7 +152,7 @@ internal sealed record LightRays(
 
     public static Fin<Option<PixelPass>> Pass(LightRays state, PixelPass input, PassContext context) =>
         state.Source.Located(context).Bind(located => located.Traverse(source =>
-            from tint in RampLight.Table(RampLight.Lights([state.Tint], context.Working), context)
+            from tint in RampTables.Table(RampTables.Lights([state.Tint], context.Working), context)
             let rays = state.Marched(new PixelPass.Positional(input, new PositionalOperation.BrightPass(state.Threshold, state.Softness)), tint, source.Anchor, source.Depth, context)
             from spread in Glare.Spread(input, state.Threshold, state.Softness, _ => rays, state.Layer.Mode, 1f,
                 source.Anchor.Projected is 0u ? [] : [new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(rays), Inverted: false)])
@@ -165,7 +163,7 @@ internal sealed record LightRays(
             var reach => new PixelPass.Kernel(
                 new PixelKernel<RayMarch>(new RayMarch {
                     Anchor = anchor,
-                    Seed = new HashSeed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream: 20u).Parameters,
+                    Seed = NoiseStream.LightRays.Seed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds)).Parameters,
                     Reach = reach,
                     Jitter = Jitter,
                     Gain = float.Exp2(Layer.Exposure),

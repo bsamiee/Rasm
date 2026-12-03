@@ -46,7 +46,7 @@ internal sealed record PaletteMapping(Seq<Unicolour> Palette, [property: JsonPro
         Dither.FloydSteinberg, 1f);
 
     public static Fin<Option<PixelPass>> Pass(PaletteMapping state, PixelPass input, PassContext context) =>
-        RampLight.Table(RampLight.Lights(state.Palette, context.Working), context)
+        RampTables.Table(RampTables.Lights(state.Palette, context.Working), context)
             .Map(lights => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Mapped(lights), state.Method, state.DitherStrength))));
 }
 

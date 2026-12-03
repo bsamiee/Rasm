@@ -135,9 +135,9 @@ internal sealed record NoiseTexture(
         (nameof(Vortex), static _ => Vortex), (nameof(Smoke), static _ => Smoke), (nameof(Mist), static _ => Mist)];
 
     public static Fin<Option<PixelPass>> Pass(NoiseTexture state, PixelPass input, PassContext context) =>
-        from colors in RampLight.Of(state.Colors, context.Working)
+        from colors in RampTables.Of(state.Colors, context.Working)
         let glow = state.Incandescence.Map(emission => emission.Glow(context.Working))
-        from table in RampLight.Table([.. colors.Samples, .. glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], context)
+        from table in RampTables.Table([.. colors.Samples, .. glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], context)
         let time = (float)state.Timing.At(context).TotalSeconds
         let vortex = state.VortexShape.IfNone(VortexField.Default)
         let envelope = state.Envelope.IfNone(FieldEnvelope.Default)
@@ -146,7 +146,7 @@ internal sealed record NoiseTexture(
                 Noise = state.Noise.Parameters(time),
                 WarpBasis = (state.Noise with { Basis = state.WarpBasis }).Parameters(time),
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream: 12u).Parameters,
+                Seed = NoiseStream.NoiseTexture.Seed(state.Seed).Parameters,
                 Colors = (uint)colors.Samples.Length,
                 Warp = state.Warp,
                 HasVortexShape = state.VortexShape.IsSome.Flag,

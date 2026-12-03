@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "Lighting.h"
+#include "StudioLighting.h"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

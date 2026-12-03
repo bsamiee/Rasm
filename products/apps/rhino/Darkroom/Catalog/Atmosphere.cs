@@ -34,7 +34,7 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
     public static Seq<GuideRole> Guides(Fog state) => state.Attenuation.IsSome ? [GuideRole.Depth] : [];
 
     public static Fin<Option<PixelPass>> Pass(Fog state, PixelPass input, PassContext context) =>
-        from colors in RampLight.Of(state.Colors, context.Working)
+        from colors in RampTables.Of(state.Colors, context.Working)
         from layer in state.Attenuation.Match(
             Some: attenuation => (from camera in context.Camera
                                   from depth in context.Guide(GuideRole.Depth)
@@ -44,12 +44,12 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
         select layer.Map(PixelPass (held) => state.Layer.Over(input, Diffused(state, input, held, context), state.Amount));
 
     private static Fin<PixelPass> Scattered(Fog state, ColorRamp colors, Projection lens, PixelPass depth, Length attenuation, PassContext context) =>
-        RampLight.Table(colors.Samples, context).Map(PixelPass (table) => new PixelPass.Kernel(
+        RampTables.Table(colors.Samples, context).Map(PixelPass (table) => new PixelPass.Kernel(
             new PixelKernel<FogLayer>(new FogLayer {
                 Lens = lens.Parameters,
                 Noise = state.Noise.Parameters((float)state.Timing.At(context).TotalSeconds),
                 Frame = FieldPlacement.Default.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream: 13u).Parameters,
+                Seed = NoiseStream.Fog.Seed(state.Seed).Parameters,
                 Start = (float)state.Start.Meters,
                 Attenuation = (float)attenuation.Meters,
                 Cutoff = state.Cutoff.Map(static cutoff => (float)cutoff.Meters).IfNone(float.PositiveInfinity),
@@ -58,7 +58,7 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
             [table, depth], context.Extent));
 
     private static Fin<PixelPass> Veil(ColorRamp colors, PassContext context) =>
-        RampLight.Associated([colors.Samples[^1]], context).Map(PixelPass (texel) => new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)));
+        RampTables.Associated([colors.Samples[^1]], context).Map(PixelPass (texel) => new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)));
 
     private static PixelPass Diffused(Fog state, PixelPass input, PixelPass layer, PassContext context) =>
         state.Diffusion.Match(
@@ -76,9 +76,9 @@ internal sealed record Starfield(
         0.5f, Presets.Grayscale, 0f, GeneratedLayer.Added, 0, Timing.Default);
 
     public static Fin<Option<PixelPass>> Pass(Starfield state, PixelPass input, PassContext context) =>
-        from stars in RampLight.Of(state.StarColors, context.Working)
-        from clouds in RampLight.Of(state.NebulaColors, context.Working)
-        from table in RampLight.Table([.. stars.Samples, .. clouds.Samples], context)
+        from stars in RampTables.Of(state.StarColors, context.Working)
+        from clouds in RampTables.Of(state.NebulaColors, context.Working)
+        from table in RampTables.Table([.. stars.Samples, .. clouds.Samples], context)
         let time = (float)state.Timing.At(context).TotalSeconds
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<StarfieldLayer>(new StarfieldLayer {
@@ -86,7 +86,7 @@ internal sealed record Starfield(
                 Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters,
                 Nebula = state.Nebula.Parameters(time),
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream: 14u).Parameters,
+                Seed = NoiseStream.Starfield.Seed(state.Seed).Parameters,
                 StarColors = (uint)stars.Samples.Length,
                 StarScale = state.StarScale,
                 StarRadius = state.StarRadius,

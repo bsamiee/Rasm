@@ -59,7 +59,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
 
     private static IO<Disk> Measured(RhinoDoc doc, QueuePlan plan, QueueTarget target) =>
         from saved in IO.lift(() => Conversions.Present(doc.Path))
-        from output in plan.Book.Folder.Of(saved)
+        from output in plan.Capture.Folder.Of(saved)
             .Traverse(folder => target.RendersHere ? Volume.Of(folder).Map(static volume => Some(volume)) : IO.pure(Option<Volume>.None))
             .As()
         from package in target.Package.Traverse(package => package.Folder.Of(saved).Traverse(Volume.Of).As()).As()

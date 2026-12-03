@@ -162,9 +162,9 @@ inline auto mote_near(constant ParticleParameters& particles,
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void mote_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void dust_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                            metal::texture2d<float, metal::access::read> lattices [[texture(1)]],
-                           constant MoteField& parameters [[buffer(0)]],
+                           constant DustField& parameters [[buffer(0)]],
                            constant GridOrigin& origin [[buffer(1)]],
                            const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
@@ -185,8 +185,8 @@ inline auto mote_near(constant ParticleParameters& particles,
 
 [[kernel]] void particle_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                                metal::texture2d<float, metal::access::read> motes [[texture(1)]],
-                               metal::texture2d<float, metal::access::read> lattices [[texture(2)]],
-                               metal::texture2d<float, metal::access::read> table [[texture(3)]],
+                               metal::texture2d<float, metal::access::read> table [[texture(2)]],
+                               metal::texture2d<float, metal::access::read> lattices [[texture(3)]],
                                metal::texture2d<float, metal::access::read> rule [[texture(4)]],
                                metal::texture2d<float, metal::access::read> quadrature [[texture(5)]],
                                constant ParticleLayer& parameters [[buffer(0)]],

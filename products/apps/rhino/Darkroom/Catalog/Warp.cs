@@ -65,7 +65,7 @@ internal sealed record WaveWarp(
             : Displacement.Wave.Validated(
                     state.Profile, state.Count, (state.MinWavelength, state.MaxWavelength), (state.MinAmplitude, state.MaxAmplitude), state.Amount,
                     (float)state.Direction.Radians, (float)state.Spread.Radians, (float)state.Phase.Revolutions - (state.Rate * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds),
-                    state.Front.Ring.Map(turn => (turn, state.Radius)), new HashSeed(state.Seed, 0u, 8u))
+                    state.Front.Ring.Map(turn => (turn, state.Radius)), NoiseStream.WaveWarp.Seed(state.Seed))
                 .Map(waves => Some(state.Resampling.Displaced(input, waves, state.Center)));
 }
 
@@ -80,7 +80,7 @@ internal sealed record Turbulence(
             : Some(state.Resampling.Displaced(
                 input, new Displacement.Turbulence(
                     new NoiseSource(state.Basis, state.ScaleX, state.ScaleY, 0f, 0f, state.Rate), state.Amount, (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
-                    new HashSeed(state.Seed, 0u, 9u)),
+                    NoiseStream.Turbulence.Seed(state.Seed)),
                 new Vector2(0.5f)));
 }
 
@@ -127,7 +127,7 @@ internal sealed record Glass(
             ? None
             : Some(state.Texture.Pass(
                 input, context.Extent, state.Scale, state.Strength, state.Smoothness, state.Blur, (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
-                new HashSeed(state.Seed, 0u, 10u), state.Resampling.Sampling, state.Resampling.Wrap));
+                NoiseStream.Glass.Seed(state.Seed), state.Resampling.Sampling, state.Resampling.Wrap));
 
     private bool Flat => this is { Strength: 0f, Blur.IsNone: true };
 }
@@ -240,7 +240,7 @@ internal sealed record ShutterMotion(Shake Shake, Duration Shutter, float Positi
     public static ShutterMotion Default { get; } = new(Shake.Default, Duration.Zero, 0.5f);
 
     public Fin<Func<double, WarpSample>> Path(Pose motion, Matrix3x2 placed, Resampling resampling, PassContext context) =>
-        PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, new HashSeed(Shake.Seed, 0u, 11u)).Map(shake =>
+        PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseStream.CameraShake.Seed(Shake.Seed)).Map(shake =>
             (Func<double, WarpSample>)(time => ((float)time - Position) switch {
                 var share => motion.Partial(share).Inverse switch {
                     var moved => new WarpSample(

@@ -44,11 +44,11 @@ typedef struct ParticleParameters {
     uint32_t Covering;
 } ParticleParameters;
 
-typedef struct MoteField {
+typedef struct DustField {
     ParticleParameters Particles;
     uint32_t Width;
     uint32_t Height;
-} MoteField;
+} DustField;
 
 typedef struct ParticleLayer {
     ParticleParameters Particles;

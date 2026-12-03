@@ -3,7 +3,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.Metal;
 
 namespace Darkroom.Chain;
 
@@ -41,13 +40,4 @@ internal sealed record PassContext(
     public Option<PixelPass> Guide(GuideRole role) => Planes.Find(role);
 
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(DarkroomReason.Missing, path));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class PassReads {
-    extension(PixelPass pass) {
-        public IO<PixelFrame> Unassociated(PixelExtent extent) =>
-            PassEncoder.Rendered(new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()), extent);
-    }
 }

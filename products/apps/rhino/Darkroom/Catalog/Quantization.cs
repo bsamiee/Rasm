@@ -42,11 +42,11 @@ internal abstract partial record LutInput {
     }
 }
 
-internal sealed record LutLook(Option<string> Lut, LutInput Input) : IPixelStage<LutLook> {
-    public static LutLook Default { get; } = new(None, LutInput.Encoded.Default);
+internal sealed record ColorLut(Option<string> Lut, LutInput Input) : IPixelStage<ColorLut> {
+    public static ColorLut Default { get; } = new(None, LutInput.Encoded.Default);
 
-    static StageFiles IPixelStage<LutLook>.Files(LutLook state) => new() { Luts = state.Lut.ToSeq() };
+    static StageFiles IPixelStage<ColorLut>.Files(ColorLut state) => new() { Luts = state.Lut.ToSeq() };
 
-    public static Fin<Option<PixelPass>> Pass(LutLook state, PixelPass input, PassContext context) =>
+    public static Fin<Option<PixelPass>> Pass(ColorLut state, PixelPass input, PassContext context) =>
         state.Lut.Traverse(path => context.Luts.Find(path).ToFin(Fault.Of(DarkroomReason.Missing, path)).Map(PixelPass (table) => new PixelPass.Point(input, state.Input.Space.Around(new ColorEncoding(context.Working, context.Signal), table)))).As();
 }

@@ -66,11 +66,11 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public Fin<PixelPass> Layer(DistanceField field, PassContext context, int seed) =>
         FieldPlacement.Default.Frame(context.Extent) switch {
-            var frame => Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, new HashSeed(seed, 0u, Stream: 16u)),
+            var frame => Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, NoiseStream.Shapes.Seed(seed)),
         };
 
     public Fin<PixelPass> Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed) =>
-        RampLight.Table(RampLight.Lights(Outline.Cons(Fill.ToSeq()), context.Working), context).Map(PixelPass (colors) => new PixelPass.Kernel(
+        RampTables.Table(RampTables.Lights(Outline.Cons(Fill.ToSeq()), context.Working), context).Map(PixelPass (colors) => new PixelPass.Kernel(
             new PixelKernel<ShapeLayer>(new ShapeLayer {
                 Frame = frame, Gate = Gate, Seed = seed.Parameters, Band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
                 OutlineOffset = OutlineOffset.Share, OutlineWidth = OutlineWidth.Share, Roughness = Roughness.Share, Inverted = Inverted.Flag,
@@ -103,7 +103,7 @@ internal sealed record Lightning(
 
     public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context) =>
         from vertices in PixelExtent.Validated((1 << (int)BoltLimit.Levels) + 1, 1 + state.Branches)
-        let seed = new HashSeed(state.Seed, 0u, Stream: 17u)
+        let seed = NoiseStream.Lightning.Seed(state.Seed)
         let frame = state.Placement.Frame(context.Extent)
         let path = new PixelPass.Kernel(
             new PixelKernel<BoltPath>(new BoltPath {

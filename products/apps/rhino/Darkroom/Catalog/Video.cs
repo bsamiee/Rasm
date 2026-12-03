@@ -100,9 +100,6 @@ internal sealed record AnalogVideo(
 
     // --- [STATE]
 
-    private const uint NoiseStream = 23u;
-    private const uint SnowStream = 24u;
-
     public static AnalogVideo Default { get; } = new(
         VideoStandard.Rec601, ScanLines.Create(480), 0f, 0.3f * 0.25f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, ShortSideLength.Create(ReferenceFrame.GreaterSide / 40f), 0f, 0f,
         ShortSideLength.Create(0.04f * ReferenceFrame.GreaterSide), 0f, ShortSideLength.Create(1f / 65f), 0f, ShortSideLength.Create(0.15f), 0f, 0f,
@@ -141,7 +138,7 @@ internal sealed record AnalogVideo(
 
     private Fin<PixelPass> Synced(PixelPass input, PassContext context) =>
         from taps in Gaussian.Kernel(Jitter.IsSome ? JitterPeriod.Pixels(context.Extent) * Lines / context.Extent.Height : 0d, 2d)
-        from table in KernelTables.Data(toSeq(taps).Map(static tap => new Vector4((float)tap, 0f, 0f, 0f)))
+        let table = PixelTable.Row(toSeq(taps).Map(static tap => new Vector4((float)tap, 0f, 0f, 0f)).AsSpan())
         let height = context.Extent.Height
         let side = context.Extent.ShortSide
         let sync = new PixelPass.Kernel(
@@ -155,9 +152,9 @@ internal sealed record AnalogVideo(
                 Crest = (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height),
                 Bounce = (float)Bounce.Pixels(context.Extent),
                 Lines = Lines,
-                Seed = new HashSeed(Seed, Shot(context), Stream: 2u).Parameters,
-            }) { Taps = taps.Length },
-            [table], context.Extent)
+                Seed = NoiseStream.VideoSync.Seed(Seed, Shot(context)).Parameters,
+            }) { Taps = taps.Length, Tables = [table] },
+            [], context.Extent)
         select input.Through(new CoordinateMap.Composed(
             new CoordinateMap.Composed(
                 new CoordinateMap.Planar(Matrix3x2.CreateTranslation(0f, (float)(Fraction((double)RollRate * Now(context)) * height)), Sampling.Linear, (WrapMode.Periodic, WrapMode.Periodic)),
@@ -170,7 +167,7 @@ internal sealed record AnalogVideo(
         from crossed in CrossColor is 0f ? signal
             : TelevisionSystem.Ntsc.CrossColor(signal, context.Extent.Width, Lines, TelevisionSystem.Ntsc.Frame(Now(context)), CrossColor)
         from noised in this is { LumaNoise: 0f, ChromaNoise: 0f } ? crossed
-            : Video.LineNoise(crossed, context.Extent, Lines, NoiseLength.Pixels(context.Extent), LumaNoise, ChromaNoise, new HashSeed(Seed, Shot(context), NoiseStream))
+            : Video.LineNoise(crossed, context.Extent, Lines, NoiseLength.Pixels(context.Extent), LumaNoise, ChromaNoise, NoiseStream.VideoNoise.Seed(Seed, Shot(context)))
         from luma in Luma(noised, context.Extent)
         from chroma in Chroma(noised, context.Extent)
         select (PixelPass)new PixelPass.Positional(
@@ -222,7 +219,7 @@ internal sealed record AnalogVideo(
 
     private PixelPass.Positional Snowed(PixelPass input, PassContext context) =>
         new(input, new PositionalOperation.Snow(
-            Lines, SnowLength.Pixels(context.Extent), Snow, SnowDensity, Hum, Fraction((double)HumRate * Now(context)), Matrix.Luminance, new HashSeed(Seed, Shot(context), SnowStream)));
+            Lines, SnowLength.Pixels(context.Extent), Snow, SnowDensity, Hum, Fraction((double)HumRate * Now(context)), Matrix.Luminance, NoiseStream.VideoSnow.Seed(Seed, Shot(context))));
 
     // --- [TIME]
 

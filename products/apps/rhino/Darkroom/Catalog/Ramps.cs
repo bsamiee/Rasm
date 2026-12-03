@@ -29,14 +29,14 @@ internal sealed record Blackbody(double Cool, double Hot) {
     public static Blackbody Default { get; } = new(800d, 2000d);
 
     public ColorRamp Glow(Gamut gamut) =>
-        ColorRamp.Sampled(RampSampling.Endpoint, RampLight.Samples, position => new Wacton.Unicolour.Temperature(double.Lerp(Cool, Hot, position)).Emission(gamut).RgbLinear switch {
+        ColorRamp.Sampled(RampSampling.Endpoint, RampTables.Samples, position => new Wacton.Unicolour.Temperature(double.Lerp(Cool, Hot, position)).Emission(gamut).RgbLinear switch {
             var rgb => new Vector4((float)rgb.R, (float)rgb.G, (float)rgb.B, 1f),
         }).ThrowIfFail();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class RampLight {
+internal static class RampTables {
     public const int Samples = 257;
 
     public static Fin<ColorRamp> Of(Seq<RampStop> ramp, Gamut working) => Sampled(ramp, RampSampling.Endpoint, Samples, working);
