@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, utimesSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { TargetConfiguration } from '@nx/devkit';
+import { DependencyType, type TargetConfiguration } from '@nx/devkit';
 import { infer } from '@rasm/nx/inference';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { it } from '@rasm/testing/nx';
@@ -52,6 +52,12 @@ const inferred = async ({ createNodes: [, nodes] }: ReturnType<typeof stating>, 
     const [[, { projects }] = ['', {}]] = await nodes(['app/package.json'], {}, { workspaceRoot, nxJsonConfiguration: {} });
     return projects?.['app']?.targets ?? {};
 };
+
+const linking = (sourceFile: string) =>
+    infer(import.meta.url, '**/project.json', Schema.Struct({}), function* (files, _, { link }) {
+        yield* link(() => [{ source: 'lib', target: 'app', type: DependencyType.static, sourceFile }]);
+        return files.map((file) => [file, { projects: { [dirname(file)]: {} } }]);
+    });
 
 const { createNodes: refusing } = infer(import.meta.url, '**/project.json', Schema.Struct({}), function* (files, _, workspace) {
     return yield* workspace.forEach(files, (file) => (file.startsWith('refused/') ? new Cause.NoSuchElementError(file) : Effect.sync(() => ({ projects: { [dirname(file)]: { metadata: { description: workspace.input(dirname(file)) } } } }))));
@@ -148,6 +154,16 @@ describe('inferred projects', () => {
         const failure = await Promise.resolve(refusing[1](['lib/project.json', 'broken/project.json', 'refused/project.json'], {}, { workspaceRoot: join(workspace.root, 'nested'), nxJsonConfiguration: {} })).catch((error: unknown) => error);
 
         expect(failure).toMatchObject({ errors: ['broken', 'refused'].map((at) => [`${at}/project.json`, { message: expect.stringContaining(join(at, 'project.json')) as unknown }]), partialResults: [['lib/project.json', { projects: { lib: { metadata: { description: 'production' } } } }]] });
+    });
+
+    it.for([
+        { sourceFile: 'lib/index.ts', type: 'static' },
+        { sourceFile: 'lib/ignored.ts', type: 'implicit' },
+        { sourceFile: 'app/index.ts', type: 'implicit' },
+    ])('links a project by its edge from $sourceFile as Nx accepts it: $type', async ({ sourceFile, type }, { workspace }) => {
+        const graph = await workspace.write({ '.gitignore': 'ignored.ts\n', 'app/project.json': '{ "name": "app" }', 'app/index.ts': '', 'lib/project.json': '{ "name": "lib" }', 'lib/index.ts': '', 'lib/ignored.ts': '' }).graph(linking(sourceFile));
+
+        expect(graph.dependencies['lib']).toStrictEqual([{ source: 'lib', target: 'app', type }]);
     });
 
     it("gives each verb one target running its tool targets with the run's parameters forwarded and hashing what Nx hashes for each", async ({ workspace }) => {

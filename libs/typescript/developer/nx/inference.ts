@@ -19,21 +19,7 @@ import {
     readJsonFile,
     type TargetConfiguration,
 } from '@nx/devkit';
-import {
-    buildPackageJsonPatterns,
-    buildPackageJsonWorkspacesMatcher,
-    createProjectRootMappingsFromProjectConfigurations,
-    findProjectForPath,
-    getDaemonClientEnvGeneration,
-    getNamedInputs,
-    hashFile,
-    hashObject,
-    mergeTargetConfigurations,
-    type PackageJson,
-    PluginCache,
-    parseExecutor,
-    readModulePackageJson,
-} from '@nx/devkit/internal';
+import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, createProjectRootMappingsFromProjectConfigurations, getDaemonClientEnvGeneration, getNamedInputs, hashFile, hashObject, mergeTargetConfigurations, type PackageJson, PluginCache, parseExecutor, readModulePackageJson } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
 import { Array, Cause, Clock, Effect, type FileSystem, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
@@ -281,11 +267,11 @@ const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: strin
         );
     const createDependencies: CreateDependencies = (_, context) => {
         const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
-        const named = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
+        const findNode = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
         return Array.getSomes(
             (links.get(context.workspaceRoot)?.(context) ?? []).map((edge) =>
-                Option.map(Option.all({ source: named(edge.source), target: named(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
-                    edge.type === DependencyType.static && edge.sourceFile !== undefined && findProjectForPath(edge.sourceFile, names) !== source ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
+                Option.map(Option.all({ source: findNode(edge.source), target: findNode(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
+                    edge.type === DependencyType.static && edge.sourceFile !== undefined && context.fileMap.projectFileMap[source]?.some(({ file }) => file === edge.sourceFile) !== true ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
                 ),
             ),
         );
