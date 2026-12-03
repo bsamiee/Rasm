@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import { fork } from 'css-tree';
@@ -36,15 +36,15 @@ const listed = (flags: readonly string[]) =>
         .split('\0')
         .filter(Boolean);
 const deleted = new Set(listed(['--deleted']));
-const documents = Object.values(
-    Object.groupBy(
-        listed(['--cached', '--others', '--exclude-standard'])
-            .filter((file) => !deleted.has(file))
-            .map((file) => join(top, file))
-            .filter((file) => !isolated(parse(readFileSync(file, 'utf-8')))),
-        (file) => findPackageJSON(pathToFileURL(file)) ?? top,
-    ),
-).map((files = []) => ({ files, referenceFiles: files }));
+const sheets = listed(['--cached', '--others', '--exclude-standard'])
+    .filter((file) => !deleted.has(file))
+    .map((file) => {
+        const at = join(top, file);
+        const root = parse(readFileSync(at, 'utf-8'));
+        const imports = root.nodes.flatMap((node) => (node.type === 'atrule' && /^import$/iu.test(node.name) ? [resolve(dirname(at), node.params.replaceAll(/^['"]|['"].*$/gu, ''))] : []));
+        return { at, imports, owner: isolated(root) ? at : findPackageJSON(pathToFileURL(at)) };
+    });
+const referenced = sheets.map(({ at, imports, owner }) => ({ files: [at], referenceFiles: sheets.filter((other) => other.owner === owner || imports.includes(other.at) || other.imports.includes(at)).map((other) => other.at) }));
 
 // --- [GATES] ---------------------------------------------------------------------------
 
@@ -80,7 +80,7 @@ export default {
         ),
     ],
     ignoreDisables: true,
-    overrides: documents,
+    overrides: referenced,
     rules: {
         'alpha-value-notation': 'number',
         'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
