@@ -1,11 +1,10 @@
 {
     "name": "@rasm/test-nx-workspace",
     "private": true,
-    "description": "@rasm/nx-workspace suites over workspace roots in temporary workspaces, its run hooks against a local cache server, and its upgrade targets with their tools replaced",
+    "description": "@rasm/nx-workspace suites over workspace roots in temporary workspaces and its run hooks against a local cache server",
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@rasm/nx": "workspace:*",
         "@rasm/nx-workspace": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",

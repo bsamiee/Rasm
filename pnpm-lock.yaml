@@ -4023,9 +4023,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.1.0(nx@24.1.0(@typescript/typescript6@6.0.2))
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-workspace':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/workspace
