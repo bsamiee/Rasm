@@ -12,14 +12,13 @@ import { it } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TRACKED = '<ItemGroup>\n    <AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" />\n  </ItemGroup>';
 const HEADER = '; Unshipped analyzer release\n; https://github.com/dotnet/roslyn/blob/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.Analyzers/ReleaseTrackingAnalyzers.Help.md\n';
 const UNSHIPPED = `${HEADER}\n### New Rules\n\nRule ID | Category | Severity | Notes\n--------|----------|----------|-------\n`;
 const FILES = {
-    'libs/Lib/Lib.csproj': `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n    <Version>1.2.0</Version>\n  </PropertyGroup>\n  ${TRACKED}\n  <ItemGroup>\n    <ProjectReference Include="../Rules/Rules.csproj" />\n  </ItemGroup>\n</Project>\n`,
+    'libs/Lib/Lib.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n    <Version>1.2.0</Version>\n  </PropertyGroup>\n  <ItemGroup>\n    <ProjectReference Include="../Rules/Rules.csproj" />\n  </ItemGroup>\n</Project>\n',
     'libs/Lib/AnalyzerReleases.Shipped.md': '; Shipped analyzer releases\n',
     'libs/Lib/AnalyzerReleases.Unshipped.md': `${UNSHIPPED}LIB0001 | Usage | Warning | Lib rule\n`,
-    'libs/Rules/Rules.csproj': `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  ${TRACKED}\n</Project>\n`,
+    'libs/Rules/Rules.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n',
     'libs/Rules/AnalyzerReleases.Shipped.md': '; Shipped analyzer releases\n',
     'libs/Rules/AnalyzerReleases.Unshipped.md': `${UNSHIPPED}RUL0001 | Design | Error | Rules rule\n`,
 };

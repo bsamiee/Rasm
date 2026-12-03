@@ -1,9 +1,0 @@
-<Project>
-    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Release Tracking">
-        <AdditionalFiles Include="AnalyzerReleases.*.md" Exclude="@(AdditionalFiles)" />
-    </ItemGroup>
-</Project>

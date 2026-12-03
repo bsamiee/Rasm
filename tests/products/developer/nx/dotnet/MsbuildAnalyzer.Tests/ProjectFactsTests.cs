@@ -17,7 +17,7 @@ public sealed class ProjectFactsWorkspace() : Analyzed(
         ("stated/Plugin/Plugin.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks><EnableWindowsTargeting>true</EnableWindowsTargeting></PropertyGroup><ItemGroup><NxTag Include="host:rhino" /><NxImplicitDependency Include="Host" /></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'"><NxTag Include="os:windows" /><NxEnvironmentInput Include="HOST_INSTALLER" /></ItemGroup></Project>"""),
         ("stated/External/External.csproj", TempWorkspace.Project($"""<ItemGroup><UpToDateCheckInput Include="{typeof(ProjectFactsTests).Assembly.Location}" /><UpToDateCheckInput Include="Inside.txt" /></ItemGroup>""")),
         ("stated/External/Inside.txt", ""),
-        ("stated/Rules/Rules.csproj", TempWorkspace.Project("""<ItemGroup><AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" /></ItemGroup>""")),
+        ("stated/Rules/Rules.csproj", TempWorkspace.Project()),
         ("stated/Rules/AnalyzerReleases.Shipped.md", ""),
         ("stated/Rules/AnalyzerReleases.Unshipped.md", ""),
         ("release/nuget.config", """<configuration><config><add key="defaultPushSource" value="https://api.nuget.org/v3/index.json" /></config></configuration>"""),

@@ -330,7 +330,7 @@ internal static partial class Workspace {
                     .Filter(input => !Under(input, root) && !hosted.Exists(at => Under(input, at)) && probing.FileExists(input))
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
-                Tracked(root, instances)),
+                Seq("Shipped", "Unshipped").Map(kept => Path.Combine(folder, $"AnalyzerReleases.{kept}.md")).Filter(probing.FileExists).Map(at => Relative(root, at)) is [var shipped, var unshipped] ? new Tracking(shipped, unshipped) : null),
             Seq(file.Replace('\\', '/')) + inside + held.Loaded,
             bases + hosted + instances.Bind(static instance => Seq("ArtifactsPath", "PublishDir", "PackageOutputPath").Map(instance.GetPropertyValue)).Filter(static at => at.Length > 0).Map(at => Path.GetFullPath(Path.Combine(folder, at)))));
     }
@@ -341,12 +341,6 @@ internal static partial class Workspace {
     private static string Extensions(ProjectInstance instance) => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("MSBuildProjectExtensionsPath")));
 
     private static string LockFile(ProjectInstance instance) => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName));
-
-    private static Tracking? Tracked(string root, Seq<ProjectInstance> instances) {
-        Seq<string> additional = instances.Bind(static instance => toSeq(instance.GetItems("AdditionalFiles"))).Map(static item => item.GetMetadataValue("FullPath")).Distinct();
-        Option<string> Named(string name) => additional.Find(file => Path.GetFileName(file).Equals(name, StringComparison.OrdinalIgnoreCase)).Map(file => Relative(root, file));
-        return (from shipped in Named("AnalyzerReleases.Shipped.md") from unshipped in Named("AnalyzerReleases.Unshipped.md") select new Tracking(shipped, unshipped)).ValueUnsafe();
-    }
 
     private static Location Walk(string root, string folder, FrozenDictionary<string, Seq<string>> listed, ISettings settings) {
         Seq<string> entries = Ancestors(root, folder).Bind(at => listed[at]);
