@@ -51,7 +51,7 @@ describe('analysis cache', () => {
     ])('analyzes again once $kind lands in a folder above the project, and hashes it in build--dotnet', async ({ added, text }, { workspace, scratch }) => {
         const shim = counted(workspace, scratch('dotnet-counted-'));
         const read = async () => {
-            const { nodes } = await workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies });
+            const { nodes } = await workspace.write({ 'apps/App/App.csproj': LIBRARY, 'apps/App/App.cs': 'class App;\n' }).graph({ createNodes, createDependencies });
             return nodes['App']?.data.targets?.['build--dotnet']?.inputs ?? [];
         };
         const [before] = [await read(), await read()];
@@ -60,6 +60,21 @@ describe('analysis cache', () => {
         const after = await read();
 
         expect([before.includes(`{workspaceRoot}/${added}`), after.includes(`{workspaceRoot}/${added}`), shim.analyses()]).toStrictEqual([false, true, 2]);
+    });
+
+    it('reuses the analysis after an edit to an .editorconfig above the project, which build--dotnet still hashes', async ({ workspace, scratch }) => {
+        const shim = counted(workspace, scratch('dotnet-counted-'));
+        const read = async () => {
+            const { nodes } = await workspace.graph({ createNodes, createDependencies });
+            return nodes['App']?.data.targets?.['build--dotnet']?.inputs ?? [];
+        };
+        workspace.write({ 'apps/App/App.csproj': LIBRARY, 'apps/App/App.cs': 'class App;\n', 'apps/.editorconfig': 'root = false\n' });
+        const before = await read();
+
+        workspace.write({ 'apps/.editorconfig': 'root = false\n\n[*.cs]\nindent_size = 2\n' });
+        const after = await read();
+
+        expect([before.includes('{workspaceRoot}/apps/.editorconfig'), after.includes('{workspaceRoot}/apps/.editorconfig'), shim.analyses()]).toStrictEqual([true, true, 1]);
     });
 
     it('states in the graph an edit to a file the project imports, read on the next graph', async ({ workspace }) => {
