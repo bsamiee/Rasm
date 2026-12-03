@@ -24,8 +24,7 @@ class Test extends Schema.Opaque<Test>()(
         __unparsed__: Words,
     }).annotate({
         title: 'Test',
-        description:
-            "Runs vitest run in a child process of its own once over the projects of every batched task sharing a configuration and its options, one Vite server and one worker pool the configuration's maxWorkers sizes, side by side with the runs of other option groups, and decides each task from the test modules of its own projects",
+        description: "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects",
     }),
 ) {}
 const Traced = Schema.Struct({ VITEST_TEST_PATH: Schema.String });
