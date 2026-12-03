@@ -74,7 +74,8 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
 
 const nodes = inferring(Options, run, function* (files, settings, context) {
     const { workspaceRoot } = context;
-    const [listed, anchor] = [new Set(files), anchored(workspaceRoot)];
+    const listed = new Set(files);
+    const anchor = anchored(workspaceRoot);
     const held = new Set(Array.dedupe(files.map(dirname)).filter(Predicate.and((root: string) => root !== '.', anchor.holds)));
     const workers = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [`**/${CLOUDFLARE}`]));
     const nested = [...files, ...workers].filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));

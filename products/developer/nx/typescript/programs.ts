@@ -164,7 +164,8 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
 const compiled =
     (root: string, stated: Stated, packages: readonly string[], synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
     ({ commands, outputs, informed, cleared, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
-        const [token, unlisted] = [templated(root), new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join))];
+        const token = templated(root);
+        const unlisted = new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join));
         const typed = {
             dependsOn: ['codegen--*', '^codegen--*', 'typegen--*', '^typegen--*', '^build--tsc'],
             inputs: [

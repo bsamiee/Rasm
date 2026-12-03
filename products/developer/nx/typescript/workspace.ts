@@ -171,7 +171,8 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
 
 const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file: string, recall: Pass<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>['recall']) {
     const fs = yield* FileSystem.FileSystem;
-    const [root, at] = [dirname(file), join(anchor.workspaceRoot, file)];
+    const root = dirname(file);
+    const at = join(anchor.workspaceRoot, file);
     const unresolved = (cause: unknown) => new Cause.UnknownError(cause, `${file} resolves no @cloudflare/config through cf`);
     const read = Effect.gen(function* () {
         const configured = yield* Effect.try({ try: () => findPackageJSON('@cloudflare/config', pathToFileURL(createRequire(at).resolve('cf/package.json'))), catch: unresolved }).pipe(Effect.flatMap(Effect.fromNullishOr));
