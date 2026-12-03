@@ -23,12 +23,14 @@ tokio-util                         = { workspace = true }
 tokio-stream                       = { workspace = true }
 bytes                              = { workspace = true }
 memchr                             = { workspace = true }
+anstream                           = { workspace = true }
 itertools                          = { workspace = true }
 camino                             = { workspace = true }
 fs-err                             = { workspace = true, features = ["tokio"] }
 sysinfo                            = { workspace = true }
 netstat2                           = { workspace = true }
 reqwest                            = { workspace = true }
+url                                = { workspace = true }
 tempfile                           = { workspace = true }
 which                              = { workspace = true }
 nonempty-collections               = { workspace = true }

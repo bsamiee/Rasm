@@ -2,13 +2,12 @@ use core::net::{Ipv4Addr, SocketAddr};
 use core::num::NonZero;
 use core::pin::pin;
 use core::time::Duration;
-use core::{future, iter, mem};
+use core::{fmt, future, iter, mem};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Report;
 use std::io;
 use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::nonpoison::Mutex;
+use std::sync::{Arc, OnceLock};
 
 use breakpoints::{Changes, Registry};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -16,10 +15,10 @@ use dap_types::messages::{Events, Request as Asked};
 use dap_types::requests::{self, Request as _};
 use dap_types::{
     AttachRequestArguments, Capabilities, ConfigurationDoneArguments, ContinueArguments, DisconnectArguments, EvaluateArguments, EvaluateArgumentsContext, InitializeRequestArguments,
-    InitializeRequestArgumentsPathFormat, InvalidatedAreas, LaunchRequestArguments, Module, ModuleEventReason, ModulesArguments, OutputEventCategory, Source, StackFrame, StackTraceArguments,
-    StartDebuggingRequestArguments, StartDebuggingRequestArgumentsRequest, StoppedEvent, StoppedEventReason, ThreadEventReason, ThreadsArgument, Variable,
+    InitializeRequestArgumentsPathFormat, InvalidatedAreas, LaunchRequestArguments, Module, ModuleEventReason, OutputEventCategory, Source, StackFrame, StackTraceArguments,
+    StartDebuggingRequestArguments, StartDebuggingRequestArgumentsRequest, StoppedEvent, StoppedEventReason, TerminateArguments, ThreadEventReason, ThreadsArgument,
 };
-use futures::future::OptionFuture;
+use futures::future::{BoxFuture, OptionFuture, Shared};
 use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _, TryFutureExt as _, TryStreamExt as _};
 use itertools::Itertools as _;
@@ -27,14 +26,16 @@ use itertools::Itertools as _;
 use nix::sys::signal::{Signal, kill};
 #[cfg(unix)]
 use nix::unistd::Pid;
+use nonempty_collections::{NEVec, NonEmptyIterator as _};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rasm_mcp::{Call, Row};
+use rasm_mcp::Row;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use stops::Visited;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::{TcpStream, lookup_host};
 use tokio::process::{ChildStdin, ChildStdout, Command};
-use tokio::sync::{Mutex as AsyncMutex, OnceCell, watch};
+use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::time;
 use tokio_stream::wrappers::LinesStream;
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -42,7 +43,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::adapter::{Adapter, Feature, GRACE, Invocation, Language, Liveness, Reach, Target};
 use crate::dap::{Connection, Received};
-use crate::tools::{Action, Attached, Catch, Derang, Opened, Resume, SessionId, Start};
+use crate::tools::{Attached, Catch, Opened, SessionId, Start};
 use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,6 +74,22 @@ pub(crate) enum Stranded {
     Unsure,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stage {
+    Connected,
+    Initialized,
+    Configured,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
+#[display(rename_all = "lowercase")]
+enum Cause {
+    Pause,
+    Entry,
+    Breakpoint,
+    Until,
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NAME: &str = env!("CARGO_PKG_NAME");
@@ -80,20 +97,32 @@ const HANDSHAKE: Duration = Duration::from_secs(60);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::Display)]
+#[display(rename_all = "lowercase")]
 pub(crate) enum Phase {
     Starting,
     Running,
+    #[display("stopped")]
     Stopped(Stop),
-    Exited { code: Option<u64> },
+    #[display("exited")]
+    Exited {
+        code: Option<u64>,
+    },
+    #[display("failed")]
     Failed(Arc<DerangError>),
     Detached,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Stop {
+    halts: NEVec<Halt>,
+}
+
+#[derive(Debug, Clone)]
+struct Halt {
     event: StoppedEvent,
     program: usize,
+    cause: Option<Cause>,
     sequence: u64,
 }
 
@@ -116,67 +145,71 @@ pub(crate) enum Place {
     Named(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct State {
     pub(crate) phase: Phase = Phase::Starting,
     pub(crate) registry: Registry,
     pub(crate) system: Option<SystemInfo> = None,
     stops: u64 = 0,
-    programs: Vec<Program> = Vec::new(),
+    asked: Option<Cause>,
+    debuggees: Vec<Debuggee> = Vec::new(),
     progress: Option<String> = None,
-    pid: Option<u32>,
     exit: Option<u64> = None,
-    modules: Vec<Module> = Vec::new(),
     announced: Option<SocketAddr> = None,
     stranded: Option<Stranded> = None,
+    output: Output = Output { .. },
     seen: Seen = Seen { .. },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Seen {
     stop: u64 = 0,
     output: u64 = 0,
     ended: bool = false,
+    children: Vec<bool> = Vec::new(),
     previous: Option<Visited> = None,
 }
 
 #[derive(Debug, Clone)]
-struct Visited {
-    name: String,
-    path: Option<String>,
-    locals: Vec<Variable>,
-}
-
-#[derive(Debug, Clone)]
-struct Program {
+struct Debuggee {
     name: String,
     connection: Connection,
     capabilities: Capabilities,
-    initialized: bool = false,
+    stage: Stage = Stage::Connected,
+    pid: Option<u32> = None,
     threads: BTreeSet<i64> = BTreeSet::new(),
     origins: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new(),
-    edits: Arc<AsyncMutex<()>>,
+    modules: Vec<Module> = Vec::new(),
+    edits: Arc<Mutex<()>>,
 }
 
-#[derive(Debug)]
-struct Printed {
-    lines: Vec<String>,
-    next: u64,
-    dropped: bool,
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Origin {
+    program: Option<usize> = None,
+    label: Option<String> = None,
+    location: Option<String> = None,
+    quiet: bool = false,
 }
 
-#[derive(Debug)]
+#[derive(Debug, derive_more::Display)]
+#[display("{}{text}", fmt::from_fn(|formatter| origin.label.as_ref().map_or(Ok(()), |label| write!(formatter, "[{label}] "))))]
 struct Line {
     index: u64,
-    own: bool,
+    origin: Origin,
     text: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Output {
-    lines: VecDeque<Line>,
-    next: u64,
-    partial: BTreeMap<Option<String>, String>,
+    lines: VecDeque<Line> = VecDeque::new(),
+    next: u64 = 0,
+    partial: BTreeMap<Origin, String> = BTreeMap::new(),
+}
+
+#[derive(Debug)]
+struct Spawned {
+    exited: Shared<BoxFuture<'static, ()>>,
+    drained: Shared<BoxFuture<'static, ()>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,39 +275,35 @@ impl Place {
 }
 
 impl Phase {
-    pub(crate) const fn ended(&self) -> bool {
+    const fn ended(&self) -> bool {
         match self {
             Self::Starting | Self::Running | Self::Stopped(_) => false,
             Self::Exited { code: _ } | Self::Failed(_) | Self::Detached => true,
         }
     }
 
-    const fn stopped(&self) -> Option<&Stop> {
+    const fn stop(&self) -> Option<&Stop> {
         match self {
             Self::Stopped(stop) => Some(stop),
             Self::Starting | Self::Running | Self::Exited { code: _ } | Self::Failed(_) | Self::Detached => None,
         }
     }
+}
 
-    pub(crate) fn row(&self, session: SessionId) -> Row {
-        let state = Row::new(["state"]);
-        let waited = || Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, .. });
-        match self {
-            Self::Starting => state.value("starting").call(waited()),
-            Self::Running => state.value("running").call(waited()),
-            Self::Stopped(Stop { event, program, sequence: _ }) => {
-                let reason = (event.reason != StoppedEventReason::Unknown).then(|| spelled(&event.reason)).flatten();
-                let facts = iter::chain(reason, event.description.clone()).chain(event.text.clone()).chain(event.thread_id.map(|thread| format!("thread {thread}")));
-                state.value("stopped").facts(facts.chain((*program > 0).then(|| format!("program {program}"))).unique())
-            }
-            Self::Exited { code } => state.value("exited").facts(code.map(|code| format!("code {code}"))),
-            Self::Failed(cause) => state.value("failed").facts([Report::new(cause)]),
-            Self::Detached => state.value("detached"),
-        }
+impl Stop {
+    fn sequence(&self) -> u64 { self.halts.nonempty_iter().map(|halt| halt.sequence).max() }
+
+    fn focus(&self, program: Option<usize>) -> Option<&Halt> {
+        let rank = |halt: &&Halt| (halt.cause >= Some(Cause::Breakpoint), halt.cause.is_none() && halt.event.reason == StoppedEventReason::Exception, halt.cause.is_some(), halt.sequence);
+        self.halts.iter().filter(|halt| program.is_none_or(|index| halt.program == index)).max_by_key(rank)
+    }
+
+    fn resumed(&self, resumed: impl Fn(&Halt) -> bool) -> Option<Phase> {
+        self.halts.iter().any(&resumed).then(|| self.halts.clone().retain(|halt| !resumed(halt)).map_or(Phase::Running, |halts| Phase::Stopped(Self { halts })))
     }
 }
 
-impl Program {
+impl Debuggee {
     fn can(&self, capability: Capability) -> bool {
         let held = &self.capabilities;
         let declared = match capability {
@@ -299,10 +328,8 @@ impl Program {
         wanted.into_iter().find(|capability| !self.can(*capability)).map_or(Ok(()), |capability| Err(Retry::Undeclared { capability }.into()))
     }
 
-    fn filters(&self) -> Vec<String> { self.capabilities.exception_breakpoint_filters.iter().flatten().map(|declared| declared.filter.clone()).collect() }
-
     fn known(&self, stated: &[Catch]) -> Result<(), DerangError> {
-        let declared = self.filters();
+        let declared = self.capabilities.exception_breakpoint_filters.iter().flatten().map(|held| held.filter.clone()).collect_vec();
         let unknown = stated.iter().map(|held| &held.filter).filter(|filter| !declared.contains(filter)).cloned().collect_vec();
         if !unknown.is_empty() {
             return Err(Retry::Filters { unknown, declared }.into());
@@ -310,23 +337,39 @@ impl Program {
         self.needs(stated.iter().any(|held| held.condition.is_some()).then_some(Capability::ExceptionConditions))
     }
 
-    async fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> {
-        match thread.or_else(|| self.threads.first().copied()) {
-            Some(thread) => Ok(thread),
-            None => self.connection.request::<requests::Threads>(ThreadsArgument {}).await?.threads.first().map(|first| first.id).ok_or(DerangError::Thread),
-        }
-    }
+    fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> { thread.or_else(|| self.threads.first().copied()).ok_or(DerangError::Thread) }
 
     async fn frames(&self, thread: Option<i64>, start: u64, count: Option<u64>) -> Result<(Vec<StackFrame>, Option<u64>), DerangError> {
         const FRAMES: u64 = 20;
-        let thread_id = self.thread(thread).await?;
-        let asked = StackTraceArguments { thread_id, start_frame: Some(start), levels: Some(count.unwrap_or(FRAMES)), format: None };
+        let asked = StackTraceArguments { thread_id: self.thread(thread)?, start_frame: Some(start), levels: Some(count.unwrap_or(FRAMES)), format: None };
         let answer = self.connection.request::<requests::StackTrace>(asked).await?;
         Ok((answer.stack_frames, answer.total_frames))
     }
 
     async fn frame(&self, thread: Option<i64>, frame: usize) -> Result<StackFrame, DerangError> {
         self.frames(thread, frame.saturating_cast(), Some(1)).await?.0.into_iter().next().ok_or(DerangError::Frame { frame })
+    }
+}
+
+impl Line {
+    fn row(&self, carrier: usize) -> Row {
+        let program = self.origin.program.filter(|program| *program > carrier).map(|program| format!("program {program}"));
+        Row::new(["output"]).value(self).facts(iter::chain(self.origin.location.clone(), program))
+    }
+}
+
+impl Output {
+    fn append(&mut self, origin: &Origin, text: &str) {
+        const KEPT: usize = 4000;
+        self.lines.extend(iter::zip(self.next.., text.lines()).map(|(index, line)| Line { index, origin: origin.clone(), text: line.to_owned() }));
+        self.next = self.lines.back().map_or(self.next, |last| last.index.saturating_add(1));
+        self.lines.retain_back(KEPT);
+    }
+
+    fn flush(&mut self) {
+        for (origin, rest) in mem::take(&mut self.partial) {
+            self.append(&origin, &rest);
+        }
     }
 }
 
@@ -338,11 +381,9 @@ pub(crate) struct Core {
     pub(crate) start: Start<Opened>,
     adapter: Adapter,
     state: watch::Sender<State>,
-    output: Mutex<Output>,
     left: OnceCell<Left>,
-    drained: CancellationToken,
+    spawned: OnceLock<Spawned>,
     quit: CancellationToken,
-    gone: CancellationToken,
     tracker: TaskTracker,
 }
 
@@ -356,13 +397,13 @@ pub(crate) struct Session {
 impl Core {
     // --- [STATE]
 
-    pub(crate) fn state(&self) -> State { self.state.borrow().clone() }
+    pub(crate) fn read<T>(&self, reader: impl FnOnce(&State) -> T) -> T { reader(&self.state.borrow()) }
 
-    fn stops(&self) -> u64 { self.state.borrow().stops }
+    fn carrier(&self) -> usize { usize::from(self.adapter.language.profile().has(Feature::Delegated)) }
 
-    fn program(&self, index: usize) -> Result<Program, DerangError> { self.state.borrow().programs.get(index).cloned().ok_or_else(|| Fault::Program { index }.into()) }
+    fn debuggee(&self, index: usize) -> Result<Debuggee, DerangError> { self.read(|held| held.debuggees.get(index).cloned()).ok_or_else(|| Fault::Program { index }.into()) }
 
-    fn update(&self, index: usize, change: impl FnOnce(&mut Program)) { self.state.send_modify(|held| held.programs.get_mut(index).map_or((), change)) }
+    fn update(&self, index: usize, change: impl FnOnce(&mut Debuggee)) { self.state.send_modify(|held| held.debuggees.get_mut(index).map_or((), change)) }
 
     fn shift(&self, next: impl FnOnce(&State) -> Option<Phase>) -> bool { self.state.send_if_modified(|held| next(held).map(|phase| held.phase = phase).is_some()) }
 
@@ -370,96 +411,98 @@ impl Core {
         let injected = self.adapter.language == Language::Python && matches!(self.start.target, Opened::Attach(Attached::Pid(_)));
         match &self.adapter.reach {
             Reach::Address(address) if injected => Some(*address),
-            Reach::Address(_) | Reach::Pipes(_) | Reach::Announced { invocation: _, announcement: _ } => None,
+            Reach::Address(_) | Reach::Pipes(_) | Reach::Announced { invocation: _, announcement: _, temporary: _ } => None,
         }
     }
 
-    async fn modules(&self, program: &Program) -> Result<Vec<Module>, DerangError> {
-        if program.capabilities.supports_modules_request.unwrap_or_default() {
-            Ok(program.connection.request::<requests::Modules>(ModulesArguments { start_module: None, module_count: None }).await?.modules)
-        } else {
-            Ok(self.state.borrow().modules.clone())
-        }
-    }
-
-    fn printed(&self, since: u64, own: bool) -> Printed {
-        self.output.with_mut(|output| {
-            let lines = output.lines.iter().filter(|line| line.index >= since && (line.own || !own)).map(|line| line.text.clone()).collect();
-            Printed { lines, next: output.next, dropped: output.lines.front().is_some_and(|first| first.index > since) }
-        })
-    }
-
-    fn record(&self, label: Option<&str>, own: bool, text: &str) {
-        const KEPT: usize = 4000;
-        let key = label.map(str::to_owned);
-        self.output.with_mut(|output| {
-            let mut buffered = iter::chain(output.partial.remove(&key), [text.to_owned()]).collect::<String>();
+    fn record(&self, origin: &Origin, text: &str) {
+        let stripped = anstream::adapter::strip_str(text).to_string();
+        self.state.send_modify(|held| {
+            let output = &mut held.output;
+            let mut buffered = iter::chain(output.partial.remove(origin), [stripped]).collect::<String>();
             let rest = buffered.split_off(buffered.rfind('\n').map_or(0, |at| at.saturating_add(1)));
-            let finished = buffered.lines().map(|line| label.map_or_else(|| line.to_owned(), |label| format!("[{label}] {line}"))).collect_vec();
-            output.partial.extend((!rest.is_empty()).then_some((key, rest)));
-            output.lines.extend(iter::zip(output.next.., finished).map(|(index, line)| Line { index, own, text: line }));
-            output.next = output.lines.back().map_or(output.next, |last| last.index.saturating_add(1));
-            output.lines.retain_back(KEPT);
+            output.partial.extend((!rest.is_empty()).then(|| (origin.clone(), rest)));
+            output.append(origin, &buffered);
         });
     }
+
+    fn note(&self, line: impl fmt::Display) { self.record(&Origin { label: Some(NAME.to_owned()), .. }, &format!("{line}\n")); }
 
     // --- [EVENTS]
 
     fn noticed(self: &Arc<Self>, index: usize, event: Events) {
         match event {
-            Events::Initialized(declared) => self.update(index, |program| {
-                program.initialized = true;
-                program.capabilities = program.capabilities.merge(declared.unwrap_or_default());
+            Events::Initialized(declared) => self.update(index, |own| {
+                own.stage = own.stage.max(Stage::Initialized);
+                own.capabilities = own.capabilities.merge(declared.unwrap_or_default());
             }),
-            Events::Capabilities(changed) => self.update(index, |program| program.capabilities = program.capabilities.merge(changed.capabilities)),
+            Events::Capabilities(changed) => self.update(index, |own| own.capabilities = own.capabilities.merge(changed.capabilities)),
             Events::Stopped(event) => self.state.send_modify(|held| {
-                let hit = event.hit_breakpoint_ids.as_deref().unwrap_or_default();
-                held.registry.hit(index, hit);
-                if let Some(program) = held.programs.get_mut(index) {
-                    program.origins.clear();
-                    program.threads.extend(event.thread_id);
+                let asked = held.asked.take();
+                let cause = held.registry.hit(index, event.hit_breakpoint_ids.as_deref().unwrap_or_default()).or(asked);
+                if let Some(own) = held.debuggees.get_mut(index) {
+                    own.origins.clear();
+                    own.threads.extend(event.thread_id);
                 }
                 held.stops = held.stops.saturating_add(1);
-                held.phase = Phase::Stopped(Stop { event, program: index, sequence: held.stops });
+                let others = held.phase.stop().into_iter().flat_map(|stop| stop.halts.iter()).filter(|other| (other.program, other.event.thread_id) != (index, event.thread_id)).cloned().collect_vec();
+                let mut halts = NEVec::new(Halt { event, program: index, cause, sequence: held.stops });
+                halts.extend(others);
+                if !held.phase.ended() {
+                    held.phase = Phase::Stopped(Stop { halts });
+                }
             }),
             Events::Continued(continued) => {
-                let resumed = |stop: &Stop| stop.program == index && (continued.all_threads_continued == Some(true) || stop.event.thread_id == Some(continued.thread_id));
-                self.shift(|held| held.phase.stopped().is_some_and(resumed).then_some(Phase::Running));
+                let resumed = |halt: &Halt| halt.program == index && (continued.all_threads_continued.unwrap_or(true) || halt.event.thread_id == Some(continued.thread_id));
+                self.shift(|held| held.phase.stop().and_then(|stop| stop.resumed(resumed)));
             }
-            Events::Thread(changed) => self.update(index, |program| match changed.reason {
-                ThreadEventReason::Started => drop(program.threads.insert(changed.thread_id)),
-                ThreadEventReason::Exited => drop(program.threads.remove(&changed.thread_id)),
+            Events::Thread(changed) => self.update(index, |own| match changed.reason {
+                ThreadEventReason::Started => drop(own.threads.insert(changed.thread_id)),
+                ThreadEventReason::Exited => drop(own.threads.remove(&changed.thread_id)),
                 _ => {}
             }),
-            Events::Exited(exited) if index == 0 => self.state.send_modify(|held| held.exit = Some(exited.exit_code)),
-            Events::Terminated(_) if index == 0 && self.shift(|held| (!held.phase.ended()).then_some(Phase::Exited { code: held.exit })) => self.retire(),
+            Events::Exited(exited) if index == self.carrier() => self.state.send_modify(|held| held.exit = Some(exited.exit_code)),
+            Events::Terminated(_)
+                if index == 0
+                    && self.shift(|held| {
+                        (!held.phase.ended()).then_some(match (&self.start.target, held.exit) {
+                            (Opened::Attach(_), None) => Phase::Detached,
+                            (Opened::Launch(_) | Opened::Attach(_), code) => Phase::Exited { code },
+                        })
+                    }) =>
+                self.retire(),
             Events::Output(output) => {
                 let label = match &output.category {
                     Some(OutputEventCategory::Telemetry) => return,
                     Some(OutputEventCategory::Stdout) => None,
                     Some(named) => spelled(named),
-                    None => Some("console".to_owned()),
+                    None => spelled(&OutputEventCategory::Console),
                 };
-                self.record(label.as_deref(), matches!(output.category, Some(OutputEventCategory::Stdout | OutputEventCategory::Stderr)), &output.output);
+                let console = matches!(output.category, None | Some(OutputEventCategory::Console));
+                let quiet = console && self.read(|held| held.debuggees.get(index).is_some_and(|own| own.stage < Stage::Configured));
+                let location = output.source.as_ref().and_then(|source| source.path.as_deref()).zip(output.line).map(|(path, line)| format!("{path}:{line}"));
+                self.record(&Origin { program: Some(index), label, location, quiet }, &output.output);
             }
             Events::Breakpoint(changed) => self.state.send_modify(|held| held.registry.changed(index, &changed)),
-            Events::Module(changed) => self.state.send_modify(|held| {
-                held.modules.retain(|module| module.id != changed.module.id);
-                held.modules.extend((changed.reason != ModuleEventReason::Removed).then_some(changed.module));
+            Events::Module(changed) => self.update(index, |own| {
+                own.modules.retain(|module| module.id != changed.module.id);
+                own.modules.extend((changed.reason != ModuleEventReason::Removed).then_some(changed.module));
             }),
-            Events::Process(process) if index == 0 => match process.system_process_id.map(u32::try_from).transpose() {
-                Ok(pid) => self.state.send_modify(|held| held.pid = held.pid.or(pid)),
+            Events::Process(process) => match process.system_process_id.map(u32::try_from).transpose() {
+                Ok(pid) => self.update(index, |own| own.pid = own.pid.or(pid)),
                 Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter process id out of range"),
             },
             Events::Invalidated(invalidated) => {
                 let stale = invalidated.areas.as_deref().is_none_or(|areas| areas.iter().any(|area| matches!(area, InvalidatedAreas::All | InvalidatedAreas::Variables | InvalidatedAreas::Stacks)));
-                self.update(index, |program| program.origins.retain(|_, _| !stale));
+                if stale {
+                    self.update(index, |own| own.origins.clear());
+                }
             }
             Events::ProgressStart(started) =>
                 self.state.send_modify(|held| held.progress = Some(started.message.map_or_else(|| started.title.clone(), |message| format!("{}: {message}", started.title)))),
             Events::ProgressUpdate(updated) => self.state.send_modify(|held| held.progress = updated.message.or_else(|| held.progress.take())),
             Events::ProgressEnd(_) => self.state.send_modify(|held| held.progress = None),
-            Events::Exited(_) | Events::Terminated(_) | Events::Process(_) | Events::LoadedSource(_) | Events::Memory(_) | Events::Other(_) => {}
+            Events::Exited(_) | Events::Terminated(_) | Events::LoadedSource(_) | Events::Memory(_) | Events::Other(_) => {}
         }
     }
 
@@ -470,7 +513,7 @@ impl Core {
             Some(Err(undecoded)) => Some(format!("undecodable: {}", Report::new(undecoded))),
             None => Some(format!("{NAME} answers no {}", asked.command)),
         };
-        if let Err(error) = self.program(index).and_then(|program| program.connection.respond(asked, refusal)) {
+        if let Err(error) = self.debuggee(index).and_then(|debuggee| debuggee.connection.respond(asked, refusal)) {
             tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), command = asked.command, "reverse request unanswered");
         }
         if let Some(Ok(StartDebuggingRequestArguments { configuration, request })) = started {
@@ -487,7 +530,7 @@ impl Core {
                     Some(Connect { host, port }) => lookup_host((host.unwrap_or_else(|| Ipv4Addr::LOCALHOST.to_string()), port)).await.map_err(|source| Fault::Lookup { port, source })?.next(),
                     None => None,
                 };
-                let address = stated.or_else(|| owner.state.borrow().announced).ok_or(Fault::Unaddressed)?;
+                let address = stated.or_else(|| owner.read(|held| held.announced)).ok_or(Fault::Unaddressed)?;
                 let (connection, received) = dial(address, &owner.tracker).await?;
                 let index = owner.listen(connection, received, name.unwrap_or_else(|| "child".to_owned()));
                 owner.handshake(index, request, configuration).await
@@ -495,7 +538,7 @@ impl Core {
             let Err(error) = opened.await else { return };
             let failed = Arc::new(error);
             if !owner.shift(|held| matches!(held.phase, Phase::Starting).then(|| Phase::Failed(Arc::clone(&failed)))) {
-                owner.record(Some(NAME), false, &format!("child failed: {}\n", Report::new(&failed)));
+                owner.note(format_args!("child failed: {}", Report::new(&failed)));
             }
         });
     }
@@ -503,8 +546,8 @@ impl Core {
     fn listen(self: &Arc<Self>, connection: Connection, received: BoxStream<'static, Received>, name: String) -> usize {
         let mut index = 0;
         self.state.send_modify(|held| {
-            index = held.programs.len();
-            held.programs.push(Program { name, connection, capabilities: Capabilities::default(), edits: Arc::default(), .. });
+            index = held.debuggees.len();
+            held.debuggees.push(Debuggee { name, connection, capabilities: Capabilities::default(), edits: Arc::default(), .. });
         });
         let owner = Arc::clone(self);
         self.tracker.spawn(received.for_each(move |item| {
@@ -522,7 +565,7 @@ impl Core {
             Received::Closed(source) => {
                 let attached = matches!(self.start.target, Opened::Attach(_));
                 let died = self.state.send_if_modified(|held| {
-                    let stranded = attached.then_some(held.phase.stopped().map_or(Stranded::Unsure, |_| Stranded::Held));
+                    let stranded = attached.then_some(held.phase.stop().map_or(Stranded::Unsure, |_| Stranded::Held));
                     let failed = (!held.phase.ended()).then(|| Phase::Failed(Arc::new(DerangError::Died { stranded, source })));
                     failed.map(|phase| (held.stranded, held.phase) = (stranded, phase)).is_some()
                 });
@@ -543,31 +586,42 @@ impl Core {
     pub(crate) async fn release(&self, terminate: bool) -> Left { self.left.get_or_init(|| self.released(terminate)).await.clone() }
 
     async fn released(&self, terminate: bool) -> Left {
-        let before = self.state();
-        self.shift(|held| (!held.phase.ended()).then_some(Phase::Detached));
-        let (ends, stopped) = (terminate || matches!(self.start.target, Opened::Launch(_)), before.phase.stopped());
-        let cleared = Registry::cleared();
-        let changes = Changes { places: before.registry.places().into(), functions: true, data: true, exceptions: true };
-        for (index, program) in before.programs.iter().enumerate().rev().filter(|(_, program)| !before.phase.ended() && !program.connection.is_closed()) {
-            settled("clear breakpoints", GRACE, breakpoints::apply(self, index, changes.clone(), Some(&cleared))).await;
-            if let Some(thread_id) = stopped.filter(|stop| !ends && stop.program == index).and_then(|stop| stop.event.thread_id) {
-                settled("continue", GRACE, program.connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None })).await;
+        let ends = terminate || matches!(self.start.target, Opened::Launch(_));
+        let (stop, debuggees, places, stranded, exited) =
+            self.read(|held| (held.phase.stop().cloned(), held.debuggees.clone(), held.registry.places(), held.stranded, matches!(held.phase, Phase::Exited { code: _ })));
+        let live = self.shift(|held| (!held.phase.ended()).then_some(Phase::Detached));
+        let pid = match &self.start.target {
+            Opened::Attach(Attached::Pid(pid)) => Some(*pid),
+            Opened::Launch(_) | Opened::Attach(Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) | Attached::Wait(_) | Attached::Core { core: _, program: _ }) =>
+                debuggees.get(self.carrier()).and_then(|debuggee| debuggee.pid),
+        };
+        let (cleared, changes) = (Registry::cleared(), Changes { places: places.into(), functions: true, data: true, exceptions: true });
+        for (index, debuggee) in debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.connection.is_closed()) {
+            if live {
+                bounded("clear breakpoints", GRACE, breakpoints::apply(self, index, changes.clone(), Some(&cleared))).await;
             }
-            if let Some(expression) = self.adapter.release.filter(|_| index == 0 && !ends) {
+            if let Some(thread_id) = stop.as_ref().and_then(|stop| stop.focus(Some(index))).and_then(|halt| halt.event.thread_id).filter(|_| live && !ends) {
+                bounded("continue", GRACE, debuggee.connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None })).await;
+            }
+            if let Some(expression) = self.adapter.release.filter(|_| live && index == 0 && !ends) {
                 let closed =
                     EvaluateArguments { expression: expression.to_owned(), frame_id: None, line: None, column: None, source: None, context: Some(EvaluateArgumentsContext::Repl), format: None };
-                settled("release", GRACE, program.connection.request::<requests::Evaluate>(closed)).await;
+                bounded("release", GRACE, debuggee.connection.request::<requests::Evaluate>(closed)).await;
+            }
+            if live && ends && debuggee.capabilities.supports_terminate_request.unwrap_or_default() {
+                bounded("terminate", GRACE, debuggee.connection.request::<requests::Terminate>(TerminateArguments { restart: None })).await;
             }
             let disconnect = DisconnectArguments { restart: Some(false), terminate_debuggee: Some(ends), suspend_debuggee: Some(false) };
-            settled("disconnect", GRACE, program.connection.request::<requests::Disconnect>(disconnect)).await;
-            program.connection.close();
+            bounded("disconnect", GRACE, debuggee.connection.request::<requests::Disconnect>(disconnect)).await;
+            debuggee.connection.close();
         }
         self.quit.cancel();
-        settled("adapter exit", GRACE.saturating_mul(2), self.gone.cancelled().map(Ok)).await;
+        let adapter = OptionFuture::from(self.spawned.get().map(|spawned| spawned.exited.clone()));
+        bounded("adapter exit", GRACE.saturating_mul(2), adapter.map(Ok)).await;
         let state = async {
-            let Some(pid) = before.pid else { return Ok(None) };
-            let exited = OptionFuture::from(NonZero::new(pid).filter(|_| ends).map(|watched| time::timeout(GRACE, rasm_process::exited(watched)))).await;
-            let read = match exited {
+            let Some(pid) = pid else { return Ok(None) };
+            let watched = OptionFuture::from(NonZero::new(pid).filter(|_| ends).map(|watched| time::timeout(GRACE, rasm_process::exited(watched)))).await;
+            let read = match watched {
                 Some(Ok(watched)) => watched.map(|()| Liveness::Gone).map_err(|source| Fault::Watch { pid, source })?,
                 Some(Err(time::error::Elapsed { .. })) | None => Target::liveness(pid).await?,
             };
@@ -580,29 +634,25 @@ impl Core {
                 (_, Liveness::Stopped | Liveness::Running | Liveness::Gone) => Ok(Some(read)),
             }
         };
-        match (state.await, before.stranded) {
+        match (state.await, stranded) {
             (Err(error), _) => Left::Unread(Arc::new(error)),
             (Ok(Some(Liveness::Gone)), _) => Left::Ended,
-            (Ok(None), _) if ends => Left::Ended,
+            (Ok(None), _) if ends || exited => Left::Ended,
             (Ok(None), _) => Left::Unwatched,
             (Ok(Some(Liveness::Running | Liveness::Stopped)), Some(stranded)) => Left::Stranded(stranded),
-            (Ok(Some(live @ (Liveness::Running | Liveness::Stopped))), None) => Left::Live(live),
+            (Ok(Some(liveness @ (Liveness::Running | Liveness::Stopped))), None) => Left::Live(liveness),
         }
     }
 
     async fn connect(self: &Arc<Self>) -> Result<usize, DerangError> {
         let (connection, received) = match &self.adapter.reach {
-            Reach::Address(address) => {
-                self.drained.cancel();
-                self.gone.cancel();
-                dial(*address, &self.tracker).await?
-            }
+            Reach::Address(address) => dial(*address, &self.tracker).await?,
             Reach::Pipes(invocation) => {
-                let (stdin, stdout) = self.spawned(invocation)?;
+                let (stdin, stdout) = self.spawn(invocation)?;
                 Connection::open(stdout, stdin, &self.tracker)
             }
-            Reach::Announced { invocation, announcement } => {
-                let (_, stdout) = self.spawned(invocation)?;
+            Reach::Announced { invocation, announcement, temporary: _ } => {
+                let (_, stdout) = self.spawn(invocation)?;
                 let address = self.announced(invocation, announcement, stdout).await?;
                 dial(address, &self.tracker).await?
             }
@@ -610,15 +660,15 @@ impl Core {
         Ok(self.listen(connection, received, self.adapter.reach.to_string()))
     }
 
-    fn spawned(self: &Arc<Self>, Invocation { program, arguments }: &Invocation) -> Result<(ChildStdin, ChildStdout), DerangError> {
+    fn spawn(self: &Arc<Self>, Invocation { program, arguments }: &Invocation) -> Result<(ChildStdin, ChildStdout), DerangError> {
         let mut command = Command::new(program);
         let environment = &self.adapter.environment;
         command.args(arguments).current_dir(&environment.folder).env_clear().envs(&environment.variables).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let refused = |source: io::Error| DerangError::from(Fault::Adapter { program: program.clone(), source });
         let mut child = rasm_process::grouped(command, GRACE).spawn().map_err(refused)?;
         let (stdin, stdout, stderr) = (child.stdin().take(), child.stdout().take(), child.stderr().take());
-        let (quit, gone) = (self.quit.clone(), self.gone.clone());
-        self.tracker.spawn(async move {
+        let quit = self.quit.clone();
+        let exited = self.tracker.spawn(async move {
             let waited = match quit.run_until_cancelled(child.wait()).await {
                 Some(waited) => waited,
                 None => time::timeout(GRACE, child.wait()).await.unwrap_or_else(|elapsed| Err(io::Error::new(io::ErrorKind::TimedOut, elapsed))),
@@ -627,11 +677,11 @@ impl Core {
                 tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter unreaped, killed on drop");
             }
             drop(child);
-            gone.cancel();
         });
-        let (owner, drained) = (Arc::clone(self), self.drained.clone());
-        let lines = OptionFuture::from(stderr.map(|stderr| rasm_process::tail(stderr, 0, 65_536, move |line: &str| owner.record(Some("adapter"), false, &format!("{line}\n")))));
-        self.tracker.spawn(lines.then(async move |_| drained.cancel()));
+        let (owner, adapter) = (Arc::clone(self), Origin { label: Some("adapter".to_owned()), quiet: true, .. });
+        let lines = OptionFuture::from(stderr.map(|stderr| rasm_process::tail(stderr, 0, 65_536, move |line: &str| owner.record(&adapter, &format!("{line}\n")))));
+        let drained = self.tracker.spawn(lines);
+        self.spawned.get_or_init(|| Spawned { exited: exited.map(drop).boxed().shared(), drained: drained.map(drop).boxed().shared() });
         stdin.zip(stdout).ok_or_else(|| refused(io::ErrorKind::BrokenPipe.into()))
     }
 
@@ -647,8 +697,9 @@ impl Core {
     }
 
     async fn handshake(self: &Arc<Self>, index: usize, request: StartDebuggingRequestArgumentsRequest, configuration: Value) -> Result<(), DerangError> {
+        let died = |watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None };
         let Configured { kind, name: _, connect: _ } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
-        let opened = self.program(index)?;
+        let opened = self.debuggee(index)?;
         let initialize = InitializeRequestArguments {
             client_id: Some(NAME.to_owned()),
             client_name: Some(NAME.to_owned()),
@@ -660,7 +711,7 @@ impl Core {
             supports_variable_type: Some(true),
             supports_variable_paging: Some(true),
             supports_run_in_terminal_request: Some(false),
-            supports_memory_references: Some(true),
+            supports_memory_references: Some(false),
             supports_progress_reporting: Some(true),
             supports_invalidated_event: Some(true),
             supports_memory_event: Some(false),
@@ -671,43 +722,48 @@ impl Core {
         let declared = opened.connection.request::<requests::Initialize>(initialize).await?;
         opened.connection.declare(&declared);
         self.update(index, |own| own.capabilities = own.capabilities.merge(declared));
-        let program = self.program(index)?;
-        let profile = self.adapter.language.profile();
-        let delegated = index == 0 && profile.has(Feature::Delegated);
+        let delegated = index < self.carrier();
         let started = match request {
-            StartDebuggingRequestArgumentsRequest::Launch => program.connection.request::<requests::Launch>(LaunchRequestArguments { raw: configuration }).boxed(),
-            StartDebuggingRequestArgumentsRequest::Attach => program.connection.request::<requests::Attach>(AttachRequestArguments { raw: configuration }).boxed(),
+            StartDebuggingRequestArgumentsRequest::Launch => opened.connection.request::<requests::Launch>(LaunchRequestArguments { raw: configuration }).boxed(),
+            StartDebuggingRequestArgumentsRequest::Attach => opened.connection.request::<requests::Attach>(AttachRequestArguments { raw: configuration }).boxed(),
         };
-        let configured = async {
-            let mut states = self.state.subscribe();
-            let waited = time::timeout(HANDSHAKE, states.wait_for(|held| held.programs.get(index).is_some_and(|own| own.initialized))).await;
-            waited.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })?;
-            let ready = self.program(index)?;
-            if !delegated {
-                let registry = self.state.borrow().registry.clone();
-                ready.needs(registry.capabilities())?;
-                ready.known(registry.exceptions.as_deref().unwrap_or_default())?;
-                breakpoints::apply(self, index, Changes { places: registry.places().into(), functions: true, data: true, exceptions: true }, None).await?;
-            }
-            if ready.capabilities.supports_configuration_done_request.unwrap_or_default() {
-                ready.connection.request::<requests::ConfigurationDone>(ConfigurationDoneArguments {}).await?;
-            }
-            Ok::<_, DerangError>(ready)
+        let mut states = self.state.subscribe();
+        let initialized = states.wait_for(|held| held.phase.ended() || held.debuggees.get(index).is_some_and(|own| own.stage >= Stage::Initialized));
+        let (mut started, mut initialized) = (pin!(started), pin!(initialized));
+        let answered = tokio::select! {
+            answered = &mut started => answered.map(|()| true)?,
+            waited = &mut initialized => waited.map(|_| false).map_err(died)?,
         };
-        let (mut started, mut configured) = (pin!(started), pin!(configured));
-        let ready = tokio::select! {
-            answered = &mut started => {
-                answered?;
-                configured.await?
-            }
-            ready = &mut configured => {
-                let ready = ready?;
-                started.await?;
-                ready
-            }
-        };
+        if answered {
+            time::timeout(HANDSHAKE, &mut initialized).await.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(died)?;
+        }
+        if self.read(|held| held.phase.ended()) {
+            return Ok(());
+        }
+        let ready = self.debuggee(index)?;
+        if !delegated {
+            let (wanted, exceptions, places) = self.read(|held| (held.registry.capabilities().collect_vec(), held.registry.exceptions.clone(), held.registry.places()));
+            ready.needs(wanted)?;
+            ready.known(exceptions.as_deref().unwrap_or_default())?;
+            breakpoints::apply(self, index, Changes { places: places.into(), functions: true, data: true, exceptions: true }, None).await?;
+        }
+        if ready.capabilities.supports_configuration_done_request.unwrap_or_default() {
+            ready.connection.request::<requests::ConfigurationDone>(ConfigurationDoneArguments {}).await?;
+        }
+        self.update(index, |own| own.stage = Stage::Configured);
+        if !answered {
+            started.await?;
+        }
         self.shift(|held| (matches!(held.phase, Phase::Starting) && !delegated).then_some(Phase::Running));
-        if profile.has(Feature::Tracer) && index == 0 {
+        if !delegated {
+            let listed = ready.connection.request::<requests::Threads>(ThreadsArgument {}).await.map(|answer| answer.threads);
+            let threads = match listed {
+                Err(DerangError::Fault(Fault::Refused { command: _, message: _, detail: _ })) => Vec::new(),
+                answer => answer?,
+            };
+            self.update(index, |own| own.threads.extend(threads.iter().map(|thread| thread.id)));
+        }
+        if index == 0 && self.adapter.language.profile().has(Feature::Tracer) {
             let system = ready.connection.request::<SystemInfo>(()).await?;
             self.state.send_modify(|held| held.system = Some(system));
         }
@@ -721,21 +777,15 @@ impl Session {
             Opened::Launch(launch) => (Adapter::launched(&start, launch, caller, &registry.places()).await?, StartDebuggingRequestArgumentsRequest::Launch),
             Opened::Attach(attached) => (Adapter::attached(&start, attached, caller).await?, StartDebuggingRequestArgumentsRequest::Attach),
         };
-        let rows = mem::take(&mut adapter.rows);
-        let pid = match &start.target {
-            Opened::Attach(Attached::Pid(pid)) => Some(*pid),
-            Opened::Launch(_) | Opened::Attach(Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) | Attached::Wait(_) | Attached::Core { core: _, program: _ }) => None,
-        };
+        let (rows, asked) = (mem::take(&mut adapter.rows), start.stop_on_entry.then_some(Cause::Entry));
         let core = Arc::new(Core {
             id,
             start,
             adapter,
-            state: watch::Sender::new(State { registry, pid, .. }),
-            output: Mutex::default(),
+            state: watch::Sender::new(State { registry, asked, .. }),
             left: OnceCell::new(),
-            drained: CancellationToken::new(),
+            spawned: OnceLock::new(),
             quit: CancellationToken::new(),
-            gone: CancellationToken::new(),
             tracker: tracker.clone(),
         });
         let (closing, supervised) = (CancellationToken::new(), Arc::clone(&core));
@@ -747,15 +797,20 @@ impl Session {
             let running = time::timeout(HANDSHAKE, states.wait_for(|held| !matches!(held.phase, Phase::Starting))).await;
             running.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })
         };
-        let failed = connected.await.map_err(Arc::new).err().or_else(|| match &core.state.borrow().phase {
-            Phase::Failed(cause) => Some(Arc::clone(cause)),
-            Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Detached => None,
+        let failed = connected.await.map_err(Arc::new).err().or_else(|| {
+            core.read(|held| match &held.phase {
+                Phase::Failed(cause) => Some(Arc::clone(cause)),
+                Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Detached => None,
+            })
         });
         let Some(cause) = failed else { return Ok((session, rows)) };
         core.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(Arc::clone(&cause))));
         let left = core.release(false).await;
-        settled("drain adapter output", GRACE, core.drained.cancelled().map(Ok)).await;
-        Err(Fault::Unstarted { cause, output: core.printed(0, false).lines, left }.into())
+        let drained = OptionFuture::from(core.spawned.get().map(|spawned| spawned.drained.clone()));
+        bounded("drain adapter output", GRACE, drained.map(Ok)).await;
+        core.state.send_modify(|held| held.output.flush());
+        let output = core.read(|held| held.output.lines.iter().map(ToString::to_string).collect());
+        Err(Fault::Unstarted { cause, output, left }.into())
     }
 }
 
@@ -771,7 +826,7 @@ fn spelled(value: &impl Serialize) -> Option<String> {
     }
 }
 
-async fn settled<T>(step: &'static str, limit: Duration, work: impl Future<Output = Result<T, DerangError>>) {
+async fn bounded<T>(step: &'static str, limit: Duration, work: impl Future<Output = Result<T, DerangError>>) {
     match time::timeout(limit, work).await {
         Ok(Ok(_)) => (),
         Ok(Err(error)) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), step, "teardown step failed"),

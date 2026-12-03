@@ -169,6 +169,8 @@ enum Fault {
     Answer { command: &'static str, source: serde_path_to_error::Error<serde_json::Error> },
     #[error("request {command} unencodable")]
     Request { command: &'static str, source: serde_json::Error },
+    #[error("frame source {path} unparsable")]
+    Source { path: String, source: url::ParseError },
     #[error(
         "session unstarted: {}, program {left}{}",
         Report::new(cause),

@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::{env, fs, io};
 
@@ -46,8 +46,9 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::de::value::{self, MapDeserializer};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
+use tempfile::TempDir;
 use tokio::io::AsyncReadExt as _;
 use tokio::net::TcpListener;
 use tokio::process::Command;
@@ -246,7 +247,7 @@ pub(crate) struct Invocation {
 pub(crate) struct Environment {
     pub(crate) folder: Utf8PathBuf,
     pub(crate) variables: BTreeMap<OsString, OsString>,
-    root: Utf8PathBuf,
+    pub(crate) root: Utf8PathBuf,
 }
 
 #[derive(Debug, derive_more::Display)]
@@ -257,6 +258,7 @@ pub(crate) enum Reach {
     Announced {
         invocation: Invocation,
         announcement: &'static str,
+        temporary: TempDir,
     },
 }
 
@@ -472,7 +474,10 @@ impl Environment {
                 let server = Utf8PathBuf::from(Step::Bins.invocation(None, &[spec]).run(&self.folder, &self.variables).await?).join("dapDebugServer.js");
                 let loopback = Ipv4Addr::LOCALHOST.to_string();
                 let invocation = Invocation::new(self.find("node").await?, ["--disable-warning=DEP0169", server.as_str(), "0", loopback.as_str()]);
-                Reach::Announced { invocation, announcement: "Debug server listening at " }
+                let base = self.variables.get(OsStr::new("TMPDIR")).map_or_else(|| Environ::default().temporary.into_std_path_buf(), PathBuf::from);
+                let temporary = tempfile::Builder::new().prefix("derang-").tempdir_in(base)?;
+                self.variables.insert("TMPDIR".into(), temporary.path().into());
+                Reach::Announced { invocation, announcement: "Debug server listening at ", temporary }
             }
             (Language::Extendscript, _) => {
                 let helper = cfg_select! {
@@ -503,7 +508,10 @@ impl Environment {
         let handled = "process handle SIGUSR1 -p true -s false -n false";
         let (specific, rows) = match language {
             Language::Javascript => (json!({ "pauseForSourceMap": true }), Vec::new()),
-            Language::Python => (json!({ "python": interpreter.map(|python| [python]) }), Vec::new()),
+            Language::Python => {
+                let presented = json!({ "class": "inline", "function": "inline", "protected": "inline", "special": "group" });
+                (json!({ "python": interpreter.map(|python| [python]), "variablePresentation": presented }), Vec::new())
+            }
             Language::Dotnet => (json!({ "sourceFileMap": root.map(|root| json!({ "/_": root })) }), Vec::new()),
             Language::Cpp | Language::Swift => (json!({ "preRunCommands": [format!("?{handled}")], "sourceMap": root.map(|root| [[".", root.as_str()]]) }), Vec::new()),
             Language::Rust => {
@@ -748,21 +756,17 @@ impl Adapter {
             Launched::Module(_) | Launched::Url(_) => (None, None),
         };
         let mut environment = Environment::of(start.cwd.clone().or(located), caller).await?;
+        let temporary = environment.variables.get(OsStr::new("TMPDIR")).map(|folder| folder.display().to_string());
         let debugpy = json!({ "console": "internalConsole", "justMyCode": true, "subProcess": start.children });
         let specific = match (start.language, target) {
             (Language::Javascript, Launched::Url(url)) => json!({ "type": "pwa-chrome", "url": url, "webRoot": environment.folder }),
-            (Language::Javascript, Launched::Program(_)) => {
-                let temporary = environment.variables.get(OsStr::new("TMPDIR")).map(|folder| ("TMPDIR".to_owned(), folder.display().to_string()));
-                let carried = iter::chain(temporary, env.clone()).collect::<BTreeMap<_, _>>();
-                json!({
-                    "runtimeExecutable": environment.find("node").await?,
-                    "console": "internalConsole",
-                    "outputCapture": "std",
-                    "sourceMaps": true,
-                    "autoAttachChildProcesses": start.children,
-                    "env": carried,
-                })
-            }
+            (Language::Javascript, Launched::Program(_)) => json!({
+                "runtimeExecutable": environment.find("node").await?,
+                "console": "internalConsole",
+                "outputCapture": "std",
+                "sourceMaps": true,
+                "autoAttachChildProcesses": start.children,
+            }),
             (Language::Python, Launched::Test(test)) => {
                 let arguments = iter::chain([base.join(test).into_string(), "-x".to_owned()], args.iter().cloned()).collect_vec();
                 merged(json!({ "module": "pytest", "program": null, "args": arguments }), [debugpy])
@@ -800,7 +804,10 @@ impl Adapter {
             Self::stale(program, sources, root.as_deref()).await?;
         }
         let (reach, configured, rows) = environment.adapter(start.language, None, interpreter.as_deref(), program.as_deref(), root.as_deref()).await?;
-        let launched = json!({ "request": "launch", "program": program, "args": args, "cwd": environment.folder, "env": env, profile.entry: start.stop_on_entry });
+        let kept = (start.language == Language::Javascript).then(|| ("TMPDIR", json!(temporary)));
+        let quiet = profile.has(Feature::Native).then(|| ("IDE_DISABLED_OS_ACTIVITY_DT_MODE", json!("1")));
+        let variables = iter::chain(kept, quiet).map(|(name, value)| (name.to_owned(), value)).chain(env.iter().map(|(name, value)| (name.clone(), json!(value)))).collect::<Map<_, _>>();
+        let launched = json!({ "request": "launch", "program": program, "args": args, "cwd": environment.folder, "env": variables, profile.entry: start.stop_on_entry });
         let configuration = merged(launched, [configured, specific, Value::Object(start.settings.clone())]);
         Ok((Self { language: start.language, reach, environment, release: None, rows }, configuration))
     }

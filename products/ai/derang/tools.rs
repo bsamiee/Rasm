@@ -35,7 +35,7 @@ pub(crate) trait Opening: DeserializeOwned + JsonSchema + Into<Opened> {
     fn implied(&self) -> Result<Language, Retry>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Context {
     #[default]
@@ -450,8 +450,8 @@ impl Derang {
             Lifecycle::List => {
                 let listed = self.sessions.list();
                 let rows = listed.iter().map(|(id, session)| {
-                    let facts = [Some(session.start.target.to_string()), session.state().phase.row(*id).value];
-                    Row::new(["session".to_owned(), id.to_string()]).value(session.start.language).facts(facts.into_iter().flatten())
+                    let facts = [session.start.target.to_string(), session.read(|held| held.phase.to_string())];
+                    Row::new(["session".to_owned(), id.to_string()]).value(session.start.language).facts(facts)
                 });
                 Ok(rows.chain(listed.is_empty().then(|| Row::new(["sessions"]).value("none"))).collect())
             }
@@ -459,7 +459,7 @@ impl Derang {
             Lifecycle::Attach(start) => self.start(SessionId::mint(), called, start.opened()?, None, &progress, &cancelled).await,
             Lifecycle::Restart { session: id, wait_seconds } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
-                let kept = session.state().registry;
+                let kept = session.read(|held| held.registry.clone());
                 session.release(false).await;
                 let start = Start { wait_seconds: wait_seconds.unwrap_or(session.start.wait_seconds), ..session.start.clone() };
                 self.start(id, called, start, Some(kept), &progress, &cancelled).await
@@ -536,15 +536,16 @@ impl Derang {
                 }
             })
         };
-        let (session, adapter) = opened.await.map_err(|source| DerangError::Session { session: id, called: Box::new(called), source: Box::new(source) })?;
+        let opened = cancelled.run_until_cancelled(opened).await.unwrap_or(Err(Retry::Cancelled.into()));
+        let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, called: Box::new(called), source: Box::new(source) })?;
         self.sessions.hold(id, session.clone());
         stops::settle(&session, None, waited, progress, cancelled).await;
-        let system = session.state().system;
+        let system = session.read(|held| held.system.clone());
         let found = matches!(session.start.target, Opened::Launch(Launch { program: _, args: _, env: _, python: None }));
         let interpreter = system.as_ref().filter(|_| found).map(|info| Row::new(["python"]).value(&info.process.executable).facts([&info.python.version]));
         let tracer = system.as_ref().filter(|info| !info.pydevd.using_cython).map(|_| Row::new(["tracer"]).value("pure python"));
         let opening = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(interpreter).chain(tracer).chain(listener(&session));
-        let rebound = kept.map(|before| session.state().registry.rebound(&before)).unwrap_or_default();
+        let rebound = kept.map_or_default(|before| session.read(|held| held.registry.rebound(&before)));
         Ok(opening.chain(stops::snapshot(&session).await).chain(rebound).collect())
     }
 

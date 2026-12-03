@@ -3,45 +3,96 @@ use core::time::Duration;
 use core::{future, iter};
 use std::collections::BTreeMap;
 use std::error::Report;
+use std::io;
 use std::sync::Arc;
 
-use camino::Utf8Path;
+use camino::Utf8PathBuf;
 use dap_types::{
-    ContinueArguments, ExceptionInfoArguments, GotoArguments, GotoTargetsArguments, NextArguments, PauseArguments, RestartFrameArguments, Source, SourcePresentationHint, StackFrame,
-    StackFramePresentationHint, StepInArguments, StepInTargetsArguments, StepOutArguments, StoppedEventReason, requests,
+    ContinueArguments, ExceptionInfoArguments, GotoArguments, GotoTargetsArguments, Module, NextArguments, PauseArguments, RestartFrameArguments, ScopePresentationHint, SourceArguments,
+    SourcePresentationHint, StackFrame, StackFramePresentationHint, StepInArguments, StepInTargetsArguments, StepOutArguments, StoppedEventReason, Variable, requests,
 };
-use futures::StreamExt as _;
 use futures::future::OptionFuture;
-use itertools::Itertools as _;
+use futures::{StreamExt as _, TryStreamExt as _, stream};
+use itertools::{Either, Itertools as _};
 use rasm_mcp::{Call, Progress, Row};
 use tokio::time;
 use tokio_stream::wrappers::IntervalStream;
 use tokio_util::sync::CancellationToken;
+use url::{ParseError, Url};
 
 use super::breakpoints::{self, Binding, Changes};
-use super::inspection::{self, Thrown, module, thrown_rows, variable};
-use super::{Capability, Core, NAME, Phase, Place, Seen, State, Stop, Visited};
+use super::inspection::{self, Selected, Thrown, thrown_rows, variable};
+use super::{Capability, Cause, Core, Halt, Phase, Place, State, Stop, spelled};
 use crate::adapter::GRACE;
-use crate::tools::{Action, Derang, Location, Read, Resume, Subject};
-use crate::{DerangError, Retry};
+use crate::tools::{Action, Derang, Lifecycle, Location, Read, Resume, Subject};
+use crate::{DerangError, Fault, Retry};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const SHOWN_FRAMES: usize = 5;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Program,
+    Library,
+    Referenced,
+    Collapsed,
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub(super) struct Located {
+    frame: StackFrame,
+    class: Class,
+    file: Option<Utf8PathBuf>,
+}
+
+#[derive(Debug)]
+struct Local {
+    scope: Option<String>,
+    value: Variable,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Visited {
+    program: usize,
+    thread: Option<i64>,
+    stack: Vec<StackFrame>,
+    values: BTreeMap<String, String>,
+}
+
+impl Visited {
+    fn repeats(&self, halt: &Halt, frames: &[Located]) -> bool {
+        let same = |earlier: &StackFrame, later: &StackFrame| {
+            earlier.name == later.name && earlier.source.as_ref().and_then(|source| source.path.as_ref()) == later.source.as_ref().and_then(|source| source.path.as_ref())
+        };
+        let stacked = self.stack.len() == frames.len() && iter::zip(&self.stack, frames).all(|(earlier, later)| same(earlier, &later.frame));
+        (self.program, self.thread) == (halt.program, halt.event.thread_id) && stacked
+    }
+
+    fn changed(&self, values: &BTreeMap<String, String>) -> Vec<Row> {
+        let changed = self.values.keys().merge(values.keys()).dedup().filter_map(|name| match (self.values.get(name), values.get(name)) {
+            (Some(was), Some(now)) if was == now => None,
+            (was, now) => Some(Row::new(["changed", name.as_str()]).value(format!("{} -> {}", was.map_or("(none)", String::as_str), now.map_or("(gone)", String::as_str)))),
+        });
+        let changed = changed.collect_vec();
+        let none = changed.is_empty().then(|| Row::new(["changed"]).value("none"));
+        changed.into_iter().chain(none).collect()
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ANSWERS]
 
-pub(crate) async fn settle(session: &Core, after: Option<u64>, limit: Duration, progress: &Progress, cancelled: &CancellationToken) -> Phase {
+pub(crate) async fn settle(session: &Core, after: Option<u64>, limit: Duration, progress: &Progress, cancelled: &CancellationToken) {
     let ready = |held: &State| match (&held.phase, after) {
-        (Phase::Stopped(stop), Some(after)) => stop.sequence > after,
+        (Phase::Stopped(stop), Some(after)) => stop.sequence() > after,
         (Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Failed(_) | Phase::Detached, _) => true,
         (Phase::Starting | Phase::Running, _) => false,
     };
     let (mut states, began, total) = (session.state.subscribe(), time::Instant::now(), Some(limit.as_secs_f64()));
     let reported = IntervalStream::new(time::interval(Duration::from_secs(1))).for_each(|_| {
-        progress.report(began.elapsed().as_secs_f64(), total, session.state.borrow().progress.clone());
+        progress.report(began.elapsed().as_secs_f64(), total, session.read(|held| held.progress.clone()));
         future::ready(())
     });
     tokio::select! {
@@ -49,109 +100,221 @@ pub(crate) async fn settle(session: &Core, after: Option<u64>, limit: Duration, 
         () = reported => {},
         () = cancelled.cancelled() => {},
     }
-    session.state.borrow().phase.clone()
 }
 
 pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
+    const SHOWN_FRAMES: usize = 5;
     const SHOWN_LOCALS: usize = 60;
-    let held = session.state();
-    let stopped = async |stop: &Stop| -> (Vec<Row>, Option<Visited>) {
-        let seen = &held.seen;
-        let Some(program) = held.programs.get(stop.program) else { return (Vec::new(), seen.previous.clone()) };
-        let thrown = stop.event.thread_id.filter(|_| stop.event.reason == StoppedEventReason::Exception && program.capabilities.supports_exception_info_request.unwrap_or_default());
-        let read = async {
-            let (frames, total) = program.frames(stop.event.thread_id, 0, None).await?;
-            let focus = frames.iter().position(|frame| !external(frame)).unwrap_or_default();
-            let scopes = OptionFuture::from(frames.get(focus).map(|frame| inspection::scopes(session, stop.program, program, frame.id))).await.transpose()?.unwrap_or_default();
-            let reference = scopes.into_iter().find(|scope| !scope.expensive).map(|scope| scope.variables_reference).filter(|reference| *reference > 0);
-            let locals = OptionFuture::from(reference.map(|reference| inspection::variables(session, stop.program, program, reference, None, None))).await.transpose()?.unwrap_or_default();
-            let exception = OptionFuture::from(thrown.map(|thread_id| program.connection.request::<Thrown>(ExceptionInfoArguments { thread_id }))).await.transpose()?;
-            Ok::<_, DerangError>((frames, total, focus, locals, exception))
-        };
-        let (frames, total, focus, locals, exception) = match read.await {
-            Ok(read) => read,
-            Err(error) => return (vec![Row::new(["stop"]).value("unread").facts([Report::new(error)])], seen.previous.clone()),
-        };
-        let unsourced = frames.first().filter(|frame| frame.source.as_ref().is_none_or(|source| source.path.is_none())).and_then(|frame| frame.module_id.as_ref());
-        let loaded = unsourced.and_then(|id| held.modules.iter().find(|module| &module.id == id)).map(module);
-        let visited = frames.get(focus).map(|frame| Visited { name: frame.name.clone(), path: frame.source.as_ref().and_then(|source| source.path.clone()), locals: locals.clone() });
-        let repeated = seen.previous.as_ref().filter(|previous| visited.as_ref().is_some_and(|now| (&now.name, &now.path) == (&previous.name, &previous.path)));
-        let changed = repeated.map(|previous| {
-            let [earlier, later] = [previous.locals.as_slice(), locals.as_slice()].map(|listed| listed.iter().map(|value| (value.name.as_str(), value.value.as_str())).collect::<BTreeMap<_, _>>());
-            let changed = earlier.keys().merge(later.keys()).dedup().filter_map(|name| match (earlier.get(name), later.get(name)) {
-                (Some(was), Some(now)) if was == now => None,
-                (was, now) => Some(Row::new(["changed", name]).value(format!("{} -> {}", was.unwrap_or(&"(none)"), now.unwrap_or(&"(gone)")))),
-            });
-            let changed = changed.collect_vec();
-            let none = changed.is_empty().then(|| Row::new(["changed"]).value("none"));
-            changed.into_iter().chain(none).collect_vec()
+    let (phase, halted, hits, unhit, previous) = session.read(|held| {
+        let lead = held.phase.stop().and_then(|stop| stop.focus(None));
+        let halted = lead.and_then(|halt| Some((halt.clone(), held.debuggees.get(halt.program)?.clone())));
+        let ids = lead.and_then(|halt| halt.event.hit_breakpoint_ids.as_deref()).unwrap_or_default();
+        let hit = |halt: &Halt| held.registry.requested.iter().filter(|requested| !requested.until && requested.hit_by(halt.program, ids)).map(|requested| requested.row(None)).collect_vec();
+        let exited = held.registry.requested.iter().filter(|requested| matches!(held.phase, Phase::Exited { code: _ }) && !requested.until && requested.stops == 0);
+        let unhit = exited.filter_map(|requested| match (requested.binding().0, requested.log()) {
+            (Binding::Bound { moved: _ }, Some(_)) => None,
+            (Binding::Bound { moved: _ }, None) => Some(requested.row(Some("unhit"))),
+            (Binding::Pending | Binding::Failed, _) => Some(requested.row(Some("unbound"))),
         });
-        let values = changed.unwrap_or_else(|| locals.iter().take(SHOWN_LOCALS).map(|value| variable("local", value).cut(2)).collect());
-        let scopes = || Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Scopes { .. }, .. });
-        let more = locals.len().checked_sub(SHOWN_LOCALS).filter(|more| *more > 0).map(|more| Row { call: Some(scopes()), ..Row::new(["locals"]).value(format!("{more} more")) });
-        let rows = exception.iter().flat_map(thrown_rows).chain(framed(session, &frames, total, 0, SHOWN_FRAMES)).chain(loaded).chain(values).chain(more).collect();
-        (rows, visited)
-    };
-    let (stop, previous) = match held.phase.stopped() {
-        Some(stop) => stopped(stop).await,
-        None => (Vec::new(), held.seen.previous.clone()),
-    };
-    let exited = held.registry.requested.iter().filter(|requested| matches!(held.phase, Phase::Exited { code: _ }) && !requested.until && requested.stops == 0);
-    let unhit = exited.filter_map(|requested| match (requested.binding().0, requested.log()) {
-        (Binding::Bound { moved: _ }, Some(_)) => None,
-        (Binding::Bound { moved: _ }, None) => Some(requested.row(Some("unhit"))),
-        (Binding::Pending | Binding::Failed, _) => Some(requested.row(Some("unbound"))),
+        (phase_row(session, held), halted, lead.map_or_default(hit), unhit.collect_vec(), held.seen.previous.clone())
     });
-    let children = held.programs.iter().enumerate().skip(1).map(|(index, program)| Row::new(["child".to_owned(), index.to_string()]).value(&program.name));
-    let (output, next) = output(session, held.seen.output, Row::new(["output"]));
-    session.state.send_modify(|state| state.seen = Seen { stop: held.stops, output: next, ended: held.phase.ended(), previous });
-    iter::once(held.phase.row(session.id)).chain(stop).chain(unhit).chain(children).chain(output).collect()
+    let (stop, visited) = match &halted {
+        None => (Vec::new(), previous),
+        Some((halt, debuggee)) => 'stopped: {
+            let (program, thread) = (halt.program, halt.event.thread_id);
+            let thrown = thread.filter(|_| halt.event.reason == StoppedEventReason::Exception && debuggee.capabilities.supports_exception_info_request.unwrap_or_default());
+            let answered = OptionFuture::from(thrown.map(|thread_id| debuggee.connection.request::<Thrown>(ExceptionInfoArguments { thread_id }))).await;
+            let exception = answered.map(|read| read.map_or_else(|error| vec![Row::new(["exception"]).value("unread").facts([Report::new(error)])], |answer| thrown_rows(&answer)));
+            let trace = async {
+                let (frames, total) = debuggee.frames(thread, 0, None).await?;
+                let fetched: u64 = frames.len().saturating_cast();
+                Ok::<_, DerangError>((located(session, frames).await?, total.unwrap_or(fetched)))
+            };
+            let (frames, known) = match trace.await {
+                Ok(listed) => listed,
+                Err(error) => break 'stopped (exception.into_iter().flatten().chain([Row::new(["frames"]).value("unread").facts([Report::new(error)])]).collect(), previous),
+            };
+            let asked = halt.cause.is_some_and(|cause| cause != Cause::Pause) || matches!(halt.event.reason, StoppedEventReason::Step | StoppedEventReason::Goto | StoppedEventReason::Entry);
+            let focus = (!asked).then(|| frames.iter().position(|located| located.class == Class::Program)).flatten().unwrap_or_default();
+            let repeated = previous.as_ref().is_some_and(|before| before.repeats(halt, &frames));
+            let focused = frames.get(focus);
+            let excerpt = async {
+                let Some(Located { frame, class: _, file }) = focused else { return Ok(Vec::new()) };
+                let reference = frame.source.as_ref().and_then(|source| source.source_reference).filter(|reference| *reference > 0);
+                let text = match (file, reference, frame.line) {
+                    (_, _, 0) | (None, None, _) => return Ok(Vec::new()),
+                    (Some(file), _, _) => fs_err::tokio::read_to_string(file).await?,
+                    (None, Some(held), _) => debuggee.connection.request::<requests::Source>(SourceArguments { source: frame.source.clone(), source_reference: held }).await?.content,
+                };
+                let near = iter::zip(1_u64.., text.lines()).skip(frame.line.saturating_sub(3).saturating_cast()).take(5);
+                Ok::<_, DerangError>(near.map(|(number, code)| Row::new(iter::chain((number == frame.line).then(|| ">".to_owned()), [number.to_string()])).value(code)).collect_vec())
+            };
+            let gathered = async {
+                let Some(located) = focused else { return Ok(Vec::new()) };
+                let scopes = inspection::scopes(session, program, debuggee, located.frame.id).await?;
+                let usable = scopes.iter().filter(|scope| scope.variables_reference > 0);
+                let (hinted, plain): (Vec<_>, Vec<_>) = usable.partition(|scope| matches!(scope.presentation_hint, Some(ScopePresentationHint::Locals | ScopePresentationHint::Arguments)));
+                let chosen = if hinted.is_empty() { plain.into_iter().filter(|scope| scope.presentation_hint.is_none()).take(1).collect_vec() } else { hinted };
+                let several = chosen.len() > 1;
+                let read = stream::iter(chosen).then(async |scope| {
+                    let listed = inspection::variables(session, program, debuggee, scope.variables_reference, None, None).await?;
+                    Ok::<_, DerangError>(listed.into_iter().map(|value| Local { scope: several.then(|| scope.name.clone()), value }).collect_vec())
+                });
+                Ok::<_, DerangError>(read.try_collect::<Vec<_>>().await?.into_iter().flatten().collect_vec())
+            };
+            let (source, locals) = tokio::join!(excerpt, gathered);
+            let referenced = locals.iter().flatten().filter(|local| local.value.variables_reference > 0).take(SHOWN_LOCALS);
+            let read = stream::iter(referenced)
+                .then(async |local| (local, inspection::variables(session, program, debuggee, local.value.variables_reference, None, Some(SHOWN_LOCALS.saturating_cast())).await));
+            let (children, unread): (Vec<_>, Vec<_>) = read.collect::<Vec<_>>().await.into_iter().partition_map(|(local, read)| match read {
+                Ok(listed) => Either::Left(listed.into_iter().map(|child| (format!("{}.{}", local.value.name, child.name), child.value)).collect_vec()),
+                Err(error) => Either::Right(error),
+            });
+            let values =
+                locals.as_ref().ok().map(|listed| listed.iter().map(|local| (local.value.name.clone(), local.value.value.clone())).chain(children.into_iter().flatten()).collect::<BTreeMap<_, _>>());
+            let changed = values.as_ref().zip(previous.as_ref().filter(|_| repeated)).map(|(now, before)| before.changed(now));
+            let stack = frames.iter().map(|located| located.frame.clone()).collect_vec();
+            let visited = values.map(|held| Visited { program, thread, stack, values: held }).or(previous);
+            let scopes = Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Scopes { thread, frame: focus, scope: None }, program: Some(program) });
+            let shown = match (&locals, changed) {
+                (Err(error), _) => vec![Row::new(["locals"]).value("unread").facts([Report::new(error)])],
+                (Ok(_), Some(changed)) => changed,
+                (Ok(listed), None) => {
+                    let more = listed.len().checked_sub(SHOWN_LOCALS).filter(|more| *more > 0).map(|more| Row::new(["locals"]).value(format!("{more} more")).call(scopes));
+                    listed.iter().take(SHOWN_LOCALS).map(|local| variable("local", &local.value).facts(local.scope.as_ref().map(|name| format!("scope {name}"))).cut(2)).chain(more).collect()
+                }
+            };
+            let failed = unread.first().map(|error| Row::new(["children"]).value(format!("{} unread", unread.len())).facts([Report::new(error)]));
+            let nested = source.unwrap_or_else(|error| vec![Row::new(["source"]).value("unread").facts([Report::new(error)])]);
+            let (start, end) = if repeated { (focus, focus.saturating_add(1)) } else { (0, focus.max(SHOWN_FRAMES - 1).saturating_add(1).min(frames.len())) };
+            let mut nested = Some(nested);
+            let mut row =
+                |index: usize, located: &Located| frame_row(index.saturating_cast(), located, &debuggee.modules).rows((index == focus).then(|| nested.take()).flatten().into_iter().flatten());
+            let runs = frames.iter().enumerate().take(end).skip(start).chunk_by(|(index, located)| *index != focus && (*index >= SHOWN_FRAMES || located.class == Class::Collapsed));
+            let window = runs.into_iter().flat_map(|(collapsed, run)| match (collapsed, run.collect_vec().as_slice()) {
+                (true, [(first, earliest), .., (last, latest)]) => vec![Row::new(["frames".to_owned(), format!("{first}-{last}")]).value(format!("{} to {}", earliest.frame.name, latest.frame.name))],
+                (true, listed @ ([] | [_])) | (false, listed) => listed.iter().map(|(index, located)| row(*index, located)).collect(),
+            });
+            let window = window.collect_vec();
+            let none = frames.is_empty().then(|| Row::new(["frames"]).value("none"));
+            let more = later(session, end.saturating_cast(), known, Some(program)).filter(|_| !repeated);
+            (exception.into_iter().flatten().chain(window).chain(none).chain(more).chain(shown).chain(failed).collect(), visited)
+        }
+    };
+    session.state.send_modify(|held| held.seen.previous = visited);
+    iter::once(phase).chain(hits).chain(stop).chain(unhit).chain(heard(session, vec!["output".to_owned()])).collect()
 }
 
 pub(crate) fn notices(session: &Core) -> Vec<Row> {
-    let (held, labels) = (session.state(), vec!["session".to_owned(), session.id.to_string()]);
-    let fresh = held.phase.stopped().map_or_else(|| held.phase.ended() && !held.seen.ended, |stop| stop.sequence > held.seen.stop);
-    let read = || Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Frames { .. }, .. });
-    let phase = fresh.then(|| Row { head: labels.clone(), call: held.phase.stopped().map(|_| read()), ..held.phase.row(session.id) });
-    let (output, next) = output(session, held.seen.output, Row { head: labels, ..Row::default() });
-    session.state.send_modify(|state| state.seen = Seen { stop: held.stops, output: next, ended: held.phase.ended(), ..held.seen.clone() });
-    phase.into_iter().chain(output).collect()
-}
-
-pub(super) fn framed(session: &Core, frames: &[StackFrame], total: Option<u64>, start: u64, shown: usize) -> Vec<Row> {
-    let row = |position: usize, index: u64, frame: &StackFrame| {
-        let at = frame.source.as_ref().and_then(|source| source.path.as_deref()).map(|path| format!("{path}:{}", frame.line));
-        Row { cut: (position >= SHOWN_FRAMES).then_some(1), ..Row::new(["frame".to_owned(), index.to_string()]).value(&frame.name).facts(at) }
-    };
-    let runs = iter::zip(start.., frames.iter().take(shown)).enumerate().chunk_by(|(_, (_, frame))| external(frame));
-    let rows = runs.into_iter().flat_map(|(hidden, run)| match (hidden, run.collect_vec().as_slice()) {
-        (true, [(_, (first, _)), .., (_, (last, _))]) => vec![Row::new(["frames".to_owned(), format!("{first}-{last}")]).value("external, no source")],
-        (true, listed @ ([] | [_])) | (false, listed) => listed.iter().map(|(position, (index, frame))| row(*position, *index, frame)).collect(),
+    let head = vec!["session".to_owned(), session.id.to_string()];
+    let read = Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Frames { .. }, .. });
+    let phase = session.read(|held| {
+        let fresh = held.phase.stop().map_or_else(|| held.phase.ended() && !held.seen.ended, |stop| stop.sequence() > held.seen.stop);
+        let row = fresh.then(|| phase_row(session, held));
+        row.map(|row| Row { head: head.clone(), call: held.phase.stop().map(|_| read).or(row.call), ..row })
     });
-    let end = start.saturating_add(frames.len().min(shown).saturating_cast());
-    let more = total.unwrap_or_else(|| start.saturating_add(frames.len().saturating_cast())).checked_sub(end).filter(|more| *more > 0);
-    let later = |count: u64| Row {
-        call: Some(Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Frames { start: Some(end), .. }, .. })),
-        ..Row::new(["frames"]).value(format!("{count} more"))
-    };
-    rows.chain(more.map(later)).collect()
+    phase.into_iter().chain(heard(session, head)).collect()
 }
 
-fn output(session: &Core, since: u64, hidden: Row) -> (Vec<Row>, u64) {
+pub(super) fn heard(session: &Core, head: Vec<String>) -> Vec<Row> {
     const SHOWN_LINES: usize = 40;
-    let printed = session.printed(since, false);
-    let runs = printed.lines.into_iter().dedup_with_count().collect_vec();
-    let skipped = runs.len().saturating_sub(SHOWN_LINES);
-    let read = || Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Output { since }, .. });
-    let earlier = (skipped > 0).then(|| Row { call: Some(read()), ..hidden.value(format!("{skipped} earlier output lines")) });
-    let shown = runs.into_iter().skip(skipped).map(|(times, line)| Row::new(["output"]).value(line).facts((times > 1).then(|| format!("{times} times"))).cut(0));
-    (earlier.into_iter().chain(shown).collect(), printed.next)
+    let (carrier, mut rows) = (session.carrier(), Vec::new());
+    session.state.send_modify(|held| {
+        held.output.flush();
+        let ended = held.debuggees.iter().map(|debuggee| debuggee.connection.is_closed()).collect_vec();
+        let changed = iter::zip(&held.debuggees, &ended).enumerate().skip(carrier.saturating_add(1)).filter(|(index, (_, closed))| held.seen.children.get(*index) != Some(*closed));
+        let children = changed.map(|(index, (debuggee, closed))| {
+            let facts = iter::chain(debuggee.pid.map(|pid| format!("pid {pid}")), closed.then(|| "ended".to_owned()));
+            Row::new(["child".to_owned(), index.to_string()]).value(&debuggee.name).facts(facts)
+        });
+        let children = children.collect_vec();
+        let since = held.seen.output;
+        let runs =
+            held.output.lines.iter().filter(|line| line.index >= since && !line.origin.quiet).dedup_by_with_count(|earlier, later| (&earlier.text, &earlier.origin) == (&later.text, &later.origin));
+        let runs = runs.collect_vec();
+        let skipped = runs.len().saturating_sub(SHOWN_LINES);
+        let read = Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Output { since }, .. });
+        let earlier = (skipped > 0).then(|| Row::new(head).value(format!("{skipped} earlier output lines")).call(read));
+        let shown = runs.into_iter().skip(skipped).map(|(times, line)| line.row(carrier).facts((times > 1).then(|| format!("{times} times"))).cut(0));
+        rows = children.into_iter().chain(earlier).chain(shown).collect();
+        held.seen.stop = held.phase.stop().map_or(held.seen.stop, Stop::sequence);
+        held.seen.output = held.output.next;
+        held.seen.ended = held.phase.ended();
+        held.seen.children = ended;
+    });
+    rows
 }
 
-fn external(frame: &StackFrame) -> bool {
-    let hinted = frame.presentation_hint.is_some_and(|hint| matches!(hint, StackFramePresentationHint::Subtle | StackFramePresentationHint::Label));
-    let readable = |source: &Source| source.source_reference.is_some_and(|reference| reference > 0) || source.path.as_deref().is_some_and(|path| Utf8Path::new(path).is_file());
-    hinted || frame.source.as_ref().is_none_or(|source| source.presentation_hint == Some(SourcePresentationHint::Deemphasize) || !readable(source))
+pub(super) async fn located(session: &Core, frames: Vec<StackFrame>) -> Result<Vec<Located>, DerangError> {
+    let root = &session.adapter.environment.root;
+    let read = stream::iter(frames).then(async |frame: StackFrame| {
+        let path = frame.source.as_ref().and_then(|source| source.path.as_deref());
+        let parsed = path.map(|given| match Url::parse(given) {
+            Ok(url) => Ok(url.to_file_path().ok().and_then(|local| Utf8PathBuf::from_path_buf(local).ok()).unwrap_or_else(|| given.into())),
+            Err(ParseError::RelativeUrlWithoutBase) => Ok(given.into()),
+            Err(source) => Err(Fault::Source { path: given.to_owned(), source }),
+        });
+        let named = parsed.transpose()?;
+        let file = named.filter(|named| named.is_absolute());
+        let present = match OptionFuture::from(file.as_ref().map(fs_err::tokio::metadata)).await {
+            Some(Ok(metadata)) => metadata.is_file(),
+            Some(Err(error)) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => false,
+            Some(Err(error)) => return Err(error.into()),
+            None => false,
+        };
+        let frame_hint = matches!(frame.presentation_hint, Some(StackFramePresentationHint::Label | StackFramePresentationHint::Subtle | StackFramePresentationHint::Deemphasize));
+        let hinted = frame_hint || frame.source.as_ref().is_some_and(|source| source.presentation_hint == Some(SourcePresentationHint::Deemphasize));
+        let referenced = frame.source.as_ref().and_then(|source| source.source_reference).is_some_and(|reference| reference > 0);
+        let class = match (hinted, present, &file) {
+            (false, true, Some(held)) if held.starts_with(root) => Class::Program,
+            (false, true, _) => Class::Library,
+            (false, false, _) if referenced => Class::Referenced,
+            (true, _, _) | (false, false, _) => Class::Collapsed,
+        };
+        Ok::<_, DerangError>(Located { frame, class, file: file.filter(|_| present) })
+    });
+    read.try_collect().await
+}
+
+pub(super) fn frame_row(index: u64, Located { frame, class, file }: &Located, modules: &[Module]) -> Row {
+    let module = frame.module_id.as_ref().and_then(|id| modules.iter().find(|module| &module.id == id)).map(|module| format!("module {}", module.name));
+    let at = file.as_ref().map(|file| format!("{file}:{}", frame.line));
+    let reference = frame.source.as_ref().and_then(|source| source.source_reference).filter(|reference| *reference > 0 && file.is_none());
+    let referenced = reference.map(|reference| format!("ref {reference}, line {}", frame.line));
+    let library = (*class == Class::Library).then(|| "library".to_owned());
+    Row::new(["frame".to_owned(), index.to_string()]).value(&frame.name).facts(iter::chain(at, referenced).chain(library).chain(module))
+}
+
+pub(super) fn later(session: &Core, end: u64, known: u64, program: Option<usize>) -> Option<Row> {
+    let read = Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Frames { start: Some(end), .. }, program });
+    known.checked_sub(end).filter(|more| *more > 0).map(|more| Row::new(["frames"]).value(format!("{more} more")).call(read))
+}
+
+fn phase_row(session: &Core, held: &State) -> Row {
+    let state = Row::new(["state"]).value(&held.phase);
+    let resumed = |action: Action| Call::new(Derang::resume_tool_attr, &Resume { action, session: session.id, .. });
+    match &held.phase {
+        Phase::Starting => state.call(resumed(Action::Wait)),
+        Phase::Running => state.call(resumed(Action::Wait)).rows([Row::new(["pause"]).call(resumed(Action::Pause))]),
+        Phase::Stopped(stop) => {
+            let told = |halt: &Halt| halt.cause.map(|cause| cause.to_string()).or_else(|| (halt.event.reason != StoppedEventReason::Unknown).then(|| spelled(&halt.event.reason)).flatten());
+            let program = |halt: &Halt| (held.debuggees.len() > session.carrier().saturating_add(1)).then(|| format!("program {}", halt.program));
+            let lead = stop.focus(None);
+            let unasked =
+                lead.filter(|halt| halt.cause.is_none() && matches!(halt.event.reason, StoppedEventReason::Exception | StoppedEventReason::InstructionBreakpoint | StoppedEventReason::Unknown));
+            let stated = unasked.into_iter().flat_map(|halt| iter::chain(&halt.event.description, &halt.event.text)).collect_vec();
+            let first = stated.iter().filter_map(|text| text.lines().next()).unique().map(str::to_owned);
+            let facts = iter::chain(lead.and_then(told), first).chain(lead.and_then(|halt| halt.event.thread_id).map(|thread| format!("thread {thread}"))).chain(lead.and_then(program));
+            let rest = stated.iter().flat_map(|text| text.lines().skip(1)).map(|line| Row::new(["output"]).value(line));
+            let others = stop.halts.iter().filter(|halt| lead.is_none_or(|focus| focus.sequence != halt.sequence));
+            let others =
+                others.map(|halt| Row::new(iter::chain(["thread".to_owned()], halt.event.thread_id.map(|thread| thread.to_string()))).value(told(halt).unwrap_or_default()).facts(program(halt)));
+            state.facts(facts).rows(rest.chain(others))
+        }
+        Phase::Exited { code } => state.facts([code.map_or_else(|| "code unknown".to_owned(), |code| format!("code {code}"))]),
+        Phase::Failed(cause) => state.facts([Report::new(cause)]),
+        Phase::Detached => state.call(Call::new(Derang::session_tool_attr, &Lifecycle::Restart { session: session.id, .. })),
+    }
 }
 
 // --- [EXECUTION]
@@ -162,8 +325,8 @@ pub(crate) async fn resume(
     progress: &Progress,
     cancelled: &CancellationToken,
 ) -> Result<Vec<Row>, DerangError> {
-    let after = session.stops();
-    let (program, index, stopped) = inspection::current(session, program)?;
+    let after = session.read(|held| held.stops);
+    let Selected { debuggee, index, thread: stopped } = inspection::current(session, program)?;
     let limit = match action {
         Action::Pause => GRACE,
         Action::Wait | Action::Continue | Action::Next | Action::StepIn { into: _ } | Action::StepOut | Action::Until(_) | Action::Goto(_) | Action::RestartFrame { frame: _ } =>
@@ -185,57 +348,67 @@ pub(crate) async fn resume(
         let owner = Arc::clone(session);
         DropGuard::new(armed, move |held| {
             drop(session.tracker.spawn(async move {
-                breakpoints::forget(&owner, held).await.unwrap_or_else(|error| owner.record(Some(NAME), false, &format!("run-until breakpoint unremoved: {}\n", Report::new(error))));
+                breakpoints::forget(&owner, held).await.unwrap_or_else(|error| owner.note(format_args!("run-until breakpoint unremoved: {}", Report::new(error))));
             }));
         })
     });
     if let Some(armed) = &temporary {
         breakpoints::apply(session, index, Changes { places: Arc::from([armed.place.clone()]), .. }, None).await?;
     }
-    let connection = &program.connection;
+    let asking = |cause: Option<Cause>| {
+        session.state.send_modify(|held| held.asked = cause);
+        &debuggee.connection
+    };
     let resumed = match (&action, stopped.map(|held| thread.unwrap_or(held))) {
         (Action::Continue | Action::Next | Action::StepIn { into: _ } | Action::StepOut | Action::Goto(_) | Action::RestartFrame { frame: _ }, None) | (Action::Pause, Some(_)) =>
             return Ok(snapshot(session).await),
-        (Action::Wait, _) | (Action::Until(_), None) => false,
-        (Action::Pause, None) => {
-            connection.request::<requests::Pause>(PauseArguments { thread_id: program.thread(thread).await? }).await?;
+        (Action::Wait, _) => false,
+        (Action::Until(_), None) => {
+            asking(None);
             false
         }
-        (Action::Continue | Action::Until(_), Some(thread_id)) => connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }).await.map(|_| true)?,
-        (Action::Next, Some(thread_id)) => connection.request::<requests::Next>(NextArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true)?,
+        (Action::Pause, None) => {
+            let thread_id = debuggee.thread(thread)?;
+            let paused = asking(Some(Cause::Pause)).request::<requests::Pause>(PauseArguments { thread_id }).await;
+            paused.inspect_err(|_| session.state.send_modify(|held| held.asked = None)).map(|()| false)?
+        }
+        (Action::Continue | Action::Until(_), Some(thread_id)) => asking(None).request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }).await.map(|_| true)?,
+        (Action::Next, Some(thread_id)) => asking(None).request::<requests::Next>(NextArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true)?,
         (Action::StepIn { into }, Some(thread_id)) => {
             let target_id = match into {
                 None => None,
                 Some(label) => {
-                    program.needs([Capability::StepInTargets])?;
-                    let frame_id = program.frame(Some(thread_id), 0).await?.id;
-                    let targets = connection.request::<requests::StepInTargets>(StepInTargetsArguments { frame_id }).await?.targets;
+                    debuggee.needs([Capability::StepInTargets])?;
+                    let frame_id = debuggee.frame(Some(thread_id), 0).await?.id;
+                    let targets = debuggee.connection.request::<requests::StepInTargets>(StepInTargetsArguments { frame_id }).await?.targets;
                     let found = targets.iter().find(|target| target.label == *label).map(|target| target.id);
                     Some(found.ok_or_else(|| Retry::Target { wanted: label.clone(), held: targets.into_iter().map(|target| target.label).collect() })?)
                 }
             };
-            connection.request::<requests::StepIn>(StepInArguments { thread_id, single_thread: None, target_id, granularity: None }).await.map(|()| true)?
+            asking(None).request::<requests::StepIn>(StepInArguments { thread_id, single_thread: None, target_id, granularity: None }).await.map(|()| true)?
         }
-        (Action::StepOut, Some(thread_id)) => connection.request::<requests::StepOut>(StepOutArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true)?,
+        (Action::StepOut, Some(thread_id)) => asking(None).request::<requests::StepOut>(StepOutArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true)?,
         (Action::Goto(Location { file, line }), Some(thread_id)) => {
-            program.needs([Capability::GotoTargets])?;
+            debuggee.needs([Capability::GotoTargets])?;
             let source = Place::of(session.adapter.language, file)?.source();
-            let targets = connection.request::<requests::GotoTargets>(GotoTargetsArguments { source, line: u64::from(*line), column: None }).await?.targets;
+            let targets = debuggee.connection.request::<requests::GotoTargets>(GotoTargetsArguments { source, line: u64::from(*line), column: None }).await?.targets;
             let target_id = targets.first().map(|target| target.id).ok_or_else(|| Retry::Target { wanted: format!("{file}:{line}"), held: Vec::new() })?;
-            connection.request::<requests::Goto>(GotoArguments { thread_id, target_id }).await.map(|()| true)?
+            asking(None).request::<requests::Goto>(GotoArguments { thread_id, target_id }).await.map(|()| true)?
         }
         (Action::RestartFrame { frame }, Some(thread_id)) => {
-            program.needs([Capability::RestartFrame])?;
-            let frame_id = program.frame(Some(thread_id), *frame).await?.id;
-            connection.request::<requests::RestartFrame>(RestartFrameArguments { frame_id }).await.map(|()| true)?
+            debuggee.needs([Capability::RestartFrame])?;
+            let frame_id = debuggee.frame(Some(thread_id), *frame).await?.id;
+            asking(None).request::<requests::RestartFrame>(RestartFrameArguments { frame_id }).await.map(|()| true)?
         }
     };
-    session.shift(|held| held.phase.stopped().is_some_and(|stop| resumed && stop.sequence <= after).then_some(Phase::Running));
+    if resumed {
+        session.shift(|held| held.phase.stop().and_then(|stop| stop.resumed(|halt| halt.program == index && halt.sequence <= after)));
+    }
     settle(session, (action != Action::Wait).then_some(after), limit, progress, cancelled).await;
     if let Some(armed) = temporary {
         breakpoints::forget(session, DropGuard::dismiss(armed)).await?;
     }
-    if action == Action::Pause && session.stops() == after && !session.state.borrow().phase.ended() {
+    if action == Action::Pause && session.read(|held| held.stops == after && !held.phase.ended()) {
         return Err(DerangError::Unpaused { waited: limit });
     }
     Ok(snapshot(session).await)

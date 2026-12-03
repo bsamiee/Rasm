@@ -13,8 +13,9 @@ use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::{Either, Itertools as _};
 use rasm_mcp::Row;
 
-use super::{Capability, Core, NAME, Place, Program, inspection, spelled};
-use crate::adapter::{Feature, Language};
+use super::inspection::{self, Selected};
+use super::{Capability, Cause, Core, Debuggee, Place, Stage, spelled};
+use crate::adapter::Language;
 use crate::tools::{Catch, Edit, Line, Location, Point, Spec};
 use crate::{DerangError, Retry};
 
@@ -107,7 +108,7 @@ impl Anchor {
 }
 
 impl Requested {
-    async fn of(language: Language, spec: &Spec) -> Result<Self, DerangError> { Ok(Self { anchor: Anchor::of(language, &spec.point).await?, spec: spec.clone(), .. }) }
+    async fn of(language: Language, spec: &Spec) -> Result<Self, DerangError> { Ok(Self { spec: spec.clone(), anchor: Anchor::of(language, &spec.point).await?, .. }) }
 
     pub(super) const fn line(&self) -> Option<(&Place, u32)> {
         match &self.anchor {
@@ -137,6 +138,8 @@ impl Requested {
         let bound = |line: u32| self.bindings.values().any(|answer| answer.line == Some(u64::from(line)));
         self.anchor == *anchor || matches!((&self.anchor, anchor), (Anchor::Line(held, _), Anchor::Line(place, line)) if held == place && bound(*line))
     }
+
+    pub(super) fn hit_by(&self, index: usize, ids: &[i64]) -> bool { self.bindings.get(&index).and_then(|answer| answer.id).is_some_and(|id| ids.contains(&id.cast_signed())) }
 
     pub(super) fn binding(&self) -> (Binding, Option<&str>) {
         let best = self.bindings.values().max_by_key(|answer| (answer.verified, answer.reason != Some(BreakpointReason::Failed)));
@@ -193,9 +196,11 @@ impl Registry {
         changed.map(|(was, now)| now.row(None).facts((was.anchor != now.anchor).then(|| format!("was {}", was.anchor)))).collect()
     }
 
-    pub(super) fn hit(&mut self, index: usize, ids: &[i64]) {
-        let hit = |answer: &Breakpoint| answer.id.is_some_and(|id| ids.contains(&id.cast_signed()));
-        self.requested.iter_mut().filter(|requested| requested.bindings.get(&index).is_some_and(hit)).for_each(|requested| requested.stops = requested.stops.saturating_add(1));
+    pub(super) fn hit(&mut self, index: usize, ids: &[i64]) -> Option<Cause> {
+        self.requested.iter_mut().filter(|requested| requested.hit_by(index, ids)).fold(None, |cause, requested| {
+            requested.stops = requested.stops.saturating_add(1);
+            cause.max(Some(if requested.until { Cause::Until } else { Cause::Breakpoint }))
+        })
     }
 
     pub(super) fn changed(&mut self, index: usize, event: &BreakpointEvent) {
@@ -247,36 +252,30 @@ impl Registry {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) async fn edit(session: &Arc<Core>, Edit { session: _, add, remove, exceptions, clear }: Edit) -> Result<Vec<Row>, DerangError> {
-    let (program, active, _) = inspection::current(session, None)?;
+    let Selected { debuggee, index: active, thread: _ } = inspection::current(session, None)?;
     let language = session.adapter.language;
     let added = stream::iter(&add).then(|spec| Requested::of(language, spec)).try_collect::<Vec<_>>().await?;
     let removed = stream::iter(&remove).then(|point| Anchor::of(language, point)).try_collect::<Vec<_>>().await?;
-    program.needs(added.iter().flat_map(Requested::capabilities))?;
-    program.known(exceptions.as_deref().unwrap_or_default())?;
-    let (changes, followers) = {
-        let state = session.state.borrow();
-        let held = state.registry.requested.iter().filter(|requested| !requested.until).collect_vec();
-        let unmatched = removed.iter().find(|anchor| !held.iter().any(|requested| requested.matches(anchor)));
-        unmatched.map_or(Ok(()), |anchor| Err(Retry::Unmatched { breakpoint: anchor.to_string(), held: held.iter().map(|requested| requested.anchor.to_string()).collect() }))?;
-        let affected = held.iter().copied().filter(|requested| clear || removed.iter().any(|anchor| requested.matches(anchor))).chain(&added).collect_vec();
+    debuggee.needs(added.iter().flat_map(Requested::capabilities))?;
+    debuggee.known(exceptions.as_deref().unwrap_or_default())?;
+    let (changes, followers) = session.read(|held| {
+        let kept = held.registry.requested.iter().filter(|requested| !requested.until).collect_vec();
+        let unmatched = removed.iter().find(|anchor| !kept.iter().any(|requested| requested.matches(anchor)));
+        unmatched.map_or(Ok(()), |anchor| Err(Retry::Unmatched { breakpoint: anchor.to_string(), held: kept.iter().map(|requested| requested.anchor.to_string()).collect() }))?;
+        let affected = kept.iter().copied().filter(|requested| clear || removed.iter().any(|anchor| requested.matches(anchor))).chain(&added).collect_vec();
         let places = affected.iter().filter_map(|requested| requested.line().map(|(place, _)| place.clone())).unique().collect();
         let functions = affected.iter().any(|requested| matches!(requested.anchor, Anchor::Function(_)));
         let data = affected.iter().any(|requested| matches!(requested.anchor, Anchor::Data { watch: _, reference: _, frame: _, access: _ }));
-        let delegated = language.profile().has(Feature::Delegated);
-        let followers = state
-            .programs
-            .iter()
-            .enumerate()
-            .filter(|(index, follower)| *index != active && (*index > 0 || !delegated) && follower.initialized && !follower.connection.is_closed())
-            .map(|(index, _)| index)
-            .collect_vec();
-        (Changes { places, functions, data, exceptions: exceptions.is_some() }, followers)
-    };
+        let followers =
+            held.debuggees.iter().enumerate().skip(session.carrier()).filter(|(index, follower)| *index != active && follower.stage >= Stage::Initialized && !follower.connection.is_closed());
+        let followers = followers.map(|(index, _)| index).collect_vec();
+        Ok::<_, DerangError>((Changes { places, functions, data, exceptions: exceptions.is_some() }, followers))
+    })?;
     let queue = |index: usize| {
         let (owner, update) = (Arc::clone(session), changes.clone());
         session.tracker.spawn(async move {
             if let Some(Err(error)) = owner.quit.run_until_cancelled(apply(&owner, index, update, None)).await {
-                owner.record(Some(NAME), false, &format!("program {index} breakpoint update failed: {}\n", Report::new(error)));
+                owner.note(format_args!("program {index} breakpoint update failed: {}", Report::new(error)));
             }
         });
     };
@@ -287,11 +286,11 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { session: _, add, remove, ex
         }
         apply(session, active, changes, None).await?;
     }
-    let registry = session.state.borrow().registry.clone();
+    let registry = session.read(|held| held.registry.clone());
     let shown = registry.requested.iter().filter(|held| !held.until).collect_vec();
     let none = shown.is_empty().then(|| Row::new(["breakpoints"]).value("none"));
     let caught = registry.caught.get(&active);
-    let armed = armed(session, &program, registry.exceptions.as_deref());
+    let armed = armed(session, &debuggee, registry.exceptions.as_deref());
     let filters = armed.iter().map(|Catch { filter, condition }| {
         let answer = caught.and_then(|held| held.get(filter));
         let binding = answer.map(|answer| match (answer.verified, answer.reason == Some(BreakpointReason::Failed)) {
@@ -307,15 +306,15 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { session: _, add, remove, ex
 }
 
 pub(super) async fn apply(session: &Core, index: usize, Changes { places, functions, data, exceptions }: Changes, replacing: Option<&Registry>) -> Result<(), DerangError> {
-    if index == 0 && session.adapter.language.profile().has(Feature::Delegated) {
+    if index < session.carrier() {
         return Ok(());
     }
-    let program = session.program(index)?;
-    let _ordered = program.edits.lock().await;
-    if program.connection.is_closed() {
+    let debuggee = session.debuggee(index)?;
+    let _ordered = debuggee.edits.lock().await;
+    if debuggee.connection.is_closed() {
         return Ok(());
     }
-    let registry = replacing.cloned().unwrap_or_else(|| session.state.borrow().registry.clone());
+    let registry = replacing.cloned().unwrap_or_else(|| session.read(|held| held.registry.clone()));
     for place in &*places {
         let at = |requested: &Requested| requested.line().filter(|(held, _)| *held == place).map(|(_, line)| line);
         let breakpoints = registry.requested.iter().filter_map(|requested| {
@@ -329,28 +328,28 @@ pub(super) async fn apply(session: &Core, index: usize, Changes { places, functi
             })
         });
         let asked = SetBreakpointsArguments { source: place.source(), breakpoints: Some(breakpoints.collect()), lines: None, source_modified: Some(false) };
-        let answers = program.connection.request::<requests::SetBreakpoints>(asked).await?.breakpoints;
+        let answers = debuggee.connection.request::<requests::SetBreakpoints>(asked).await?.breakpoints;
         session.state.send_modify(|held| held.registry.bound(index, registry.requested.iter().filter(|requested| at(requested).is_some()), answers));
     }
-    if functions && program.can(Capability::FunctionBreakpoints) {
+    if functions && debuggee.can(Capability::FunctionBreakpoints) {
         let named = registry.requested.iter().filter_map(|requested| match &requested.anchor {
             Anchor::Function(name) => Some((requested, FunctionBreakpoint { name: name.clone(), condition: requested.spec.condition.clone(), hit_condition: requested.spec.hit.clone() })),
             Anchor::Line(_, _) | Anchor::Data { watch: _, reference: _, frame: _, access: _ } => None,
         });
         let (requested, breakpoints): (Vec<_>, Vec<_>) = named.unzip();
-        let answers = program.connection.request::<requests::SetFunctionBreakpoints>(SetFunctionBreakpointsArguments { breakpoints }).await?.breakpoints;
+        let answers = debuggee.connection.request::<requests::SetFunctionBreakpoints>(SetFunctionBreakpointsArguments { breakpoints }).await?.breakpoints;
         session.state.send_modify(|held| held.registry.bound(index, requested.into_iter(), answers));
     }
-    if data && program.can(Capability::DataBreakpoints) {
-        let thread = session.state.borrow().phase.stopped().filter(|stop| stop.program == index).and_then(|stop| stop.event.thread_id);
+    if data && debuggee.can(Capability::DataBreakpoints) {
+        let thread = session.read(|held| held.phase.stop().and_then(|stop| stop.focus(Some(index))).and_then(|halt| halt.event.thread_id));
         let watched = registry.requested.iter().filter_map(|requested| match &requested.anchor {
             Anchor::Data { watch, reference, frame, access } => Some((requested, watch, *reference, *frame, *access)),
             Anchor::Line(_, _) | Anchor::Function(_) => None,
         });
         let resolved = stream::iter(watched).then(async |(requested, watch, reference, frame, access)| {
-            let frame_id = OptionFuture::from(frame.map(|frame| program.frame(thread, frame))).await.transpose()?.map(|held| held.id);
+            let frame_id = OptionFuture::from(frame.map(|frame| debuggee.frame(thread, frame))).await.transpose()?.map(|held| held.id);
             let asked = DataBreakpointInfoArguments { variables_reference: reference, name: watch.clone(), frame_id, bytes: None, as_address: None, mode: None };
-            let info = program.connection.request::<requests::DataBreakpointInfo>(asked).await?;
+            let info = debuggee.connection.request::<requests::DataBreakpointInfo>(asked).await?;
             let (condition, hit_condition) = (requested.spec.condition.clone(), requested.spec.hit.clone());
             let held = match info.data_id {
                 Some(data_id) => Either::Left(DataBreakpoint { data_id, access_type: access, condition, hit_condition }),
@@ -375,21 +374,21 @@ pub(super) async fn apply(session: &Core, index: usize, Changes { places, functi
             Either::Right(answer) => Either::Right((requested, answer)),
         });
         let (watching, breakpoints): (Vec<_>, Vec<_>) = armed.into_iter().unzip();
-        let answers = program.connection.request::<requests::SetDataBreakpoints>(SetDataBreakpointsArguments { breakpoints }).await?.breakpoints;
+        let answers = debuggee.connection.request::<requests::SetDataBreakpoints>(SetDataBreakpointsArguments { breakpoints }).await?.breakpoints;
         let (unwatched, refusals): (Vec<_>, Vec<_>) = refused.into_iter().unzip();
         session.state.send_modify(|held| {
             held.registry.bound(index, watching.into_iter(), answers);
             held.registry.bound(index, unwatched.into_iter(), refusals);
         });
     }
-    if exceptions && program.capabilities.exception_breakpoint_filters.as_ref().is_some_and(|filters| !filters.is_empty()) {
-        let (filters, options): (Vec<_>, Vec<_>) = armed(session, &program, registry.exceptions.as_deref()).into_iter().partition_map(|Catch { filter, condition }| match condition {
+    if exceptions && debuggee.capabilities.exception_breakpoint_filters.as_ref().is_some_and(|filters| !filters.is_empty()) {
+        let (filters, options): (Vec<_>, Vec<_>) = armed(session, &debuggee, registry.exceptions.as_deref()).into_iter().partition_map(|Catch { filter, condition }| match condition {
             None => Either::Left(filter),
             Some(condition) => Either::Right(ExceptionFilterOptions { filter_id: filter, condition: Some(condition), mode: None }),
         });
         let order = iter::chain(filters.iter().cloned(), options.iter().map(|option| option.filter_id.clone())).collect_vec();
         let asked = SetExceptionBreakpointsArguments { filters, filter_options: (!options.is_empty()).then_some(options), exception_options: None };
-        let answers = program.connection.request::<requests::SetExceptionBreakpoints>(asked).await?.breakpoints.unwrap_or_default();
+        let answers = debuggee.connection.request::<requests::SetExceptionBreakpoints>(asked).await?.breakpoints.unwrap_or_default();
         session.state.send_modify(|held| drop(held.registry.caught.insert(index, iter::zip(order, answers).collect())));
     }
     Ok(())
@@ -398,14 +397,14 @@ pub(super) async fn apply(session: &Core, index: usize, Changes { places, functi
 pub(super) async fn forget(session: &Core, temporary: Temporary) -> Result<(), DerangError> {
     let (program, place) = (temporary.program, temporary.place.clone());
     session.state.send_modify(|held| held.registry.forgotten(temporary));
-    if session.state.borrow().phase.ended() {
+    if session.read(|held| held.phase.ended()) {
         return Ok(());
     }
     apply(session, program, Changes { places: Arc::from([place]), .. }, None).await
 }
 
-fn armed(session: &Core, program: &Program, stated: Option<&[Catch]>) -> Vec<Catch> {
-    let declared = program.capabilities.exception_breakpoint_filters.iter().flatten();
+fn armed(session: &Core, debuggee: &Debuggee, stated: Option<&[Catch]>) -> Vec<Catch> {
+    let declared = debuggee.capabilities.exception_breakpoint_filters.iter().flatten();
     let defaults = || declared.filter(|filter| session.adapter.language.arms(&session.start.target, filter)).map(|filter| Catch { filter: filter.filter.clone(), condition: None }).collect();
     stated.map_or_else(defaults, <[Catch]>::to_vec)
 }
