@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import type { ProjectGraph } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
 import { NxError } from '@rasm/nx/runtime';
@@ -45,6 +46,8 @@ const APPS = {
     'apps/Other/Other.xcodeproj/project.xcproj': PROJECT('Other'),
     'apps/Other/Other.xcodeproj/xcshareddata/xcschemes/Other.xcscheme': SCHEME('Other'),
 };
+const PACKAGED = (target: string) =>
+    `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`;
 const CONTAINERS = String.raw`apps/Other/Other\.xcodeproj/project\.xcproj, apps/Viewer/Viewer\.xcodeproj/project\.xcproj`;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -54,6 +57,8 @@ const Stored = Schema.fromJsonString(Schema.Struct({ entries: Schema.Record(Sche
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stamped = (root: string) => JSON.stringify({ sources: ['core/{Package.swift,Package.resolved,Sources/**/*}'], files: Record.fromIterableWith(['core/Package.swift', 'core/Package.resolved', 'core/Sources/analyzer/main.swift'], (at) => [at, hashFile(join(root, at))]) });
+
+const configured = (graph: ProjectGraph) => ['One.xcconfig', 'Two.xcconfig'].filter((at) => graph.nodes['Proj-Package']?.data.targets?.['build--xcodebuild']?.inputs?.includes(`{workspaceRoot}/${at}`));
 
 const built = (root: string, place: (folder: string, files: Readonly<Record<string, string>>) => void) => {
     place(join(root, 'core'), {
@@ -116,7 +121,7 @@ describe('graph cache', () => {
         swift.shim('upgraded');
         const upgraded = await workspace.graph({ createNodes, createDependencies });
         const afterUpgrade = swift.described().length;
-        const { entries } = Effect.runSync(Schema.decodeEffect(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'apple.hash'), 'utf-8')));
+        const { entries } = Effect.runSync(Schema.decodeEffect(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'apple-packages.hash'), 'utf-8')));
 
         expect({ afterCold, afterWarm, afterEdit, afterUpgrade, cold: Record.keys(cold.nodes).toSorted(), warm: Record.keys(warm.nodes).toSorted(), upgraded: Record.keys(upgraded.nodes).toSorted(), stored: Record.size(entries) }).toStrictEqual({
             afterCold: 1,
@@ -139,8 +144,9 @@ describe('graph cache', () => {
         expect({ whole: Record.keys(whole.nodes).toSorted(), deleted: Record.keys(deleted.nodes).toSorted() }).toStrictEqual({ whole: ['Kept', 'Lib', 'Other', 'Proj'], deleted: ['Lib', 'Proj'] });
     });
 
-    it('describes again after an edit to a setting, scheme, plist, or entitlements file the analysis reads, though none marks a project', async ({ workspace, swift }) => {
-        workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.0\n', 'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Lib') });
+    it('runs the core again after an edit to a setting, scheme, plist, or entitlements file the analysis reads, and describes each package once across them', async ({ workspace, swift, core }) => {
+        workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.0\n', 'Fixture.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"/>\n', 'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Lib') });
+        core(`${workspace.root}-core`, { [BINARY]: `#!/bin/sh\nprintf x >> analyzed\nprintf '%s' '{"containers":[],"failures":{}}'\n` });
 
         const edits: readonly Readonly<Record<string, string>>[] = [
             {},
@@ -151,25 +157,39 @@ describe('graph cache', () => {
             { 'proj/Sources/Lib/Lib.entitlements': '<plist version="1.0"><dict/></plist>\n' },
         ];
 
-        const counts = await edits.reduce<Promise<readonly number[]>>(async (held, edit) => {
+        const counts = await edits.reduce<Promise<readonly (readonly [number, number])[]>>(async (held, edit) => {
             const before = await held;
             await workspace.write(edit).graph({ createNodes, createDependencies });
-            return [...before, swift.described().length];
+            return [...before, [readFileSync(join(workspace.root, 'analyzed'), 'utf-8').length, swift.described().length]];
         }, Promise.resolve([]));
 
-        expect(counts).toStrictEqual([1, 1, 2, 3, 4, 5]);
+        expect(counts).toStrictEqual([
+            [1, 1],
+            [1, 1],
+            [2, 1],
+            [3, 1],
+            [4, 1],
+            [5, 1],
+        ]);
     });
 
-    it('describes again after XCODE_XCCONFIG_FILE names another file, as every Xcode target hashes the file it names', async ({ workspace, swift }) => {
-        workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'One.xcconfig': '', 'Two.xcconfig': '', 'Fixture.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"/>\n' });
+    it('hashes into the Xcode targets of each graph the file XCODE_XCCONFIG_FILE names at that graph, describing no package again where it names another', async ({ workspace, swift }) => {
+        workspace.write({
+            'Package.swift': PACKAGE,
+            'Sources/Lib/Lib.swift': 'public let lib = 1\n',
+            'One.xcconfig': '',
+            'Two.xcconfig': '',
+            'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/></Workspace>\n',
+            'Fixture.xcworkspace/xcshareddata/xcschemes/Proj-Package.xcscheme': PACKAGED('Lib'),
+        });
 
         vi.stubEnv('XCODE_XCCONFIG_FILE', join(workspace.root, 'One.xcconfig'));
-        await workspace.graph({ createNodes, createDependencies });
+        const first = await workspace.graph({ createNodes, createDependencies });
         await workspace.graph({ createNodes, createDependencies });
         vi.stubEnv('XCODE_XCCONFIG_FILE', join(workspace.root, 'Two.xcconfig'));
-        await workspace.graph({ createNodes, createDependencies });
+        const switched = await workspace.graph({ createNodes, createDependencies });
 
-        expect(swift.described()).toHaveLength(2);
+        expect({ first: configured(first), switched: configured(switched), described: swift.described().length }).toStrictEqual({ first: ['One.xcconfig'], switched: ['Two.xcconfig'], described: 1 });
     });
 
     it('refuses a manifest swift package describe rejects on every graph, naming the package and the exit', async ({ workspace, swift }) => {
