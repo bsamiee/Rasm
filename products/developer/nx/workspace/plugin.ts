@@ -1,6 +1,6 @@
 import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { type CreateNodes, normalizePath, type PostTasksExecution, type PreTasksExecution, type TaskResult } from '@nx/devkit';
+import { type CreateNodes, normalizePath, type PostTasksExecution, type PreTasksExecution } from '@nx/devkit';
 import { emitPluginWorkerLog, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { reset } from '@rasm/nx/executors/clean';
 import { aggregated, type Anchor, anchored, EXECUTORS, inferring, inside, joined, line, manifested, type Verbs } from '@rasm/nx/inference';
@@ -16,10 +16,8 @@ import Parser from 'yargs-parser';
 const SERVER = 'NX_SELF_HOSTED_REMOTE_CACHE_SERVER';
 const UNCACHED = { skipNxCache: 'disableNxCache', skipRemoteCache: 'disableRemoteCache' } as const satisfies Partial<Record<keyof NxArgs, string>>;
 const ANNOTATED = Config.withDefault(Config.Boolean('GITHUB_ACTIONS'), false);
-const FAILED: ReadonlySet<TaskResult['status']> = new Set(['failure', 'stopped']);
 const PACKAGE = 'package.json';
 const MISE = '.config/mise.toml';
-const LOCK = 'pixi.lock';
 const ACTIONS: Verbs = {
     upgrade: {
         jactionlint: {
@@ -120,7 +118,7 @@ const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
 };
 
 const PIXI = (manifests: Array.NonEmptyReadonlyArray<string>): readonly [string, Verbs] => {
-    const lock = posix.join(posix.dirname(Array.headNonEmpty(manifests)), LOCK);
+    const lock = posix.join(posix.dirname(Array.headNonEmpty(manifests)), 'pixi.lock');
     return [
         lock,
         {
@@ -205,7 +203,7 @@ const postTasksExecution: PostTasksExecution = (_, context) =>
         Effect.all(
             [
                 Effect.forEach(
-                    Object.values(context.taskResults).filter(({ status }) => FAILED.has(status)),
+                    Object.values(context.taskResults).filter(({ status }) => status === 'failure' || status === 'stopped'),
                     ({ task: { id }, status, code }) => Effect.sync(() => emitPluginWorkerLog('log', `::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`)),
                     { discard: true },
                 ).pipe(Effect.when(ANNOTATED)),
