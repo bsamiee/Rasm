@@ -17,6 +17,8 @@ PointerAlignment: Left
 SpaceBeforeParens: Custom
 SpaceBeforeParensOptions: { AfterPlacementOperator: false }
 WrapNamespaceBodyWithEmptyLines: Always
+SeparateDefinitionBlocks: Always
+KeepEmptyLines: { AtStartOfBlock: false }
 
 # --- [WRAPPING]
 
@@ -43,14 +45,15 @@ FixNamespaceComments: false
 InsertBraces: true
 QualifierAlignment: Custom
 QualifierOrder: [friend, static, inline, constexpr, const, volatile, type]
+NumericLiteralCase: { ExponentLetter: Lower, HexDigit: Upper, Prefix: Lower, Suffix: Upper }
+RemoveSemicolon: true
 
 # --- [STATEMENT_MACROS]
 
 StatementMacros: [GENERATED_BODY, UCLASS, UENUM, UFUNCTION, UINTERFACE, UPROPERTY, USTRUCT]
----
-# --- [OBJECTIVE_C] ----------------------------------------------------------------------
 
-Language: ObjC
+# --- [OBJECTIVE_C]
+
 ObjCBinPackProtocolList: Never
 ObjCBlockIndentWidth: 4
 ObjCSpaceAfterProperty: true

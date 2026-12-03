@@ -38,9 +38,19 @@ function(set_member_options)
         -Wunsafe-buffer-usage
         -Wfunction-effects
         -Wperf-constraint-implies-noexcept
-        "$<$<AND:$<COMPILE_LANG_AND_ID:CXX,Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wlifetime-safety>"
+        -Wlifetime-safety
+        -Wextra-semi-stmt
+        -Wfloat-equal
+        -Wunused-macros
+        -Wredundant-parens
+        -Wformat-signedness
+        -Wunique-object-duplication
+        -Wweak-vtables
+        -Wnrvo
+        -Wctad-maybe-unsupported
+        -Wstrict-prototypes
         "$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-nullability-extension>"
-        "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler>"
+        "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler;-Wobjc-interface-ivars;-Wdirect-ivar-access;-Wobjc-messaging-id>"
     )
     set(interfaced
         OBJECT_LIBRARY

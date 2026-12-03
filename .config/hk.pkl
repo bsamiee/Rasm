@@ -28,6 +28,8 @@ steps {
   ["clang-format"] = (Builtins.clang_format) {
     glob = "**/*.{c,cpp,cppm,ixx,cc,cxx,m,mm,hpp,hh,hxx,h,ipp,inl,tpp,metal}"
     batch = true
+    check { command { argv = List("clang-format", "--dry-run", "-Werror", "--fail-on-incomplete-format", "{{files}}") } }
+    fix { command { argv = List("clang-format", "-i", "--fail-on-incomplete-format", "{{files}}") } }
   }
   ["cmake-presets"] {
     glob = "**/CMakePresets.json"
