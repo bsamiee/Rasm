@@ -14,11 +14,9 @@ runs:
     steps:
         - if: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' }}
           shell: bash
-          env:
-              MISE_ENVS: ${{ inputs.mise-env }}
           run: |-
-              sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
-              [[ "${MISE_ENVS}" != *ci-llvm* ]] || wait
+              free="$(df --output=avail --block-size=1GiB / | tail -n 1)"
+              ((free >= 40)) || sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
         - id: setup
           shell: bash
           env:
