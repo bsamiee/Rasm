@@ -11,6 +11,7 @@
 #include "rhino/events/state.hpp"
 #include "rhino/grips/state.hpp"
 #include "rhino/input/state.hpp"
+#include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/session.hpp"
@@ -42,10 +43,10 @@ auto session_of(const ON_UUID& product) -> std::unique_ptr<RasmRhinoSession> {
 }
 
 auto open_session(std::uint64_t interface_digest, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
-    return !::RhinoIsMainThread()                                                                                                                              ? std::unexpected{Refusal::Declined}
-           : interface_digest != RASM_RHINO_INTERFACE_DIGEST || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
-           : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
-                                   : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{session_of(product)};
+    return all(require(::RhinoIsMainThread(), Refusal::Declined),
+               require(interface_digest == RASM_RHINO_INTERFACE_DIGEST && RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, Refusal::Unsupported),
+               require(!ON_UuidIsNil(product), Refusal::Invalid))
+        .transform([&product] { return session_of(product); });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

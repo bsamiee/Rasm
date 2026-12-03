@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -61,28 +60,11 @@ struct PendingDrop {
 
 // --- [IDENTITIES]
 
-auto network_order(ON_UUID id) noexcept -> ON_UUID {
-    if constexpr (std::endian::native == std::endian::little) {
-        id.Data1 = std::byteswap(id.Data1);
-        id.Data2 = std::byteswap(id.Data2);
-        id.Data3 = std::byteswap(id.Data3);
-    }
-    return id;
-}
-
 auto uuid_of(const ON_UUID& product, std::string_view name) -> ON_UUID {
-    const auto space = std::bit_cast<std::array<std::byte, sizeof(ON_UUID)>>(network_order(product));
-    ON_SHA1 digest;
-    digest.AccumulateBytes(space.data(), space.size());
+    ON_MD5 digest;
+    digest.AccumulateBytes(&product, sizeof(product));
     digest.AccumulateBytes(name.data(), name.size());
-    const ON_SHA1_Hash hash = digest.Hash();
-    return network_order(std::bit_cast<ON_UUID>([&hash] {
-        std::array<std::uint8_t, sizeof(ON_UUID)> bytes{};
-        std::ranges::copy(std::span{hash.m_digest}.first<sizeof(ON_UUID)>(), bytes.begin());
-        bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0FU) | 0x50U);
-        bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3FU) | 0x80U);
-        return bytes;
-    }()));
+    return std::bit_cast<ON_UUID>(digest.Hash());
 }
 
 auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassId& {
