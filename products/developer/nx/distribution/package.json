@@ -18,7 +18,6 @@
     "type": "module",
     "imports": {
         "#/*": "./*.ts",
-        "#/*.json": "./*.json",
         "#/*.py": "./*.py"
     },
     "exports": {
@@ -31,7 +30,6 @@
     "publishConfig": {
         "imports": {
             "#/*": "./dist/*.js",
-            "#/*.json": "./*.json",
             "#/*.py": "./*.py"
         },
         "exports": {

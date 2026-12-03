@@ -6,6 +6,10 @@ import { Worker } from 'node:worker_threads';
 import { Effect, FileSystem, Schema, Struct } from 'effect';
 import { request } from '#/runtime';
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Swaps = Schema.Array(Schema.Boolean);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const exchange = (open: typeof dlopen, { darwin, pairs }: { readonly darwin: boolean; readonly pairs: readonly (readonly [from: string, to: string])[] }): readonly boolean[] => {
@@ -38,7 +42,7 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             ? []
             : yield* request(
                   Effect.sync(() => new Worker(source, { eval: true, execArgv: ['--disable-warning=ExperimentalWarning'], workerData })),
-                  Schema.Array(Schema.Boolean),
+                  Swaps,
                   replaced.map(Struct.get('to')).join(' '),
               );
     const refused = replaced.filter((_, index) => exchanged[index] !== true);

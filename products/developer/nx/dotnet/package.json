@@ -20,8 +20,7 @@
     "type": "module",
     "imports": {
         "#/*": "./*.ts",
-        "#/*.dll": "./*.dll",
-        "#/*.json": "./*.json"
+        "#/*.dll": "./*.dll"
     },
     "exports": {
         ".": "./plugin.ts",
@@ -33,8 +32,7 @@
     "publishConfig": {
         "imports": {
             "#/*": "./dist/*.js",
-            "#/*.dll": "./*.dll",
-            "#/*.json": "./*.json"
+            "#/*.dll": "./*.dll"
         },
         "exports": {
             ".": "./dist/plugin.js",

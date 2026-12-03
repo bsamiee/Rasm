@@ -22,7 +22,7 @@ const expandGroups = (glob: string): string => {
 };
 
 const read = Effect.fnUntraced(function* ({ load, findPackages }: Workspace, file: string) {
-    const { named, stories, statics, loaded } = yield* load(file, Config);
+    const { named, stories, statics, loaded } = yield* load(import.meta.resolve('#/worker'), file, Config);
     const framework = findPackages(file, [storybook.name, ...named]);
     const config = findPackages(file, [], loaded);
     return {

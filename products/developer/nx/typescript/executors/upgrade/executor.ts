@@ -9,6 +9,11 @@ import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
 import { packageRegistryView, parseRegistryViewJson } from 'nx/src/utils/package-manager';
 import { CST, Parser } from 'yaml';
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Releases = Schema.Struct({ distTags: Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) });
+const Release = Schema.Struct({ deprecated: Schema.optionalKey(Schema.String) });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = (map: CST.Token | undefined) => {
@@ -91,16 +96,14 @@ const execute = executor(
             Effect.fnUntraced(function* (pins) {
                 const { name, registry, version } = Array.headNonEmpty(pins);
                 const unanswered = (cause: unknown) => new Cause.UnknownError(cause, `The registry answers no releases of ${registry}`);
-                const { distTags, time } = yield* Effect.tryPromise({ try: () => fetchRegistryMetadata(registry), catch: unanswered }).pipe(
-                    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ distTags: Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) }))),
-                );
+                const { distTags, time } = yield* Effect.tryPromise({ try: () => fetchRegistryMetadata(registry), catch: unanswered }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Releases)));
                 const pin = { version, published: time[SemVer.format(version)] ?? DateTime.makeUnsafe(0) };
                 const heads = (bounds[name] ?? Record.toEntries(distTags)).flatMap(([tag, text]) => Option.toArray(Option.all({ tag: Option.some(tag), version: Result.getSuccess(SemVer.parse(text)), published: Record.get(time, text) })));
                 const newer = heads.filter((head) => ranked(head, pin) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, pin.published)).toSorted(Order.flip(ranked));
                 const newest = yield* Effect.findFirst(newer, (head) =>
                     Effect.tryPromise({ try: () => packageRegistryView(registry, SemVer.format(head.version), ['deprecated', 'version', '--json']), catch: unanswered }).pipe(
                         Effect.map(parseRegistryViewJson),
-                        Effect.flatMap(Schema.decodeUnknownEffect(Schema.Struct({ deprecated: Schema.optionalKey(Schema.String) }))),
+                        Effect.flatMap(Schema.decodeUnknownEffect(Release)),
                         Effect.map(flow(Struct.get('deprecated'), Predicate.isUndefined)),
                     ),
                 );

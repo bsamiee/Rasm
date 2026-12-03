@@ -136,8 +136,8 @@ const openWorkspace = (module: string, context: CreateNodesContext, { name: owne
             Effect.sync(() => {
                 links.set(workspaceRoot, edges);
             }),
-        load: Effect.fnUntraced(function* <S extends Schema.Decoder<{ readonly loaded: readonly string[] }>>(file: string, answer: S, task: object = {}) {
-            const worker = Effect.sync(() => new Worker(createRequire(module).resolve('#/worker'), { workerData: { entry: join(workspaceRoot, file), workspaceRoot, ...task } }));
+        load: Effect.fnUntraced(function* <S extends Schema.Decoder<{ readonly loaded: readonly string[] }>>(url: string, file: string, answer: S, task: object = {}) {
+            const worker = Effect.sync(() => new Worker(new URL(url), { workerData: { entry: join(workspaceRoot, file), workspaceRoot, ...task } }));
             const config = yield* request(worker, answer, file);
             return { ...config, loaded: Array.dedupe([file, ...config.loaded.map(relativize)]).filter(isWorkspacePath) };
         }),
