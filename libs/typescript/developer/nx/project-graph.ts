@@ -1,5 +1,8 @@
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import type { ProjectConfiguration, ProjectGraph, ProjectGraphProjectNode, TargetConfiguration, TargetDependencyConfig } from '@nx/devkit';
 import { Array, Cache, Config, Duration, Effect, Exit, FileSystem, Match, Option, Path, Predicate, Record, Schema, Trie } from 'effect';
+import type { createTaskId, getOutputs, normalizeDependencyConfigDefinition } from 'nx/src/tasks-runner/utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,12 +66,15 @@ const graphs = Effect.runSync(
         Effect.fnUntraced(function* ([root, file]: readonly [root: string, file: string, modified: number, size: bigint]) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const graph = yield* Effect.flatMap(fs.readFileString(file), Schema.decodeEffect(Cached));
-            const { createTaskId, getOutputs, normalizeDependencyConfigDefinition } = yield* Effect.promise(() => import('nx/src/tasks-runner/utils'));
+            const runner = yield* Effect.promise(
+                (): Promise<{ readonly createTaskId: typeof createTaskId; readonly getOutputs: typeof getOutputs; readonly normalizeDependencyConfigDefinition: typeof normalizeDependencyConfigDefinition }> =>
+                    import(pathToFileURL(createRequire(path.join(root, 'package.json')).resolve('nx/src/tasks-runner/utils')).href),
+            );
             const { nodes } = graph;
             const targets = Record.values(nodes).flatMap((node) => Record.collect(node.data.targets ?? {}, (target, stated) => ({ node, target, stated })));
             const names = Array.dedupe(targets.map(({ target }) => target));
-            const outputsFor = Option.liftThrowable(getOutputs);
-            const dependencyFor = Option.liftThrowable(normalizeDependencyConfigDefinition);
+            const outputsFor = Option.liftThrowable(runner.getOutputs);
+            const dependencyFor = Option.liftThrowable(runner.normalizeDependencyConfigDefinition);
             const addresses = targets.flatMap(({ node, target, stated }) => {
                 const project = node.name;
                 const dependencies: readonly TargetDependencyConfig[] = stated.executor === 'nx:noop' ? (stated.dependsOn ?? []).flatMap((entry) => Option.getOrElse(dependencyFor(entry, project, graph, names), Array.empty)) : [];
@@ -82,7 +88,7 @@ const graphs = Effect.runSync(
             });
             const roots = Trie.fromIterable(Record.values(nodes).map(({ name, data }) => [path.join(root, data.root, '/'), name] as const));
             return {
-                tasks: new Map(rows.map((row) => [createTaskId(row.project, row.target, Option.getOrUndefined(row.configuration)), row])),
+                tasks: new Map(rows.map((row) => [runner.createTaskId(row.project, row.target, Option.getOrUndefined(row.configuration)), row])),
                 owner: (at: string) => Option.map(Trie.longestPrefixOf(roots, path.join(path.resolve(root, at), '/')), ([, project]) => project),
             };
         }),
