@@ -16,22 +16,11 @@
             "description": "Crate to publish"
         },
         "packages": {
-            "type": "array",
-            "description": "Workspace crates the crate reaches through path dependencies, published beside it under a dry run",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "root": {
-                        "type": "string"
-                    },
-                    "name": {
-                        "type": "string"
-                    }
-                },
-                "required": ["root", "name"],
-                "additionalProperties": true,
-                "description": "Workspace crate by its folder, relative to the Nx workspace root, and package name"
-            }
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            },
+            "description": "Folder of each workspace crate the crate reaches through path dependencies, relative to the Nx workspace root, by package name, published beside it under a dry run"
         },
         "registry": {
             "type": "string",

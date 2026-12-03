@@ -30,7 +30,7 @@
                         },
                         "trailing": {
                             "type": "array",
-                            "description": "Arguments after --",
+                            "description": "Arguments after the selected packages, led by the -- ending the arguments of the subcommand",
                             "items": {
                                 "type": "string"
                             }
@@ -41,24 +41,6 @@
                                 "type": "string"
                             },
                             "description": "Environment variables the command runs with, over the caller's"
-                        },
-                        "packages": {
-                            "type": "array",
-                            "description": "Further packages the command selects",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "root": {
-                                        "type": "string"
-                                    },
-                                    "name": {
-                                        "type": "string"
-                                    }
-                                },
-                                "required": ["root", "name"],
-                                "additionalProperties": true,
-                                "description": "Workspace crate by its folder, relative to the Nx workspace root, and package name"
-                            }
                         }
                     },
                     "required": ["args"],
@@ -83,7 +65,7 @@
                     },
                     "trailing": {
                         "type": "array",
-                        "description": "Arguments after --",
+                        "description": "Arguments after the selected packages, led by the -- ending the arguments of the subcommand",
                         "items": {
                             "type": "string"
                         }
@@ -94,38 +76,26 @@
                             "type": "string"
                         },
                         "description": "Environment variables the command runs with, over the caller's"
-                    },
-                    "packages": {
-                        "type": "array",
-                        "description": "Further packages the command selects",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "root": {
-                                    "type": "string"
-                                },
-                                "name": {
-                                    "type": "string"
-                                }
-                            },
-                            "required": ["root", "name"],
-                            "additionalProperties": true,
-                            "description": "Workspace crate by its folder, relative to the Nx workspace root, and package name"
-                        }
                     }
                 },
                 "required": ["args"],
                 "additionalProperties": true
             }
         },
-        "package": {
-            "type": "string",
-            "description": "Package the task selects, passed to cargo as a package ID spec"
+        "packages": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            },
+            "description": "Folder of each package the task selects, relative to the Nx workspace root, by package name, passed to cargo as package ID specs"
         },
-        "unification": {
+        "process": {
             "type": "string",
-            "enum": ["selected", "workspace", "package"],
-            "description": "Cargo resolver.feature-unification of the workspace, a batch running each task of selected, which unifies features over every package one invocation selects, in a cargo process of its own"
+            "description": "Name of the cargo process the task runs in, tasks of a batch naming one or none sharing theirs, stated where cargo unifies features over the packages one process selects"
+        },
+        "suites": {
+            "type": "boolean",
+            "description": "Decides the task by the libtest-json-plus suite events of its package in place of compiler artifacts, failing a package a passing run reports no suite of"
         },
         "__unparsed__": {
             "type": "array",
@@ -141,14 +111,14 @@
         },
         "outputs": {
             "type": "array",
-            "description": "Paths the commands write, which the target's outputs name through {options.outputs.<n>}, each parent folder created before the run",
+            "description": "Paths the commands write, which the target's outputs name through {options.outputs.<n>}",
             "items": {
                 "type": "string"
             }
         }
     },
-    "required": ["cwd", "commands", "unification"],
+    "required": ["cwd", "commands"],
     "additionalProperties": true,
     "title": "Cargo",
-    "description": "Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages of its own package, or by the exit status where the command prints none"
+    "description": "Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages or nextest suites of its own package, or by the exit status where the command prints neither"
 }

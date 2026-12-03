@@ -32,7 +32,7 @@ const CLOSURES = [
     ['nx_fixture_sealed', ['--package', 'nx-fixture-sealed']],
 ] as const;
 const INDEPENDENT = { projects: ['*'], projectsRelationship: 'independent' };
-const PUBLISHED = 'publish --package path+file://<root>/rust/crates/app#app --locked';
+const PUBLISHED = 'publish --package=file://<root>/rust/crates/app#app --locked';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -1,146 +1,120 @@
 import { hash } from 'node:crypto';
-import { stderr, stdout } from 'node:process';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ExecutorContext, ProjectGraphProjectNode } from '@nx/devkit';
-import { findAllProjectNodeDependencies, type TaskResult } from '@nx/devkit/internal';
+import { type BatchExecutorTaskResult, createProjectRootMappings, findAllProjectNodeDependencies, findProjectForPath } from '@nx/devkit/internal';
+import { globbed } from '@rasm/nx/files';
 import { batched, Words } from '@rasm/nx/runtime';
-import { Array, Clock, Effect, Equal, FileSystem, HashSet, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
-import { ChildProcess } from 'effect/process';
-import { Crate, Unification } from '#/workspace';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Planned {
-    readonly id: string;
-    readonly options: Cargo;
-    readonly project: ProjectGraphProjectNode;
-}
-type Judged = (run: { readonly messages: readonly unknown[]; readonly compiled: boolean; readonly crate: Option.Option<string> }) => { readonly failed: boolean; readonly proven: boolean; readonly said: string };
+import { Array, Clock, Console, Effect, Equal, Match, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Command extends Schema.Opaque<Command>()(
-    Schema.Struct({
-        args: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Subcommand and its arguments, led by the +toolchain of a workspace a rustup toolchain file pins, a JSON message format among them where each task is decided from the messages of its own package' }),
-        trailing: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Arguments after --' }),
-        env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({ description: "Environment variables the command runs with, over the caller's" }),
-        packages: Crate.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Further packages the command selects' }),
-    }),
-) {}
-class Cargo extends Schema.Opaque<Cargo>()(
-    Schema.Struct({
-        cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
-        commands: Schema.NonEmptyArray(Command).annotate({ description: 'Cargo invocations in order, a task stopping at its first failure' }),
-        package: Schema.optionalKey(Schema.String).annotate({ description: 'Package the task selects, passed to cargo as a package ID spec' }),
-        unification: Unification.annotate({ description: 'Cargo resolver.feature-unification of the workspace, a batch running each task of selected, which unifies features over every package one invocation selects, in a cargo process of its own' }),
-        __unparsed__: Words,
-        outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Paths the commands write, which the target's outputs name through {options.outputs.<n>}, each parent folder created before the run" }),
-    }).annotate({
-        title: 'Cargo',
-        description: 'Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages of its own package, or by the exit status where the command prints none',
-    }),
-) {}
-const Diagnostic = Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, rendered: Schema.OptionFromNullOr(Schema.String) }) });
-const Artifact = Schema.Struct({ reason: Schema.Literal('compiler-artifact'), manifest_path: Schema.String, target: Schema.Struct({ kind: Schema.Array(Schema.String) }) });
-const Finished = Schema.Struct({ reason: Schema.Literal('build-finished'), success: Schema.Boolean });
-const Message = Schema.fromJsonString(Schema.Union([Diagnostic, Artifact, Schema.Record(Schema.String, Schema.Unknown)]));
-const Compiled = Schema.Union([Diagnostic, Artifact]);
-const Suited = Schema.Struct({ nextest: Schema.Struct({ crate: Schema.String }) }).annotate({ description: 'A nextest suite or test event, naming the crate of its test binary' });
+const Cargo = Schema.Struct({
+    cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
+    commands: Schema.NonEmptyArray(
+        Schema.Struct({
+            args: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Subcommand and its arguments, led by the +toolchain of a workspace a rustup toolchain file pins, a JSON message format among them where each task is decided from the messages of its own package' }),
+            trailing: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Arguments after the selected packages, led by the -- ending the arguments of the subcommand' }),
+            env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({ description: "Environment variables the command runs with, over the caller's" }),
+        }),
+    ).annotate({ description: 'Cargo invocations in order, a task stopping at its first failure' }),
+    packages: Schema.Record(Schema.String, Schema.String)
+        .annotate({ description: 'Folder of each package the task selects, relative to the Nx workspace root, by package name, passed to cargo as package ID specs' })
+        .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    process: Schema.optionalKey(Schema.String).annotate({ description: 'Name of the cargo process the task runs in, tasks of a batch naming one or none sharing theirs, stated where cargo unifies features over the packages one process selects' }),
+    suites: Schema.Boolean.annotate({ description: 'Decides the task by the libtest-json-plus suite events of its package in place of compiler artifacts, failing a package a passing run reports no suite of' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    __unparsed__: Words,
+    outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Paths the commands write, which the target's outputs name through {options.outputs.<n>}" }),
+}).annotate({
+    title: 'Cargo',
+    description: 'Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages or nextest suites of its own package, or by the exit status where the command prints neither',
+});
+const Printed = Schema.Struct({
+    at: Schema.Finite,
+    message: Schema.Union([
+        Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, rendered: Schema.NullOr(Schema.String) }) }),
+        Schema.Struct({ reason: Schema.Literal('compiler-artifact'), manifest_path: Schema.String, target: Schema.Struct({ kind: Schema.Array(Schema.String) }) }),
+        Schema.Struct({ reason: Schema.Literal('build-finished'), success: Schema.Boolean }),
+        Schema.Struct({ type: Schema.Literal('suite'), event: Schema.Literals(['ok', 'failed']), nextest: Schema.Struct({ crate: Schema.String }) }),
+        Schema.Struct({ type: Schema.Literal('test'), event: Schema.Literal('failed'), name: Schema.String, stdout: Schema.optionalKey(Schema.String) }),
+    ]),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ran = Effect.fnUntraced(
-    function* (cwd: string, args: readonly string[], env: Readonly<Record<string, string>>) {
-        const handle = yield* ChildProcess.make('cargo', args, { cwd, env, extendEnv: true, detached: false, stdin: 'inherit' });
-        const [lines, code] = yield* Stream.make([handle.stdout, stdout] as const, [handle.stderr, stderr] as const).pipe(
-            Stream.flatMap(
-                ([bytes, sink]) =>
-                    bytes.pipe(
-                        Stream.decodeText,
-                        Stream.splitLines,
-                        Stream.map((line) => ({ line, sink })),
-                    ),
-                { concurrency: 'unbounded' },
-            ),
-            Stream.mapEffect((read) => Effect.map(Clock.currentTimeMillis, (at) => ({ ...read, at, message: Schema.decodeOption(Message)(read.line) }))),
-            Stream.map((read) => ({ ...read, rendered: Option.flatMap(Option.filter(read.message, Schema.is(Diagnostic)), (diagnostic) => diagnostic.message.rendered) })),
-            Stream.mapAccum(HashSet.empty<string>, (seen, { rendered, line, ...read }) => [Option.reduceCompact([rendered], seen, (kept, held) => HashSet.add(kept, held)), [{ ...read, text: Option.isSome(read.message) ? Option.filter(rendered, (held) => !HashSet.has(seen, held)) : Option.some(`${line}\n`) }]]),
-            Stream.tap(({ text, sink }) => Option.match(text, { onNone: () => Effect.void, onSome: (rendered) => Effect.sync(() => sink.write(rendered)) })),
-            Stream.runCollect,
-            Effect.zip(handle.exitCode, { concurrent: true }),
-        );
-        return { passed: code === 0, log: Array.getSomes(lines.map(({ text }) => text)).join(''), stamped: Array.getSomes(lines.map(({ message, at }) => Option.map(message, (held) => ({ message: held, at })))) };
-    },
-    Effect.scoped,
-    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ passed: false, log: 'cargo is not on PATH, so no Cargo task can run\n', stamped: [] })),
+const decode = Schema.decodeOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
+
+const read = Match.type<(typeof Printed.Type)['message']>().pipe(
+    Match.when({ reason: 'compiler-message' }, ({ manifest_path, message: { level, rendered } }) => ({ owner: dirname(manifest_path), failed: level.startsWith('error'), said: Array.fromNullishOr(rendered) })),
+    Match.when({ reason: 'compiler-artifact' }, ({ manifest_path, target: { kind } }) => ({ owner: dirname(manifest_path), built: !kind.includes('custom-build') })),
+    Match.when({ reason: 'build-finished' }, ({ success }) => ({ halted: !success })),
+    Match.when({ type: 'suite' }, ({ event, nextest: { crate } }) => ({ owner: crate, tested: true, failed: event === 'failed' })),
+    Match.when({ type: 'test' }, ({ name, stdout }) => ({ owner: Array.headNonEmpty(String.split(name, '::')), failed: true, said: [`${name}\n${stdout ?? ''}`] })),
+    Match.exhaustive,
 );
-
-const decided = Effect.fnUntraced(function* (judged: Judged, context: ExecutorContext, command: Command, tasks: Array.NonEmptyReadonlyArray<Planned>, earlier: Readonly<Record<string, TaskResult>>) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const { nodes } = context.projectGraph;
-    const placed = tasks.map(({ id, options, project: { name, data } }) => ({ id, name, at: path.resolve(context.root, data.root), crate: Option.fromUndefinedOr(options.package) }));
-    const { cwd, __unparsed__: words } = Array.headNonEmpty(tasks).options;
-    const chosen = [...placed.flatMap(({ at, crate }) => Option.toArray(crate).map((name) => ({ at, name }))), ...(command.packages ?? []).map(({ root: at, name }) => ({ at: path.resolve(context.root, at), name }))];
-    const modules = yield* Effect.forEach(
-        chosen,
-        ({ at, name }) =>
-            fs.readDirectory(at, { recursive: true }).pipe(
-                Effect.map(Array.filter((entry) => path.extname(entry) === '.rs')),
-                Effect.map((files) => [`RASM_MODULE_FILES_${name.replaceAll('-', '_')}`, hash('sha256', files.toSorted().join('\n'))] as const),
-            ),
-        { concurrency: 'unbounded' },
-    ).pipe(Effect.orDie);
-    const written = tasks.flatMap(({ options: { outputs = [] } }) => outputs);
-    yield* Effect.forEach(written, (file) => fs.makeDirectory(path.dirname(path.resolve(context.root, file)), { recursive: true }), { discard: true }).pipe(Effect.orDie);
-    const [startTime, completed, endTime] = yield* Effect.all([
-        Clock.currentTimeMillis,
-        ran(path.resolve(context.root, cwd), [...command.args, ...chosen.flatMap(({ at, name }) => ['--package', `${pathToFileURL(at).href}#${name}`]), ...(command.trailing === undefined ? [] : ['--', ...command.trailing]), ...words], {
-            ...Record.fromEntries(modules),
-            ...command.env,
-        }),
-        Clock.currentTimeMillis,
-    ]);
-    const messages = completed.stamped.map(Struct.get('message'));
-    const diagnostics = Array.filter(messages, Schema.is(Diagnostic)).map((diagnostic) => ({ ...diagnostic, root: path.dirname(diagnostic.manifest_path) }));
-    const errored = new Set(diagnostics.filter(({ message: { level } }) => level.startsWith('error')).map(({ root: at }) => at));
-    const built = new Set(Array.filterMap(messages, (message) => (Schema.is(Artifact)(message) && !message.target.kind.includes('custom-build') ? Result.succeed(path.dirname(message.manifest_path)) : Result.failVoid)));
-    const broken = new Set(Record.keys(Record.filter(nodes, ({ data }) => errored.has(path.resolve(context.root, data.root)))));
-    const halted = Array.filter(messages, Schema.is(Finished)).some(({ success }) => !success);
-    const results = placed.map(({ id, at, crate, name: project }) => {
-        const { failed, proven, said } = judged({ messages, compiled: completed.passed || (halted && built.has(at)), crate });
-        const rendered = Array.getSomes(diagnostics.filter(({ root: held }) => held === at).map(({ message }) => message.rendered));
-        const last = Array.findLast(completed.stamped, ({ message }) => (Schema.is(Compiled)(message) && path.dirname(message.manifest_path) === at) || (Schema.is(Suited)(message) && Option.contains(crate, message.nextest.crate)));
-        const timed = { startTime: earlier[id]?.startTime ?? startTime, endTime: Option.getOrElse(Option.map(last, Struct.get('at')), () => endTime) };
-        return { id, own: errored.has(at) || failed, passed: proven && !findAllProjectNodeDependencies(project, context.projectGraph).some((name) => broken.has(name)), terminalOutput: [...rendered, said].join(''), timed };
-    });
-    const attributed = results.some(({ own }) => own);
-    const unproven: TaskResult = attributed ? { success: false, status: 'skipped', terminalOutput: '' } : { success: false, terminalOutput: completed.log };
-    return Record.fromIterableWith(results, ({ id, own, passed, terminalOutput, timed }): readonly [string, TaskResult] => [id, own || passed ? { success: !own, terminalOutput, ...timed } : { ...unproven, ...(attributed ? {} : timed) }]);
-}, Effect.scoped);
-
-const keyed = ({ id, options: { cwd, commands, unification, __unparsed__: words } }: Planned) => [cwd, commands, words, unification === 'selected' ? id : undefined] as const;
-
-const scheduled = (judged: Judged) => (tasks: readonly Planned[], context: ExecutorContext) => {
-    const steps = Array.dedupe(tasks.map(keyed)).flatMap((key) => key[1].map((command, index) => ({ group: tasks.filter((task) => Equal.equals(keyed(task), key)), command, last: index === key[1].length - 1 })));
-    return Stream.fromIterable(steps).pipe(
-        Stream.mapAccumEffect(
-            (): Readonly<Record<string, TaskResult>> => ({}),
-            Effect.fnUntraced(function* (finished, { group, command, last }) {
-                const ready = group.filter(({ id }) => finished[id]?.success !== false);
-                const results = Array.isReadonlyArrayNonEmpty(ready) ? yield* decided(judged, context, command, ready, finished) : {};
-                const settled = Record.filter(results, ({ success }) => last || !success);
-                return [{ ...finished, ...results }, Record.collect(settled, (task, result) => ({ task, result }))] as const;
-            }),
-        ),
-    );
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const decides = <S extends Schema.Decoder<Cargo>>(options: S, judged: Judged) => batched(options, scheduled(judged));
-
-const execute = decides(Cargo, ({ compiled }) => ({ failed: false, proven: compiled, said: '' }));
+const execute = batched(Cargo, (tasks, { root, projectGraph }) =>
+    Stream.paginate(
+        tasks.map(({ id, project, options }) => ({ ...options, id, project: project.name, at: resolve(root, project.data.root), said: Array.empty<string>(), startTime: Number.POSITIVE_INFINITY })),
+        Effect.fnUntraced(function* (planned) {
+            const clock = yield* Clock.Clock;
+            const { cwd, process, commands, __unparsed__: words } = yield* Effect.fromOption(Array.head(planned));
+            const command = Array.headNonEmpty(commands);
+            const [group, others] = Array.partition(planned, (task) => (Equal.equals([task.cwd, task.process, task.commands[0], task.__unparsed__], [cwd, process, command, words]) ? Result.succeed(task) : Result.fail(task)));
+            const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (at) => resolve(root, at));
+            const roots = createProjectRootMappings(projectGraph.nodes);
+            const modules = Array.groupBy((yield* globbed(root, ['**/*.rs'])).toSorted(), (file) => findProjectForPath(file, roots) ?? '');
+            const startTime = clock.currentTimeMillisUnsafe();
+            const handle = yield* ChildProcess.make('cargo', [...command.args, ...Record.collect(folders, (name, at) => `--package=${pathToFileURL(at).href}#${name}`), ...(command.trailing ?? []), ...words], {
+                cwd: resolve(root, cwd),
+                env: { ...Record.mapEntries(modules, (files, project) => [`RASM_MODULE_FILES_${project}`, hash('sha256', files.join('\n'))]), ...command.env },
+                extendEnv: true,
+                detached: false,
+                stdin: 'inherit',
+                stderr: 'inherit',
+            });
+            const [lines, code] = yield* handle.stdout.pipe(
+                Stream.decodeText,
+                Stream.splitLines,
+                Stream.map((line) => ({ line, at: clock.currentTimeMillisUnsafe(), message: Option.getOrUndefined(decode(line)) })),
+                Stream.tap(({ line, message }) => (message === undefined ? Console.log(line) : Effect.void)),
+                Stream.runCollect,
+                Effect.zip(handle.exitCode, { concurrent: true }),
+            );
+            const ended = clock.currentTimeMillisUnsafe();
+            const events = Array.filter(lines, Schema.is(Printed)).map(({ at, message }) => ({ at, owner: '', failed: false, built: false, halted: false, tested: false, said: Array.empty<string>(), ...read(message) }));
+            const owned = Array.groupBy(events, ({ owner }) => folders[owner] ?? owner);
+            const foreign = Array.difference(Record.keys(owned), group.map(Struct.get('at'))).flatMap((at) => owned[at] ?? []);
+            yield* Effect.forEach(Array.dedupe(foreign.flatMap(Struct.get('said'))), (text) => Console.log(text), { discard: true });
+            const failing = new Set(events.filter(Struct.get('failed')).map(Struct.get('owner')));
+            const broken = new Set(Record.keys(Record.filter(projectGraph.nodes, ({ data }) => failing.has(resolve(root, data.root)))));
+            const results = group.map((task) => {
+                const own = owned[task.at] ?? [];
+                const proven = task.suites ? own.some(Struct.get('tested')) : code === 0 || (events.some(Struct.get('halted')) && own.some(Struct.get('built')));
+                const empty = code === 0 && !proven;
+                return {
+                    ...task,
+                    failed: empty || own.some(Struct.get('failed')),
+                    passed: proven && broken.isDisjointFrom(new Set(findAllProjectNodeDependencies(task.project, projectGraph))),
+                    said: Array.dedupe([...task.said, ...own.flatMap(Struct.get('said')), ...(empty ? [`${task.project}: no tests to run\n`] : [])]),
+                    startTime: Math.min(task.startTime, startTime),
+                    endTime: own.at(-1)?.at ?? ended,
+                };
+            });
+            const attributed = results.some(Struct.get('failed'));
+            const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
+                const [success, next] = [passed && !failed, Array.tailNonEmpty(task.commands)];
+                const said = failed || passed ? task.said : [...task.said, `${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`];
+                const result = attributed && !failed && !passed ? { success, status: 'skipped' as const, terminalOutput: '' } : { success, terminalOutput: said.join(''), startTime: task.startTime, endTime };
+                return success && Array.isReadonlyArrayNonEmpty(next) ? Result.succeed({ ...task, commands: next }) : Result.fail<BatchExecutorTaskResult>({ task: task.id, result });
+            });
+            return [settled, Option.liftPredicate([...others, ...left], Array.isReadonlyArrayNonEmpty)] as const;
+        }, Effect.scoped),
+    ),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Cargo, type Command, decides, execute, Finished };
+export { execute };

@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { stdout } from 'node:process';
 import { execute } from '@rasm/nx-cargo/executors/cargo';
-import { execute as suites } from '@rasm/nx-cargo/executors/nextest';
 import { it, spanned } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -46,6 +46,32 @@ describe('cargo batch', () => {
         expect([results['two:build--cargo']?.terminalOutput.includes('absent_function'), existsSync(join(workspace.root, 'target/debug/app'))]).toStrictEqual([true, true]);
     });
 
+    it.for([
+        { case: 'a selected crate', projects: ['app', 'two'] as const },
+        { case: 'a dependency no task selects', projects: ['app'] as const },
+    ])('prints the diagnostic of $case once, in the output of its task or else as the command ends', async ({ projects }, { workspace }) => {
+        const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': 'pub fn two() -> u32 {\n    absent_function()\n}\n' }).graph(cargo);
+        execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
+        const [written, logged] = [vi.spyOn(stdout, 'write').mockReturnValue(true), vi.spyOn(console, 'log').mockReturnValue(undefined)];
+
+        const results = await workspace.batch(execute, graph, projects, 'build--cargo');
+
+        const printed = [...written.mock.calls.map(([chunk]) => String(chunk)), ...logged.mock.calls.map(([text]) => String(text)), ...Object.values(results).map(({ terminalOutput }) => terminalOutput)].join('');
+        expect(printed.split('cannot find function').length - 1).toBe(1);
+    });
+
+    it('compiles a crate reading the hash of its module files once over a batch of its dependent and a batch of both', async ({ workspace }) => {
+        const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': 'pub const MODULES: Option<&str> = option_env!("RASM_MODULE_FILES_two");\n\npub fn two() -> u32 {\n    2\n}\n' }).graph(cargo);
+        execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
+        const compiled = () => globSync('target/debug/**/libtwo-*.rlib', { cwd: workspace.root }).map((file) => statSync(join(workspace.root, file)).mtimeMs);
+        await workspace.batch(execute, graph, ['app'], 'build--cargo');
+        const alone = compiled();
+
+        await workspace.batch(execute, graph, ['app', 'two'], 'build--cargo');
+
+        expect([alone.length, compiled()]).toStrictEqual([1, alone]);
+    });
+
     it('stamps each crate from the start of its command to the last message of its own package, the dependency ending before its dependent', async ({ workspace }) => {
         const graph = await workspace.write(crates).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
@@ -80,7 +106,7 @@ describe('nextest batch', () => {
         const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': source }).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const results = await workspace.batch(suites, graph, ['app', 'two'], 'test--nextest');
+        const results = await workspace.batch(execute, graph, ['app', 'two'], 'test--nextest');
 
         expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'two:test--nextest': false, 'app:test--nextest': true });
         expect([results['two:test--nextest']?.terminalOutput.includes(said), results['app:test--nextest']?.terminalOutput.includes(said)]).toStrictEqual([true, false]);
@@ -91,7 +117,7 @@ describe('nextest batch', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const before = vi.getRealSystemTime();
 
-        const results = await workspace.batch(suites, graph, ['app', 'two'], 'test--nextest');
+        const results = await workspace.batch(execute, graph, ['app', 'two'], 'test--nextest');
 
         const after = vi.getRealSystemTime();
         expect(results).toStrictEqual({ 'two:test--nextest': spanned(before, after), 'app:test--nextest': spanned(before, after) });

@@ -5,14 +5,14 @@
             "batchImplementation": "./dist/executors/cargo/executor#execute",
             "preferBatch": true,
             "schema": "./executors/cargo/schema.json",
-            "description": "Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages of its own package, or by the exit status where the command prints none"
+            "description": "Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages or nextest suites of its own package, or by the exit status where the command prints neither"
         },
         "nextest": {
-            "implementation": "./dist/executors/nextest/executor#execute",
-            "batchImplementation": "./dist/executors/nextest/executor#execute",
+            "implementation": "./dist/executors/cargo/executor#execute",
+            "batchImplementation": "./dist/executors/cargo/executor#execute",
             "preferBatch": true,
-            "schema": "./executors/nextest/schema.json",
-            "description": "Runs cargo nextest commands from a workspace root, one process per command for every selected package, each task decided by the suite events of its own package and failing where a package that built holds no test"
+            "schema": "./executors/cargo/schema.json",
+            "description": "Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages or nextest suites of its own package, or by the exit status where the command prints neither"
         },
         "release-publish": {
             "implementation": "./dist/executors/release-publish/executor#execute",

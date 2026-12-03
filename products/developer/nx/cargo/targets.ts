@@ -3,7 +3,7 @@ import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { aggregated, type Anchor, executors, joined, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
-import type { Cargo, Command } from '#/executors/cargo/executor';
+import type { execute } from '#/executors/cargo/executor';
 import plugin from '#/package.json' with { type: 'json' };
 import { ACTIONS, MANIFEST, type Member, Target, type Workspace } from '#/workspace';
 
@@ -22,9 +22,7 @@ const SOURCES: NonNullable<TargetConfiguration['inputs']> = ['default', '^defaul
 
 const version = (tool: string) => ({ runtime: `cargo ${tool} --version` });
 
-const suites = (run: Array.NonEmptyReadonlyArray<string>): Command => ({ args: Array.appendAll(run, [LOCKED, '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1']), env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1' } });
-
-const cargoTarget = (help: string, description: string, options: typeof Cargo.Encoded, extra: Partial<TargetConfiguration>): TargetConfiguration => ({
+const cargoTarget = (help: string, description: string, options: typeof execute.options.Encoded, extra: Partial<TargetConfiguration>): TargetConfiguration => ({
     executor: EXECUTORS.cargo,
     options,
     inputs: SOURCES,
@@ -46,7 +44,7 @@ const crateInputs = (workspace: Workspace, { crate, root }: Member, stated: Targ
 };
 
 const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }: Member): Verbs => {
-    const selected = { cwd: workspace.root, package: crate.name, unification: workspace.unification };
+    const selected = { cwd: workspace.root, packages: { [crate.name]: root }, ...(workspace.unification === 'selected' && { process: crate.name }) };
     const kinds = [...(crate.targets.some(Target.example) ? [...(crate.targets.some(Target.library) ? ['--lib'] : []), '--bins', '--tests', '--benches'] : ['--all-targets']), '--all-features'];
     const plain = Option.isNone(workspace.nextest);
     const tested = crate.targets.some(({ test }) => test);
@@ -55,10 +53,9 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
     const outputs = (profile: string) => Option.toArray(workspace.placed).flatMap((artifacts) => products.map(({ folder, file }) => templated('.')(posix.join(artifacts, ...folder, profile, file))));
     const debug = outputs('debug');
     const profiles = ['release', ...workspace.profiles];
-    const built = (profile: readonly string[]): Array.NonEmptyReadonlyArray<Command> => [{ args: ['build', ...profile, ...COMPILED] }];
-    const installed = (profile: readonly string[]): Array.NonEmptyReadonlyArray<Command> => [{ args: Array.prependAll(['install', '--path', posix.relative(workspace.root, root) || '.', ...profile, ...COMPILED], workspace.toolchain) }];
-    const checked = (placed: (selection: readonly string[]) => Command) => Array.map(Array.prepend(strategies.map(Option.some), Option.none()), (profile) => placed([...kinds, ...Option.toArray(profile).flatMap((name) => ['--profile', name]), ...COMPILED]));
-    const libtest = (run: Array.NonEmptyReadonlyArray<string>): Command => ({ args: Array.appendAll(run, [...(plain ? [] : ['--doc']), LOCKED]) });
+    const built = (profile: readonly string[]) => Array.of({ args: Array.make('build', ...profile, ...COMPILED) });
+    const installed = (profile: readonly string[]) => Array.of({ args: Array.prependAll(['install', '--path', posix.relative(workspace.root, root) || '.', ...profile, ...COMPILED], workspace.toolchain) });
+    const checked = Array.make([...kinds, ...COMPILED], ...strategies.map((name) => [...kinds, '--profile', name, ...COMPILED]));
     const linting: Verbs =
         workspace.libraries.length > 0
             ? {
@@ -66,11 +63,11 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
                       dylint: cargoTarget(
                           'dylint',
                           `Reports the Dylint findings of ${crate.name} with cargo dylint`,
-                          { ...selected, commands: checked((selection) => ({ args: ['dylint', '--all', '--fail-on-no-libraries'], trailing: selection })) },
+                          { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('dylint', '--all', '--fail-on-no-libraries'), trailing: ['--', ...selection] })) },
                           { cache: true, inputs: [...SOURCES, ...workspace.libraries, { env: 'DYLINT_RUSTFLAGS' }, version('dylint')] },
                       ),
                   },
-                  fix: { dylint: cargoTarget('dylint', `Applies the Dylint suggestions for ${crate.name} with cargo dylint --fix`, { ...selected, commands: [{ args: ['dylint', '--all', '--fail-on-no-libraries', '--fix'], trailing: ['--allow-dirty', ...kinds, ...COMPILED] }] }, {}) },
+                  fix: { dylint: cargoTarget('dylint', `Applies the Dylint suggestions for ${crate.name} with cargo dylint --fix`, { ...selected, commands: [{ args: ['dylint', '--all', '--fail-on-no-libraries', '--fix'], trailing: ['--', '--allow-dirty', ...kinds, ...COMPILED] }] }, {}) },
               }
             : {};
     return joined(linting, {
@@ -91,18 +88,24 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
         test: {
             ...(!plain &&
                 tested && {
-                    nextest: {
-                        ...cargoTarget('nextest run', `Tests ${crate.name} with cargo nextest run`, { ...selected, commands: [suites(['nextest', 'run'])] }, { cache: true, inputs: [...SOURCES, ...Option.toArray(workspace.nextest).map(templated('.')), { env: 'NEXTEST_PROFILE' }, version('nextest')] }),
-                        executor: EXECUTORS.nextest,
-                    },
+                    nextest: cargoTarget(
+                        'nextest run',
+                        `Tests ${crate.name} with cargo nextest run`,
+                        {
+                            ...selected,
+                            suites: true,
+                            commands: [{ args: ['nextest', 'run', LOCKED, '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1'], env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1', NEXTEST_FAILURE_OUTPUT: 'never' } }],
+                        },
+                        { executor: EXECUTORS.nextest, cache: true, inputs: [...SOURCES, ...Option.toArray(workspace.nextest).map(templated('.')), { env: 'NEXTEST_PROFILE' }, version('nextest')] },
+                    ),
                 }),
             ...((plain ? tested || documented : documented) && {
-                cargo: cargoTarget('test', plain ? `Tests ${crate.name} with cargo test` : `Runs the documentation tests of ${crate.name} with cargo test --doc`, { ...selected, commands: [libtest(['test'])] }, { cache: true }),
+                cargo: cargoTarget('test', plain ? `Tests ${crate.name} with cargo test` : `Runs the documentation tests of ${crate.name} with cargo test --doc`, { ...selected, commands: [{ args: ['test', ...(plain ? [] : ['--doc']), LOCKED] }] }, { cache: true }),
             }),
         },
         check: {
             rustdoc: cargoTarget('doc', `Reports the rustdoc lint findings of ${crate.name} under every feature with cargo doc --no-deps --all-features`, { ...selected, commands: [{ args: ['doc', '--no-deps', '--all-features', ...COMPILED] }] }, { cache: true }),
-            clippy: cargoTarget('clippy', `Reports the clippy findings of ${crate.name} with cargo clippy`, { ...selected, commands: checked((selection) => ({ args: ['clippy', ...selection] })) }, { cache: true, inputs: [...SOURCES, ...linted, { env: 'CLIPPY_CONF_DIR' }] }),
+            clippy: cargoTarget('clippy', `Reports the clippy findings of ${crate.name} with cargo clippy`, { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('clippy', ...selection) })) }, { cache: true, inputs: [...SOURCES, ...linted, { env: 'CLIPPY_CONF_DIR' }] }),
         },
         fix: {
             clippy: cargoTarget('clippy --fix', `Applies the clippy suggestions for ${crate.name} with cargo clippy --fix`, { ...selected, commands: [{ args: ['clippy', '--fix', '--allow-dirty', ...kinds, ...COMPILED] }] }, {}),
@@ -113,7 +116,7 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
                     cargo: cargoTarget(
                         'install',
                         `Installs the binaries of ${crate.name} into Cargo's install root with cargo install --path, building in the workspace target folder, in release unless a configuration names a profile`,
-                        { cwd: workspace.root, unification: workspace.unification, commands: installed([]) },
+                        { cwd: workspace.root, commands: installed([]) },
                         Array.match(workspace.profiles, { onEmpty: () => ({}), onNonEmpty: (named) => ({ configurations: Record.fromIterableWith(named, (profile) => [profile, { commands: installed(['--profile', profile]) }] as const) }) }),
                     ),
                 }),
@@ -173,11 +176,11 @@ const workspaceTargets = (workspace: Workspace): Verbs => {
 const projectTargets = (workspace: Workspace, member: Option.Option<Member>, anchor: Anchor, published: Readonly<Record<string, TargetConfiguration>>): Record<string, TargetConfiguration> => {
     const nested = Option.filter(member, ({ root }) => root !== workspace.root);
     const shipped = Option.filter(member, ({ versioned, packable }) => versioned && packable);
-    const packed = Option.zipWith(shipped, workspace.placed, ({ crate, packages }, artifacts) =>
+    const packed = Option.zipWith(shipped, workspace.placed, ({ crate, root, packages }, artifacts) =>
         cargoTarget(
             'package',
             `Packs ${crate.name} into a .crate archive with cargo package beside the workspace crates it depends on, without the verification build`,
-            { cwd: workspace.root, package: crate.name, unification: workspace.unification, commands: [{ args: ['package', '--no-verify', LOCKED], packages }] },
+            { cwd: workspace.root, packages: { ...packages, [crate.name]: root }, process: crate.name, commands: [{ args: ['package', '--no-verify', LOCKED] }] },
             { cache: true, outputs: [templated('.')(posix.join(artifacts, 'package', `${crate.name}-${crate.version}.crate`))] },
         ),
     );

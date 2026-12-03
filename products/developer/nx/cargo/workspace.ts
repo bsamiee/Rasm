@@ -81,7 +81,6 @@ const Metadata = Schema.fromJsonString(
         metadata: Schema.NullOr(Schema.Struct({ 'cargo-shear': Schema.optionalKey(Schema.Unknown), dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) })) })),
     }),
 );
-const Crate = Schema.Struct({ root: Schema.String, name: Schema.String }).annotate({ description: 'Workspace crate by its folder, relative to the Nx workspace root, and package name' });
 const Unification = Schema.Literals(['selected', 'workspace', 'package']).annotate({ description: 'Cargo resolver.feature-unification: features unify over the packages one invocation selects, over every workspace member, or per package' });
 const Dependencies = Schema.optionalKey(
     Schema.Record(
@@ -225,7 +224,7 @@ const resolved = (workspaceRoot: string, { metadata, profile, inheritable, host,
             const reachable = crates.filter((_, index) => index !== position && needed.has(index));
             return {
                 ...member,
-                packages: reachable.map((other) => ({ root: other.root, name: other.crate.name })),
+                packages: Record.fromIterableWith(reachable, (other) => [other.crate.name, other.root]),
                 packable: reachable.every(({ crate }) => crate.publish?.length !== 0),
                 pathDependencies: Array.filterMap(member.crate.dependencies, ({ path, rename, name }) => Result.map(Result.fromNullishOr(path, Function.constVoid), (at) => ({ path: at, sourceFile: inheritable.includes(rename ?? name) ? posix.join(root, MANIFEST) : member.manifest }))),
                 linted: Array.take(nearest(files, clippy[0] ?? member.root, CLIPPY), 1).map(templated('.')),
@@ -279,4 +278,4 @@ const workspaces = (workspaceRoot: string, manifests: readonly string[], files: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, Environment, MANIFEST, Manifest, type Member, NEXTEST, placed, type Reading, resolved, Target, Unification, variable, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, DENY, Environment, MANIFEST, Manifest, type Member, NEXTEST, placed, type Reading, resolved, Target, type Workspace, workspaces };
