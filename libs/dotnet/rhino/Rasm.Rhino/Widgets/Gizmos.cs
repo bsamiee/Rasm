@@ -214,10 +214,11 @@ public static class Gizmos {
     public static Widget Tape(Property<Point3d> from, Property<Point3d> to, Seq<Graduation> graduations) =>
         ((Place)from, (Place)to) switch {
             var (start, end) =>
-                new Part(new Primitive.Ruler(new Rail(new Primitive.Path(start, end), 0d, start.Distance(end)), graduations)) { Role = WidgetRole.Tick }
+                new Part(new Primitive.Ruler(new Rail(new Primitive.Path(start, end), 0d, start.Distance(end)), graduations)) {
+                    Role = WidgetRole.Tick, Readout = Some<Readout>($"{start.Distance(end)}"),
+                }
                 + Handles.Free(from)
-                + Handles.Free(to)
-                + new Part(new Primitive.Label($"{start.Distance(end)}", start.Toward(end, 0.5d)) { Priority = 1 }) { Role = WidgetRole.Readout },
+                + Handles.Free(to),
         };
 
     // --- [COUNTS]

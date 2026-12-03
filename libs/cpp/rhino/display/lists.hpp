@@ -107,6 +107,13 @@ struct View {
     bool dark{};
 };
 
+struct Margin {
+    ON_2dPoint at;
+    ON_2dVector outward;
+    ON_Interval extent;
+    double reach;
+};
+
 class Reader {
 public:
     // --- [LIFETIME]
@@ -369,6 +376,8 @@ auto sample(const Reader& reader, const RasmRhinoRail& rail, std::span<const dou
 auto ruler_curve_of(const Reader& reader, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve>;
 
 auto marks_of(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
+
+auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, const std::optional<ON_3dPoint>& handle, double radius) -> std::optional<Margin>;
 
 // --- [FORMATS]
 

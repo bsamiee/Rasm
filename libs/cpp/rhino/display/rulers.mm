@@ -82,7 +82,6 @@ struct RulerContext {
     std::reference_wrapper<const View> view;
     std::reference_wrapper<const RasmRhinoRuler> ruler;
     std::reference_wrapper<const RasmRhinoStyle> lettering;
-    std::optional<ON_Plane> plane;
     ON_Interval drawn;
     ON_Interval visible;
     double height;
@@ -171,6 +170,13 @@ auto screen_of(const View& view, const ON_3dPoint& point) -> std::optional<ON_3d
 
 auto flat_of(const View& view, const ON_3dPoint& point) -> ON_2dPoint {
     return screen_of(view, point).transform([](const ON_3dPoint& screen) { return ON_2dPoint{screen}; }).value_or(ON_2dPoint::UnsetPoint);
+}
+
+auto view_in(const View& view, const ON_Xform& model) -> View {
+    View held = view;
+    held.device = view.device * model;
+    held.local = model.Inverse() * view.local;
+    return held;
 }
 
 auto pixel_of(const View& view, const ON_3dPoint& point, const ON_3dPoint& screen) -> double { return (view.local * ON_3dPoint{screen.x + 1.0, screen.y, screen.z}).DistanceTo(point); }
@@ -343,20 +349,19 @@ auto rank_of(const RulerContext& context, const RasmRhinoGraduation& graduation,
 
 // --- [TICKS]
 
-auto across_of(const RulerContext& context, double parameter) -> std::optional<RulerFrame> {
-    const ON_Curve& curve = context.track.get().curve;
+auto across_of(const ON_Curve& curve, const RasmRhinoRuler& ruler, const View& view, double parameter) -> std::optional<RulerFrame> {
     ON_3dPoint point;
     ON_3dVector tangent;
     if (!std::isfinite(parameter) || !curve.EvTangent(parameter, point, tangent)) {
         return std::nullopt;
     }
     ON_Plane frame;
-    const ON_3dVector facing = context.plane                                                                                               ? ON_CrossProduct(context.plane->zaxis, tangent).UnitVector()
-                               : has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsFacesNormal) && curve.FrameAt(parameter, frame) ? frame.yaxis.UnitVector()
-                                                                                                                                           : ON_3dVector::ZeroVector;
-    return screen_of(context.view, point).and_then([&](const ON_3dPoint& screen) {
-        const double pixel = pixel_of(context.view, point, screen);
-        return screen_of(context.view, point + (tangent * pixel)).transform([&](const ON_3dPoint& ahead) {
+    const ON_3dVector facing = has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesPlane)                                       ? ON_CrossProduct(frame_of(ruler.plane).zaxis, tangent).UnitVector()
+                               : has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesNormal) && curve.FrameAt(parameter, frame) ? frame.yaxis.UnitVector()
+                                                                                                                             : ON_3dVector::ZeroVector;
+    return screen_of(view, point).and_then([&](const ON_3dPoint& screen) {
+        const double pixel = pixel_of(view, point, screen);
+        return screen_of(view, point + (tangent * pixel)).transform([&](const ON_3dPoint& ahead) {
             const ON_2dVector step{ahead.x - screen.x, ahead.y - screen.y};
             const double foreshortening = step.Length();
             const ON_2dVector along = foreshortening > ON_ZERO_TOLERANCE ? step / foreshortening : ON_2dVector{1.0, 0.0};
@@ -377,32 +382,47 @@ auto reach_of(const RulerContext& context, const RulerFrame& across, double side
     return across.facing.IsZero() ? context.view.get().local * (across.screen + (across.left * (side * length))) : across.point + (across.facing * (side * length * across.pixel));
 }
 
+auto label_side_of(const RasmRhinoRuler& ruler) noexcept -> double { return has_flag(ruler.flags, RasmRhinoRulerFlagBitsRight) && !has_flag(ruler.flags, RasmRhinoRulerFlagBitsLeft) ? 1.0 : -1.0; }
+
+auto label_direction_of(const RasmRhinoRuler& ruler, const View& view, const RulerFrame& across) -> ON_2dVector {
+    const double side = label_side_of(ruler);
+    const ON_2dVector flat = across.left * side;
+    return across.facing.IsZero() ? flat
+                                  : screen_of(view, across.point + (across.facing * (side * across.pixel)))
+                                        .and_then([&across](const ON_3dPoint& ahead) {
+                                            ON_2dVector toward{ahead.x - across.screen.x, ahead.y - across.screen.y};
+                                            return toward.Unitize() ? std::optional{toward} : std::nullopt;
+                                        })
+                                        .value_or(flat);
+}
+
+auto outward_of(const RulerFrame& across, const ON_2dVector& direction) -> ON_2dVector { return across.left * std::copysign(1.0, across.left * direction); }
+
 auto mark_of(const RulerContext& context, const Run& run, std::uint32_t index, double fade, const RulerFrame& across) -> Mark {
     const RasmRhinoRuler& ruler = context.ruler;
-    const bool left = has_flag(ruler.flags, RasmRhinoRulerFlagBitsLeft);
-    const bool right = has_flag(ruler.flags, RasmRhinoRulerFlagBitsRight);
-    const double side = right && !left ? 1.0 : -1.0;
-    const double tick = (side < 0.0 ? right : left) ? screen_of(context.view, reach_of(context, across, side, ruler.major * context.dpi))
-                                                          .transform([&across](const ON_3dPoint& end) { return ON_2dPoint{end}.DistanceTo(across.screen); })
-                                                          .value_or(0.0)
-                                                    : 0.0;
-    const ON_2dVector flat = across.left * side;
-    const ON_2dVector normal = across.facing.IsZero() ? flat
-                                                      : screen_of(context.view, across.point + (across.facing * (side * across.pixel)))
-                                                            .and_then([&across](const ON_3dPoint& ahead) {
-                                                                ON_2dVector toward{ahead.x - across.screen.x, ahead.y - across.screen.y};
-                                                                return toward.Unitize() ? std::optional{toward} : std::nullopt;
-                                                            })
-                                                            .value_or(flat);
+    const RasmRhinoStyle& lettering = context.lettering;
+    const double side = label_side_of(ruler);
+    const double tick = has_flag(ruler.flags, side < 0.0 ? RasmRhinoRulerFlagBitsRight : RasmRhinoRulerFlagBitsLeft)
+                            ? screen_of(context.view, reach_of(context, across, side, ruler.major * context.dpi))
+                                  .transform([&across](const ON_3dPoint& end) { return ON_2dPoint{end}.DistanceTo(across.screen); })
+                                  .value_or(0.0)
+                            : 0.0;
+    const ON_2dVector normal = label_direction_of(ruler, context.view, across);
     const bool rotated = has_flag(ruler.flags, RasmRhinoRulerFlagBitsAlignedLabels) && across.foreshortening >= align_limit;
     const double heading = std::atan2(-across.along.y, across.along.x);
     const double angle = !rotated ? 0.0 : heading > std::numbers::pi / 2.0 ? heading - std::numbers::pi : heading < -std::numbers::pi / 2.0 ? heading + std::numbers::pi : heading;
-    const double width = run.max.x - run.min.x;
-    const double height = run.max.y - run.min.y;
-    const double extent = rotated ? 0.5 * height : 0.5 * ((width * std::fabs(normal.x)) + (height * std::fabs(normal.y)));
-    ON_2dVector middle{0.5 * (run.min.x + run.max.x), -0.5 * (run.min.y + run.max.y)};
+    const ON_BoundingBox plate = anchor_of(run, ON_2dPoint::Origin, 0.0, lettering, context.dpi).box;
+    const double extent = ON_PlaneEquation::CreateFromPointAndNormal(plate.Center(), rotated ? ON_3dVector::YAxis : ON_3dVector{normal}).MaximumValueAt(plate);
+    ON_2dVector middle{plate.Center()};
     middle.Rotate(-angle);
-    return Mark{.at = ON_2dPoint{across.screen} + (normal * (tick + (context.lettering.get().gap * context.dpi) + extent)) - middle, .angle = angle, .fade = fade, .run = index};
+    const ON_2dPoint on{across.screen};
+    const Anchor anchor = anchor_of(run, on + (normal * (tick + (lettering.gap * context.dpi) + extent)) - middle, angle, lettering, context.dpi);
+    return Mark{
+        .anchor = anchor,
+        .reach = ON_PlaneEquation::CreateFromPointAndNormal(on, outward_of(across, normal)).MaximumValueAt(anchor.box),
+        .fade = fade,
+        .run = index,
+    };
 }
 
 auto ticks_of(const RulerContext& context, const Rank& rank) -> std::vector<Tick> {
@@ -450,7 +470,8 @@ auto rule_ticks(const RulerContext& context, const Rank& rank, Marks& marks) -> 
     const std::vector<Tick> ticks = ticks_of(context, rank);
     const std::vector<double> values = ticks | std::views::transform(&Tick::value) | std::ranges::to<std::vector>();
     const std::vector<std::optional<RulerFrame>> crossings =
-        parameters_of(context.track, values) | std::views::transform([&context](double parameter) { return across_of(context, parameter); }) | std::ranges::to<std::vector>();
+        parameters_of(context.track, values) | std::views::transform([&context](double parameter) { return across_of(context.track.get().curve, context.ruler, context.view, parameter); })
+        | std::ranges::to<std::vector>();
     const std::vector<ON_2dPoint> screen = crossings | std::views::transform([](const std::optional<RulerFrame>& across) {
                                                return across.transform([](const RulerFrame& held) { return ON_2dPoint{held.screen}; }).value_or(ON_2dPoint::UnsetPoint);
                                            })
@@ -472,7 +493,7 @@ auto rule_labels(const RulerContext& context, const Rank& rank, bool emerging, s
     for (const auto [index, value, parameter, run] : std::views::zip(std::views::indices(rank.values.size()), rank.values, rank.parameters, rank.runs)) {
         const double fade = emerging ? fade_of(rank.screen, index, port, rank.spacing) : 1.0;
         const bool shown = fade > 0.0 && inside(port, rank.screen[index]) && std::ranges::none_of(covered, [value](double held) { return equal(held, value); });
-        if (const std::optional<RulerFrame> across = shown ? across_of(context, parameter) : std::nullopt) {
+        if (const std::optional<RulerFrame> across = shown ? across_of(context.track.get().curve, context.ruler, context.view, parameter) : std::nullopt) {
             marks.labels.push_back(mark_of(context, run, static_cast<std::uint32_t>(marks.runs.size()), fade, *across));
             marks.runs.push_back(run);
         }
@@ -513,7 +534,6 @@ auto rule(const Reader& reader, const RasmRhinoRuler& ruler, const CRhinoDisplay
         .view = view,
         .ruler = ruler,
         .lettering = lettering,
-        .plane = has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesPlane) ? std::optional{frame_of(ruler.plane)} : std::nullopt,
         .drawn = drawn,
         .visible = drawn.ParameterAt(seen->range),
         .height = height,
@@ -580,17 +600,46 @@ auto ruler_curve_of(const Reader& reader, const RasmRhinoRuler& ruler) -> std::u
 auto marks_of(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
     PrimitiveCache& built = reader.cache(primitive);
     const RasmRhinoPrimitive& row = reader.rows().primitives[primitive];
-    const View placed = [&view, &model = pipeline.ModelTransform()] {
-        View held = view;
-        held.device = view.device * model;
-        held.local = model.Inverse() * view.local;
-        return held;
-    }();
+    const View placed = view_in(view, pipeline.ModelTransform());
     if (row.kind == RasmRhinoPrimitiveKindRuler) {
         rule(reader, row.data.ruler, pipeline, placed, built);
     }
     dash_strokes(reader, built, look, placed, pipeline);
     return built.marks;
+}
+
+auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, const std::optional<ON_3dPoint>& handle, double radius) -> std::optional<Margin> {
+    const PrimitiveCache& built = reader.cache(primitive);
+    const RasmRhinoRuler& ruler = reader.rows().primitives[primitive].data.ruler;
+    if (built.strokes.empty() || built.marks.lines.empty()) {
+        return std::nullopt;
+    }
+    const View placed = view_in(view, reader.placement().sized);
+    const ON_Curve& curve = *built.strokes.front().curve;
+    double parameter = 0.0;
+    const bool found = handle ? curve.GetClosestPoint(reader.placement().inverse * *handle, &parameter) : curve.GetNormalizedArcLengthPoint(0.5, &parameter);
+    const std::optional<RulerFrame> across = found ? across_of(curve, ruler, placed, parameter) : std::nullopt;
+    if (!across || (handle && flat_of(view, *handle).DistanceTo(across->screen) > radius)) {
+        return std::nullopt;
+    }
+    const ON_2dPoint at{across->screen};
+    const ON_2dVector outward = outward_of(*across, label_direction_of(ruler, placed, *across));
+    const ON_2dVector along{outward.y, -outward.x};
+    const Margin lettered{
+        .at = at,
+        .outward = outward,
+        .extent = ON_Interval::EmptyInterval,
+        .reach = std::ranges::fold_left(built.marks.labels | std::views::transform(&Mark::reach), 0.0, std::ranges::max),
+    };
+    return std::ranges::fold_left(built.marks.lines, lettered, [&](Margin held, const ON_Line& tick) {
+        const ON_2dPoint base = flat_of(placed, tick.from);
+        const ON_2dPoint tip = flat_of(placed, tick.to);
+        if (base.IsValid() && tip.IsValid()) {
+            held.extent.Union((base - at) * along);
+            held.reach = std::max(held.reach, (tip - base) * outward);
+        }
+        return held;
+    });
 }
 
 }

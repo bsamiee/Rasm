@@ -208,9 +208,15 @@ struct Stroke {
     bool inked{};
 };
 
-struct Mark {
+struct Anchor {
     ON_2dPoint at;
-    double angle;
+    double angle{};
+    ON_BoundingBox box;
+};
+
+struct Mark {
+    Anchor anchor;
+    double reach;
     double fade;
     std::uint32_t run;
 };
@@ -253,12 +259,6 @@ struct Placement {
     std::uint32_t copies{};
     RasmRhinoStyleState state{};
     bool visible{};
-};
-
-struct Anchor {
-    ON_2dPoint at;
-    double angle{};
-    ON_BoundingBox box;
 };
 
 struct Candidate {

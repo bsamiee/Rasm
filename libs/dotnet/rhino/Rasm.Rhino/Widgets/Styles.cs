@@ -38,7 +38,7 @@ public sealed partial class WidgetRole {
     }));
     public static readonly WidgetRole TickLabel = new(static () => WidgetStyleSheet.ViewportStates.Combine(new WidgetStyle {
         Ink = Some<WidgetPaint>(WidgetStyleSheet.Ink), FontSize = Some<Scalar>(11d), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.86d), Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.12d), Width = Some<Scalar>(1d),
-        Corner = Some<Scalar>(3d), Inset = new Vector2d(4d, 1d), OccludedOpacity = 0.30d,
+        Corner = Some<Scalar>(3d), Inset = new Vector2d(4d, 1d), Gap = 4d, OccludedOpacity = 0.30d,
     }));
     public static readonly WidgetRole Readout = new(static () => WidgetStyleSheet.FloatingStates);
     public static readonly WidgetRole Snap = new(static () => WidgetStyleSheet.ViewportStates.Combine(new WidgetStyle {
