@@ -473,7 +473,9 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
     const tree = posix.dirname(file);
     const cwd = join(workspaceRoot, tree);
     const [user, manifest] = [posix.join(tree, 'CMakeUserPresets.json'), posix.join(tree, MANIFEST)];
-    const read = Array.dedupeWith((yield* Effect.forEach([file, ...((yield* fs.exists(join(workspaceRoot, user))) ? [user] : [])], (at) => included(workspaceRoot, tree, at))).flat(), (left, right) => left.file === right.file);
+    const [project, local] = yield* Effect.all([included(workspaceRoot, tree, file), Effect.flatMap(fs.exists(join(workspaceRoot, user)), (exists) => (exists ? included(workspaceRoot, tree, user) : Effect.succeed([])))], { concurrency: 'unbounded' });
+    const read = Array.dedupeWith([...project, ...local], (left, right) => left.file === right.file);
+    const tracked = project.map(Struct.get('file'));
     const named = (key: 'buildPresets' | 'testPresets' | 'packagePresets', configurePreset: string) =>
         Option.getOrUndefined(Array.findFirst(read, ({ presets }) => Array.findFirst(presets[key] ?? [], (preset) => (preset.hidden !== true && preset.configurePreset === configurePreset ? Option.some(preset.name) : Option.none()))));
     const workflows = read.flatMap(({ presets }) => presets.workflowPresets ?? []);
@@ -522,7 +524,8 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
         presets,
         planned,
         configures,
-        sources: Array.dedupe([...presets, user, manifest, ...configurations.flatMap(({ members }) => members.filter(Struct.get('packed')).map(({ root }) => posix.join(root, MANIFEST)))]),
+        sources: Array.dedupe([...tracked, manifest, ...configurations.flatMap(({ members }) => members.filter(Struct.get('packed')).map(({ root }) => posix.join(root, MANIFEST)))]),
+        installed: Array.difference(Array.dedupe([user, ...local.map(Struct.get('file'))]), tracked).map((at) => join(workspaceRoot, at)),
         variables: Array.dedupe([...read.flatMap(({ text }) => [...text.matchAll(ENVIRONMENT)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name']))), ...(readings.some(({ reading }) => Option.isSome(reading.vcpkg)) ? [OVERLAYS] : [])]),
         configurations: configurations.map((configuration) => ({ ...configuration, shared: configuration.inputs.filter((file) => (findProjectForPath(file, roots) ?? tree) === tree), owner: configuration.manifest === undefined ? undefined : findProjectForPath(configuration.manifest, roots) })),
     };
