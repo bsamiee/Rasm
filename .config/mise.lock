@@ -242,6 +242,10 @@ checksum = "sha256:4b8a747f047d069ccd2a6cf2f4fdbc6b0c0e4dcd840998d1fe607b8c234e7
 url = "https://conda.anaconda.org/conda-forge/win-64/libpkgconf-3.0.11-h7a3f0e1_1.conda"
 checksum = "sha256:c047fe6153d63abace3779524dab87a47d81b7efdb533733c5c282cfc13a01b1"
 
+[conda-packages.windows-x64."libsqlite-3.54.1-hf5d6505_101@ad2b2c719e3bc119b59a76c9f466fc27"]
+url = "https://conda.anaconda.org/conda-forge/win-64/libsqlite-3.54.1-hf5d6505_101.conda"
+checksum = "sha256:1f7ddd7d9383cf6ab6ee5a3a84e07a679a8539edc0ddd05fe476ff08142bf742"
+
 [conda-packages.windows-x64."libwinpthread-12.0.0.r688.g6b2176247.1-h57928b3_0@ad2b2c719e3bc119b59a76c9f466fc27"]
 url = "https://conda.anaconda.org/conda-forge/win-64/libwinpthread-12.0.0.r688.g6b2176247.1-h57928b3_0.conda"
 checksum = "sha256:bab5558663cb0e964988b859abd69d0f2380b6ea9f140495ab543e51af13635d"
@@ -611,6 +615,25 @@ conda_deps = [
     "vc14_runtime-14.52.37029-hfcedb63_45@ad2b2c719e3bc119b59a76c9f466fc27",
     "vcomp14-14.52.37029-h54d7a3b_45@ad2b2c719e3bc119b59a76c9f466fc27",
     "ucrt-10.0.26100.0-h57928b3_0@ad2b2c719e3bc119b59a76c9f466fc27",
+]
+
+[[tools."conda:sqlite"]]
+version = "3.54.1"
+backend = "conda:sqlite"
+specifiers = ["latest"]
+
+[tools."conda:sqlite".options]
+channel = "conda-forge"
+
+[tools."conda:sqlite"."platforms.windows-x64"]
+checksum = "sha256:85a65ea6663d9c52daaab3e6090429b716298add9b5f77f8b4d9640bf4074869"
+url = "https://conda.anaconda.org/conda-forge/win-64/sqlite-3.54.1-hdb435a2_101.conda"
+conda_deps = [
+    "libsqlite-3.54.1-hf5d6505_101@ad2b2c719e3bc119b59a76c9f466fc27",
+    "ucrt-10.0.26100.0-h57928b3_0@ad2b2c719e3bc119b59a76c9f466fc27",
+    "vc-14.5-h17caf24_45@ad2b2c719e3bc119b59a76c9f466fc27",
+    "vc14_runtime-14.52.37029-hfcedb63_45@ad2b2c719e3bc119b59a76c9f466fc27",
+    "vcomp14-14.52.37029-h54d7a3b_45@ad2b2c719e3bc119b59a76c9f466fc27",
 ]
 
 [[tools.doppler]]

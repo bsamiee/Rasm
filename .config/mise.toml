@@ -255,6 +255,7 @@ cmake                               = "latest"
 "conda:clang-tools"                 = { depends = ["conda:clangxx"], os = ["macos"], postinstall = { run = 'resources="$(clang++ -print-resource-dir)" && mkdir -p "$MISE_TOOL_INSTALL_PATH/lib/clang" && ln -sfn "$resources" "$MISE_TOOL_INSTALL_PATH/lib/clang/${resources##*/}"', when = "always" }, version = "latest" }
 "conda:clangxx"                     = { os = ["macos"], version = "latest" }
 "conda:pkgconf"                     = "latest"
+"conda:sqlite"                      = { os = ["windows"], version = "latest" }
 dotnet                              = "latest"
 "dotnet:ClangSharpPInvokeGenerator" = "latest"
 "github:llvm/llvm-project"          = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }

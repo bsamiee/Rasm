@@ -1,5 +1,15 @@
 # --- [ENV] ------------------------------------------------------------------------------
 
 [env]
-GHIDRA_PROJECT_DIR                    = "{{ env.LOCALAPPDATA }}/rasm/ghidra/projects"
+# --- [CMAKE]
+
+CMAKE_GENERATOR   = "Ninja"
+CMAKE_PREFIX_PATH = { tools = true, value = '{% set sqlite = tools["conda:sqlite"]?.path %}{% if sqlite %}{{ sqlite }}/Library{% endif %}' }
+
+# --- [CONTAINERS]
+
 TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "//var/run/docker.sock"
+
+# --- [GHIDRA]
+
+GHIDRA_PROJECT_DIR = "{{ env.LOCALAPPDATA }}/rasm/ghidra/projects"
