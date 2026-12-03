@@ -26,9 +26,7 @@
                 "outputPath": ".artifacts/apple/{projectName}"
             }
         },
-        {
-            "plugin": "@rasm/nx-cargo"
-        },
+        "@rasm/nx-cargo",
         {
             "plugin": "@rasm/nx-cmake",
             "options": {
@@ -43,9 +41,7 @@
                 "environmentPath": ".cache/uv-environments/{projectName}"
             }
         },
-        {
-            "plugin": "@rasm/nx-dotnet"
-        },
+        "@rasm/nx-dotnet",
         "@rasm/nx-pulumi",
         {
             "plugin": "@rasm/nx-typescript",
