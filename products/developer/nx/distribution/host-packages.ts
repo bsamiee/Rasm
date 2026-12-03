@@ -212,9 +212,9 @@ const zipped = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'n
 
 const archived = (file: string) => Stream.unwrap(FileSystem.FileSystem.useSync((fs) => fs.stream(file))).pipe(Stream.pipeThroughChannel(Zip.decode()));
 
-const entry = (file: string, name: string) =>
+const entry = (file: string, glob: Glob.Glob) =>
     archived(file).pipe(
-        Stream.filter(({ header }) => Glob.match(Glob.make(name), header.path)),
+        Stream.filter(({ header }) => Glob.match(glob, header.path)),
         Stream.mapEffect(({ header, body }) =>
             body.pipe(
                 Stream.decodeText,
@@ -265,7 +265,7 @@ const built = Effect.fnUntraced(function* (context: ExecutorContext, sdks: reado
               .map((file) => path.join(context.root, file));
     const packages = yield* Effect.filterMapEffect(
         Array.cartesian(files, rows).filter(([file, { archive }]) => archive !== undefined && file.endsWith(archive)),
-        ([file, host]) => Effect.flatMap(entry(file, `{,*/}${host.manifest}`), Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), [], placed) })),
+        ([file, host]) => Effect.flatMap(entry(file, Glob.make(`{,*/}${host.manifest}`)), Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), [], placed) })),
     );
     const under = (folder: string) => sources.filter(below(folder)).map((other) => path.relative(folder, other));
     const folders = yield* Effect.filterMapEffect(
