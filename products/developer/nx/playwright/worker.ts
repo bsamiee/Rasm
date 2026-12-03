@@ -6,6 +6,7 @@ import { getCallSites } from 'node:util';
 import { parentPort, workerData } from 'node:worker_threads';
 import { recorded } from '@rasm/nx/worker';
 import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
+import type { Loaded } from '#/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -96,9 +97,13 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
                 .toArray(),
             found: Array.isReadonlyArrayNonEmpty(files),
         })),
-    };
+    } satisfies typeof Loaded.Encoded;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 parentPort?.postMessage(await Effect.runPromise(Effect.flatMap(Schema.decodeUnknownEffect(Task)(workerData), ([entry, routed]) => read(entry, routed))));
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { type Task };

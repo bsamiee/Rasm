@@ -7,6 +7,7 @@ import { required, within } from '@rasm/nx/inference';
 import { NxError, request } from '@rasm/nx/runtime';
 import { Array, Effect, Filter, flow, Option, Result, Schema, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
+import type { Task } from '#/worker';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,14 +26,14 @@ const Loaded = Schema.Struct({
     commands: Schema.Array(Schema.String),
     suites: Schema.Array(Schema.Struct({ name: Schema.String, outputDir: Schema.String, testDir: Schema.String, default: Schema.Boolean, closure: Schema.Array(Schema.String), found: Schema.Boolean })),
 });
-const Task = Schema.Struct({ project: Schema.String, target: Schema.String });
+const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, routed: boolean) {
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
     const { edges, environment, scripts, routes, reported, commands, suites } = yield* request(
-        Effect.sync(() => new Worker(WORKER, { workerData: [join(workspaceRoot, file), routed] })),
+        Effect.sync(() => new Worker(WORKER, { workerData: [join(workspaceRoot, file), routed] satisfies typeof Task.Encoded })),
         Loaded,
         NxError.of({ _tag: 'Unloaded', tool: 'playwright' }, file),
     );
@@ -51,7 +52,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, r
             Filter.fromPredicateOption(([, specifier, parent]) => Option.as(workspaced(parent), [specifier, parent] as const)),
         ),
     ]);
-    const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Task)(RUN.exec(command)?.groups), () => command));
+    const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(RUN.exec(command)?.groups), () => command));
     const unread = unparsed.filter((command) => NX.test(command));
     yield* Effect.forEach(unread, (command) => Effect.sync(() => emitPluginWorkerLog('warn', `${plugin.name} reads no Nx task from webServer command "${command}" in ${file}, so test--playwright waits on no server task`)), { discard: true });
     return {
@@ -70,4 +71,4 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, r
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { read };
+export { type Loaded, read };
