@@ -5,7 +5,6 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { env, execPath } from 'node:process';
 import { createNodes } from '@rasm/nx-vitest';
-import { createNodes as workspaceNodes } from '@rasm/nx-vitest/workspace';
 import { refused } from '@rasm/testing/errors';
 import { taskGraph } from '@rasm/testing/nx';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
@@ -45,34 +44,7 @@ describe('projects a Vitest configuration infers', () => {
 });
 
 describe('files Nx hands the plugin', () => {
-    const WORKSPACE = {
-        ...ROOT,
-        'vitest.config.ts': "export default { test: { projects: [{ test: { name: 'b', root: 'libs/b' } }] } };\n",
-        'libs/b/package.json': '{"name":"b"}',
-        'libs/c/package.json': '{"name":"c"}',
-        'libs/c/vite.config.ts': 'export default { test: {} };\n',
-    };
-
-    it('infers the same targets and inputs for a root Vitest config and local Vite configs with either entry', async ({ workspace }) => {
-        workspace.write(WORKSPACE);
-        const inferred = async (entry: typeof createNodes) => {
-            const { nodes } = await workspace.graph({ createNodes: entry });
-            return Object.values(nodes).map(({ name, data: { root, tags, targets } }) => ({ name, root, tags, targets }));
-        };
-
-        const project = await inferred(createNodes);
-        const rooted = await inferred(workspaceNodes);
-
-        expect(
-            project
-                .filter(({ targets = {} }) => 'test--vitest' in targets)
-                .map(({ name }) => name)
-                .toSorted(),
-        ).toStrictEqual(['b', 'c']);
-        expect(rooted).toStrictEqual(project);
-    });
-
-    it('honors literal config include and exclude paths across registrations of the default entry', ({ workspace }) => {
+    it("infers the configs each registration's include and exclude select", ({ workspace }) => {
         workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-vitest/package.json'));
         workspace.write({
             ...ROOT,

@@ -7,7 +7,7 @@ import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, type Packa
 import { react } from '@rasm/testing/storybook';
 import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
 import { playwright } from '@vitest/browser-playwright';
-import { Duration, Match } from 'effect';
+import { Duration, Match, Predicate } from 'effect';
 import { defaultExclude, defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
 import type { BrowserConfigOptions, Vite } from 'vitest/node';
 
@@ -71,8 +71,7 @@ export default defineConfig({
         attachmentsDir: join(ARTIFACTS, 'attachments'),
         silent: 'passed-only',
         projects: globSync(patterns.positive, { cwd: import.meta.dirname, exclude: ['**/node_modules/**', '**/.*/**'] })
-            .filter(buildPackageJsonWorkspacesMatcher(patterns))
-            .filter((file) => file !== 'package.json')
+            .filter(Predicate.and((file: string) => file !== 'package.json', buildPackageJsonWorkspacesMatcher(patterns)))
             .flatMap((file) => suites(dirname(file), readJsonFile<PackageJson>(join(import.meta.dirname, file)))),
     },
 });

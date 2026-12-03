@@ -66,8 +66,8 @@
             }
         },
         {
-            "plugin": "@rasm/nx-vitest/workspace",
-            "include": ["package.json"],
+            "plugin": "@rasm/nx-vitest",
+            "include": ["**/vitest.config.*"],
             "options": {
                 "outputPath": ".artifacts/vitest/{projectName}"
             }

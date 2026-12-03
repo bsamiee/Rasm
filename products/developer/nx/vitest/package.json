@@ -21,7 +21,6 @@
     },
     "exports": {
         ".": "./plugin.ts",
-        "./workspace": "./workspace.ts",
         "./executors.json": "./executors.json",
         "./executors/*": "./executors/*/executor.ts",
         "./package.json": "./package.json"
@@ -33,7 +32,6 @@
         },
         "exports": {
             ".": "./dist/plugin.js",
-            "./workspace": "./dist/workspace.js",
             "./executors.json": "./executors.json",
             "./executors/*": "./dist/executors/*/executor.js",
             "./package.json": "./package.json"

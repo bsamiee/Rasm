@@ -16,7 +16,7 @@ Vitest facts that decide the layout:
 - `--project <name>` runs one project, repeats, and takes `*` and `!` patterns
 
 Nx facts that decide the layout:
-- Rasm registers `@rasm/nx-vitest/workspace` for the root `package.json`. It loads the root Vitest config once and adds one `test--vitest` target per Nx project holding a suite root
+- `@rasm/nx-vitest` reads the resolved root config and infers one `test--vitest` target per Nx project holding an inline project's `root`
 - Each inferred target runs the inline projects rooted in its Nx project
 - Projects holding an enabled browser take tag `host:browser` and their provider's name (`playwright`) as a technology beside `vitest`
 - One `nx` run batches targets sharing a config and options into one `vitest run` with one worker pool, and its own projects' test modules decide each target
