@@ -1,4 +1,6 @@
-use core::{assert_matches, iter};
+#[cfg(unix)]
+use core::assert_matches;
+use core::iter;
 use std::collections::BTreeSet;
 #[cfg(unix)]
 use std::ffi::OsString;
