@@ -22,7 +22,7 @@ const lib = {
         targets: {
             pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed/lib.tgz'] },
             sign: { executor: 'nx:noop', outputs: ['{projectRoot}/packed', '!{projectRoot}/packed/lib.tgz'] },
-            stage: { executor: 'nx:noop', outputs: ['{projectRoot}/staged'] },
+            stage: { executor: 'nx:noop', outputs: ['{projectRoot}/staged', '{projectRoot}/index.js'] },
             archive: { executor: 'nx:noop', outputs: ['{options.outputPath}'], options: { outputPath: '.artifacts/distribution/lib' }, configurations: { release: { outputPath: '.artifacts/release/lib' } } },
         },
     }),
@@ -31,7 +31,7 @@ const lib = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('clean executor', () => {
-    it('removes each declared output and keeps each file the workspace tracks under one', async ({ workspace }) => {
+    it('removes each declared output and keeps each file the workspace tracks, an output itself or a file under one', async ({ workspace }) => {
         const graph = await workspace.write(lib).graph({});
 
         await execute({ targets: ['pack', 'stage'], commands: [], cwd: '.', folders: [] }, workspace.context(graph, 'lib', 'clean'));
@@ -106,24 +106,16 @@ describe('clean executor', () => {
         expect(['cache/nx/workspace-data/project-graph.json', 'cache/tool/dump.txt'].filter((file) => existsSync(join(root, file)))).toStrictEqual(['cache/nx/workspace-data/project-graph.json']);
     });
 
-    it('removes each match of a workspace pattern, and keeps a same-named folder outside the pattern and one holding a file the workspace tracks', async ({ workspace }) => {
-        const scattered = { 'lib/pkg/__pycache__/a.pyc': '', 'lib/pkg/deep/__pycache__/b.pyc': '', 'other/__pycache__/c.pyc': '', 'lib/kept/__pycache__/tracked.py': 'source' };
+    it('removes each match of a workspace pattern, and keeps a same-named folder outside the pattern and each file the workspace tracks under a match', async ({ workspace }) => {
+        const scattered = { 'lib/pkg/__pycache__/a.pyc': '', 'lib/pkg/deep/__pycache__/b.pyc': '', 'other/__pycache__/c.pyc': '', 'lib/kept/__pycache__/d.pyc': '', 'lib/kept/__pycache__/tracked.py': 'source' };
         const graph = await workspace.write({ ...lib, ...scattered, '.gitignore': `${lib['.gitignore']}*.pyc\n` }).graph({});
 
         await execute({ targets: [], commands: [], cwd: '.', folders: [], patterns: ['lib/**/__pycache__'] }, workspace.context(graph, 'lib', 'clean'));
 
-        expect(['lib/pkg/__pycache__', 'lib/pkg/deep/__pycache__', 'other/__pycache__', 'lib/kept/__pycache__/tracked.py'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['other/__pycache__', 'lib/kept/__pycache__/tracked.py']);
+        expect(['lib/pkg/__pycache__', 'lib/pkg/deep/__pycache__', 'other/__pycache__', 'lib/kept/__pycache__/d.pyc', 'lib/kept/__pycache__/tracked.py'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['other/__pycache__', 'lib/kept/__pycache__/tracked.py']);
     });
 
-    it("runs the tool's own clean commands in the folder cwd names", async ({ workspace }) => {
-        const graph = await workspace.write(lib).graph({});
-
-        await execute({ targets: [], commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept']], cwd: 'lib', folders: [] }, workspace.context(graph, 'lib', 'clean'));
-
-        expect(readFileSync(join(workspace.root, 'lib/cleaned.txt'), 'utf-8')).toBe('swept');
-    });
-
-    it("appends the words after -- of the run to each of the tool's own clean commands", async ({ workspace }) => {
+    it("runs the tool's own clean commands in the folder cwd names, with the words after -- of the run appended to each", async ({ workspace }) => {
         const graph = await workspace.write(lib).graph({});
 
         await execute({ targets: [], commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cleaned.txt', 'swept']], cwd: 'lib', folders: [], __unparsed__: ['--verbose', 'all'] }, workspace.context(graph, 'lib', 'clean'));

@@ -65,7 +65,7 @@
         },
         "patterns": {
             "type": "array",
-            "description": "Glob patterns relative to the workspace root, each match is removed whole unless the workspace tracks it or a file under it",
+            "description": "Glob patterns relative to the workspace root, each match is removed as a declared output is",
             "default": [],
             "items": {
                 "type": "string"
@@ -87,5 +87,5 @@
     "required": ["targets", "commands", "cwd", "folders"],
     "additionalProperties": true,
     "title": "Clean",
-    "description": "Runs the tool's own clean commands when given, stopping at the first that fails, then removes the outputs the named targets of the project declare and the matches of the named patterns, keeping any the workspace tracks as source, and empties the named folders, attempting every removal and failing with each one that failed"
+    "description": "Runs the tool's own clean commands when given, stopping at the first that fails, then removes the outputs the named targets of the project declare and the matches of the named patterns, keeping each file the workspace tracks as source, and empties the named folders, attempting every removal and failing with each one that failed"
 }
