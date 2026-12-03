@@ -1,8 +1,8 @@
 import { hash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type BatchExecutorTaskResult, createProjectRootMappings, findAllProjectNodeDependencies, findProjectForPath } from '@nx/devkit/internal';
-import { globFiles } from '@rasm/nx/files';
+import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
+import { type BatchExecutorTaskResult, findAllProjectNodeDependencies } from '@nx/devkit/internal';
 import { batchExecutor, UnparsedArguments } from '@rasm/nx/runtime';
 import { Array, Clock, Console, Effect, Equal, Match, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcess, CommandLine } from 'effect/process';
@@ -56,12 +56,11 @@ const execute = batchExecutor(
                 const command = Array.headNonEmpty(commands);
                 const [group, others] = Array.partition(planned, (task) => (Equal.equals([task.cwd, task.process, task.commands[0], task.__unparsed__], [cwd, process, command, words]) ? Result.succeed(task) : Result.fail(task)));
                 const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (at) => resolve(root, at));
-                const roots = createProjectRootMappings(projectGraph.nodes);
-                const modules = Array.groupBy((yield* globFiles(root, ['**/*.rs'])).toSorted(), (file) => findProjectForPath(file, roots) ?? '');
+                const modules = Record.map(yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)), (files) => files.map(Struct.get('file')).filter(String.endsWith('.rs')).toSorted());
                 const startTime = clock.currentTimeMillisUnsafe();
                 const handle = yield* ChildProcess.make('cargo', [...command.args, ...Record.collect(folders, (name, at) => `--package=${pathToFileURL(at).href}#${name}`), ...(command.trailing ?? []), ...words], {
                     cwd: resolve(root, cwd),
-                    env: { ...Record.mapEntries(modules, (files, project) => [`RASM_MODULE_FILES_${project}`, hash('sha256', files.join('\n'))]), ...command.env },
+                    env: { ...Record.mapEntries(Record.filter(modules, Array.isReadonlyArrayNonEmpty), (files, project) => [`RASM_MODULE_FILES_${project}`, hash('sha256', files.join('\n'))]), ...command.env },
                     extendEnv: true,
                     detached: false,
                     stdin: 'inherit',
