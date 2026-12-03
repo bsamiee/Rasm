@@ -54,6 +54,8 @@ Service rules:
 - One debugger holds a session, and a second one (an editor, Chrome DevTools, another agent) replaces the first
 - Hosts keep a departed debugger's inspector session, where a later pause holds the plug-in thread and every load
 - Debuggers send `Debugger.disable` before closing their session socket
+- Development loads stay after their client leaves, and `unload` refuses a session the running UDT did not load, so a load of that id clears one
+- `Target.setDiscoverTargets` on `/socket/browser_cdt/?adobe-uxp-app-id=<appId>` announces each development load as a `page` target, installed plug-ins none
 - UDT's executable run with `--cdtDebugWsUrl=<wsdebugUrl> --details='{"plugin":{"name":"<id>"},"app":{"name":"<host>","version":"<version>"}}'` opens Adobe's UXP DevTools on one session for a person
 
 ## [04]-[UXP_SESSION]
@@ -70,7 +72,7 @@ Session facts:
 - Stopped plug-ins hold their host's JavaScript thread, so a tool call that reached the breakpoint answers after `resume`
 - `evaluate` runs at a stop alone, as UXP finds no execution context outside one
 - Stops read named scalars and plain variables: InDesign crashes on a listing of `app` prototype getters, After Effects on an expanded `selectedProperties`
-- Development loads replace an installed instance of one id, logging `Devtools: Removing existing plugin with id <id>`
+- Development loads replace every instance of one id, installed or loaded earlier, logging `Devtools: Removing existing plugin with id <id>`
 - Direct loads take `breakOnStart` false, as js-debug's start-up probes crash a host held in its start-up frame
 - Installed plug-ins take no debugger session and bind none of their map sources, so debugging runs a development load of the build
 - InDesign closes debugger sessions before it calls panel unload handlers, so a breakpoint in `hide` or `destroy` never pauses
