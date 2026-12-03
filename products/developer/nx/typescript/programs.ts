@@ -22,18 +22,11 @@ interface Entry {
     readonly loaded: readonly string[];
     readonly buildInfo: readonly string[];
 }
-interface Lint {
-    readonly paths: readonly string[];
-    readonly nested: readonly string[];
-    readonly inputs: NonNullable<TargetConfiguration['inputs']>;
-    readonly packages: readonly string[];
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONFIG = 'tsconfig.json';
 const READ = '{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}';
-const REMOVAL = 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,14 +43,10 @@ const included = (from: string, raw: unknown): readonly string[] =>
 
 const referenced = ({ projectReferences = [] }: ParsedCommandLine) => projectReferences.map(({ path: at }) => (extname(at) === '.json' ? at : join(at, CONFIG)));
 
-const connected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, from: string) {
-    const native = yield* imported<{ readonly API: typeof API }>(`${compiler}/sync`, resolve(workspaceRoot, from));
-    return yield* Effect.acquireDisposable(Effect.sync(() => new native.API({ cwd: workspaceRoot })));
-});
-
 const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, owners: ProjectRootMappings, configs: Array.NonEmptyReadonlyArray<string>) {
     const unopened = (cause: unknown) => new Cause.UnknownError(cause, `${compiler}/sync opens no snapshot of ${workspaceRoot}`);
-    const api = yield* connected(workspaceRoot, compiler, Array.headNonEmpty(configs));
+    const native = yield* imported<{ readonly API: typeof API }>(`${compiler}/sync`, resolve(workspaceRoot, Array.headNonEmpty(configs)));
+    const api = yield* Effect.acquireDisposable(Effect.sync(() => new native.API({ cwd: workspaceRoot })));
     const fs = yield* FileSystem.FileSystem;
     const parsedConfigs = new Map<string, ParsedCommandLine>();
     const parsedConfig = (file: string) => parsedConfigs.getOrInsertComputed(file, (at) => api.parseConfigFile(at));
@@ -170,7 +159,7 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
 });
 
 const compiled =
-    (root: string, packages: readonly string[], synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
+    (root: string, packages: readonly string[], synced: boolean, anchor: Anchor, lint: Option.Option<{ readonly paths: readonly string[]; readonly nested: readonly string[]; readonly inputs: readonly string[]; readonly packages: readonly string[] }>) =>
     ({ commands, outputs, informed, cleared, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
         const token = templated(root);
         const unlisted = new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join));
@@ -184,7 +173,11 @@ const compiled =
         } satisfies TargetConfiguration;
         const tsc = {
             executor: 'nx:run-commands',
-            options: { commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: line(['node', '--eval', REMOVAL, ...stale.map((at) => posix.relative(root, at))]), forwardAllArgs: false }, ...commands] }), cwd: root, parallel: false },
+            options: {
+                commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: line(['node', '--eval', 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })', ...stale.map((at) => posix.relative(root, at))]), forwardAllArgs: false }, ...commands] }),
+                cwd: root,
+                parallel: false,
+            },
             dependsOn: typed.dependsOn,
             cache: true,
             inputs: [...typed.inputs, { externalDependencies: [...packages] }],
@@ -235,4 +228,4 @@ const compiled =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { compiled, CONFIG, Declared, type Lint, programmed };
+export { compiled, CONFIG, Declared, programmed };

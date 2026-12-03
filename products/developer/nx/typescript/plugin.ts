@@ -7,8 +7,8 @@ import { anchored, caching, inferring, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import npa from 'npm-package-arg';
-import { compiled, CONFIG, Declared, type Lint, programmed } from '#/programs';
-import { CLOUDFLARE, installed, MANIFEST, Manifest, Supported, tarball, worker, workspace } from '#/workspace';
+import { compiled, CONFIG, Declared, programmed } from '#/programs';
+import { CLOUDFLARE, installed, MANIFEST, Supported, tarball, worker, workspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -90,7 +90,7 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
     });
     const governing = yield* Effect.forEach(configs, (config) => Effect.map(Stream.runCollect(Stream.paginate({ pending: [config], seen: new Set([config]) }, reached)), (chain) => ({ config, files: chain.flatMap(Struct.get('files')), named: chain.flatMap(Struct.get('named')) })));
     const backends = OXLINT.backends.filter((name) => Option.isSome(installed(name, join(workspaceRoot, MANIFEST))));
-    return (root: string): Lint => {
+    return (root: string) => {
         const held = governing.filter(({ config }) => root === '.' || inside(posix.dirname(config))(root) || inside(root)(config));
         return {
             paths: root === '.' ? unowned : ['.'],
@@ -119,13 +119,12 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
         const lint = Option.map(oxlint, Function.apply(root));
-        const manifest = FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Manifest)));
         const branch = yield* Match.value({ file, name: basename(file) }).pipe(
-            Match.when({ file: MANIFEST }, () => Effect.asSome(Effect.flatMap(manifest, workspace(anchor, manager, settings)))),
+            Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
             Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, [settings.compiler, ...settings.patches], synced, anchor, lint))),
             Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, file, configured.recall), installed('cf', join(workspaceRoot, file)).pipe(Option.isSome, Effect.succeed))),
-            Match.orElse(() => Effect.map(manifest, packaged(root))),
+            Match.orElse(() => packaged(root)),
         );
         return { projects: Record.getSomes({ [root]: branch }) };
     });
