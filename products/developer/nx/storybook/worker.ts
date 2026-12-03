@@ -26,7 +26,7 @@ const read = Effect.gen(function* () {
         named: [...Array.fromNullishOr(frameworkPackage), ...addons],
         stories: Array.isArray(mainConfig.stories) && mainConfig.stories.length > 0 ? normalizeStories(mainConfig.stories, { configDir, workingDir }) : [],
         staticPaths: staticPaths.map(Result.merge),
-        staticReady: staticPaths.every(Result.isSuccess),
+        staticFound: staticPaths.every(Result.isSuccess),
         loaded,
     };
 });

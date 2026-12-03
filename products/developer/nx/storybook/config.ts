@@ -12,9 +12,12 @@ const Loaded = Schema.Struct({
     named: Schema.Array(Schema.String),
     stories: Schema.Array(Schema.Struct({ directory: Schema.String, files: Schema.String })),
     staticPaths: Schema.Array(Schema.String),
-    staticReady: Schema.Boolean,
+    staticFound: Schema.Boolean,
     loaded: Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
-}).annotate({ description: 'Framework and addon packages, story globs, static paths, and imports Storybook resolves from its main config' });
+}).annotate({
+    description:
+        'The framework and addon package names Storybook read from a main config, each stories folder relative to the workspace root with its file glob, the folder or file of each staticDirs entry relative to the workspace root, whether mapStaticDir found every one, and the resolved URL, specifier, and importing module URL of every import its load resolved',
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +28,7 @@ const braced = (glob: string): string => {
 
 const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const main = join(workspaceRoot, file);
-    const { named, stories, staticPaths, staticReady, loaded } = yield* request(
+    const { named, stories, staticPaths, staticFound, loaded } = yield* request(
         Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: [main, workspaceRoot] })),
         Loaded,
         NxError.of({ _tag: 'Unloaded', tool: 'storybook' }, file),
@@ -33,16 +36,18 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const local = Option.liftThrowable((url: string) => normalizePath(relative(workspaceRoot, fileURLToPath(url))));
     const imported = Array.getSomes(loaded.map(([, specifier, parent]) => Option.as(Option.filter(local(parent), within), [specifier, parent] as const)));
     const [{ packages: framed, linked, installed: tools }, { packages: reached, installed }] = yield* Effect.all([required([['storybook', main], ...named.map((name) => [name, main] as const)]), required(imported)]);
-    const assets = staticPaths
-        .map((at) => posix.normalize(normalizePath(at)))
-        .filter(within)
-        .map(escapeGlob);
     return {
         packages: [...framed, ...reached],
         linked,
         installed: Array.dedupe([...tools, ...installed]),
-        globs: Array.dedupe([...stories.map(({ directory, files }) => posix.join(directory, braced(files))).filter(inside('.')), ...assets]),
-        staticReady,
+        globs: Array.dedupe([
+            ...stories.map(({ directory, files }) => posix.join(directory, braced(files))).filter(inside('.')),
+            ...staticPaths
+                .map((at) => posix.normalize(normalizePath(at)))
+                .filter(within)
+                .map(escapeGlob),
+        ]),
+        staticFound,
         sources: Array.dedupe(Array.getSomes(loaded.map(([url]) => local(url)))).filter(within),
     };
 });

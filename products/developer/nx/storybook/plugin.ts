@@ -77,7 +77,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
 
 const createNodes: CreateNodes = [
     `**/.storybook/main{${supportedExtensions.join(',')}}`,
-    inferringFiles(Options, run, { name: 'storybook.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')], keep: ({ staticReady }: Resolved) => staticReady }, (files, { holds }) => Effect.succeed(files.filter((file) => holds(dirname(dirname(file))))), inferred),
+    inferringFiles(Options, run, { name: 'storybook.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')], keep: ({ staticFound }: Resolved) => staticFound }, (files, { holds }) => Effect.succeed(files.filter((file) => holds(dirname(dirname(file))))), inferred),
 ];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
