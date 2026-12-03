@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url';
-import { credentialed, packaged, released } from '@rasm/nx/delivery';
-import { Dry, executor, spawned, Words } from '@rasm/nx/runtime';
+import { deliver } from '@rasm/nx/deliver';
+import { Dry, spawned, Words } from '@rasm/nx/runtime';
 import cf from 'cf/package.json' with { type: 'json' };
-import { Array, Cause, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Application } from '#/executors/package/executor';
 import { APPCAST, NOTARY } from '#/targets';
 
@@ -24,42 +24,38 @@ const Publish = Dry.mapFields(
 });
 const Assets = Schema.fromJsonString(Schema.Struct({ assets: Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.URLFromString })) }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fed = Effect.fnUntraced(function* (root: string, archive: string, files: readonly string[], tag: string, dry: boolean, words: readonly string[]) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const images = files.filter((file) => path.dirname(file) === path.dirname(archive) && path.extname(file) === '.dmg');
-    if (!Array.isReadonlyArrayNonEmpty(images)) {
-        return yield* Effect.logWarning(`Skipped the Sparkle feed of ${archive}: no disk image sits beside it, which pack--ditto writes where ${NOTARY.key}, ${NOTARY.keyId}, and ${NOTARY.issuer} are set`);
-    }
-    const names = Array.map(images, (image) => path.basename(image));
-    const held = yield* Effect.all(Record.map(APPCAST, (variable) => Effect.map(credentialed(variable), Result.fromOption(Function.constant(variable)))));
-    const signed = Effect.fnUntraced(function* ({ key, bucket }: { readonly key: string; readonly bucket: string }) {
-        if (dry) {
-            return yield* Effect.logInfo(`Would publish the Sparkle feed of ${names.join(', ')} for ${tag} through generate_appcast and cf r2 objects put`);
-        }
-        const { ApplicationPath } = yield* Application.read(root, archive);
-        const feed = yield* Effect.flatMap(spawned(['plutil', '-extract', 'SUFeedURL', 'raw', '-o', '-', path.join(archive, 'Products', ApplicationPath, 'Contents', 'Info.plist')], { cwd: root }), (stated) => Schema.decodeEffect(Schema.URLFromString)(stated.trim()));
-        const { assets } = yield* Effect.flatMap(spawned(['gh', 'release', 'view', tag, '--json', 'assets'], { cwd: root }), Schema.decodeEffect(Assets));
-        const asset = yield* Effect.mapError(Effect.fromOption(Array.findFirst(assets, ({ name }) => name === Array.headNonEmpty(names))), (cause) => new Cause.UnknownError(cause, `${tag} holds no ${Array.headNonEmpty(names)}`));
-        const staging = yield* fs.makeTempDirectoryScoped();
-        yield* Effect.forEach(images, (image) => fs.copyFile(path.join(root, image), path.join(staging, path.basename(image))), { discard: true });
-        yield* spawned(['generate_appcast', '--ed-key-file', '-', '--download-url-prefix', new URL('.', asset.url).href, '-o', path.join(staging, 'appcast.xml'), ...words, staging], { cwd: root, stdin: Stream.encodeText(Stream.make(key)) });
-        yield* spawned([fileURLToPath(new URL(cf.bin.cf, import.meta.resolve('cf/package.json'))), 'r2', 'objects', 'put', feed.pathname.slice(1), '--bucket-name', bucket, '--file', path.join(staging, 'appcast.xml'), '--content-type', 'application/xml'], { cwd: root });
-        return yield* Effect.logInfo(`Published the Sparkle feed of ${names.join(', ')} at ${feed.href}`);
-    });
-    return yield* Result.match(Result.all(held), { onFailure: () => Effect.logWarning(`Skipped the Sparkle feed of ${names.join(', ')}: ${Array.getFailures(Object.values(held)).join(' and ')} not set`), onSuccess: signed });
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ exports, dryRun: dry, __unparsed__: words }, context) {
-    const [tag, { files }] = yield* Effect.all([Effect.map(released(context), Option.map(Struct.get('tag'))), packaged(context)]);
-    yield* Option.match(dry ? Option.orElseSome(tag, () => `<tag nx release makes for ${context.projectName}>`) : tag, {
-        onNone: () => Effect.void,
-        onSome: (at) => Effect.forEach(exports, ({ archive }) => fed(context.root, archive, files, at, dry, words), { discard: true }),
+const execute = deliver(Publish, function* ({ exports, dryRun, __unparsed__: words }, { files, project, root: cwd, tag: latest }) {
+    const [fs, path, packed, held] = yield* Effect.all([FileSystem.FileSystem, Path.Path, files, Effect.all(Record.map(APPCAST, (variable) => Effect.map(Config.option(Config.String(variable)), Result.fromOption(Function.constant(variable)))))]);
+    const tag = Option.match(latest, { onNone: () => `<tag nx release makes for ${project.name}>`, onSome: Struct.get('tag') });
+    const uploaded = Effect.fnUntraced(function* (archive: string, names: Array.NonEmptyReadonlyArray<string>, { key, bucket }: Readonly<Record<keyof typeof APPCAST, string>>) {
+        const { ApplicationPath } = yield* Application.read(cwd, archive);
+        const feed = yield* Effect.flatMap(spawned(['plutil', '-extract', 'SUFeedURL', 'raw', '-o', '-', path.join(archive, 'Products', ApplicationPath, 'Contents', 'Info.plist')], { cwd }), (stated) => Schema.decodeEffect(Schema.URLFromString)(stated.trim()));
+        const { assets } = yield* Effect.flatMap(spawned(['gh', 'release', 'view', tag, '--json', 'assets'], { cwd }), Schema.decodeEffect(Assets));
+        const asset = yield* Effect.mapError(Effect.fromOption(Array.findFirst(assets, ({ name }) => name === Array.headNonEmpty(names))), (cause) => new Cause.UnknownError(cause, `${tag} holds no ${Array.headNonEmpty(names)}`));
+        const staging = yield* fs.makeTempDirectoryScoped();
+        yield* Effect.forEach(names, (name) => fs.copyFile(path.join(cwd, path.dirname(archive), name), path.join(staging, name)), { discard: true });
+        yield* spawned(['generate_appcast', '--ed-key-file', '-', '--download-url-prefix', new URL('.', asset.url).href, '-o', path.join(staging, 'appcast.xml'), ...words, staging], { cwd, stdin: Stream.encodeText(Stream.make(key)) });
+        yield* spawned([fileURLToPath(new URL(cf.bin.cf, import.meta.resolve('cf/package.json'))), 'r2', 'objects', 'put', feed.pathname.slice(1), '--bucket-name', bucket, '--file', path.join(staging, 'appcast.xml'), '--content-type', 'application/xml'], { cwd });
+        return yield* Effect.logInfo(`Published the Sparkle feed of ${names.join(', ')} at ${feed.href}`);
     });
-    return { success: true };
+    yield* Effect.forEach(
+        exports,
+        ({ archive }) =>
+            Array.match(
+                packed.filter((file) => path.dirname(file) === path.dirname(archive) && path.extname(file) === '.dmg').map((image) => path.basename(image)),
+                {
+                    onEmpty: () => Effect.logWarning(`Skipped the Sparkle feed of ${archive}: no disk image sits beside it, which pack--ditto writes where ${NOTARY.key}, ${NOTARY.keyId}, and ${NOTARY.issuer} are set`),
+                    onNonEmpty: (names) =>
+                        Result.match(Result.all(held), {
+                            onFailure: () => Effect.logWarning(`Skipped the Sparkle feed of ${names.join(', ')}: ${Array.getFailures(Object.values(held)).join(' and ')} not set`),
+                            onSuccess: (keyed) => (dryRun ? Effect.logInfo(`Would publish the Sparkle feed of ${names.join(', ')} for ${tag} through generate_appcast and cf r2 objects put`) : uploaded(archive, names, keyed)),
+                        }),
+                },
+            ),
+        { discard: true },
+    );
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

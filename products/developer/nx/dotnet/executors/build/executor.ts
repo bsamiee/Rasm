@@ -63,17 +63,14 @@ const built = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyRe
     const contents = yield* Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children: assigned })).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
     const started = yield* DateTime.now;
     const argv = ['dotnet', Array.headNonEmpty(command), file, ...Array.tailNonEmpty(command), ...(assigned.length > 0 ? [`-p:CurrentSolutionConfigurationContents=${escaped(contents)}`] : []), `-bl:${log}`, ...words] as const;
-    const { stdout, stderr: said } = yield* spawned(argv, { cwd: root }).pipe(
-        Effect.map((printed) => ({ stdout: printed, stderr: '' })),
-        Effect.catchReason('NxError', 'Exited', (exited) => Effect.succeed(exited)),
-    );
-    const invoked = CommandLine.display(argv);
+    const said = yield* Effect.catchTag(spawned(argv, { cwd: root }), 'UnknownError', ({ message }) => Effect.succeed(message));
     const finished = yield* DateTime.now;
     yield* dumping;
     const outcomes = yield* Effect.flatMap(spawned(['dotnet', ANALYZER, 'results', root, log], { cwd: root, env: ENVIRONMENT }), Schema.decodeEffect(Outcomes));
     return Array.zipWith(group, projects, ([task], project) => {
         const outcome = outcomes[project] ?? { succeeded: false, started, finished, lines: [] };
-        const result: TaskResult = { success: outcome.succeeded, terminalOutput: (outcome.succeeded ? outcome.lines : [invoked, ...(outcome.lines.length > 0 ? outcome.lines : [said, stdout])]).join('\n'), startTime: DateTime.toEpochMillis(outcome.started), endTime: DateTime.toEpochMillis(outcome.finished) };
+        const reported = Array.match(outcome.lines, { onEmpty: () => [said], onNonEmpty: (lines) => [CommandLine.display(argv), ...lines] });
+        const result: TaskResult = { success: outcome.succeeded, terminalOutput: (outcome.succeeded ? outcome.lines : reported).join('\n'), startTime: DateTime.toEpochMillis(outcome.started), endTime: DateTime.toEpochMillis(outcome.finished) };
         return { task, result };
     });
 });
@@ -103,7 +100,7 @@ const ordered = (graph: TaskGraph, root: string, planned: readonly Planned[]) =>
 const execute = executor(Build, function* (build, context) {
     const [{ result }] = yield* built(context.root, [[context.root, build]]);
     yield* Console.log(result.terminalOutput);
-    return { success: result.success };
+    return result.success;
 });
 
 const batch = batched(Build, (graph, inputs, context) => ordered(graph, context.root, Record.toEntries(inputs)));

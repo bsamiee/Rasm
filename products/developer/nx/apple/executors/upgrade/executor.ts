@@ -1,7 +1,7 @@
 import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Cause, DateTime, Effect, FileSystem, Option, Path, Result, Schema, SemVer, Struct } from 'effect';
-import { commands } from '#/executors/run/executor';
+import { invoke } from '#/executors/run/executor';
 import { Declared, MANIFEST } from '#/swift-package';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -59,7 +59,7 @@ const execute = executor(Upgrade, function* ({ package: root, dryRun: dry }, con
     );
     yield* Effect.forEach(moves, ({ url, lowerBound, head }) => Effect.logInfo(`${url} ${SemVer.format(lowerBound)} -> ${SemVer.format(head.version)} (tag ${head.tag}, published ${DateTime.formatIso(head.published)}) in ${file}`), { discard: true });
     yield* dry || moves.length === 0 ? Effect.void : fs.writeFileString(file, rewritten);
-    return yield* commands({ runs: [['swift', 'package', '--package-path', root, 'update', ...(dry ? ['--dry-run'] : [])]] }, context.root);
+    yield* invoke(['swift', 'package', '--package-path', root, 'update', ...(dry ? ['--dry-run'] : [])], { cwd: context.root });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

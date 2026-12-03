@@ -4,7 +4,11 @@ import { basename, dirname, join } from 'node:path';
 import { platform } from 'node:process';
 import { Worker } from 'node:worker_threads';
 import { Effect, FileSystem, Schema, Struct } from 'effect';
-import { NxError, request } from '#/runtime';
+import { request } from '#/runtime';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Exchanged = Schema.Array(Schema.Boolean);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +29,7 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         Effect.fnUntraced(function* ([from, to]) {
             yield* fs.makeDirectory(dirname(to), { recursive: true });
             const at = join(yield* fs.makeTempDirectoryScoped({ directory: dirname(to), prefix: `.${basename(to)}-` }), basename(to));
-            yield* Effect.tryPromise({ try: () => cp(from, at, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }), catch: NxError.of({ _tag: 'Failed', step: 'copy' }, from) });
+            yield* Effect.promise(() => cp(from, at, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }));
             yield* prepare(at);
             return { from: at, to, replaced: yield* fs.exists(to) };
         }),
@@ -38,8 +42,8 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             ? []
             : yield* request(
                   Effect.sync(() => new Worker(source, { eval: true, execArgv: ['--disable-warning=ExperimentalWarning'], workerData })),
-                  Schema.Array(Schema.Boolean),
-                  NxError.of({ _tag: 'Failed', step: 'exchange' }, replaced.map(Struct.get('to')).join(' ')),
+                  Exchanged,
+                  replaced.map(Struct.get('to')).join(' '),
               );
     const refused = replaced.filter((_, index) => exchanged[index] !== true);
     yield* Effect.forEach(refused, ({ from, to }) => fs.rename(to, `${from}.replaced`), { discard: true });

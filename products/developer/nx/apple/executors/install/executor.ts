@@ -1,7 +1,7 @@
 import { install } from '@rasm/nx/install';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Config, Effect, Path, Schema } from 'effect';
-import { commands, configured } from '#/executors/run/executor';
+import { invoke } from '#/executors/run/executor';
 import { SIGNED, SWIFTPM } from '#/targets';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -19,17 +19,13 @@ const Install = Schema.Struct({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Install, function* ({ package: root, product, entitlements, __unparsed__: words }, context) {
-    const [path, stated, home] = yield* Effect.all([Path.Path, configured, Config.String('HOME')]);
+    const [path, home] = yield* Effect.all([Path.Path, Config.String('HOME')]);
     const at = path.join(home, '.local', 'bin', product);
     const build = Array.make('swift', 'build', '--package-path', root, ...SWIFTPM, '--configuration', 'release', '--product', product, ...words);
-    const built = yield* commands({ runs: [build] }, context.root);
-    return yield* built.success
-        ? spawned(Array.append(build, '--show-bin-path'), { cwd: context.root, env: stated }).pipe(
-              Effect.flatMap((bin) => install([[path.join(bin.trim(), product), at]], (staged) => spawned(['codesign', '--force', '--sign', SIGNED.development, '--options', 'runtime', ...(entitlements === undefined ? [] : ['--entitlements', entitlements]), staged], { cwd: context.root, env: stated }))),
-              Effect.andThen(Effect.logInfo(`Executable product \`${product}\` was signed and replaced at ${at} by rename, so a running process keeps the image it started from`)),
-              Effect.as({ success: true }),
-          )
-        : Effect.succeed(built);
+    yield* invoke(build, { cwd: context.root });
+    const bin = yield* invoke(Array.append(build, '--show-bin-path'), { cwd: context.root, stdout: 'pipe' });
+    yield* install([[path.join(bin.trim(), product), at]], (staged) => spawned(['codesign', '--force', '--sign', SIGNED.development, '--options', 'runtime', ...(entitlements === undefined ? [] : ['--entitlements', entitlements]), staged], { cwd: context.root }));
+    yield* Effect.logInfo(`Executable product \`${product}\` was signed and replaced at ${at} by rename, so a running process keeps the image it started from`);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

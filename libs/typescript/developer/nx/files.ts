@@ -3,7 +3,6 @@ import { escapeGlob, normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { Array, Effect } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
-import { NxError } from '#/runtime';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,7 +12,7 @@ const within = (at: string) => isContainedRelativePath(at) && !normalizePath(at)
 
 const based = (glob: string) => posix.normalize(Array.takeWhile(glob.split('/'), (segment) => escapeGlob(segment) === segment).join('/'));
 
-const globbed = (root: string, patterns: readonly string[], exclude: readonly string[] = []) => Effect.tryPromise({ try: () => (patterns.length === 0 ? Promise.resolve([]) : globWithWorkspaceContext(root, [...patterns], [...exclude])), catch: NxError.of({ _tag: 'Failed', step: 'glob' }, root) });
+const globbed = (root: string, patterns: readonly string[], exclude: readonly string[] = []) => Effect.promise(() => (patterns.length === 0 ? Promise.resolve([]) : globWithWorkspaceContext(root, [...patterns], [...exclude])));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

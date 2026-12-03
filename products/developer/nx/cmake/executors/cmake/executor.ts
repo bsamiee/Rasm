@@ -46,13 +46,13 @@ const Cmake = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Cmake, function* ({ tree, configure: preset, build, test, install, package: packed, fixes, __unparsed__: words }, context, { data: { root } }) {
+const execute = executor(Cmake, function* ({ tree, configure: preset, build, test, install, package: packed, fixes, __unparsed__: words }, context) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const cwd = path.join(context.root, tree);
     const ran = (argv: Array.NonEmptyReadonlyArray<string>, last: boolean) => spawned(Array.appendAll(argv, last ? words : []), { cwd, stdout: 'inherit', stderr: 'inherit' });
     yield* Effect.forEach(Array.fromNullishOr(packed), ({ archives }) => fs.remove(path.join(context.root, archives), { recursive: true, force: true }), { discard: true });
     const folder = yield* configure(context.root, tree, preset, [build, test, install, packed, fixes].every(Predicate.isUndefined) ? words : []);
-    const targets = build === undefined ? [] : yield* targeted(context.root, folder, root);
+    const targets = build === undefined ? [] : yield* targeted(context.root, folder, context.project.data.root);
     const steps: readonly Array.NonEmptyReadonlyArray<string>[] = [
         ...Array.match(targets, { onEmpty: () => [], onNonEmpty: (named) => [['cmake', '--build', ...(build?.preset === undefined ? [folder] : ['--preset', build.preset]), '--target', ...named] as const] }),
         ...Array.fromNullishOr(test).map(({ preset: tested, directory }) => ['ctest', '--preset', tested, '--test-dir', path.join(context.root, directory)] as const),

@@ -1,6 +1,6 @@
-import { credentialed, forwarded, released } from '@rasm/nx/delivery';
-import { Dry, executor, Folder, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Option, Schema, Struct } from 'effect';
+import { deliver } from '@rasm/nx/deliver';
+import { Dry, Folder, Words } from '@rasm/nx/runtime';
+import { Array, Cause, Config, Effect, Option, Schema, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { built } from '#/host-packages';
 
@@ -21,8 +21,8 @@ const Publish = Dry.mapFields(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ credential, dryRun: dry, nativeSdks = [], __unparsed__: words }, context, node) {
-    const [token, { project, target, outputs, packages }] = yield* Effect.all([credentialed(credential), built(context, node, nativeSdks)]);
+const execute = deliver(Publish, function* ({ credential, dryRun, nativeSdks = [], __unparsed__: words }, context) {
+    const [token, { packages }] = yield* Effect.all([Config.option(Config.String(credential)), built(context, nativeSdks)]);
     const stored = packages.flatMap((found) => Array.fromNullishOr(found.host.publish).map((store) => ({ found, ...store })));
     const pushed = Effect.fnUntraced(function* ({ found, store, command, held: listed, push }: (typeof stored)[number]) {
         const kept = Option.isSome(token) && (yield* listed(found, store, token.value));
@@ -30,17 +30,15 @@ const execute = executor(Publish, function* ({ credential, dryRun: dry, nativeSd
             Option.filter(token, () => !kept),
             {
                 onNone: () => Effect.succeedSome(kept ? 'the store holds that version' : `${credential} is not set`),
-                onSome: (held) => push(found, store, held, forwarded(words)),
+                onSome: (held) => push(found, store, held, words),
             },
         );
         return yield* Option.match(skipped, { onNone: () => Effect.logInfo(`Published ${found.at} to ${store} with ${command}`), onSome: (reason) => Effect.logWarning(`Skipped ${found.at} for ${store}: ${reason}`) });
     }, Effect.provide(FetchHttpClient.layer));
-    const delivered = Array.match(stored, {
-        onEmpty: () => new Cause.UnknownError(outputs, `${project}: no host package sits under ${outputs.join(', ')}, the outputs ${target} depends on; run its dependencies first`),
-        onNonEmpty: Effect.forEach((row) => (dry ? Effect.logInfo(`Would publish ${row.found.at} to ${row.store} through ${row.command}`) : pushed(row)), { discard: true }),
+    yield* Array.match(stored, {
+        onEmpty: () => new Cause.NoSuchElementError(`${context.project.name}: its dependency tasks wrote no host package a store takes`),
+        onNonEmpty: Effect.forEach((row) => (dryRun ? Effect.logInfo(`Would publish ${row.found.at} to ${row.store} through ${row.command}`) : pushed(row)), { discard: true }),
     });
-    yield* dry ? delivered : Effect.when(delivered, Effect.map(released(context), Option.isSome));
-    return { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

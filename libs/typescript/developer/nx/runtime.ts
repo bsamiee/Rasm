@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
-import { killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
-import { Array, Boolean, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, type PlatformError, Predicate, References, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct, Tuple } from 'effect';
+import { createTaskId, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
+import { Array, Boolean, Cause, Config, ConfigProvider, Effect, Formatter, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, References, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -30,20 +30,6 @@ const Folder = Schema.Struct({
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class NxError extends Schema.TaggedError<NxError, { readonly brand: unique symbol }>()('NxError', {
-    reason: Schema.TaggedUnion({
-        Exited: { code: Schema.Int, stdout: Schema.String, stderr: Schema.String },
-        Failed: { step: Schema.String },
-    }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
-    static readonly of = (reason: NxError['reason'], subject: string) => (cause?: unknown) => NxError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.noCase(reason._tag), labeled(Struct.omit(reason, ['_tag'])).join(', ')].filter(String.isNonEmpty).join(' ') });
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -71,15 +57,12 @@ const hosted = Layer.provideMerge(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const legible = (error: unknown): Error =>
-    Match.value(error).pipe(
-        Match.when(Match.instanceOf(AggregateCreateNodesError), (aggregate) => new AggregateCreateNodesError(aggregate.errors.map(Tuple.evolve([undefined, legible])), aggregate.partialResults)),
-        Match.when(
-            (each: unknown): each is Error => Predicate.isError(each) && Object.hasOwn(each, 'message') && Predicate.isString(each.message) && String.isNonEmpty(each.message),
-            (each) => Array.match(Array.ensure(each.cause).filter(Predicate.isError), { onEmpty: () => each, onNonEmpty: (causes) => new Cause.UnknownError(each, [each.message, ...causes.map((cause) => Formatter.format(cause))].join(': ')) }),
-        ),
-        Match.when(Predicate.isError, (each) => new Cause.UnknownError(each, Predicate.isString(each.message) && String.isNonEmpty(each.message) ? each.message : (each.stack ?? Formatter.format(each)))),
-        Match.orElse((each) => new Cause.UnknownError(each, Formatter.format(each))),
-    );
+    error instanceof AggregateCreateNodesError
+        ? new AggregateCreateNodesError(
+              error.errors.map(([file, each]) => [file, legible(each)]),
+              error.partialResults,
+          )
+        : new Cause.UnknownError(error, (Error.isError(error) ? [error.message, ...[error.cause].filter(Error.isError).map((cause) => Formatter.format(cause))] : []).filter(Predicate.isTruthy).join(': ') || Formatter.format(error));
 
 const formatted = (value: unknown) => (Predicate.isString(value) ? value : Formatter.format(value));
 
@@ -92,13 +75,21 @@ const runtime = ManagedRuntime.make(Layer.mergeAll(hosted, Logger.layer([reporte
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(legible), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
 
-const executor = <S extends Schema.Decoder<unknown>, A>(options: S, body: (stated: S['Type'], context: ExecutorContext, project: ProjectGraphProjectNode) => Effect.fn.Return<A, Error, NodeServices | Scope.Scope>) => {
+const executor = <S extends Schema.Decoder<unknown>, A>(options: S, body: (stated: S['Type'], context: ExecutorContext & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError> }) => Effect.fn.Return<A, Error, NodeServices | Scope.Scope>) => {
     const stated = Effect.fnUntraced(body);
     const execute = (raw: unknown, context: ExecutorContext) =>
         run(
             Effect.gen(function* () {
-                const [decoded, project] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Effect.fromOption(Option.flatMapNullishOr(Option.fromNullishOr(context.projectName), (name) => context.projectGraph.nodes[name]))]);
-                return yield* stated(decoded, context, project);
+                const [decoded, project, target] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Effect.fromNullishOr(context.projectGraph.nodes[context.projectName ?? '']), Effect.fromNullishOr(context.targetName)]);
+                const files = Effect.gen(function* () {
+                    const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
+                    const [id, inspector] = [createTaskId(project.name, target, context.configurationName), new HashPlanInspector(context.projectGraph, context.root)];
+                    yield* Effect.promise(() => inspector.init());
+                    const written = inspector.inspectTaskInputs({ project: project.name, target, ...(context.configurationName !== undefined && { configuration: context.configurationName }) })[id]?.depOutputs ?? [];
+                    const dependencies = context.taskGraph?.dependencies[id] ?? [];
+                    return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`${id} depends on ${dependencies.map(Struct.get('id')).join(' ')}, which wrote no file its dependentTasksOutputFiles inputs match`);
+                });
+                return { success: (yield* stated(decoded, { ...context, project, files })) !== false };
             }),
         );
     return Object.assign(execute, { options });
@@ -119,24 +110,22 @@ const batched = <S extends Schema.Decoder<unknown>, A, E>(options: S, body: (gra
 
 const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
 
-const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { within = Duration.infinity, tee, ...options }: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined; readonly tee?: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError> | undefined } = {}) {
-    const [command, deadline] = [CommandLine.display(argv), Duration.fromInputUnsafe(within)];
-    const bounded = Duration.isFinite(deadline);
-    const handle = yield* ChildProcess.make(Array.headNonEmpty(argv), Array.tailNonEmpty(argv), { extendEnv: true, stdin: 'ignore', forceKillAfter: bounded ? '100 millis' : undefined, ...options, detached: bounded ? undefined : false });
+const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { tee, ...options }: ChildProcess.CommandOptions & { readonly tee?: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError> | undefined } = {}) {
+    const handle = yield* ChildProcess.make(Array.headNonEmpty(argv), Array.tailNonEmpty(argv), { extendEnv: true, stdin: 'ignore', detached: false, ...options });
     const printed = tee === undefined ? handle.stdout : Stream.tapSink(handle.stdout, tee);
-    const [stdout, stderr, code] = yield* Effect.all([printed.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' }).pipe(
-        Effect.timeoutOrElse({ duration: deadline, orElse: () => new Cause.TimeoutError(`${command} ran past ${Duration.format(deadline)}`) }),
-    );
-    return code === 0 ? stdout : yield* NxError.of({ _tag: 'Exited', code, stdout: tee === undefined ? stdout.trim() : '', stderr: stderr.trim() }, command)();
+    const [stdout, stderr, code] = yield* Effect.all([printed.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' });
+    return code === 0 ? stdout : yield* new Cause.UnknownError(code, [`${CommandLine.display(argv)} exited ${code}`, tee === undefined ? stdout.trim() : '', stderr.trim()].filter(String.isNonEmpty).join('\n'));
 }, Effect.scoped);
 
-const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess>, reply: S, failed: (cause: unknown) => NxError) =>
-    Effect.acquireDisposable(start).pipe(
+const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess>, reply: S, subject: string) => {
+    const failed = (cause: unknown) => new Cause.UnknownError(cause, `${subject}: its process ends before it answers`);
+    return Effect.acquireDisposable(start).pipe(
         Effect.flatMap((peer) => Effect.raceFirst(Effect.tryPromise({ try: (signal) => once(peer, 'message', { signal }), catch: failed }), Effect.flatMap(Effect.tryPromise({ try: (signal) => once(peer, 'exit', { signal }), catch: failed }), failed))),
         Effect.flatMap(([message]) => Schema.decodeUnknownEffect(reply)(message)),
         Effect.scoped,
     );
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, Dry, executor, Folder, line, NxError, request, run, spawned, Words };
+export { batched, Dry, executor, Folder, line, request, run, spawned, Words };

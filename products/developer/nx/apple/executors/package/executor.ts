@@ -1,8 +1,7 @@
 import { join } from 'node:path';
-import { credentialed } from '@rasm/nx/delivery';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, FileSystem, Option, Path, Schema, Stream, Struct } from 'effect';
-import { commands } from '#/executors/run/executor';
+import { Array, Config, Effect, FileSystem, Option, Path, Schema, Stream } from 'effect';
+import { invoke } from '#/executors/run/executor';
 import { NOTARY, SIGNED, SWIFTPM } from '#/targets';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -31,11 +30,11 @@ class Application extends Schema.Struct({ ApplicationPath: Schema.String }).pipe
 
 const execute = executor(Package, function* ({ exports, products, __unparsed__: words }, context) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    yield* Effect.filterOrFail(commands({ runs: exports.map((exported) => exported.run) }, context.root), Struct.get('success'), () => new Cause.UnknownError(exports, 'xcodebuild archive does not exit 0'));
+    yield* Effect.forEach(exports, (exported) => invoke(exported.run, { cwd: context.root }), { discard: true });
     const applications = yield* Effect.forEach(exports, ({ archive }) => Application.read(context.root, archive));
     const staging = yield* fs.makeTempDirectoryScoped();
     const [settings, key] = [path.join(staging, 'ExportOptions.plist'), path.join(staging, 'AuthKey.p8')];
-    const notary = Option.all(yield* Effect.all([credentialed(NOTARY.key), credentialed(NOTARY.keyId), credentialed(NOTARY.issuer)]));
+    const notary = yield* Config.option(Config.all([Config.String(NOTARY.key), Config.String(NOTARY.keyId), Config.String(NOTARY.issuer)]));
     yield* Effect.transposeOption(Option.map(notary, ([secret]) => Effect.all([spawned(['plutil', '-convert', 'xml1', '-o', settings, '-'], { cwd: context.root, stdin: Stream.encodeText(Stream.make('{"method":"developer-id"}')) }), fs.writeFileString(key, secret, { mode: 0o600 })])));
     const archived = Array.zip(exports, applications).flatMap(([{ archive, folder }, { ApplicationPath }]): readonly (readonly [string, ...string[]])[] => {
         const [bundle, name] = [path.basename(ApplicationPath), path.basename(ApplicationPath, path.extname(ApplicationPath))];
@@ -68,7 +67,7 @@ const execute = executor(Package, function* ({ exports, products, __unparsed__: 
             ...Option.match(notary, { onNone: () => [], onSome: ([, id, issuer]) => [['xcrun', 'notarytool', 'submit', zip, '--wait', '--key', key, '--key-id', id, '--issuer', issuer] as const] }),
         ];
     });
-    return yield* commands({ runs: [...archived, ...built] }, context.root);
+    yield* Effect.forEach([...archived, ...built], (argv) => invoke(argv, { cwd: context.root }), { discard: true });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

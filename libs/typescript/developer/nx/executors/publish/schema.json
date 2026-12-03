@@ -10,7 +10,7 @@
         "publish": {
             "type": "array",
             "minItems": 1,
-            "description": "The tool's publish argument list, followed by each file of the target's dependentTasksOutputFiles input, none where the target states no such input",
+            "description": "The tool's publish argument list, followed by each file the target's dependentTasksOutputFiles inputs match",
             "items": [
                 {
                     "type": "string"

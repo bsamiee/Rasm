@@ -86,8 +86,8 @@ const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: re
     const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
     const seconds = yield* Timeout;
     yield* dumping;
-    const report = yield* spawned(argv, { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(matched.join('\n'))), within: Duration.seconds(seconds) }).pipe(
-        Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${error.message}, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds`)),
+    const report = yield* spawned(argv, { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(matched.join('\n'))), detached: undefined, forceKillAfter: '100 millis' }).pipe(
+        Effect.timeoutOrElse({ duration: Duration.seconds(seconds), orElse: () => new Cause.UnknownError(seconds, `${CommandLine.display(argv)} ran past ${Duration.format(Duration.seconds(seconds))}, set NX_DOTNET_PROJECT_GRAPH_TIMEOUT to a higher count of seconds`) }),
         Effect.flatMap(Schema.decodeEffect(Reported)),
         Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} printed a report this plugin cannot read, as ${relative(workspaceRoot, ANALYZER)} predates the plugin, ${published(workspaceRoot)}`)),
     );

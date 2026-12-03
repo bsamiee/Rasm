@@ -29,7 +29,9 @@ const graph: ProjectGraph = { nodes: { dependency: { name: 'dependency', type: '
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const actioned = (tree: Tree, project = 'my-lib') =>
-    versionActions(CargoVersionActions, tree, { nodes: { [project]: { name: project, type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} }, project, { groups: { crates: { projects: [project], projectsRelationship: 'independent' } } });
+    versionActions(CargoVersionActions, tree, { nodes: { [project]: { name: project, type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} }, project, {
+        groups: { crates: { projects: [project], projectsRelationship: 'independent' } },
+    });
 
 const written = (files: Readonly<Record<string, string>>) => {
     const tree = createTreeWithEmptyWorkspace();

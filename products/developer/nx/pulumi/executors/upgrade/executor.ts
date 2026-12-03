@@ -60,9 +60,9 @@ const provided = Effect.fnUntraced(function* (address: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root } }) {
+const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const fs = yield* FileSystem.FileSystem;
-    const file = join(root, 'package.json');
+    const file = join(context.project.data.root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
     const { nx } = yield* Schema.decodeEffect(Manifest)(text);
     const [keys, assets] = [TABLE.split('.'), ASSETS.split('.')];
@@ -91,7 +91,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root
         edits.flatMap(([path, value]) => modify(text, [...path], value, {})),
     );
     yield* Effect.when(fs.writeFileString(join(context.root, file), rewritten), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dryRun));
-    return { success: failures.length === 0 };
+    return Array.isReadonlyArrayEmpty(failures);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

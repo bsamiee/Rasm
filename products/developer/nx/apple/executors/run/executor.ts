@@ -4,7 +4,7 @@ import { inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct } from 'effect';
-import { CommandLine } from 'effect/process';
+import { type ChildProcess, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,39 +39,38 @@ const Products = Schema.Array(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const configured = Config.map(Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0), (count) => ({ GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false' }));
-
-const commands = Effect.fnUntraced(function* ({ runs, applications = [], results = [], built, approved, symbols, dryRun: dry = false, __unparsed__: words = [] }: typeof Run.Encoded, root: string) {
-    const [fs, stated] = yield* Effect.all([FileSystem.FileSystem, configured]);
+const invoke = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, options: ChildProcess.CommandOptions) {
+    const count = yield* Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0);
     const cleared = Record.map(
         Record.filter(env, (_, name) => name.startsWith('NX_') || name === 'LERNA_PACKAGE_NAME'),
         Function.constUndefined,
     );
+    return yield* spawned(argv, { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: { ...cleared, GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false' }, ...options });
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const execute = executor(Run, function* ({ runs, applications = [], results = [], built, approved, symbols, dryRun: dry = false, __unparsed__: words }, { root }) {
+    const fs = yield* FileSystem.FileSystem;
     const archiving = applications.length > 0 && built === undefined;
     const stage = yield* (!archiving && results.length === 0) || dry ? Effect.succeedNone : Effect.asSome(fs.makeTempDirectoryScoped());
     const archives = Option.filter(stage, () => archiving);
     const bundles = Option.match(stage, { onNone: () => [], onSome: (at) => results.map((kept, index) => ({ written: join(at, `${index}.xcresult`), kept: resolve(root, kept) })) });
     yield* Effect.forEach(dry ? [] : results, (at) => fs.remove(resolve(root, at), { recursive: true, force: true }), { discard: true });
-    const success = yield* Effect.reduce(
-        runs,
-        (): boolean => true,
-        (passed, invocation, index) =>
-            passed && !dry
-                ? spawned([...invocation, ...words, ...Option.match(archives, { onNone: () => [], onSome: (at) => ['-archivePath', join(at, `${index}.xcarchive`)] }), ...Option.match(Array.get(bundles, index), { onNone: () => [], onSome: ({ written }) => ['-resultBundlePath', written] })], {
-                      cwd: root,
-                      env: { ...cleared, ...stated },
-                      stdin: 'inherit',
-                      stdout: 'inherit',
-                      stderr: 'inherit',
-                  }).pipe(
-                      Effect.as(true),
-                      Effect.catchReason('NxError', 'Exited', () => Effect.succeed(false)),
-                  )
-                : Effect.as(dry ? Effect.logInfo(`Would run ${CommandLine.display(invocation)}`) : Effect.void, passed),
+    const ran = yield* Effect.exit(
+        Effect.forEach(
+            runs,
+            (invocation, index) =>
+                dry
+                    ? Effect.logInfo(`Would run ${CommandLine.display(invocation)}`)
+                    : invoke([...invocation, ...words, ...Option.match(archives, { onNone: () => [], onSome: (at) => ['-archivePath', join(at, `${index}.xcarchive`)] }), ...Option.match(Array.get(bundles, index), { onNone: () => [], onSome: ({ written }) => ['-resultBundlePath', written] })], { cwd: root }),
+            { discard: true },
+        ),
     );
     const ended = yield* Effect.filter(bundles, ({ written }) => fs.exists(written));
     yield* Effect.forEach(ended, ({ written, kept }) => Effect.andThen(fs.makeDirectory(dirname(kept), { recursive: true }), fs.rename(written, kept)), { discard: true });
-    const archived = yield* Effect.forEach(success ? Option.toArray(archives) : [], (at) =>
+    yield* ran;
+    const archived = yield* Effect.forEach(Option.toArray(archives), (at) =>
         Effect.map(
             fs.readDirectory(at, { recursive: true }),
             Array.filterMap((entry) => {
@@ -81,8 +80,11 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
         ),
     );
     const installing = yield* Effect.map(
-        Effect.forEach(success && !dry ? (built ?? approved ?? []) : [], (invocation) =>
-            spawned([...invocation, ...words], { cwd: root, env: { ...cleared, ...stated } }).pipe(Effect.flatMap(Schema.decodeEffect(Products)), Effect.map(Array.filter(({ buildSettings: { PRODUCT_TYPE, SKIP_INSTALL } }) => PRODUCT_TYPE === 'com.apple.product-type.application' && SKIP_INSTALL !== 'YES'))),
+        Effect.forEach(dry ? [] : (built ?? approved ?? []), (invocation) =>
+            invoke([...invocation, ...words], { cwd: root, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' }).pipe(
+                Effect.flatMap(Schema.decodeEffect(Products)),
+                Effect.map(Array.filter(({ buildSettings: { PRODUCT_TYPE, SKIP_INSTALL } }) => PRODUCT_TYPE === 'com.apple.product-type.application' && SKIP_INSTALL !== 'YES')),
+            ),
         ),
         Array.flatten,
     );
@@ -102,16 +104,16 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
             ),
         { discard: true },
     );
-    yield* Effect.forEach(approvals, ({ ledger, key }) => Effect.catchReason(spawned(['plutil', '-extract', key, 'xml1', '-o', '/dev/null', ledger], { cwd: root }), 'NxError', 'Exited', () => spawned(['plutil', '-insert', key, '-dictionary', ledger], { cwd: root })), { discard: true });
+    yield* Effect.forEach(approvals, ({ ledger, key }) => Effect.catchTag(spawned(['plutil', '-extract', key, 'xml1', '-o', '/dev/null', ledger], { cwd: root }), 'UnknownError', () => spawned(['plutil', '-insert', key, '-dictionary', ledger], { cwd: root })), { discard: true });
     const rewritten = yield* Effect.filter(Array.cartesian(approvals, ['kScreenCaptureApprovalLastAlerted', 'kScreenCapturePrivacyHintDate']), ([{ ledger, key }, field]) =>
         spawned(['plutil', '-extract', `${key}.${field}`, 'raw', '-o', '-', ledger], { cwd: root }).pipe(
-            Effect.catchReason('NxError', 'Exited', () => Effect.succeed('')),
+            Effect.catchTag('UnknownError', () => Effect.succeed('')),
             Effect.map((printed) => printed.trim() !== silenced),
             Effect.tap((stale) => Effect.when(spawned(['plutil', '-replace', `${key}.${field}`, '-date', silenced, ledger], { cwd: root }), Effect.succeed(stale))),
         ),
     );
     yield* Effect.when(
-        Effect.catchReason(spawned(['killall', '-HUP', 'replayd'], { cwd: root }), 'NxError', 'Exited', () => Effect.void),
+        Effect.catchTag(spawned(['killall', '-HUP', 'replayd'], { cwd: root }), 'UnknownError', () => Effect.void),
         Effect.succeed(rewritten.some(([{ home }]) => home === env['HOME'])),
     );
     const products = built === undefined ? [] : installing.map(({ buildSettings: { TARGET_BUILD_DIR, FULL_PRODUCT_NAME, INSTALL_PATH } }) => [join(TARGET_BUILD_DIR, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const);
@@ -125,15 +127,8 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
     const running = staged.length === 0 ? '' : yield* spawned(['ps', '-axo', 'comm='], { cwd: root });
     const stale = staged.filter(([, to]) => running.split('\n').some(inside(join(to, 'Contents', 'MacOS'))));
     yield* stale.length === 0 ? Effect.void : Effect.logInfo(`${stale.map(([, to]) => basename(to, '.app')).join(', ')} runs the build it launched from, relaunch it to run this one`);
-    return { success };
-});
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const execute = executor(Run, function* (stated, context) {
-    return yield* commands(stated, context.root);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { commands, configured, execute, Run };
+export { execute, invoke, Run };

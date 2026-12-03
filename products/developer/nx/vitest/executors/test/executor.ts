@@ -5,7 +5,7 @@ import { dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { batched, executor, NxError, request, Words } from '@rasm/nx/runtime';
+import { batched, executor, request, Words } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import { Array, Cause, Clock, Console, Effect, Exit, Formatter, Function, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
@@ -106,15 +106,15 @@ const forked = (root: string, group: Array.NonEmptyReadonlyArray<Planned>) => {
         Effect.sync(() => fork(import.meta.filename, { cwd: dirname(resolve(root, config)), env: primed(), serialization: 'advanced' })),
         (child) => Effect.sync(() => child.send({ root, group })),
     );
-    return settled(group, request(started, Settled, NxError.of({ _tag: 'Failed', step: 'vitest run' }, config)));
+    return settled(group, request(started, Settled, config));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Test, function* (options, context, { name: task, data }) {
-    const [{ result }] = yield* forked(context.root, [{ task, options, home: data.root }]);
+const execute = executor(Test, function* (options, { project, root }) {
+    const [{ result }] = yield* forked(root, [{ task: project.name, options, home: project.data.root }]);
     yield* Effect.when(Console.log(result.terminalOutput), Effect.succeed(String.isNonEmpty(result.terminalOutput)));
-    return { success: result.success };
+    return result.success;
 });
 
 const batch = batched(Test, (graph, inputs, context) =>

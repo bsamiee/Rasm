@@ -5,7 +5,7 @@ import { normalizePath } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { within } from '@rasm/nx/files';
 import { required } from '@rasm/nx/inference';
-import { NxError, request } from '@rasm/nx/runtime';
+import { request } from '@rasm/nx/runtime';
 import { Array, Effect, Filter, flow, Option, Result, Schema, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 import type { Task } from '#/worker';
@@ -37,7 +37,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, r
     const { edges, environment, scripts, routes, reported, commands, suites } = yield* request(
         Effect.sync(() => new Worker(WORKER, { workerData: [join(workspaceRoot, file), routed] satisfies Task })),
         Loaded,
-        NxError.of({ _tag: 'Failed', step: 'playwright load' }, file),
+        file,
     );
     const workspaced = flow(Option.liftThrowable(fileURLToPath), Option.map(local), Option.filter(within));
     const loaded = Array.dedupe([

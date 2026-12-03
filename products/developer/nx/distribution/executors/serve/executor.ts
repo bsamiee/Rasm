@@ -14,8 +14,8 @@ const Serve = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Serve, function* (options, context, node) {
-    const { project, outputs, folders } = yield* built(context, node, []);
+const execute = executor(Serve, function* (options, context) {
+    const { folders } = yield* built(context, []);
     const served = folders.flatMap((found) => Array.fromNullishOr(found.host.serve).map((serve) => ({ found, serve })));
     const stopped = Effect.callback<void>((resume) => {
         const stop = () => resume(Effect.void);
@@ -25,14 +25,13 @@ const execute = executor(Serve, function* (options, context, node) {
         });
     });
     yield* Array.match(served, {
-        onEmpty: () => new Cause.UnknownError(outputs, `${project}: build wrote nothing a host serves under ${outputs.join(', ')}`),
+        onEmpty: () => new Cause.NoSuchElementError(`${context.project.name}: build wrote nothing a host serves`),
         onNonEmpty: (all) =>
             Effect.raceFirst(
                 Effect.forEach(all, ({ found, serve }) => serve.run(found, options), { concurrency: 'unbounded', discard: true }),
                 stopped,
             ),
     });
-    return { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

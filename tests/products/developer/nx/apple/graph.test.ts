@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
-import { NxError } from '@rasm/nx/runtime';
 import { refused } from '@rasm/testing/errors';
 import { it as nx, pathed, shimmed } from '@rasm/testing/nx';
 import { Effect, Option, Record, Schema } from 'effect';
@@ -145,7 +144,13 @@ describe('graph cache', () => {
     });
 
     it('runs the core again after an edit to a setting, scheme, plist, or entitlements file the analysis reads, and describes each package once across them', async ({ workspace, swift, core }) => {
-        workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.0\n', 'Fixture.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"/>\n', 'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Lib') });
+        workspace.write({
+            'proj/Package.swift': PACKAGE,
+            'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n',
+            'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.0\n',
+            'Fixture.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"/>\n',
+            'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Lib'),
+        });
         core(`${workspace.root}-core`, { [BINARY]: `#!/bin/sh\nprintf x >> analyzed\nprintf '%s' '{"containers":[],"failures":{}}'\n` });
 
         const edits: readonly Readonly<Record<string, string>>[] = [
@@ -194,7 +199,7 @@ describe('graph cache', () => {
 
     it('refuses a manifest swift package describe rejects on every graph, naming the package and the exit', async ({ workspace, swift }) => {
         workspace.write({ 'broken/Package.swift': `${TOOLS}let package = Package(name: \n` });
-        const refusal = Schema.Struct({ ...NxError.fields, subject: Schema.String.check(Schema.isPattern(/^swift package --package-path broken .*describe --type json$/u)), reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }) });
+        const refusal = /^swift package --package-path broken .*describe --type json exited 1\n/u;
 
         await expect(workspace.graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(refusal));
         await expect(workspace.graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(refusal));

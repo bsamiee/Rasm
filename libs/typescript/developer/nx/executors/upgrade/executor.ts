@@ -30,7 +30,6 @@ const execute = executor(Upgrade, function* ({ commands, cwd, dryRun: dry }, con
             }),
         { discard: true },
     );
-    return { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -9,7 +9,6 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HELD = { data: { repository: { release: { tagName: 'marker@1.2.4' } } } };
 const rhino = {
     'rhino/marker-1.2.4-rh8-any.yak': 'archive',
     'rhino/project.json': JSON.stringify({ name: 'marker', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/*.yak'] }, attach: { executor: EXECUTORS.attach, dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }),
@@ -22,7 +21,6 @@ const registry = {
         targets: {
             pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] },
             'nx-release-publish': { executor: EXECUTORS.publish, dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] },
-            alone: { executor: EXECUTORS.publish, dependsOn: ['pack'] },
         },
     }),
 };
@@ -31,7 +29,7 @@ const registry = {
 
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('released', ({ workspace }) => async (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object, lookup = `printf '%s' '${JSON.stringify(HELD)}'`) => {
+    .extend('released', ({ workspace }) => async (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object, lookup = 'echo marker@1.2.4') => {
         shimmed(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { ${lookup}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
         vi.stubEnv('LIB_SECRET', 'token; touch PWNED');
         vi.stubEnv('BLANK_TOKEN', '');
@@ -41,11 +39,11 @@ const it = workspaced
 
 describe('attach executor', () => {
     it.for([
-        { case: 'its own tag', tags: ['other@2.0.0', 'marker@1.2.4'], release: undefined, uploaded: ['release', 'upload', 'marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak', '--clobber'] },
+        { case: 'its own tag', tags: ['other@2.0.0', 'marker@1.2.4'], release: undefined, uploaded: ['release', 'upload', 'marker@1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak'] },
         { case: 'only the tag of another project', tags: ['other@2.0.0'], release: undefined, uploaded: [] },
-        { case: 'the tag a fixed releaseTag.pattern makes', tags: ['v1.2.4'], release: { projects: ['marker'], releaseTag: { pattern: 'v{version}' } }, uploaded: ['release', 'upload', 'v1.2.4', 'rhino/marker-1.2.4-rh8-any.yak', '--clobber'] },
+        { case: 'the tag a fixed releaseTag.pattern makes', tags: ['v1.2.4'], release: { projects: ['marker'], releaseTag: { pattern: 'v{version}' } }, uploaded: ['release', 'upload', 'v1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak'] },
     ])('uploads the packed files where HEAD holds $case: $uploaded', async ({ tags, release, uploaded }, { workspace, released }) => {
-        const { graph, recorded } = await released(rhino, tags, release);
+        const { graph, recorded } = await released(rhino, tags, release, `echo ${tags.at(-1)}`);
 
         await attach({}, workspace.context(graph, 'marker', 'attach'));
 
@@ -62,14 +60,14 @@ describe('attach executor', () => {
 
         await attach({}, workspace.context(graph, 'marker', 'attach'));
 
-        expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak', '--clobber']);
+        expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'marker@1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak']);
     });
 
     it.for([
-        { case: 'has a release', answer: HELD, ran: ['release', 'upload', 'marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak', '--clobber'] },
-        { case: 'has no release', answer: { data: { repository: { release: null } } }, ran: ['release', 'create', 'marker@1.2.4', '--verify-tag', 'rhino/marker-1.2.4-rh8-any.yak'] },
+        { case: 'has a release', answer: 'marker@1.2.4', ran: ['release', 'upload', 'marker@1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak'] },
+        { case: 'has no release', answer: '', ran: ['release', 'create', 'marker@1.2.4', '--verify-tag', 'rhino/marker-1.2.4-rh8-any.yak'] },
     ])('runs $ran where GitHub answers that the tag $case', async ({ answer, ran }, { workspace, released }) => {
-        const { graph, recorded } = await released(rhino, ['marker@1.2.4'], undefined, `printf '%s' '${JSON.stringify(answer)}'`);
+        const { graph, recorded } = await released(rhino, ['marker@1.2.4'], undefined, `echo ${answer}`);
 
         await attach({}, workspace.context(graph, 'marker', 'attach'));
 
@@ -81,7 +79,7 @@ describe('attach executor', () => {
 
         const attached = attach({}, workspace.context(graph, 'marker', 'attach'));
 
-        await expect(attached).rejects.toThrow(/^gh api graphql .+ exited code: 1, stderr: HTTP 401: Bad credentials \(https:\/\/api\.github\.com\/graphql\)$/u);
+        await expect(attached).rejects.toThrow(/^gh api graphql .+ exited 1\nHTTP 401: Bad credentials \(https:\/\/api\.github\.com\/graphql\)$/u);
         expect(recorded('gh.txt')).toStrictEqual([]);
     });
 
@@ -99,14 +97,14 @@ describe('attach executor', () => {
 
         await attach({ dryRun: true, __unparsed__: ['--dry-run=true', '--repo', 'owner/marker'] }, workspace.context(graph, 'marker', 'attach'));
 
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped upload: gh release upload .+ rhino\/marker-1\.2\.4-rh8-any\.yak --clobber --repo owner\/marker, create: gh release create .+ --verify-tag rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker, dry$/u));
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped upload: gh release upload .+ --clobber rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker, create: gh release create .+ --verify-tag rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker, dry run$/u));
         expect(recorded('gh.txt')).toStrictEqual([]);
     });
 
-    it('refuses where the build it depends on wrote no file, naming the declared output', async ({ workspace, released }) => {
+    it('refuses where the build it depends on wrote no file, naming the task', async ({ workspace, released }) => {
         const { graph } = await released({ 'rhino/project.json': rhino['rhino/project.json'] }, ['marker@1.2.4']);
 
-        await expect(attach({}, workspace.context(graph, 'marker', 'attach'))).rejects.toThrow('marker:attach unmatched input: **/*, outputs: rhino/*.yak, tasks: marker:pack');
+        await expect(attach({}, workspace.context(graph, 'marker', 'attach'))).rejects.toThrow('marker:attach depends on marker:pack, which wrote no file its dependentTasksOutputFiles inputs match');
     });
 });
 
@@ -114,16 +112,15 @@ describe('publish through a registry tool', () => {
     const tool = [execPath, 'tools/record.mjs', 'published.txt', 'push'] as const;
 
     it.for([
-        { case: 'HEAD holds no project tag', tags: [], options: { credential: 'LIB_SECRET' }, target: 'nx-release-publish', published: [] },
-        { case: 'the credential variable is unset', tags: ['lib@1.0.0'], options: { credential: 'UNSET_TOKEN' }, target: 'nx-release-publish', published: [] },
-        { case: 'the credential variable is empty', tags: ['lib@1.0.0'], options: { credential: 'BLANK_TOKEN' }, target: 'nx-release-publish', published: [] },
-        { case: 'the credential variable is set', tags: ['lib@1.0.0'], options: { credential: 'LIB_SECRET', flag: '--api-key' }, target: 'nx-release-publish', published: ['push', '.artifacts/lib/lib-1.0.0.tgz', '--api-key', 'token; touch PWNED'] },
-        { case: 'a dry run', tags: [], options: { credential: 'LIB_SECRET', flag: '--api-key', preview: ['--dry-run'], dryRun: true }, target: 'nx-release-publish', published: ['push', '.artifacts/lib/lib-1.0.0.tgz', '--dry-run'] },
-        { case: 'a target stating no dependentTasksOutputFiles input', tags: ['lib@1.0.0'], options: { credential: 'LIB_SECRET' }, target: 'alone', published: ['push'] },
-    ])('runs the tool with $published where $case', async ({ tags, options, target, published }, { workspace, released }) => {
+        { case: 'HEAD holds no project tag', tags: [], options: { credential: 'LIB_SECRET' }, published: [] },
+        { case: 'the credential variable is unset', tags: ['lib@1.0.0'], options: { credential: 'UNSET_TOKEN' }, published: [] },
+        { case: 'the credential variable is empty', tags: ['lib@1.0.0'], options: { credential: 'BLANK_TOKEN' }, published: [] },
+        { case: 'the credential variable is set', tags: ['lib@1.0.0'], options: { credential: 'LIB_SECRET', flag: '--api-key' }, published: ['push', '.artifacts/lib/lib-1.0.0.tgz', '--api-key', 'token; touch PWNED'] },
+        { case: 'a dry run', tags: [], options: { credential: 'LIB_SECRET', flag: '--api-key', preview: ['--dry-run'], dryRun: true }, published: ['push', '.artifacts/lib/lib-1.0.0.tgz', '--dry-run'] },
+    ])('runs the tool with $published where $case', async ({ tags, options, published }, { workspace, released }) => {
         const { graph, recorded } = await released(registry, tags);
 
-        await publish({ publish: [...tool], ...options }, workspace.context(graph, 'lib', target));
+        await publish({ publish: [...tool], ...options }, workspace.context(graph, 'lib', 'nx-release-publish'));
 
         expect(recorded('published.txt')).toStrictEqual(published);
     });

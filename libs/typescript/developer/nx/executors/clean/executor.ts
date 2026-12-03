@@ -1,12 +1,12 @@
 import { posix } from 'node:path';
 import { getOutputsForTargetAndConfiguration } from '@nx/devkit';
 import { createTaskId } from '@nx/devkit/internal';
-import { Array, Effect, FileSystem, Filter, Order, Path, Record, Schema } from 'effect';
+import { Array, Cause, Effect, FileSystem, Filter, Order, Path, Record, Schema, Struct } from 'effect';
 import { expandOutputs, getFilesForOutputsBatch } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { based, globbed, inside } from '#/files';
-import { executor, Folder, NxError, spawned, Words } from '#/runtime';
+import { executor, Folder, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,11 +25,11 @@ const Clean = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Clean, function* ({ targets, commands, cwd, folders, patterns = [], __unparsed__: words }, context, node) {
+const execute = executor(Clean, function* ({ targets, commands, cwd, folders, patterns = [], __unparsed__: words }, { project, ...context }) {
     const [fs, path, targetName] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.fromNullishOr(context.targetName)]);
-    const selections = targets.flatMap((target) => [{ target }, ...Record.keys(node.data.targets?.[target]?.configurations ?? {}).map((configuration) => ({ target, configuration }))]);
+    const selections = targets.flatMap((target) => [{ target }, ...Record.keys(project.data.targets?.[target]?.configurations ?? {}).map((configuration) => ({ target, configuration }))]);
     const [negated, outputs] = Array.partition(
-        Array.dedupe(selections.flatMap((selected) => getOutputsForTargetAndConfiguration({ project: node.name, ...selected }, {}, node))),
+        Array.dedupe(selections.flatMap((selected) => getOutputsForTargetAndConfiguration({ project: project.name, ...selected }, {}, project))),
         Filter.fromPredicate((output: string) => output.startsWith('!')),
     );
     yield* Effect.forEach(commands, (command) => spawned(Array.appendAll(command, words), { cwd: path.join(context.root, cwd) }), { discard: true });
@@ -46,16 +46,19 @@ const execute = executor(Clean, function* ({ targets, commands, cwd, folders, pa
     const [matched, unmatched] = yield* Effect.partition(patterns, (pattern) => fs.glob(pattern, { root: context.root }));
     const [, unremoved] = yield* Effect.partition([...declared, ...emptied.flat(), ...matched.flat().filter((at) => !held.has(at))], (at) => Effect.andThen(fs.remove(path.resolve(context.root, at), { recursive: true, force: true }), Effect.annotateLogs(Effect.logInfo('removed'), { path: at })));
     const bases = outputs.map(based);
-    const parents = Array.dedupe([...bases, ...declared.flatMap((at) => ancestorDirectories(at))]).filter((at) => at !== node.data.root && [node.data.root, ...bases].some((folder) => inside(folder)(at)));
+    const parents = Array.difference([...new Set([...bases, ...declared.flatMap((at) => ancestorDirectories(at))])], [project.data.root, ...declared]).filter((at) => [project.data.root, ...bases].some((folder) => inside(folder)(at)));
     const [, unpruned] = yield* Effect.partition(
         Array.sort(parents, Order.flip(Order.String)),
         Effect.fnUntraced(function* (parent: string) {
-            const empty = (yield* fs.exists(path.join(context.root, parent))) && (yield* fs.readDirectory(path.join(context.root, parent))).length === 0;
-            yield* empty ? Effect.andThen(fs.remove(path.join(context.root, parent), { recursive: true }), Effect.annotateLogs(Effect.logInfo('removed'), { path: parent, empty: true })) : Effect.void;
+            const empty = fs.readDirectory(path.join(context.root, parent)).pipe(
+                Effect.map(Array.isReadonlyArrayEmpty),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+            );
+            yield* Effect.when(Effect.andThen(fs.remove(path.join(context.root, parent), { recursive: true }), Effect.annotateLogs(Effect.logInfo('removed'), { path: parent, empty: true })), empty);
         }),
     );
     const failed = [...unemptied, ...unmatched, ...unremoved, ...unpruned];
-    return Array.isReadonlyArrayNonEmpty(failed) ? yield* NxError.of({ _tag: 'Failed', step: 'remove' }, createTaskId(node.name, targetName, context.configurationName))(failed) : { success: true };
+    yield* Effect.when(new Cause.UnknownError(failed, `${createTaskId(project.name, targetName, context.configurationName)} leaves unremoved ${failed.map(Struct.get('message')).join(', ')}`), Effect.succeed(Array.isReadonlyArrayNonEmpty(failed)));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -133,11 +133,11 @@ const scheduled = (judged: Judged, context: ExecutorContext, inputs: Readonly<Re
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const decides = (options: Schema.Decoder<Cargo>, judged: Judged) => ({
-    execute: executor(options, function* (cargo, context, { name: project }) {
+    execute: executor(options, function* (cargo, context) {
         const target = yield* Effect.fromNullishOr(context.targetName);
-        const id = `${project}:${target}`;
-        const results = yield* Stream.runCollect(scheduled(judged, context, { [id]: cargo }, [{ id, target: { project, target } }]));
-        return { success: results.every(({ result }) => result.success) };
+        const id = `${context.project.name}:${target}`;
+        const results = yield* Stream.runCollect(scheduled(judged, context, { [id]: cargo }, [{ id, target: { project: context.project.name, target } }]));
+        return results.every(({ result }) => result.success);
     }),
     batch: batched(options, (taskGraph, inputs, context) => scheduled(judged, context, inputs, Object.values(taskGraph.tasks))),
 });

@@ -6,7 +6,7 @@ import { normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { within } from '@rasm/nx/files';
 import { type Anchor, parsed, required } from '@rasm/nx/inference';
-import { NxError, request } from '@rasm/nx/runtime';
+import { request } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Glob, Option, Record, Schema } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -94,7 +94,7 @@ const read = (anchor: Anchor, file: string, outputPath: string | undefined) => {
     return request(
         Effect.sync(() => new Worker(WORKER, { workerData, env: primed() })),
         Loaded,
-        NxError.of({ _tag: 'Failed', step: 'vitest load' }, file),
+        file,
     ).pipe(
         Effect.flatMap(
             Loaded.match({

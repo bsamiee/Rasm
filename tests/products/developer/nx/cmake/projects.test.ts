@@ -2,10 +2,9 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chdir } from 'node:process';
 import { Cmake } from '@rasm/nx-cmake/executors/cmake';
-import { NxError } from '@rasm/nx/runtime';
 import { refused } from '@rasm/testing/errors';
 import { it as nx, pathed, targetOptions } from '@rasm/testing/nx';
-import { Record, Schema } from 'effect';
+import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { cmake, configuredGraph, presets, tree, typegens } from '#/fixtures';
@@ -45,7 +44,17 @@ describe('inferred projects', () => {
         { case: 'a workflow preset stating a displayName', files: { 'CMakePresets.json': presets({ default: {} }, { workflowPresets: [{ name: 'default', displayName: 'Default build', steps: [{ type: 'configure', name: 'default' }] }] }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
         {
             case: 'a workflow preset whose displayName cmake pads to a longer name',
-            files: { 'CMakePresets.json': presets({ default: {}, examples: { FIXTURE_EXAMPLES: true } }, { workflowPresets: [{ name: 'examples', displayName: 'Examples', steps: [{ type: 'configure', name: 'examples' }] }, { name: 'default-workflow', steps: [{ type: 'configure', name: 'default' }] }] }) },
+            files: {
+                'CMakePresets.json': presets(
+                    { default: {}, examples: { FIXTURE_EXAMPLES: true } },
+                    {
+                        workflowPresets: [
+                            { name: 'examples', displayName: 'Examples', steps: [{ type: 'configure', name: 'examples' }] },
+                            { name: 'default-workflow', steps: [{ type: 'configure', name: 'default' }] },
+                        ],
+                    },
+                ),
+            },
             projects: ['Fixture', 'fixture_core', 'fixture_examples', 'fixture_tool'],
         },
         { case: 'a presets file an include names through ${fileDir}', files: { 'CMakePresets.json': JSON.stringify({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': presets({ default: {} }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
@@ -66,7 +75,7 @@ describe('inferred projects', () => {
     it('fails typegen--cmake alone where cmake refuses the configure, the graph keeping the tree project that runs it', async ({ workspace }) => {
         const configuring = typegens(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
 
-        await expect(configuring).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, subject: Schema.Literal('cmake --preset default'), reason: Schema.TaggedStruct('Exited', {}) })));
+        await expect(configuring).rejects.toSatisfy(refused(/^cmake --preset default exited/u));
         const kept = await workspace.graph(cmake);
         expect(Record.keys(kept.nodes)).toStrictEqual(['Fixture']);
     });

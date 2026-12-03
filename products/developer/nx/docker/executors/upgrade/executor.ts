@@ -35,9 +35,9 @@ const parsed = (reference: string) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root } }) {
+const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const fs = yield* FileSystem.FileSystem;
-    const file = join(root, 'package.json');
+    const file = join(context.project.data.root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
     const {
         nx: {
@@ -59,7 +59,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root
     yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
     const edits = moves.flatMap(({ name, to }) => modify(text, [...IMAGES, name], to, {}));
     yield* Effect.when(fs.writeFileString(join(context.root, file), applyEdits(text, edits)), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dryRun));
-    return { success: Array.isReadonlyArrayEmpty(failures) };
+    return Array.isReadonlyArrayEmpty(failures);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

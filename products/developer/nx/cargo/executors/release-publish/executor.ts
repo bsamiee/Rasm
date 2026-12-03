@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
-import { credentialed, released } from '@rasm/nx/delivery';
-import { Dry, executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Effect, Equal, Option, Path, Schema, SemVer, Struct } from 'effect';
+import { deliver } from '@rasm/nx/deliver';
+import { Dry, spawned, Words } from '@rasm/nx/runtime';
+import { Config, Effect, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { CRATES_IO, indexed } from '#/registry';
 import { Crate, variable } from '#/workspace';
 
@@ -24,22 +24,17 @@ const Publish = Dry.mapFields(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ dryRun: dry, cwd: root, package: named, packages = [], registry, __unparsed__: words }, context, node) {
+const execute = deliver(Publish, function* ({ dryRun, cwd: at, package: named, packages = [], registry, __unparsed__: words }, { project, root, tag }) {
     const path = yield* Path.Path;
-    const cwd = path.resolve(context.root, root);
-    const members = [{ root: node.data.root, name: named }, ...(dry ? packages : [])];
-    const selected = members.flatMap((member) => ['--package', `path+${pathToFileURL(path.resolve(context.root, member.root)).href}#${member.name}`]);
-    const publish = ['cargo', 'publish', ...selected, ...(dry ? ['--dry-run'] : []), '--locked', ...words] as const;
+    const cwd = path.resolve(root, at);
+    const selected = [{ root: project.data.root, name: named }, ...(dryRun ? packages : [])].flatMap((crate) => ['--package', `path+${pathToFileURL(path.resolve(root, crate.root)).href}#${crate.name}`]);
     const credential = registry === undefined || registry === CRATES_IO.name ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${variable(registry)}_TOKEN`;
-    const [tagged, token] = yield* Effect.all([dry ? Effect.succeedNone : released(context), credentialed(credential)]);
-    const published = yield* Option.match(
-        Option.filter(tagged, () => Option.isSome(token)),
-        { onNone: () => Effect.succeedNone, onSome: ({ extractedVersion }) => indexed(named, { registry, cwd }).pipe(Effect.map(Array.map(({ version }) => SemVer.format(version))), Effect.map(Array.findFirst(Equal.equals(extractedVersion)))) },
-    );
-    const delivered = spawned(publish, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
-    const skipped = Effect.annotateLogs(Effect.logWarning('skipped'), { package: named, unset: Option.isNone(token) ? [credential] : [], published: Option.getOrUndefined(published) });
-    yield* dry ? delivered : Option.match(tagged, { onNone: () => Effect.void, onSome: () => (Option.isSome(token) && Option.isNone(published) ? delivered : skipped) });
-    return { success: true };
+    const token = yield* Config.option(Config.String(credential));
+    const versions = dryRun || Option.isNone(token) ? [] : yield* indexed(named, { registry, cwd });
+    const published = Option.filter(Option.map(tag, Struct.get('extractedVersion')), (version) => versions.some((held) => SemVer.format(held.version) === version));
+    yield* dryRun || (Option.isSome(token) && Option.isNone(published))
+        ? spawned(['cargo', 'publish', ...selected, ...(dryRun ? ['--dry-run'] : []), '--locked', ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
+        : Effect.annotateLogs(Effect.logWarning('skipped'), { package: named, unset: Option.isNone(token) && credential, published: Option.getOrUndefined(published) });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

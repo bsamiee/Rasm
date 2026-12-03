@@ -1,7 +1,5 @@
-import { NxError } from '@rasm/nx/runtime';
 import { refused } from '@rasm/testing/errors';
 import { it, taskGraph } from '@rasm/testing/nx';
-import { Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { configuredGraph, presets, ran } from '#/fixtures';
 
@@ -46,6 +44,6 @@ describe('test--ctest', () => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }, { testPresets: [{ name: 'default', configurePreset: 'default', ...tests }] }) }));
         await ran(workspace, graph, member, 'build--cmake');
 
-        await expect(ran(workspace, graph, member, 'test--ctest')).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, subject: Schema.String.check(Schema.isPattern(/^ctest --preset default /u)), reason: Schema.TaggedStruct('Exited', {}) })));
+        await expect(ran(workspace, graph, member, 'test--ctest')).rejects.toSatisfy(refused(/^ctest --preset default .*exited/u));
     });
 });

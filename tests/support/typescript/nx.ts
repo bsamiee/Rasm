@@ -9,7 +9,6 @@ import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type TaskGraph, type Tree } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import { NxError } from '@rasm/nx/runtime';
 import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema } from 'effect';
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
@@ -70,7 +69,7 @@ const refusing = (tool: string) => {
     const command = Schema.String.check(Schema.isPattern(new RegExp(`^${RegExp.escape(tool)} `, 'u')));
     return [
         { case: 'a missing executable', scripts: {}, refusal: Schema.TaggedStruct('PlatformError', { reason: Schema.TaggedStruct('NotFound', { method: Schema.Literal('spawn'), pathOrDescriptor: command }) }) },
-        { case: 'a non-zero exit', scripts: { [tool]: 'echo refused >&2\nexit 3' }, refusal: Schema.Struct({ ...NxError.fields, subject: command, reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(3), stderr: Schema.Literal('refused') }) }) },
+        { case: 'a non-zero exit', scripts: { [tool]: 'echo refused >&2\nexit 3' }, refusal: new RegExp(`^${RegExp.escape(tool)} .*exited 3\nrefused$`, 'u') },
     ];
 };
 
@@ -270,7 +269,18 @@ class Workspace {
         return bounded(file, args, { cwd: this.root, env: environment(this.root, set), ...options });
     }
     context(graph: ProjectGraph, projectName: string, targetName: string, configurationName?: string): ExecutorContext {
-        return { root: this.root, cwd: this.root, isVerbose: false, projectName, targetName, ...(configurationName === undefined ? {} : { configurationName }), projectGraph: graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph), nxJsonConfiguration: readNxJson(this.root) };
+        return {
+            root: this.root,
+            cwd: this.root,
+            isVerbose: false,
+            projectName,
+            targetName,
+            ...(configurationName === undefined ? {} : { configurationName }),
+            projectGraph: graph,
+            ...(targetName in (graph.nodes[projectName]?.data.targets ?? {}) && { taskGraph: taskGraph(graph, [projectName], [targetName], configurationName) }),
+            projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph),
+            nxJsonConfiguration: readNxJson(this.root),
+        };
     }
     run(graph: ProjectGraph, projectName: string, targetName: string, configurationName?: string) {
         return ran(this.context(graph, projectName, targetName, configurationName), graph, projectName, targetName).pipe(Effect.runPromise);

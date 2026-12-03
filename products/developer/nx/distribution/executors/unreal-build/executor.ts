@@ -174,7 +174,6 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
             (pairs) => install(pairs),
         ),
     }[operation];
-    return { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

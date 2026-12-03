@@ -14,11 +14,10 @@ const Pack = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Pack, function* ({ argv, outputPath }, context, { data: { root } }) {
+const execute = executor(Pack, function* ({ argv, outputPath }, context) {
     const fs = yield* FileSystem.FileSystem;
     yield* UndefinedOr.match(outputPath, { onUndefined: () => Effect.void, onDefined: (at) => fs.makeDirectory(join(context.root, at), { recursive: true }) });
-    yield* spawned(argv, { cwd: join(context.root, root), stdout: 'inherit', stderr: 'inherit' });
-    return { success: true };
+    yield* spawned(argv, { cwd: join(context.root, context.project.data.root), stdout: 'inherit', stderr: 'inherit' });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

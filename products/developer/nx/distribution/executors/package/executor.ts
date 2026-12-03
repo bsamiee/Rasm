@@ -15,9 +15,9 @@ const Package = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __unparsed__: words }, context, node) {
+const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __unparsed__: words }, context) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const { project, folders } = yield* built(context, node, nativeSdks);
+    const { folders } = yield* built(context, nativeSdks);
     const destination = path.join(context.root, outputPath);
     const packed = Array.getSomes(folders.map((found) => Option.zipWith(Option.fromUndefinedOr(found.host.build?.pack), Option.fromUndefinedOr(found.host.archive), (pack, archive) => ({ found, pack, file: path.join(destination, `${found.name}${archive}`) }))));
     yield* fs.makeDirectory(destination, { recursive: true });
@@ -25,10 +25,9 @@ const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __un
     const previous = new Set((yield* fs.readDirectory(destination)).filter((name) => archives.has(path.extname(name))).map((name) => path.join(destination, name)));
     yield* Effect.forEach(previous, (file) => fs.remove(file), { discard: true });
     yield* Array.match(packed, {
-        onEmpty: () => new Cause.UnknownError(folders, `${project} finds none of ${Array.dedupe(HOSTS.flatMap(({ manifest, build }) => (build?.pack === undefined ? [] : [manifest]))).join(', ')} in what its builds wrote`),
+        onEmpty: () => new Cause.UnknownError(folders, `${context.project.name} finds none of ${Array.dedupe(HOSTS.flatMap(({ manifest, build }) => (build?.pack === undefined ? [] : [manifest]))).join(', ')} in what its builds wrote`),
         onNonEmpty: Effect.forEach(({ found, pack, file }) => pack({ ...found, names: found.names.filter((name) => !previous.has(path.join(found.at, name))) }, file, words), { discard: true }),
     });
-    return { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

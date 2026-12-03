@@ -16,7 +16,10 @@
     "nx": {
         "targets": {
             "test--vitest": {
-                "inputs": ["...", "{workspaceRoot}/products/developer/nx/**/*"]
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/products/developer/nx/**/*"
+                ]
             }
         }
     }

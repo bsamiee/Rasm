@@ -2,10 +2,8 @@ import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { execute } from '@rasm/nx/executors/clean';
-import { NxError } from '@rasm/nx/runtime';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
-import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -90,7 +88,7 @@ describe('clean executor', () => {
             chmodSync(packed, 0o755);
         });
 
-        await expect(cleaned).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, subject: Schema.Literal('lib:clean'), reason: Schema.TaggedStruct('Failed', { step: Schema.Literal('remove') }) })));
+        await expect(cleaned).rejects.toSatisfy(refused(/^lib:clean leaves unremoved [^,]*lib\/packed\/lib\.tgz[^,]*$/u));
         expect(['lib/packed/lib.tgz', 'lib/staged/built.txt'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
 
@@ -149,7 +147,7 @@ describe('clean executor', () => {
             workspace.context(graph, 'lib', 'clean'),
         );
 
-        await expect(cleaned).rejects.toSatisfy(refused(Schema.Struct({ ...NxError.fields, reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }) })));
+        await expect(cleaned).rejects.toSatisfy(refused(/ exited 1$/u));
         expect(['lib/cleaned.txt', 'lib/packed/lib.tgz'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
 });

@@ -153,10 +153,7 @@ describe('batched test--vitest tasks', () => {
         const tasks = taskGraph(graph, ['a', 'b'], ['test--vitest']);
         const before = vi.getRealSystemTime();
 
-        const results = Record.fromIterableWith(
-            await Array.fromAsync(batch(tasks, await batchInputs(Test, graph, tasks), {}, workspace.context(graph, 'a', 'test--vitest'))),
-            ({ task, result }) => [task, result] as const,
-        );
+        const results = Record.fromIterableWith(await Array.fromAsync(batch(tasks, await batchInputs(Test, graph, tasks), {}, workspace.context(graph, 'a', 'test--vitest'))), ({ task, result }) => [task, result] as const);
 
         const after = vi.getRealSystemTime();
         expect(results).toStrictEqual({ 'a:test--vitest': spanned(before, after), 'b:test--vitest': spanned(before, after) });

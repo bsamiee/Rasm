@@ -129,7 +129,8 @@ const staged = Effect.fnUntraced(function* (context: ExecutorContext, root: stri
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Build, function* ({ outputPath: folder, operation, __unparsed__: words }, context, { data: { root } }) {
+const execute = executor(Build, function* ({ outputPath: folder, operation, __unparsed__: words }, context) {
+    const { root } = context.project.data;
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     yield* {
         check: uv([...BUILDER, 'validate', root, ...words], context.root, { stdout: 'inherit' }),
@@ -145,7 +146,6 @@ const execute = executor(Build, function* ({ outputPath: folder, operation, __un
             yield* Effect.forEach(sources, (source) => uv([...BUILDER, 'build', ...(declared.platforms === undefined ? [] : ['--split-platforms']), '--source-dir', source, '--output-dir', folder, ...words], context.root), { concurrency: 'unbounded', discard: true });
         }),
     }[operation];
-    return { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

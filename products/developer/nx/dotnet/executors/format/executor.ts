@@ -1,6 +1,5 @@
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Config, Console, Effect, FileSystem, Option, Path, Schema, String } from 'effect';
-import { CommandLine } from 'effect/process';
+import { Array, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,13 +28,9 @@ const execute = executor(Format, function* ({ commands, project, frameworks = []
     const env = Option.match(tmpdir, { onNone: () => ({}), onSome: (TMPDIR) => ({ TMPDIR }) });
     const selected = Array.match(frameworks, { onEmpty: () => [[]], onNonEmpty: (named) => named.map((framework) => ['--framework', framework]) });
     const invocations = Array.cartesianWith(commands, selected, (command, selection) => ['dotnet', ...command, path.resolve(root, project), ...selection, ...words] as const);
-    const results = yield* Effect.forEach(invocations, (argv) =>
-        spawned(argv, { cwd: root, env }).pipe(
-            Effect.as(true),
-            Effect.catchReason('NxError', 'Exited', ({ stdout, stderr }) => Console.log([CommandLine.display(argv), stdout, stderr].filter(String.isNonEmpty).join('\n')).pipe(Effect.as(false))),
-        ),
-    );
-    return { success: results.every(Boolean) };
+    const [, failed] = yield* Effect.partition(invocations, (argv) => spawned(argv, { cwd: root, env }));
+    yield* Effect.forEach(failed, ({ message }) => Console.log(message), { discard: true });
+    return Array.isReadonlyArrayEmpty(failed);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -151,7 +151,7 @@ const execute = executor(Upgrade, function* ({ supported, dryRun: dry }, context
         Match.when({ dry: true }, () => Effect.logInfo(`Would run ${CommandLine.display(pruning)}`)),
         Match.orElse(() => spawned(pruning, shell)),
     );
-    return { success: failures.length === 0 };
+    return Array.isReadonlyArrayEmpty(failures);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

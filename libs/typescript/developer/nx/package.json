@@ -22,7 +22,7 @@
         "#/*.json": "./*.json"
     },
     "exports": {
-        "./delivery": "./delivery.ts",
+        "./deliver": "./deliver.ts",
         "./files": "./files.ts",
         "./inference": "./inference.ts",
         "./install": "./install.ts",
@@ -41,7 +41,7 @@
             "#/*.json": "./*.json"
         },
         "exports": {
-            "./delivery": "./dist/delivery.js",
+            "./deliver": "./dist/deliver.js",
             "./files": "./dist/files.js",
             "./inference": "./dist/inference.js",
             "./install": "./dist/install.js",

@@ -92,11 +92,11 @@ describe('nx-release-publish to the Blender extensions platform', () => {
         expect(log).toHaveBeenCalledWith(expect.stringMatching(/holds no extension marker_tools: its first version uploads by hand at https:\/\/extensions\.blender\.org\/submit\//u));
     });
 
-    it('refuses where the build it depends on wrote no archive, naming the outputs to run first', async ({ workspace, published }) => {
+    it('refuses where the build it depends on wrote no archive, naming the task', async ({ workspace, published }) => {
         const publish = await published(extension, ['tools', 'marker_tools-1.2.3.zip', 'blender_manifest.toml'], ['marker_tools@1.2.3']);
         workspace.remove('tools/marker_tools-1.2.3.zip');
 
-        await expect(publish()).rejects.toThrow(/^marker_tools:nx-release-publish unmatched input: \S+, outputs: tools\/\*\.zip, tasks: \S+$/u);
+        await expect(publish()).rejects.toThrow(/^marker_tools:nx-release-publish depends on \S+, which wrote no file its dependentTasksOutputFiles inputs match$/u);
     });
 });
 

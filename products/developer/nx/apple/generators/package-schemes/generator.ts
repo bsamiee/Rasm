@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { globAsync, readJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
-import { NxError, run } from '@rasm/nx/runtime';
+import { run } from '@rasm/nx/runtime';
 import { Array, Cache, Effect, Equal, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { Declared, MANIFEST, Tests } from '#/swift-package';
@@ -98,7 +98,7 @@ const respace = (listed: readonly Xml.Element[]) => (held: Xml.Element) => {
 const readTargets = (workspaceRoot: string) => (folder: string) => Effect.map(Declared.read(workspaceRoot, folder), Struct.get('targets'));
 
 const readPlan = Effect.fnUntraced(function* (tree: Tree, base: string, file: string) {
-    const { testTargets } = yield* Effect.try({ try: (): unknown => readJson(tree, file), catch: NxError.of({ _tag: 'Failed', step: 'read' }, file) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Plan)));
+    const { testTargets } = yield* Schema.decodeUnknownEffect(Plan)(yield* Effect.sync((): unknown => readJson(tree, file)));
     return testTargets.map(resolveTarget(base));
 });
 

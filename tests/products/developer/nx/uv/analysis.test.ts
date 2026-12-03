@@ -2,10 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-uv';
-import { NxError } from '@rasm/nx/runtime';
 import { refused } from '@rasm/testing/errors';
 import { shimmed, type Workspace } from '@rasm/testing/nx';
-import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { BUILT, it } from '#/fixtures';
 
@@ -104,9 +102,7 @@ describe('uv workspace metadata', () => {
 
         const graphed = workspace.graph({ createNodes });
 
-        await expect(graphed).rejects.toSatisfy(
-            refused(Schema.Struct({ ...NxError.fields, subject: Schema.String.check(Schema.isPattern(/^uv --color never workspace metadata /u)), reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(2), stderr: Schema.String.check(Schema.isPattern(/^error: Failed to parse: `?pyproject\.toml/u)) }) })),
-        );
+        await expect(graphed).rejects.toSatisfy(refused(/^uv --color never workspace metadata .*exited 2\nerror: Failed to parse: `?pyproject\.toml/u));
         await expect(graphed).rejects.toHaveProperty(['partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
     });
 });

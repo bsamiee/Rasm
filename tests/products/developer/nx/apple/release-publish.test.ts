@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execute } from '@rasm/nx-apple/executors/release-publish';
-import { outputs, pathed, it as workspaced } from '@rasm/testing/nx';
+import { pathed, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -92,6 +92,6 @@ printf '%s\n' '<rss />' > "$6"`,
 
         const published = execute({ exports: [{ archive: 'Relay/build/Relay/Relay.xcarchive' }] }, workspace.context(graph, 'Relay', 'nx-release-publish'));
 
-        await expect(published).rejects.toThrow(`Relay:nx-release-publish unmatched input: **/*, outputs: ${outputs(graph, 'Relay', 'pack--ditto').join(' ')}, tasks: Relay:pack--ditto`);
+        await expect(published).rejects.toThrow('Relay:nx-release-publish depends on Relay:pack--ditto, which wrote no file its dependentTasksOutputFiles inputs match');
     });
 });

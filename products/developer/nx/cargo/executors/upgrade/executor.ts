@@ -51,7 +51,6 @@ const execute = executor(Upgrade, function* ({ cwd: root, dryRun }, context) {
         onNonEmpty: (selected) => spawned(['cargo', 'upgrade', '--incompatible', 'allow', ...selected.flatMap((spec) => ['--package', spec]), ...words], shell),
     });
     yield* spawned(['cargo', 'update', ...words], shell);
-    return { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -19,7 +19,6 @@ vi.mock(import('node:process'), async (actual) => {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HELD = { data: { repository: { release: { tagName: 'clipper@1.2.4' } } } };
 const suite = (name: string) => JSON.stringify({ targets: { 'pack--playwright': { executor: 'nx:noop', outputs: [`{workspaceRoot}/.artifacts/playwright/${name}`] } } });
 const clipper = {
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["clipper", "suites/*"] }',
@@ -64,7 +63,7 @@ const Workflow = Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Struc
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('released', ({ workspace }) => async (files: Readonly<Record<string, string>>, tags: readonly string[]) => {
-        shimmed(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { printf '%s' '${JSON.stringify(HELD)}'; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
+        shimmed(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { echo ${tags.at(-1)}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
         const git = workspace.write({ '.gitignore': '.bin\n.artifacts\n*.yak\n*.txt\n', 'nx.json': JSON.stringify({ release: { projects: ['*'], projectsRelationship: 'independent' } }), ...files }).committed(...tags);
         return { graph: await workspace.graph({ createNodes }), git, recorded: (file: string) => (existsSync(join(workspace.root, file)) ? readFileSync(join(workspace.root, file), 'utf-8').trim().split('\n') : []) };
     });
@@ -76,7 +75,7 @@ describe('attach--gh', () => {
         await pack(await targetOptions(Package, graph, 'clipper', 'build--chrome'), workspace.context(graph, 'clipper', 'build--chrome'));
         await attach({}, workspace.context(graph, 'clipper', 'attach--gh'));
 
-        expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'clipper@1.2.4', '.artifacts/playwright/test-clipper/media/screenshot-copy.png', '.artifacts/playwright/test-clipper/media/small-promo-tile.png', 'clipper/clipper.zip', '--clobber']);
+        expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'clipper@1.2.4', '--clobber', '.artifacts/playwright/test-clipper/media/screenshot-copy.png', '.artifacts/playwright/test-clipper/media/small-promo-tile.png', 'clipper/clipper.zip']);
     });
 });
 

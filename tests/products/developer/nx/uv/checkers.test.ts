@@ -206,7 +206,13 @@ describe('checker targets', () => {
 
     it.for([
         { case: 'a mypy.ini appears in the folder refurb builds mypy from', project: 'library', target: 'check--refurb', files: workspaced(['refurb']), edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
-        { case: 'an edit to a member manifest, which ty reads through uv and no createNodes pattern matches', project: 'uv-tutorial', target: 'check--ty', files: workspaced(['ty']), edited: { 'proj/library/pyproject.toml': `${LIBRARY['proj/library/pyproject.toml']}\n[project.urls]\nSource = "https://example.invalid"\n` } },
+        {
+            case: 'an edit to a member manifest, which ty reads through uv and no createNodes pattern matches',
+            project: 'uv-tutorial',
+            target: 'check--ty',
+            files: workspaced(['ty']),
+            edited: { 'proj/library/pyproject.toml': `${LIBRARY['proj/library/pyproject.toml']}\n[project.urls]\nSource = "https://example.invalid"\n` },
+        },
         { case: 'an edit to a dependency of a workspace member its dependency group installs', project: 'library', target: 'test--pytest', files: { ...workspaced(['pytest>=8', 'helper'], ['helper']), ...WORDS, ...HELPER, ...TESTED }, edited: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' } },
     ])('changes the hash of $project:$target after $case', async ({ project, target, files, edited }, { workspace }) => {
         locked(workspace, files);

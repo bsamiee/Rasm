@@ -1,13 +1,13 @@
-import { Array, Effect, Option, pipe, Schema, Struct } from 'effect';
+import { Array, Config, Effect, Option, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { credentialed, forwarded, packaged, released } from '#/delivery';
-import { Dry, executor, spawned, Words } from '#/runtime';
+import { deliver } from '#/deliver';
+import { Dry, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Publish = Dry.mapFields(
     Struct.assign({
-        publish: Schema.NonEmptyArray(Schema.String).annotate({ description: "The tool's publish argument list, followed by each file of the target's dependentTasksOutputFiles input, none where the target states no such input" }),
+        publish: Schema.NonEmptyArray(Schema.String).annotate({ description: "The tool's publish argument list, followed by each file the target's dependentTasksOutputFiles inputs match" }),
         preview: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey).annotate({ description: "Arguments the tool's own dry run adds to publish, run under a dry run in place of publish; absent prints publish and runs nothing" }),
         credential: Schema.String.annotate({ description: "Environment variable holding the destination's credential, an OIDC token request for a registry's trusted publishing included, where it is unset or empty the run publishes nothing, names it, and succeeds" }),
         flag: Schema.optionalKey(Schema.String).annotate({ description: 'Argument the tool takes the credential under, for a tool reading no variable itself' }),
@@ -22,16 +22,14 @@ const Publish = Dry.mapFields(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ publish, preview, credential, flag, dryRun: dry, __unparsed__: words }, context) {
-    const [{ files }, held] = yield* Effect.all([packaged(context), credentialed(credential)]);
-    const command = pipe(publish, Array.appendAll(files), Array.appendAll(forwarded(words)));
-    const keyed = Option.getOrElse(Option.all([Option.fromUndefinedOr(flag), held]), Array.empty<string>);
-    const delivered = Option.match(dry ? Option.map(Option.fromUndefinedOr(preview), Array.prependAll(command)) : Option.as(held, Array.appendAll(command, keyed)), {
-        onNone: () => Effect.annotateLogs(Effect.logWithLevel(dry ? 'Info' : 'Warn')('skipped'), { command: CommandLine.display(command), dry, unset: dry ? [] : [credential] }),
-        onSome: (argv) => spawned(argv, { cwd: context.root, stdout: 'inherit', stderr: 'inherit' }),
+const execute = deliver(Publish, function* ({ publish, preview, credential, flag, dryRun, __unparsed__: words }, { files, root: cwd }) {
+    const [packed, token] = yield* Effect.all([files, Config.option(Config.String(credential))]);
+    const command = Array.appendAll(publish, [...packed, ...words]);
+    const added = dryRun ? Option.fromUndefinedOr(preview) : Option.map(token, (value): readonly string[] => (flag === undefined ? [] : [flag, value]));
+    yield* Option.match(added, {
+        onNone: () => Effect.annotateLogs(Effect.logWithLevel(dryRun ? 'Info' : 'Warn')('skipped'), { command: CommandLine.display(command), dryRun, unset: !dryRun && credential }),
+        onSome: (more) => spawned(Array.appendAll(command, more), { cwd, stdout: 'inherit', stderr: 'inherit' }),
     });
-    yield* dry ? delivered : Effect.when(delivered, Effect.map(released(context), Option.isSome));
-    return { success: true };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { normalizePath } from '@nx/devkit';
 import { inside, within } from '@rasm/nx/files';
 import { parsed, required } from '@rasm/nx/inference';
-import { NxError, request } from '@rasm/nx/runtime';
+import { request } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import type { parseSync } from 'vite';
@@ -34,11 +34,10 @@ const Inspected = Schema.Struct({ stated: Schema.Boolean, ...Struct.pick(Loaded.
 const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, outDir: string | undefined) {
     const at = join(workspaceRoot, file);
     const local = (to: string) => normalizePath(relative(workspaceRoot, to));
-    const unloaded = NxError.of({ _tag: 'Failed', step: 'vite load' }, file);
     const worker = (command: 'build' | 'serve') => Effect.sync(() => new Worker(WORKER, { workerData: { at, outDir, command } }));
-    const resolved = request(worker('build'), Loaded, unloaded);
+    const resolved = request(worker('build'), Loaded, file);
     const [resolution, vite] = yield* Effect.all([resolved, imported<{ readonly parseSync: typeof parseSync }>('vite', at)], { concurrency: 'unbounded' });
-    const serve = yield* request(worker('serve'), Inspected, unloaded).pipe(Effect.when(Effect.succeed(resolution.buildable && !resolution.served)), Effect.orElseSucceed(Option.none));
+    const serve = yield* request(worker('serve'), Inspected, file).pipe(Effect.when(Effect.succeed(resolution.buildable && !resolution.served)), Effect.orElseSucceed(Option.none));
     const resolutions = [resolution, ...Option.toArray(serve)];
     const loaded = Array.dedupe([file, ...resolutions.flatMap(({ dependencies }) => dependencies).map(local)]).filter(within);
     const { packages, installed } = yield* required([['vite', at], ...(yield* parsed(vite.parseSync, workspaceRoot, loaded))]);

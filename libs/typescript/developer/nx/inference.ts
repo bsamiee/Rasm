@@ -32,7 +32,6 @@ import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-contex
 import collection from '#/executors.json' with { type: 'json' };
 import { inside, within } from '#/files';
 import plugin from '#/package.json' with { type: 'json' };
-import { NxError } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -153,7 +152,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     readonly name: string;
     readonly modules: readonly string[];
     readonly options?: unknown;
-    readonly extra?: (entry: C, root: string) => Effect.Effect<readonly string[], X | NxError>;
+    readonly extra?: (entry: C, root: string) => Effect.Effect<readonly string[], X>;
     readonly steady?: () => unknown;
     readonly keep?: (entry: C) => boolean;
     readonly depth?: number;
@@ -176,14 +175,12 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
                 onEmpty: () => Effect.succeed(new Map<C, string>()),
                 onNonEmpty: (held) =>
                     Effect.map(
-                        Effect.tryPromise({
-                            try: () =>
-                                hashMultiGlobWithWorkspaceContext(
-                                    root,
-                                    held.map(({ sources }) => [...sources]),
-                                ),
-                            catch: NxError.of({ _tag: 'Failed', step: 'hash' }, root),
-                        }),
+                        Effect.promise(() =>
+                            hashMultiGlobWithWorkspaceContext(
+                                root,
+                                held.map(({ sources }) => [...sources]),
+                            ),
+                        ),
                         (hashes) => new Map(Array.zip(held, hashes)),
                     ),
             },
@@ -203,7 +200,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
             return entry;
         });
     const sorted = ([key, entry]: readonly [string, Option.Option<C & { readonly stamp: string }>]) => Option.match(entry, { onNone: () => Result.fail(key), onSome: (hit) => Result.succeed([key, Result.succeed(hit)] as const) });
-    const renewed = <F>([key, result]: readonly [string, Result.Result<C, F>]): Effect.Effect<Result.Result<C & { readonly stamp: string }, F>, X | NxError> => Result.match(result, { onFailure: (failure) => Effect.succeed(Result.fail(failure)), onSuccess: flow(store(key), Effect.map(Result.succeed)) });
+    const renewed = <F>([key, result]: readonly [string, Result.Result<C, F>]): Effect.Effect<Result.Result<C & { readonly stamp: string }, F>, X> => Result.match(result, { onFailure: (failure) => Effect.succeed(Result.fail(failure)), onSuccess: flow(store(key), Effect.map(Result.succeed)) });
     const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) =>
         sourced(cached(key)).pipe(
             Effect.flatMap((hashed) => held(hashed)(key)),

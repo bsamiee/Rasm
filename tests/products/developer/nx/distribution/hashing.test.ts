@@ -34,7 +34,8 @@ describe('task hashes', () => {
         { project: 'com.example.panel', target: 'build--uxp', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: true },
         { project: 'marker_tools', target: 'build--blender', edited: { 'uv.lock': 'version = 2\n' }, changes: true },
         {
-            project: 'marker', target: 'build',
+            project: 'marker',
+            target: 'build',
             base: {
                 'package.json': '{ "name": "repo", "private": true, "workspaces": ["rhino"] }',
                 'rhino/manifest.yml': 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n',

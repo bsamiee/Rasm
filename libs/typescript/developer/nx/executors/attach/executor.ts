@@ -1,7 +1,7 @@
-import { Effect, Option, Record, Schema, Struct } from 'effect';
+import { Effect, Option, Record, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { forwarded, packaged, released } from '#/delivery';
-import { Dry, executor, spawned, Words } from '#/runtime';
+import { deliver } from '#/deliver';
+import { Dry, spawned, Words } from '#/runtime';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -9,9 +9,6 @@ const QUERY = 'query($owner: String!, $name: String!, $tag: String!) { repositor
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Held = Schema.fromJsonString(Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Schema.Struct({ tagName: Schema.String })) }) }) })).annotate({
-    description: "The release GitHub's GraphQL API holds for one tag of the repository gh resolves from the working directory, null where the tag has none",
-});
 const Attach = Dry.mapFields(Struct.assign({ __unparsed__: Words })).annotate({
     title: 'Attach',
     description:
@@ -20,15 +17,12 @@ const Attach = Dry.mapFields(Struct.assign({ __unparsed__: Words })).annotate({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Attach, function* ({ dryRun: dry, __unparsed__: words }, context) {
-    const [{ files }, tag] = yield* Effect.all([packaged(context), Effect.map(released(context), Option.map(Struct.get('tag')))]);
-    const commands = (at: string) => ({ upload: ['gh', 'release', 'upload', at, ...files, '--clobber', ...forwarded(words)], create: ['gh', 'release', 'create', at, '--verify-tag', ...files, ...forwarded(words)] }) as const;
-    const attached = Effect.fnUntraced(function* (at: string) {
-        const { data } = yield* Effect.flatMap(spawned(['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${at}`, '-f', `query=${QUERY}`], { cwd: context.root }), Schema.decodeEffect(Held));
-        return yield* spawned(data.repository.release === null ? commands(at).create : commands(at).upload, { cwd: context.root });
-    });
-    yield* dry ? Effect.annotateLogs(Effect.logInfo('skipped'), { ...Record.map(commands(Option.getOrElse(tag, () => '<tag>')), (argv) => CommandLine.display(argv)), dry }) : tag.pipe(Option.map(attached), Effect.transposeOption);
-    return { success: true };
+const execute = deliver(Attach, function* ({ dryRun, __unparsed__: words }, { files, root: cwd, tag }) {
+    const packed = yield* files;
+    const name = Option.match(tag, { onNone: () => '<tag>', onSome: Struct.get('tag') });
+    const commands = Record.map({ upload: '--clobber', create: '--verify-tag' }, (flag, verb) => ['gh', 'release', verb, name, flag, ...packed, ...words] as const);
+    const release = spawned(['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${name}`, '-f', `query=${QUERY}`, '--jq', '.data.repository.release.tagName'], { cwd });
+    yield* dryRun ? Effect.annotateLogs(Effect.logInfo('skipped'), { ...Record.map(commands, (argv) => CommandLine.display(argv)), dryRun }) : Effect.flatMap(release, (held) => spawned(held.trim() === name ? commands.upload : commands.create, { cwd }));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

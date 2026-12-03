@@ -44,8 +44,8 @@ describe('run install', () => {
             writeFileSync(join(contents, 'Viewer'), 'old');
         }
 
-        const { success } = await execute({ runs: [['sh', '-c', ARCHIVED, contents], ...(failing ? [['false']] : [])], applications: ['Viewer.app'] }, workspace.context(VIEWER, 'Viewer', 'install--xcodebuild'));
+        const [{ status }] = await Promise.allSettled([execute({ runs: [['sh', '-c', ARCHIVED, contents], ...(failing ? [['false']] : [])], applications: ['Viewer.app'] }, workspace.context(VIEWER, 'Viewer', 'install--xcodebuild'))]);
 
-        expect({ success, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ success: !failing, executable });
+        expect({ status, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ status: failing ? 'rejected' : 'fulfilled', executable });
     });
 });

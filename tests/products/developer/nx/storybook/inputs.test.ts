@@ -142,7 +142,7 @@ describe('loading the main config across graph passes', () => {
     it('refuses a main config that throws, naming the config', async ({ workspace }) => {
         const graphed = workspace.write({ 'apps/site/.storybook/main.ts': "throw new Error('main refused');\n" }).graph({ createNodes });
 
-        await expect(graphed).rejects.toSatisfy(refused(/^apps\/site\/\.storybook\/main\.ts failed step: storybook load/u));
+        await expect(graphed).rejects.toSatisfy(refused(/^apps\/site\/\.storybook\/main\.ts: its process ends before it answers/u));
     });
 
     it('reads an edited main config again in the same process', async ({ workspace }) => {

@@ -3,13 +3,12 @@ import { constants, openAsBlob } from 'node:fs';
 import { basename, dirname, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
-import { escapeGlob, type ExecutorContext, type ProjectGraphProjectNode } from '@nx/devkit';
+import { escapeGlob } from '@nx/devkit';
 import { createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
-import { packaged } from '@rasm/nx/delivery';
 import { globbed, inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
 import { install } from '@rasm/nx/install';
-import { type Folder, line, spawned } from '@rasm/nx/runtime';
+import { type executor, type Folder, line, spawned } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
@@ -249,16 +248,15 @@ const stated = (host: Host, at: string, text: string, file: string, names: reado
         }),
     );
 
-const built = Effect.fnUntraced(function* (context: ExecutorContext, node: ProjectGraphProjectNode, sdks: readonly (typeof Folder.Type)[]) {
+const built = Effect.fnUntraced(function* ({ files, project, projectGraph, root }: Parameters<Parameters<typeof executor>[1]>[1], sdks: readonly (typeof Folder.Type)[]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const { project, target, outputs, files: packed } = yield* packaged(context);
-    const placed = { sdks: Array.getSomes(sdks), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
-    const files = packed.map((file) => path.join(context.root, file));
-    const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);
-    const owners = createProjectRootMappings(context.projectGraph.nodes);
-    const sources = Array.isReadonlyArrayNonEmpty(outputs) ? files : (yield* globbed(context.root, [posix.join(escapeGlob(node.data.root), '**')])).filter((file) => findProjectForPath(file, owners) === project).map((file) => path.join(context.root, file));
+    const written = (yield* files).map((file) => path.join(root, file));
+    const placed = { sdks: Array.getSomes(sdks), os: Array.filterMap(project.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
+    const rows = HOSTS.filter(({ technology }) => project.data.metadata?.technologies?.includes(technology) === true);
+    const owners = createProjectRootMappings(projectGraph.nodes);
+    const sources = Array.isReadonlyArrayNonEmpty(written) ? written : (yield* globbed(root, [posix.join(escapeGlob(project.data.root), '**')])).filter((file) => findProjectForPath(file, owners) === project.name).map((file) => path.join(root, file));
     const packages = yield* Effect.filterMapEffect(
-        Array.cartesian(files, rows).filter(([file, { archive }]) => archive !== undefined && file.endsWith(archive)),
+        Array.cartesian(written, rows).filter(([file, { archive }]) => archive !== undefined && file.endsWith(archive)),
         ([file, host]) => Effect.flatMap(entry(file, Glob.make(`{,*/}${host.manifest}`)), Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), [], placed) })),
     );
     const under = (folder: string) => sources.filter(inside(folder)).map((other) => path.relative(folder, other));
@@ -268,7 +266,7 @@ const built = Effect.fnUntraced(function* (context: ExecutorContext, node: Proje
         ),
         ({ host, file, folder }) => Effect.flatMap(fs.readFileString(file), (text) => stated(host, folder, text, file, under(folder), placed)),
     );
-    return { project, target, outputs, packages, folders };
+    return { packages, folders };
 });
 
 // --- [HOSTS] ---------------------------------------------------------------------------
