@@ -346,6 +346,9 @@
         },
         {
             "path": "./products/developer/nx/workspace"
+        },
+        {
+            "path": "./tests/products/developer/nx/graph"
         }
     ]
 }
