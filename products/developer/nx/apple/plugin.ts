@@ -1,11 +1,11 @@
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, hashFile } from '@nx/devkit/internal';
 import { globbed, inside, within } from '@rasm/nx/files';
 import { aggregated, anchored, caching, inferring, joined, linking } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Option, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import which from 'which';
 import { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, Shipped, sources, swift } from '#/swift-package';
@@ -153,20 +153,21 @@ const assemble = Effect.fnUntraced(function* (
         ),
     );
     const covered = new Map([...owning].flatMap(([swiftPackage, container]) => Array.fromNullishOr(xcode.get(container)).map((part) => [swiftPackage, part] as const)));
-    const parts: readonly Part[] = [...packages.flatMap((swiftPackage) => packageParts(options, swiftPackage, described, covered)), ...xcode.values()];
+    const inferred = [...packages.flatMap((swiftPackage) => packageParts(options, swiftPackage, described, covered)), ...xcode.values()];
+    const parts = inferred.map(({ tools, ...part }): Part => ({ ...part, tools: pipe(tools, Record.map(Record.map((target: TargetConfiguration) => ({ ...target, metadata: { technologies: [part.technology], ...target.metadata } })))) }));
     const [settled, conflicts] = Record.partition(Array.groupBy(parts, Struct.get('root')), (group) => (new Set(group.map(Struct.get('name'))).size > 1 ? Result.fail(group) : Result.succeed(group)));
     const merged = Record.collect(settled, (root, group) => {
-        const { name, file, technologies } = Array.headNonEmpty(group);
+        const { name, file, technology } = Array.headNonEmpty(group);
         const release = Array.findFirst(group, (part) => Option.fromUndefinedOr(part.release));
         const project: ProjectConfiguration = {
             root,
             name,
-            metadata: { technologies: Array.dedupe(group.flatMap((part) => part.technologies)) },
+            metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))) },
             tags: [...Option.toArray(Option.as(release, 'release')), `os:${HOST}`],
             ...Option.getOrUndefined(Option.bindTo(release, 'release')),
             targets: Record.getSomes({ 'nx-release-publish': Array.findFirst(group, (part) => Option.fromUndefinedOr(part.published)) }),
         };
-        return { file, technology: Array.headNonEmpty(technologies), project, tools: Array.map(group, (part) => part.tools).reduce(joined) };
+        return { file, technology, project, tools: Array.map(group, Struct.get('tools')).reduce(joined) };
     });
     return {
         projects: merged,

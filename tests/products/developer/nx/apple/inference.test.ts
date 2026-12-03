@@ -4,6 +4,8 @@ import { machine } from 'node:os';
 import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
+import { execute as installing } from '@rasm/nx-apple/executors/install';
+import { execute as install } from '@rasm/nx-apple/executors/install-application';
 import { execute } from '@rasm/nx-apple/executors/run';
 import { it as nx, outputs, targetOptions, taskGraph, unportable, type Workspace } from '@rasm/testing/nx';
 import { Array, Effect, Function, Option, Predicate, Record, Schema } from 'effect';
@@ -213,11 +215,13 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         expect({ success, declared: declared.length, missing: declared.filter((output) => !existsSync(join(workspace.root, output))), files: workspace.files('tmp', 'packages/signer/.build') }).toStrictEqual({ success: true, declared: 1, missing: [], files: before });
     });
 
-    it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', ({ fixture: { graph } }) => {
+    it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ fixture: { graph } }) => {
+        const { product, sign } = await targetOptions(installing.options, graph, 'Signer', 'install--swift-package');
         const signer = graph.nodes['Signer']?.data;
 
-        expect({ install: signer?.targets?.['install--swift-package']?.options as unknown, packHashesPlist: signer?.targets?.['pack--ditto']?.inputs?.includes('{workspaceRoot}/packages/signer/Sources/Signer/Info.plist'), version: signer?.release?.version?.versionActionsOptions }).toStrictEqual({
-            install: { package: 'packages/signer', product: 'signer-cli', entitlements: 'packages/signer/Sources/Signer/Signer.entitlements' },
+        expect({ product, entitled: sign.includes('packages/signer/Sources/Signer/Signer.entitlements'), packHashesPlist: signer?.targets?.['pack--ditto']?.inputs?.includes('{workspaceRoot}/packages/signer/Sources/Signer/Info.plist'), version: signer?.release?.version?.versionActionsOptions }).toStrictEqual({
+            product: 'signer-cli',
+            entitled: true,
             packHashesPlist: true,
             version: { manifest: 'Sources/Signer/Info.plist' },
         });
@@ -289,20 +293,20 @@ describe('Xcode projects and their shared schemes', () => {
     });
 
     it('archives the application its install command installs at /Applications/Viewer.app below its DSTROOT, as xcodebuild resolves that command', async ({ fixture: { graph, workspace } }) => {
-        const { runs } = await targetOptions(execute.options, graph, 'Viewer', 'install--xcodebuild');
-        const [tool, ...install] = runs[0] ?? [];
+        const { runs } = await targetOptions(install.options, graph, 'Viewer', 'install--xcodebuild');
+        const [tool, ...archive] = runs[0] ?? [];
 
-        expect({ invocations: runs.length, tool, landed: settings(workspace, install).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
+        expect({ invocations: runs.length, tool, landed: settings(workspace, archive).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
     });
 
-    it('installs the application through the run executor into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ fixture: { root, graph, workspace }, onTestFinished }) => {
+    it('installs the application into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ fixture: { root, graph, workspace }, onTestFinished }) => {
         const applications = join(root, 'installed');
         vi.stubEnv('CFFIXED_USER_HOME', root);
         onTestFinished(() => {
             vi.unstubAllEnvs();
         });
 
-        const { success } = await workspace.execute(execute, graph, 'Viewer', 'install--xcodebuild', undefined, { __unparsed__: [`LOCAL_APPS_DIR=${applications}`] });
+        const { success } = await workspace.execute(install, graph, 'Viewer', 'install--xcodebuild', undefined, { __unparsed__: [`LOCAL_APPS_DIR=${applications}`] });
 
         const ledger = join(root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist');
         const approved = ['kScreenCaptureApprovalLastAlerted', 'kScreenCapturePrivacyHintDate'].map((field) => execFileSync(...workspace.spawned('plutil', ['-extract', `example\\.fixture\\.viewer.${field}`, 'raw', '-o', '-', ledger], { encoding: 'utf-8' })).trim());
@@ -396,7 +400,7 @@ describe('a package a workspace scheme lists', () => {
             Tool: ['attach', 'attach--gh', 'clean', 'clean--swift-package', 'install', 'install--swift-package', 'pack', 'pack--ditto'],
             Core: [],
         });
-        expect(graph.nodes['Tool']?.data.targets?.['clean--swift-package']).toHaveProperty('options', { commands: [], cwd: '.', targets: ['pack--ditto'] });
+        expect(graph.nodes['Tool']?.data.targets?.['clean--swift-package']).toHaveProperty('options', { targets: ['pack--ditto'] });
     });
 
     it('places the package in one project named after the scheme building it at the workspace folder, holding its own targets, the edges of its test targets, and its manifest and pins as inputs, so no project sits at the workspace root', ({ fixture: { graph } }) => {

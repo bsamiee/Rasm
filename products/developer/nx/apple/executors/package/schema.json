@@ -11,9 +11,6 @@
                     "archive": {
                         "type": "string"
                     },
-                    "folder": {
-                        "type": "string"
-                    },
                     "run": {
                         "type": "array",
                         "minItems": 1,
@@ -28,7 +25,7 @@
                         }
                     }
                 },
-                "required": ["archive", "folder", "run"],
+                "required": ["archive", "run"],
                 "additionalProperties": true
             }
         },
@@ -37,25 +34,41 @@
             "items": {
                 "type": "object",
                 "properties": {
-                    "package": {
-                        "type": "string"
+                    "run": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "The swift build invocation that writes the executable",
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
                     },
-                    "product": {
-                        "type": "string"
+                    "executable": {
+                        "type": "string",
+                        "description": "File the invocation writes"
+                    },
+                    "sign": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "The codesign invocation that takes --sign <identity> and the file it signs",
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
                     },
                     "folder": {
                         "type": "string"
-                    },
-                    "bin": {
-                        "type": "string",
-                        "description": "Release bin folder swift build --show-bin-path names for the package"
-                    },
-                    "entitlements": {
-                        "type": "string",
-                        "description": "Entitlements file <module>.entitlements among the sources of the module the product builds, signed into the product where present"
                     }
                 },
-                "required": ["package", "product", "folder", "bin"],
+                "required": ["run", "executable", "sign", "folder"],
                 "additionalProperties": true
             }
         },

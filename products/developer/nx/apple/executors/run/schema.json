@@ -19,59 +19,12 @@
                 }
             }
         },
-        "applications": {
-            "type": "array",
-            "description": "Bundle names of the applications the invocations archive, each invocation taking -archivePath <n>.xcarchive in a temporary folder, once every invocation succeeds each bundle under an archive's Products copied beside its path below / and exchanged with the bundle installed there by one rename, or two where the volume exchanges none, so a failed invocation leaves the installed bundle untouched, then each one holding Contents/Library/LaunchAgents launched once more with open -n -g -j -W, behind the user's windows, so its SMAppService registration replaces the agents still running the build it swapped out, and one whose Contents/MacOS holds the executable of a running process named in the last line as needing a relaunch",
-            "items": {
-                "type": "string"
-            }
-        },
         "results": {
             "type": "array",
             "description": "Result bundle paths, each removed before the first invocation runs, as xcodebuild refuses a result bundle path that exists, the invocation at a path's index writing its bundle through -resultBundlePath into a temporary folder that every bundle leaves for its path once the last invocation ends, as xcodebuild resolves the package graph again at each write under the root of a package it tests and invalidates the test bundles it runs",
             "items": {
                 "type": "string"
             }
-        },
-        "built": {
-            "type": "array",
-            "description": "Invocations printing xcodebuild -showBuildSettings -json for the runs, whose rows of an application that installs name the bundle at TARGET_BUILD_DIR the swap takes in place of an archive, and its INSTALL_PATH, and are approved as approved rows are, the runs taking no -archivePath, as an archive strips its products and leaves out the object files a Debug binary's debug map names",
-            "items": {
-                "type": "array",
-                "minItems": 1,
-                "items": [
-                    {
-                        "type": "string"
-                    }
-                ],
-                "additionalItems": {
-                    "type": "string"
-                }
-            }
-        },
-        "approved": {
-            "type": "array",
-            "description": "Invocations printing xcodebuild -showBuildSettings -json for the archived runs, run once every invocation succeeds, whose rows of an application that installs write its PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME the row states, both alert dates at 4000-01-01, before the swap, a running replayd signaled to read it where an approval under the HOME of this process moved, so the application's first screen capture raises no alert",
-            "items": {
-                "type": "array",
-                "minItems": 1,
-                "items": [
-                    {
-                        "type": "string"
-                    }
-                ],
-                "additionalItems": {
-                    "type": "string"
-                }
-            }
-        },
-        "symbols": {
-            "type": "string",
-            "description": "Folder each swapped application's dSYM is copied into from its archive's dSYMs folder where the archive holds one, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it"
-        },
-        "dryRun": {
-            "type": "boolean",
-            "description": "Prints each invocation and runs none"
         },
         "__unparsed__": {
             "type": "array",

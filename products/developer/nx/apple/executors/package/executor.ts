@@ -1,75 +1,60 @@
-import { join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Config, Effect, FileSystem, Option, Path, Schema, Stream } from 'effect';
-import { invoke } from '#/executors/run/executor';
-import { NOTARY, SIGNED, SWIFTPM } from '#/targets';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Package = Schema.Struct({
-    exports: Schema.Array(Schema.Struct({ archive: Schema.String, folder: Schema.String, run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The xcodebuild archive invocation that writes the archive' }) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    products: Schema.Array(
-        Schema.Struct({
-            package: Schema.String,
-            product: Schema.String,
-            folder: Schema.String,
-            bin: Schema.String.annotate({ description: 'Release bin folder swift build --show-bin-path names for the package' }),
-            entitlements: Schema.optionalKey(Schema.String).annotate({ description: 'Entitlements file <module>.entitlements among the sources of the module the product builds, signed into the product where present' }),
-        }),
-    ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    __unparsed__: Words,
-}).annotate({
-    title: 'Package',
-    description: `Archives each app with its xcodebuild invocation and builds each SwiftPM executable product in release, signing each product under the ${SIGNED.development} identity with the hardened runtime, then zips each under its bundle or product name with ditto; where ${NOTARY.key}, ${NOTARY.keyId}, and ${NOTARY.issuer} are set, exports each archive under the ${SIGNED.distribution} identity into a disk image in place of the zip, signs it, notarizes it with that App Store Connect key, and staples the ticket, and signs each product under that identity with a secure timestamp and notarizes its zip`,
-});
-class Application extends Schema.Struct({ ApplicationPath: Schema.String }).pipe(Schema.fromJsonString, Schema.Opaque<Application>()) {
-    static readonly read = (root: string, archive: string) => Effect.flatMap(spawned(['plutil', '-extract', 'ApplicationProperties', 'json', '-o', '-', join(archive, 'Info.plist')], { cwd: root }), Schema.decodeEffect(Application));
-}
+import { Config, Effect, FileSystem, Option, Schema, Struct } from 'effect';
+import { execute as run } from '#/executors/run/executor';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Package, function* ({ exports, products, __unparsed__: words }, context) {
-    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    yield* Effect.forEach(exports, (exported) => invoke(exported.run, { cwd: context.root }), { discard: true });
-    const applications = yield* Effect.forEach(exports, ({ archive }) => Application.read(context.root, archive));
-    const staging = yield* fs.makeTempDirectoryScoped();
-    const [settings, key] = [path.join(staging, 'ExportOptions.plist'), path.join(staging, 'AuthKey.p8')];
-    const notary = yield* Config.option(Config.all([Config.String(NOTARY.key), Config.String(NOTARY.keyId), Config.String(NOTARY.issuer)]));
-    yield* Effect.transposeOption(Option.map(notary, ([secret]) => Effect.all([spawned(['plutil', '-convert', 'xml1', '-o', settings, '-'], { cwd: context.root, stdin: Stream.encodeText(Stream.make('{"method":"developer-id"}')) }), fs.writeFileString(key, secret, { mode: 0o600 })])));
-    const archived = Array.zip(exports, applications).flatMap(([{ archive, folder }, { ApplicationPath }]): readonly (readonly [string, ...string[]])[] => {
-        const [bundle, name] = [path.basename(ApplicationPath), path.basename(ApplicationPath, path.extname(ApplicationPath))];
-        const [volume, image, zip] = [path.join(staging, name), path.join(folder, `${name}.dmg`), path.join(folder, `${name}.zip`)];
-        return Option.match(notary, {
-            onNone: () => [
-                ['rm', '-f', image],
-                ['ditto', '-c', '-k', '--keepParent', path.join(archive, 'Products', ApplicationPath), zip, ...words],
-            ],
-            onSome: ([, id, issuer]) => [
-                ['rm', '-f', image, zip],
+const execute = executor(
+    Schema.Struct({
+        exports: Schema.Struct({ archive: Schema.String, run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The xcodebuild archive invocation that writes the archive' }) }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        products: Schema.Struct({
+            run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The swift build invocation that writes the executable' }),
+            executable: Schema.String.annotate({ description: 'File the invocation writes' }),
+            sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The codesign invocation that takes --sign <identity> and the file it signs' }),
+            folder: Schema.String,
+        }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        __unparsed__: Words,
+    }).annotate({
+        title: 'Package',
+        description:
+            'Archives each app with its xcodebuild invocation and builds each SwiftPM executable product in release, signing each product under the Apple Development identity with the hardened runtime, then zips each under its bundle or product name with ditto; where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set, exports each archive under the Developer ID Application identity into a disk image in place of the zip, signs it, notarizes it with that App Store Connect key, and staples the ticket, and signs each product under that identity with a secure timestamp and notarizes its zip',
+    }),
+    function* ({ exports, products, __unparsed__: words }, context) {
+        const fs = yield* FileSystem.FileSystem;
+        const staging = yield* fs.makeTempDirectoryScoped();
+        const [settings, key] = [join(staging, 'ExportOptions.plist'), join(staging, 'AuthKey.p8')];
+        const notary = yield* Config.all([Config.String('ASC_API_KEY_P8'), Config.String('ASC_API_KEY_ID'), Config.String('ASC_API_ISSUER_ID')]).pipe(Config.option, Effect.map(Option.toArray));
+        yield* fs.writeFileString(settings, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>');
+        yield* Effect.forEach(notary, ([secret]) => fs.writeFileString(key, secret, { mode: 0o600 }), { discard: true });
+        const submits = notary.map(([, id, issuer]) => ['xcrun', 'notarytool', 'submit', '--wait', '--key', key, '--key-id', id, '--issuer', issuer]);
+        yield* Effect.promise(() => run({ runs: exports.map(Struct.get('run')) }, context));
+        const applications = yield* Effect.forEach(exports, ({ archive }) => Effect.map(spawned(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archive, 'Info.plist')], { cwd: context.root }), (application) => ({ archive, application })));
+        const archived = applications.flatMap(({ archive, application }) => {
+            const [folder, bundle, name] = [dirname(archive), basename(application), basename(application, extname(application))];
+            const [volume, image, zip] = [join(staging, name), join(folder, `${name}.dmg`), join(folder, `${name}.zip`)];
+            const zipped = submits.length > 0 ? ['rm', '-f', zip] : ['ditto', '-c', '-k', '--keepParent', join(archive, 'Products', application), zip, ...words];
+            const imaged = submits.flatMap((submit) => [
                 ['xcodebuild', '-exportArchive', '-archivePath', archive, '-exportPath', folder, '-exportOptionsPlist', settings],
-                ['ditto', path.join(folder, bundle), path.join(volume, bundle)],
+                ['ditto', join(folder, bundle), join(volume, bundle)],
                 ['ln', '-s', '/Applications', volume],
                 ['diskutil', 'image', 'create', 'from', '--volumeName', name, volume, image],
-                ['codesign', '--sign', SIGNED.distribution, '--timestamp', image],
-                ['xcrun', 'notarytool', 'submit', image, '--wait', '--key', key, '--key-id', id, '--issuer', issuer],
+                ['codesign', '--sign', 'Developer ID Application', '--timestamp', image],
+                [...submit, image],
                 ['xcrun', 'stapler', 'staple', image],
                 ['syspolicy_check', 'distribution', image],
-            ],
+            ]);
+            return [['rm', '-f', image], zipped, ...imaged];
         });
-    });
-    const built = products.flatMap(({ package: root, product, folder, bin, entitlements }): readonly (readonly [string, ...string[]])[] => {
-        const [signed, zip] = [path.join(staging, product), path.join(folder, `${product}.zip`)];
-        return [
-            ['swift', 'build', '--package-path', root, '--configuration', 'release', '--product', product, ...SWIFTPM],
-            ['ditto', path.join(bin, product), signed],
-            ['codesign', '--force', '--options', 'runtime', ...(entitlements === undefined ? [] : ['--entitlements', entitlements]), ...Option.match(notary, { onNone: () => ['--sign', SIGNED.development], onSome: () => ['--sign', SIGNED.distribution, '--timestamp'] }), signed],
-            ['ditto', '-c', '-k', signed, zip, ...words],
-            ...Option.match(notary, { onNone: () => [], onSome: ([, id, issuer]) => [['xcrun', 'notarytool', 'submit', zip, '--wait', '--key', key, '--key-id', id, '--issuer', issuer] as const] }),
-        ];
-    });
-    yield* Effect.forEach([...archived, ...built], (argv) => invoke(argv, { cwd: context.root }), { discard: true });
-});
+        const identity = submits.length > 0 ? ['Developer ID Application', '--timestamp'] : ['Apple Development'];
+        const built = products.flatMap(({ run: build, executable, sign, folder }) => {
+            const [signed, zip] = [join(staging, basename(executable)), join(folder, `${basename(executable)}.zip`)];
+            return [build, ['ditto', executable, signed], [...sign, '--sign', ...identity, signed], ['ditto', '-c', '-k', signed, zip, ...words], ...submits.map((submit) => [...submit, zip])];
+        });
+        yield* Effect.promise(() => run({ runs: [...archived, ...built] }, context));
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Application, execute };
+export { execute };

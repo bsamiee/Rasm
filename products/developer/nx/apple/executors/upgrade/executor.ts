@@ -1,66 +1,53 @@
+import { join } from 'node:path';
 import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
-import { Array, Cause, Console, DateTime, Effect, FileSystem, Option, Path, Result, Schema, SemVer, Struct } from 'effect';
-import { invoke } from '#/executors/run/executor';
-import { Declared, MANIFEST } from '#/swift-package';
+import { Array, Cause, Console, DateTime, Effect, FileSystem, Option, Schema, SemVer } from 'effect';
+import { execute as run } from '#/executors/run/executor';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Upgrade = Schema.Struct({
-    ...Dry.fields,
-    package: Schema.String.annotate({ description: 'Package folder the plugin infers, passed as --package-path' }),
-}).annotate({
-    title: 'Upgrade',
-    description:
-        "Moves the lower bound of each remote requirement of Package.swift whose range ends at the next major, the range from: states, to the highest semver tag git ls-remote lists for its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update",
-});
-const Published = Schema.Array(Schema.Tuple([Schema.String, Schema.DateTimeUtcFromString]));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const dated = Effect.fnUntraced(function* (url: string, tags: Array.NonEmptyReadonlyArray<string>, cwd: string) {
-    const bare = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-    yield* spawned(['git', 'init', '--quiet', '--bare', bare], { cwd });
-    yield* spawned(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, ...tags.map((tag) => `refs/tags/${tag}:refs/tags/${tag}`)], { cwd });
-    const listed = yield* spawned(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd });
-    return new Map(yield* Schema.decodeUnknownEffect(Published)(Array.map(listed.trim().split('\n'), (line) => line.split('\t'))));
-}, Effect.scoped);
-
-const upgraded = Effect.fnUntraced(function* (requirement: { readonly url: string; readonly lowerBound: SemVer.SemVer; readonly upperBound: SemVer.SemVer }, cwd: string) {
-    const { url, lowerBound } = requirement;
-    const listed = yield* spawned(['git', 'ls-remote', '--tags', '--refs', url], { cwd });
-    const tags = Array.filterMap(listed.matchAll(/refs\/tags\/(?<tag>\S+)$/gmu), ([, tag = '']) => Result.map(SemVer.parse(tag.replace(/^v/u, '')), (version) => ({ tag, version })));
-    const current = tags.filter(({ version }) => SemVer.equals(version, lowerBound));
-    const later = tags.filter(({ version }) => SemVer.isGreaterThan(version, lowerBound));
-    const published = yield* Array.isReadonlyArrayNonEmpty(later) ? dated(url, Array.map(Array.appendAll(later, current), Struct.get('tag')), cwd) : Effect.succeed(new Map<string, DateTime.Utc>());
-    const dates = [...later, ...current].flatMap((held) => Array.fromNullishOr(published.get(held.tag)).map((at) => ({ ...held, published: at })));
-    return Option.map(newest(lowerBound, dates), (head) => ({ ...requirement, head }));
-});
+const Tag = Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ package: root, dryRun: dry }, context) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const file = path.join(context.root, root, MANIFEST);
-    const { dependencies } = yield* Declared.read(context.root, root);
-    const requirements = dependencies
-        .flatMap(Struct.get('sourceControl'))
-        .flatMap(({ location, requirement }) => Array.cartesianWith(location.remote, requirement.range, ({ urlString }, range) => ({ url: urlString, ...range })))
-        .filter(({ lowerBound, upperBound }) => SemVer.equals(upperBound, lowerBound.pipe(SemVer.release, SemVer.bumpMajor)));
-    const moves = Array.getSomes(yield* Effect.forEach(requirements, (requirement) => upgraded(requirement, context.root), { concurrency: 'unbounded' }));
-    const source = yield* fs.readFileString(file);
-    const rewritten = yield* Effect.reduce(
-        moves,
-        () => source,
-        (text, { url, lowerBound, head }) => {
-            const bound = new RegExp(`(?<call>${RegExp.escape(JSON.stringify(url))}[^)]*?)${RegExp.escape(JSON.stringify(SemVer.format(lowerBound)))}`, 'u');
-            return bound.test(text) ? Effect.succeed(text.replace(bound, (_, call: string) => `${call}${JSON.stringify(SemVer.format(head.version))}`)) : new Cause.UnknownError(url, `${file} states no "${SemVer.format(lowerBound)}" lower bound inside the .package call naming "${url}"`);
-        },
-    );
-    yield* Effect.forEach(moves, ({ url, lowerBound, head }) => Console.log(`${url} ${SemVer.format(lowerBound)} -> ${SemVer.format(head.version)} (tag ${head.tag}, published ${DateTime.formatIso(head.published)}) in ${file}`), { discard: true });
-    yield* dry || moves.length === 0 ? Effect.void : fs.writeFileString(file, rewritten);
-    yield* invoke(['swift', 'package', '--package-path', root, 'update', ...(dry ? ['--dry-run'] : [])], { cwd: context.root });
-});
+const execute = executor(
+    Schema.Struct({
+        ...Dry.fields,
+        package: Schema.String.annotate({ description: 'Package folder the plugin infers, passed as --package-path' }),
+        requirements: Schema.Array(Schema.Struct({ url: Schema.String, from: Schema.SemVerFromString })).annotate({ description: 'Remote requirements of Package.swift whose range ends at the next major, the range from: states' }),
+    }).annotate({
+        title: 'Upgrade',
+        description:
+            "Moves the lower bound of each requirement of Package.swift to the highest semver tag of its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update",
+    }),
+    function* ({ package: root, requirements, dryRun }, context) {
+        const [cwd, file] = [context.root, join(context.root, root, 'Package.swift')];
+        const fs = yield* FileSystem.FileSystem;
+        const source = yield* fs.readFileString(file);
+        const heads = yield* Effect.forEach(
+            requirements,
+            Effect.fnUntraced(function* ({ url, from }) {
+                const bare = yield* fs.makeTempDirectoryScoped();
+                yield* spawned(['git', 'init', '--quiet', '--bare', bare], { cwd });
+                yield* spawned(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd });
+                const listed = yield* spawned(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd });
+                const tags = Array.filterMap(listed.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmu), ({ groups }) => Schema.decodeUnknownResult(Tag)(groups));
+                const stated = SemVer.format(from);
+                return Option.map(newest(from, tags), (head) => ({ ...head, url, from: stated, to: SemVer.format(head.version), bound: new RegExp(`(?<="${RegExp.escape(url)}"[^)]*?")${RegExp.escape(stated)}(?=")`, 'u') }));
+            }),
+            { concurrency: 'unbounded' },
+        );
+        const moves = Array.getSomes(heads);
+        yield* Effect.forEach(
+            moves,
+            ({ url, from, to, bound, tag, published }) => (bound.test(source) ? Console.log(`${url} ${from} -> ${to} (tag ${tag}, published ${DateTime.formatIso(published)}) in ${file}`) : new Cause.UnknownError(url, `${file} states no "${from}" lower bound inside the .package call naming "${url}"`)),
+            { discard: true },
+        );
+        const moved = moves.reduce((text, { bound, to }) => text.replace(bound, to), source);
+        yield* dryRun || moved === source ? Effect.void : fs.writeFileString(file, moved);
+        yield* Effect.promise(() => run({ runs: [['swift', 'package', '--package-path', root, 'update', ...(dryRun ? ['--dry-run'] : [])]] }, context));
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
