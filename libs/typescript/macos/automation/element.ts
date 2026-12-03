@@ -2,7 +2,7 @@ import { Effect, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Fact = (typeof scalars)[number]['Type'] | { readonly _tag: 'list'; readonly values: readonly Fact[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, Fact>> };
+type AttributeValue = (typeof scalars)[number]['Type'] | { readonly _tag: 'list'; readonly values: readonly AttributeValue[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue>> };
 type Node<Tag extends string, Fields extends Schema.Struct.Fields> = Schema.Struct.Type<Fields> & { readonly _tag: Tag; readonly children: readonly Element[] };
 type Wire<Tag extends string, Fields extends Schema.Struct.Fields> = Schema.Struct.Encoded<Fields> & { readonly _tag: Tag; readonly children: readonly Encoded[] };
 type Element = Node<'container', typeof container> | Node<'control', typeof control> | Node<'option', typeof option>;
@@ -24,7 +24,7 @@ const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Frame = Schema.Tuple([Point, Point]);
 const WindowNumber = Schema.Finite.check(Schema.isUint32());
 const Value = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String]);
-const TextRange = Schema.Struct({ location: Schema.Natural, length: Schema.Natural });
+class TextRange extends Schema.Opaque<TextRange>()(Schema.Struct({ location: Schema.Natural, length: Schema.Natural })) {}
 const scalars = [
     Schema.TaggedStruct('bool', { value: Schema.Boolean }),
     Schema.TaggedStruct('integer', { value: Schema.Int }),
@@ -40,13 +40,13 @@ const scalars = [
     Schema.TaggedStruct('element', { id: Schema.Int }),
     Schema.TaggedStruct('refused', { error: Schema.Int }),
 ] as const;
-const Fact: Schema.Codec<Fact> = Schema.Union([
+const AttributeValue: Schema.Codec<AttributeValue> = Schema.Union([
     ...scalars,
-    Schema.TaggedStruct('list', { values: Schema.Array(Schema.suspend((): Schema.Codec<Fact> => Fact)) }),
+    Schema.TaggedStruct('list', { values: Schema.Array(Schema.suspend((): Schema.Codec<AttributeValue> => AttributeValue)) }),
     Schema.TaggedStruct('record', {
         fields: Schema.Record(
             Schema.String,
-            Schema.suspend((): Schema.Codec<Fact> => Fact),
+            Schema.suspend((): Schema.Codec<AttributeValue> => AttributeValue),
         ),
     }),
 ]);
@@ -76,11 +76,11 @@ const stated = {
 const control = {
     ref: Ref,
     locator: Locator,
-    kind: Schema.Literals(['action', 'toggle', 'choice', 'multi', 'row', 'number', 'measure', 'text', 'color', 'date', 'item', 'region', 'label']),
+    kind: Schema.Literals(['action', 'toggle', 'choice', 'collection', 'row', 'number', 'measure', 'text', 'color', 'date', 'item', 'region', 'label']),
     positional: Schema.Boolean,
     group: Schema.optionalKey(Schema.Boolean),
     ...Struct.map(stated, Schema.optionalKey),
-    value: Schema.optionalKey(Fact),
+    value: Schema.optionalKey(AttributeValue),
     enabled: Schema.optionalKey(Schema.Boolean),
     focused: Schema.optionalKey(Schema.Boolean),
     selected: Schema.optionalKey(Schema.Literals(['attribute', 'marked'])),
@@ -102,7 +102,7 @@ const control = {
     selectedTextRanges: TextRange.pipe(Schema.Array, Schema.optionalKey),
     numberOfCharacters: Schema.optionalKey(Schema.Natural),
     insertionPointLineNumber: Schema.optionalKey(Schema.Natural),
-    runs: Schema.Struct({ range: TextRange, text: Schema.String, attributes: Schema.Record(Schema.String, Fact), frame: Schema.optionalKey(Frame) }).pipe(Schema.Array, Schema.optionalKey),
+    runs: Schema.Struct({ range: TextRange, text: Schema.String, attributes: Schema.Record(Schema.String, AttributeValue), frame: Schema.optionalKey(Frame) }).pipe(Schema.Array, Schema.optionalKey),
     invalid: Schema.optionalKey(Schema.Literals(['true', 'grammar', 'spelling'])),
     required: Schema.optionalKey(Schema.Boolean),
     current: Schema.optionalKey(Schema.Literals(['true', 'page', 'step', 'location', 'date', 'time'])),
@@ -123,7 +123,7 @@ const container = {
     layer: Schema.optionalKey(Schema.Int),
     closed: Schema.Boolean,
     modal: Schema.Boolean,
-    asking: Schema.Boolean,
+    prompting: Schema.Boolean,
     focused: Schema.optionalKey(Schema.Boolean),
     default: Schema.optionalKey(Ref),
     cancel: Schema.optionalKey(Ref),
@@ -131,34 +131,38 @@ const container = {
     windowButtons: Ref.pipe(Schema.Array, Schema.optionalKey),
     text: Schema.Array(Schema.String),
     truncated: Schema.Boolean,
-    unreadable: Schema.Boolean,
+    opaque: Schema.Boolean,
 };
 const option = { ref: Ref, label: Schema.String, ...Struct.map(Struct.pick(stated, ['help', 'shortcut']), Schema.optionalKey) };
 const children = Schema.Array(Schema.suspend((): Schema.Codec<Element, Encoded> => Element));
-const Pointer = Schema.Struct({
-    tool: Schema.optionalKey(Schema.String),
-    shortcut: Schema.optionalKey(Shortcut),
-    help: Schema.optionalKey(Schema.String),
-    holding: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    operations: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    cursor: Schema.optionalKey(Schema.TaggedUnion({ system: { name: Schema.String }, custom: { digest: Schema.String, hotSpot: Point, size: Point } })),
-    draggingFrame: Schema.optionalKey(Frame),
-});
+class PointerState extends Schema.Opaque<PointerState>()(
+    Schema.Struct({
+        tool: Schema.optionalKey(Schema.String),
+        shortcut: Schema.optionalKey(Shortcut),
+        help: Schema.optionalKey(Schema.String),
+        holding: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+        operations: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+        cursor: Schema.optionalKey(Schema.TaggedUnion({ system: { name: Schema.String }, custom: { digest: Schema.String, hotSpot: Point, size: Point } })),
+        draggingFrame: Schema.optionalKey(Frame),
+    }),
+) {}
 const Condition = Schema.TaggedUnion({
-    Value: { at: Locator, value: Value },
-    Documents: { held: Schema.Boolean },
-    Modal: { at: Schema.NullOr(Locator) },
+    value: { at: Locator, value: Value },
+    documents: { held: Schema.Boolean },
+    modal: { at: Schema.NullOr(Locator) },
 });
-const Opener = Schema.Struct({ container: Locator, control: Locator });
-const Shape = Schema.Struct({
-    ...Struct.pick(control, ['kind', 'positional']),
-    role: Schema.String,
-    ...Struct.map(stated, Struct.lambda<OptionFromOptionalKeyLambda>(Schema.OptionFromOptionalKey)),
-    options: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
-    opens: Schema.OptionFromOptionalKey(Locator),
-    alternate: Schema.OptionFromOptionalKey(Locator),
-    parent: Schema.OptionFromOptionalKey(Locator),
-});
+class Opener extends Schema.Opaque<Opener>()(Schema.Struct({ container: Locator, control: Locator })) {}
+class ControlDescriptor extends Schema.Opaque<ControlDescriptor>()(
+    Schema.Struct({
+        ...Struct.pick(control, ['kind', 'positional']),
+        role: Schema.String,
+        ...Struct.map(stated, Struct.lambda<OptionFromOptionalKeyLambda>(Schema.OptionFromOptionalKey)),
+        options: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
+        opens: Schema.OptionFromOptionalKey(Locator),
+        alternate: Schema.OptionFromOptionalKey(Locator),
+        parent: Schema.OptionFromOptionalKey(Locator),
+    }),
+) {}
 class Observation extends Schema.Opaque<Observation>()(
     Schema.Struct({
         build: Schema.OptionFromOptionalKey(Schema.String),
@@ -175,36 +179,38 @@ class Observation extends Schema.Opaque<Observation>()(
         opener: Schema.OptionFromOptionalKey(Opener),
         documents: Schema.Array(Schema.String),
         conditions: Schema.Array(Condition),
-        controls: Schema.Record(Locator, Shape),
+        controls: Schema.Record(Locator, ControlDescriptor),
         layout: Schema.Record(Locator, Frame),
         values: Schema.Record(Locator, Value),
     }),
 ) {}
+class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ sequence: Schema.Int, elements: children, pointer: Schema.optionalKey(PointerState) })) {}
+const ReadScope = Schema.TaggedUnion({
+    application: {},
+    container: { ref: Ref },
+    menu: { ref: Ref },
+    rows: { ref: Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) },
+    text: { ref: Ref },
+    menus: {},
+});
 const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), {
     Ref,
     Locator,
     Frame,
     WindowNumber,
     Value,
-    Fact,
+    AttributeValue,
     Modifier,
     Shortcut,
-    Pointer,
-    Scope: Schema.TaggedUnion({
-        application: {},
-        container: { ref: Ref },
-        menu: { ref: Ref },
-        rows: { ref: Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) },
-        text: { ref: Ref },
-        menus: {},
-    }),
+    Pointer: PointerState,
+    ReadScope,
     Condition,
     Opener,
-    Shape,
+    ControlDescriptor,
     Observation,
-    Model: Schema.Struct({ sequence: Schema.Int, elements: children, pointer: Schema.optionalKey(Pointer) }),
+    InterfaceTree,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Element };
+export { ControlDescriptor, Element, InterfaceTree, Observation, Opener, PointerState, Shortcut, TextRange, type AttributeValue };

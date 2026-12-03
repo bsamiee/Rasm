@@ -5,12 +5,12 @@ import { Relation } from '@rasm/database/relation';
 import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
 import { Array, Context, Data, DateTime, Duration, Effect, Equal, Function, HashMap, HashSet, Layer, Option, Order, Predicate, pipe, RcMap, Record, Result, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
 import { SqlClient } from 'effect/sql';
-import { Act } from '#/act';
+import { Action } from '#/action';
 import { Instance } from '#/application/instance';
-import { AutomationClient } from '#/client';
 import { Element } from '#/element';
 import { InterfaceDescription } from '#/interface/description';
-import { applications, catalog, containers } from '#/interface/map-relations';
+import { type ApplicationMapBody, applications, catalog, type ContainerMapEntry, containers } from '#/interface/map-relations';
+import { AutomationClient } from '#/rpc-client';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,12 +25,12 @@ type Change = Data.TaggedEnum<{
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIMITS = { builds: 8, openers: 4, misses: 3, epochs: 2, pairing: 8 } as const;
-const STATIC = Struct.keys(Struct.omit(Element.Shape.fields, ['label', 'options', 'opens']));
+const STATIC = Struct.keys(Struct.omit(Element.ControlDescriptor.fields, ['label', 'options', 'opens']));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Change = Data.taggedEnum<Change>();
-class InterfaceMap extends Data.Class<{ readonly application: (typeof applications.schema.Type)['body']; readonly containers: Readonly<Record<string, (typeof containers.schema.Type)['body']>> }> {
+class InterfaceMap extends Data.Class<{ readonly application: ApplicationMapBody; readonly containers: Readonly<Record<string, ContainerMapEntry>> }> {
     // --- [LOOKUPS]
 
     static readonly #known = Function.memoize(({ application, containers: held }: InterfaceMap) => {
@@ -110,7 +110,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
         const pattern = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${texts.map(RegExp.escape).join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'gu');
         const hide = (text: string) => text.replaceAll(pattern, (found) => (found === homedir ? '~' : '<private>'));
         const hideValue = (value: typeof Element.Value.Type) => (Predicate.isString(value) ? hide(value) : value);
-        const scope: (typeof Element.Observation.Type)['conditions'] = read.conditions.map(Element.Condition.matchOrElse({ Value: (atom) => ({ ...atom, value: hideValue(atom.value) }) }, Function.identity));
+        const scope: (typeof Element.Observation.Type)['conditions'] = read.conditions.map(Element.Condition.matchOrElse({ value: (atom) => ({ ...atom, value: hideValue(atom.value) }) }, Function.identity));
         const shapes = Record.map(read.controls, (shape, locator) => ({
             ...Struct.evolve(shape, { label: Option.map(Struct.evolve({ text: hide })), help: Option.map(hide), options: Option.map(Array.map(hide)) }),
             frame: Record.get(read.layout, locator),
@@ -119,9 +119,9 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
         const builds = Array.take(Array.dedupe([...Option.toArray(build), ...this.application.builds]), LIMITS.builds);
         const application = Equal.equals(builds, this.application.builds) ? this.application : { ...this.application, builds };
         const entry = Record.get(this.containers, container);
-        const { controls: stored, container: last } = Option.getOrElse(entry, (): Pick<InterfaceMap['containers'][string], 'controls'> & { readonly container: Pick<InterfaceMap['containers'][string]['container'], 'openers' | 'scopes'> } => ({ controls: {}, container: { openers: [], scopes: [] } }));
+        const { controls: stored, container: last } = Option.getOrElse(entry, (): Pick<ContainerMapEntry, 'controls'> & { readonly container: Pick<ContainerMapEntry['container'], 'openers' | 'scopes'> } => ({ controls: {}, container: { openers: [], scopes: [] } }));
         const cause: typeof read.opener = Option.exists(entry, (held) => !DateTime.isGreaterThan(opened, held.container.tally.epoch)) ? Option.none() : read.opener;
-        const sight = (tally: Option.Option<InterfaceMap['containers'][string]['container']['tally']>) =>
+        const sight = (tally: Option.Option<ContainerMapEntry['container']['tally']>) =>
             Option.match(tally, {
                 onNone: () => ({ seen: 1, missed: 0, first: read.at, last: read.at, epoch: opened, since: build, verified: build, persistent: false, unexplained: [] }),
                 onSome: (held) => ({ ...held, seen: held.seen + (DateTime.isGreaterThan(opened, held.epoch) ? 1 : 0), last: read.at, epoch: DateTime.max(held.epoch, opened), verified: build }),
@@ -164,7 +164,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
         });
         const recent = Array.take(application.builds, 2);
         const absent = Record.filter(stored, (control, locator) => !Record.has(shapes, locator) && !moved.has(locator) && !Option.exists(control.retired, (under) => !recent.includes(under)));
-        const subject = Element.Condition.matchOrElse({ Value: ({ _tag, at }) => ({ _tag, at }) }, ({ _tag }) => ({ _tag }));
+        const subject = Element.Condition.matchOrElse({ value: ({ _tag, at }) => ({ _tag, at }) }, ({ _tag }) => ({ _tag }));
         const missed = Record.map(absent, (control, locator) => {
             const seeded = Option.getOrElse(control.presence, () => ({ with: last.scopes.filter((held) => Equal.equals(held.at, control.tally.last)).flatMap(Struct.get('atoms')), against: [] }));
             const explained = Array.isReadonlyArrayNonEmpty(Array.intersection(Array.difference(scope, seeded.with).map(subject), seeded.with.map(subject)));
@@ -193,7 +193,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
                 ),
             ),
         }));
-        const kept: InterfaceMap['containers'][string] = {
+        const kept: ContainerMapEntry = {
             container: {
                 ...Struct.pick(read, ['kind', 'modal', 'layer', 'size', 'default', 'cancel', 'close']),
                 title: Option.map(read.title, hide),
@@ -247,11 +247,11 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
         ];
     }
 
-    prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Act.Route.Kind.Type; readonly outcome: (typeof Act.Outcome.Type)['outcomes'][number] }): InterfaceMap {
+    prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Action.Route.Kind.Type; readonly outcome: (typeof Action.BatchOutcome.Type)['outcomes'][number] }): InterfaceMap {
         const build = Array.head(this.application.builds);
         const attempt = Result.match(outcome, {
-            onSuccess: ({ proof, route, tried }) => (proof === 'unanswered' || proof === 'exit' || proof === 'standing' || proof === 'posting' ? Option.none() : Option.some({ passed: Option.some<typeof Act.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) })),
-            onFailure: () => Option.some({ passed: Option.none<typeof Act.Route.Kind.Type>(), failed: Array.drop(Act.Route.Kind.literals, Act.Route.Kind.literals.indexOf(from)) }),
+            onSuccess: ({ proof, route, tried }) => (proof === 'unanswered' || proof === 'exit' || proof === 'standing' || proof === 'posting' ? Option.none() : Option.some({ passed: Option.some<typeof Action.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) })),
+            onFailure: () => Option.some({ passed: Option.none<typeof Action.Route.Kind.Type>(), failed: Array.drop(Action.Route.Kind.literals, Action.Route.Kind.literals.indexOf(from)) }),
         });
         const proven = Option.gen(this, function* () {
             const { passed, failed } = yield* attempt;
@@ -264,7 +264,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
         return Option.getOrElse(proven, () => this);
     }
 
-    sight(pointer: (typeof Element.Model.Type)['pointer']): InterfaceMap {
+    sight(pointer: (typeof Element.InterfaceTree.Type)['pointer']): InterfaceMap {
         const seen = Option.all({
             build: Array.head(this.application.builds),
             tool: Option.fromUndefinedOr(pointer?.tool),
@@ -339,7 +339,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
             }),
             learn: (described: InterfaceDescription) => change((map) => map.learn(described)),
             prove: (proofs: readonly Parameters<InterfaceMap['prove']>[0][]) => change((map) => [undefined, proofs.reduce((proven, proof) => proven.prove(proof), map)] as const),
-            sight: (pointer: (typeof Element.Model.Type)['pointer']) => change((map) => [undefined, map.sight(pointer)] as const),
+            sight: (pointer: (typeof Element.InterfaceTree.Type)['pointer']) => change((map) => [undefined, map.sight(pointer)] as const),
         };
     });
     static readonly layer = (folder: string) =>

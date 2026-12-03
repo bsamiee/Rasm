@@ -1,18 +1,17 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
-import { Installation } from '#/application/installation';
-import { Instance } from '#/application/instance';
-import { AutomationClient } from '#/client';
+import { Array, Cause, Context, Effect, Equivalence, HashSet, Layer, Match, Option, Predicate, Record, Ref, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
+import { ApplicationEntry, type Installation } from '#/application/installation';
+import { AutomationClient } from '#/rpc-client';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Lister<E extends Error, R> = (offered: readonly Installation[]) => Effect.Effect<readonly (typeof Entry.Offer.Type)[], E, R>;
+type Lister<E extends Error, R> = (offered: readonly Installation[]) => Effect.Effect<readonly (typeof ApplicationEntry.Offer.Type)[], E, R>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Location = Schema.String.pipe(
+const Location: Schema.Codec<URL, string> = Schema.String.pipe(
     Schema.decodeTo(Schema.instanceOf(URL), {
         decode: SchemaGetter.transformEffect((given: string, options) =>
             Match.value(given).pipe(
@@ -24,69 +23,23 @@ const Location = Schema.String.pipe(
         encode: SchemaGetter.transform((url: URL) => url.href),
     }),
 );
-class Entry extends Schema.Class<Entry, { readonly brand: unique symbol }>('Entry')({
-    ...Installation.fields,
-    product: Schema.String,
-    channel: Schema.OptionFromOptionalKey(Schema.Literals(['release', 'beta'])),
-    drivenBy: Installation.fields.claim,
-}) {
-    static readonly Offer = Schema.Struct(Struct.omit(Entry.fields, ['drivenBy']));
-    static readonly names = (row: Entry, query: string) => Array.containsWith(Unmatched.named)([row.name, row.identifier, row.url.href], query);
-    static readonly byBundle = Function.memoize((rows: readonly Entry[]) => Record.fromIterableBy(rows, (row) => row.url.href));
-    static readonly instancesOf = (rows: readonly Instance[], holder: { readonly attaches: (instance: Instance) => boolean }) => (row: Pick<Entry, 'url' | 'identifier'>) => {
-        const [own, elsewhere] = Array.partition(Option.getOrElse(Record.get(byIdentifier(rows), row.identifier), Array.empty), (each) => (each.url.href === row.url.href ? Result.succeed(each) : Result.fail(each)));
-        const [held, foreign] = Array.partition(elsewhere, (each) => (holder.attaches(each) ? Result.succeed(each) : Result.fail(each)));
-        return { matched: Array.isReadonlyArrayNonEmpty(own) ? own : held, foreign };
-    };
-    static readonly lookup = Effect.fnUntraced(function* <E>(rows: readonly Entry[], query: string, further: Effect.Effect<readonly Entry[], E>) {
-        const named = (held: readonly Entry[]) => held.filter((row) => Entry.names(row, query) || Array.containsWith(Unmatched.named)([row.product, ...Option.toArray(row.bundleName)], query));
-        const listed = named(rows);
-        const more = Array.isReadonlyArrayEmpty(listed) ? yield* further : [];
-        const all = [...rows, ...more];
-        const matched = Option.liftPredicate(listed, Array.isReadonlyArrayNonEmpty).pipe(
-            Option.orElse(() => Option.liftPredicate(named(more), Array.isReadonlyArrayNonEmpty)),
-            Option.orElse(() => Option.liftPredicate(Array.intersection(all, Unmatched.rank(query, all, Struct.get('name'))), Array.isReadonlyArrayNonEmpty)),
-        );
-        const forms = Array.dedupeWith(
-            Option.getOrElse(matched, Array.empty).map((row) =>
-                Entry.names(row, query)
-                    ? row
-                    : Option.getOrElse(
-                          Array.findFirst(all, ({ product }) => product === row.product),
-                          () => row,
-                      ),
-            ),
-            Equivalence.mapInput(Equivalence.String, (row: Entry) => row.product),
-        );
-        return Predicate.isTupleOf(forms, 1)
-            ? forms[0]
-            : yield* Unmatched.of({
-                  query: Option.some(query),
-                  ...Option.match(matched, {
-                      onNone: () => ({ subject: 'application in the application folders, the Spotlight index, or the running applications', candidates: Array.dedupe(all.map(Struct.get('name'))) }),
-                      onSome: () => ({ subject: 'single application', candidates: forms.map(Struct.get('name')) }),
-                  }),
-              });
-    });
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Installed extends Context.Service<Installed, Effect.Success<ReturnType<typeof make<Error, never>>>>()('@rasm/macos-automation/application/installed') {
-    static readonly layer = <E extends Error, R>(lister: Lister<E, R>) => Layer.effect(Installed, make(lister));
+class ApplicationCatalog extends Context.Service<ApplicationCatalog, Effect.Success<ReturnType<typeof make<Error, never>>>>()('@rasm/macos-automation/application/catalog/ApplicationCatalog') {
+    static readonly layer = <E extends Error, R>(lister: Lister<E, R>) => Layer.effect(ApplicationCatalog, make(lister));
     static readonly fromInstallations: Lister<never, never> = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() })));
     static readonly Location = Location;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sameBundle = Equivalence.mapInput(Equivalence.String, (row: Entry) => row.url.href);
-const byIdentifier = Function.memoize((rows: readonly Instance[]) => Array.groupBy(Record.values(Instance.running(rows)), (each) => each.identifier));
+const sameBundle = Equivalence.mapInput(Equivalence.String, (row: ApplicationEntry) => row.url.href);
 const bundleAt = (given: string) => Option.filter(Schema.decodeOption(Location)(given), ({ protocol }) => protocol === 'file:');
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
-const claim = (claiming: readonly Installation[], rows: readonly (typeof Entry.Offer.Type)[]) => {
+const claim = (claiming: readonly Installation[], rows: readonly (typeof ApplicationEntry.Offer.Type)[]) => {
     const claims = Array.getSomes(claiming.map(Struct.get('claim')));
-    return rows.map((row) => Entry.make({ ...row, drivenBy: Array.findFirst(claims, ({ prefixes }) => prefixes.some((prefix) => row.identifier.startsWith(prefix))) }));
+    return rows.map((row) => ApplicationEntry.make({ ...row, drivenBy: Array.findFirst(claims, ({ prefixes }) => prefixes.some((prefix) => row.identifier.startsWith(prefix))) }));
 };
 const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, R>) {
     const [server, services] = yield* Effect.all([AutomationClient, Effect.context<R>()]);
@@ -116,7 +69,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
     );
     const find = Effect.fnUntraced(function* (given: string) {
         const [rows, installed, instances] = yield* Effect.all([SubscriptionRef.get(entries), installations, SubscriptionRef.get(server.running)]);
-        const listed = Entry.byBundle(rows);
+        const listed = ApplicationEntry.byBundle(rows);
         const bundle = bundleAt(given);
         const stated = yield* Effect.transposeOption(
             Option.map(
@@ -148,7 +101,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
                 Option.match(stated, {
                     onSome: (installation) => Effect.flatMap(unlisted([installation]), Array.match({ onEmpty: () => Unmatched.of({ subject: 'listed application', query: Option.some(given) }), onNonEmpty: (offered) => Effect.succeed(Array.headNonEmpty(offered)) })),
                     onNone: () =>
-                        Entry.lookup(
+                        ApplicationEntry.lookup(
                             rows,
                             given,
                             Effect.flatMap(searched, (found) => unlisted(found.flat())),
@@ -171,4 +124,4 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Entry, Installed };
+export { ApplicationCatalog };

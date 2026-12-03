@@ -8,15 +8,15 @@ import { ApplicationFailure } from '#/failure';
 
 const container = { container: Element.Ref, ...Struct.pick(Element.cases.container.fields, ['kind', 'title']) };
 const control = { control: Element.Ref, kind: Element.cases.control.fields.kind };
-const answer = Schema.Struct({ ref: Element.Ref, label: Schema.optionalKey(Schema.String) });
+class EventAnswer extends Schema.Opaque<EventAnswer>()(Schema.Struct({ ref: Element.Ref, label: Schema.optionalKey(Schema.String) })) {}
 const Change = Schema.TaggedUnion({
     started: { identifier: Schema.optionalKey(Instance.fields.identifier), name: Instance.fields.name, url: Schema.optionalKey(Instance.fields.url) },
     opened: container,
     closed: { ...container, front: Schema.optionalKey(Schema.String) },
-    asking: { ...container, answers: Schema.Array(answer), secure: Schema.optionalKey(answer), presentation: Schema.optionalKey(Instance.Presentation), ...Struct.pick(Element.cases.container.fields, ['text', 'default', 'cancel', 'close']) },
+    prompting: { ...container, answers: Schema.Array(EventAnswer), secure: Schema.optionalKey(EventAnswer), activation: Schema.optionalKey(Instance.ActivationState), ...Struct.pick(Element.cases.container.fields, ['text', 'default', 'cancel', 'close']) },
     consenting: { granted: Schema.optionalKey(Schema.Boolean) },
     focused: control,
-    value: { ...control, fact: Element.Fact },
+    value: { ...control, value: Element.AttributeValue },
     selection: { ...control, evidence: Element.cases.control.fields.selected.schema },
     hidden: { hidden: Schema.Boolean },
     status: { status: Instance.State.Status },
@@ -25,27 +25,27 @@ const Change = Schema.TaggedUnion({
     sampled: { report: Schema.URLFromString },
     exited: { termination: Instance.State.Termination },
 });
-const Changed = Schema.Struct({ instance: Instance.fields.instance, sequence: Schema.Int, at: Schema.DateTimeUtcFromString, change: Change });
+class InstanceEvent extends Schema.Opaque<InstanceEvent>()(Schema.Struct({ instance: Instance.fields.instance, sequence: Schema.Int, at: Schema.DateTimeUtcFromString, change: Change })) {}
+class SessionState extends Schema.Opaque<SessionState>()(Schema.Struct({ onConsole: Schema.Boolean, locked: Schema.Boolean, asleep: Schema.Boolean, secureInput: Schema.Boolean })) {}
+class PressureState extends Schema.Opaque<PressureState>()(
+    Schema.Struct({
+        memory: Schema.Union([Schema.Literals(['normal', 'warning', 'critical']), Schema.TemplateLiteral([Schema.Int])]),
+        thermal: Schema.Union([Schema.Literals(['nominal', 'fair', 'serious', 'critical']), Schema.TemplateLiteral([Schema.Int])]),
+        advisory: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Literals(['bad', 'ok', 'great']), Schema.TemplateLiteral([Schema.Int])]))),
+    }),
+) {}
 const Event = Object.assign(
     Schema.TaggedUnion({
         installations: Installation.Listing.fields,
         instances: { read: Instance.pipe(Schema.Array, ApplicationFailure.read) },
-        changed: { read: ApplicationFailure.read(Changed) },
+        changed: { read: ApplicationFailure.read(InstanceEvent) },
         observed: { instance: Instance.fields.instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, observation: Element.Observation },
-        session: { read: ApplicationFailure.read(Schema.Struct({ onConsole: Schema.Boolean, locked: Schema.Boolean, asleep: Schema.Boolean, secureInput: Schema.Boolean })) },
-        pressure: {
-            read: ApplicationFailure.read(
-                Schema.Struct({
-                    memory: Schema.Union([Schema.Literals(['normal', 'warning', 'critical']), Schema.TemplateLiteral([Schema.Int])]),
-                    thermal: Schema.Union([Schema.Literals(['nominal', 'fair', 'serious', 'critical']), Schema.TemplateLiteral([Schema.Int])]),
-                    advisory: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Literals(['bad', 'ok', 'great']), Schema.TemplateLiteral([Schema.Int])]))),
-                }),
-            ),
-        },
+        session: { read: ApplicationFailure.read(SessionState) },
+        pressure: { read: ApplicationFailure.read(PressureState) },
     }),
-    { Changed },
+    { InstanceEvent, SessionState, PressureState },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Event };
+export { Change as InstanceEventChange, Event, EventAnswer, InstanceEvent, PressureState, SessionState };
