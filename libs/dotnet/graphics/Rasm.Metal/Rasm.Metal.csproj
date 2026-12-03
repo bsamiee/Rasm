@@ -67,7 +67,7 @@
         <_NativeModule Include="$(_NativeLibrary);$(_NativeLibrary)_core;$(_NativeLibrary)_device_metal" />
         <NativeAsset Include="@(_NativeModule->'$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativePort)" />
         <NativeAsset Include="@(_NativeModule->'$(RepositoryRoot).artifacts/cmake/xcode-asan/$(_NativeInstalled)lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativePort)" />
-        <BindingHeader Include="$(_NativeFace)oidn.h;$(_NativeFace)config.h" Namespace="$(RootNamespace).Denoising" LibraryPath="$(_NativeLibrary)" NxImplicitDependency="$(_NativePort)" />
+        <BindingHeader Include="$(_NativeFace)oidn.h" Namespace="$(RootNamespace).Denoising" LibraryPath="$(_NativeLibrary)" NxImplicitDependency="$(_NativePort)" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">

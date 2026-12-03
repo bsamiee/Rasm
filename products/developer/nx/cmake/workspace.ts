@@ -94,7 +94,7 @@ const Toolchains = Schema.fromJsonString(Schema.Struct({ toolchains: Schema.Arra
 const Cache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })) }));
 const Tests = Schema.fromJsonString(Schema.Struct({ backtraceGraph: Backtraced, tests: Schema.Array(Schema.Struct({ backtrace: Schema.optionalKey(Schema.Int) })) }));
 const Overlays = Schema.Struct({ 'overlay-ports': Schema.String.pipe(Schema.Array, Schema.optionalKey) });
-const Manifest = Schema.fromJsonString(Schema.Struct({ 'vcpkg-configuration': Schema.optionalKey(Overlays) }));
+const Manifest = Schema.fromJsonString(Schema.Struct({ configuration: Schema.optionalKey(Overlays) }));
 const Settings = Schema.fromJsonString(Overlays);
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String }));
 const Installed = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ package_name: Schema.String, triplet: Schema.String })));
@@ -217,7 +217,7 @@ const overlaid = Effect.fnUntraced(function* (manifest: string) {
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
     const [embedded, separate] = yield* Effect.all([read(Manifest, REGISTRY.manifest), read(Settings, REGISTRY.configuration)], { concurrency: 'unbounded' });
-    return [...Option.toArray(Option.flatMapNullishOr(embedded, (stated) => stated['vcpkg-configuration']?.['overlay-ports'])), ...Option.toArray(Option.flatMapNullishOr(separate, Struct.get('overlay-ports')))].flat().map((at) => resolve(manifest, at));
+    return [...Option.toArray(Option.flatMapNullishOr(embedded, (stated) => stated.configuration?.['overlay-ports'])), ...Option.toArray(Option.flatMapNullishOr(separate, Struct.get('overlay-ports')))].flat().map((at) => resolve(manifest, at));
 });
 
 const portOf = (name: string) => (folder: string) =>

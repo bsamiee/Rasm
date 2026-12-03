@@ -65,7 +65,7 @@
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_DISABLE_FIND_PACKAGE_Catch2": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
-                "VCPKG_MANIFEST_FEATURES": "boost-scope;catch2;magic-enum;openimagedenoise",
+                "VCPKG_MANIFEST_FEATURES": "boost-scope;catch2;magic-enum;oidn",
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"

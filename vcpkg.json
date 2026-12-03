@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
-  "vcpkg-configuration": {
+  "configuration": {
     "overlay-ports": [
       ".config/cmake/ports"
     ],
@@ -34,7 +34,7 @@
         "magic-enum"
       ]
     },
-    "openimagedenoise": {
+    "oidn": {
       "description": "Ray tracing denoise on a Metal device, as Apple ships no single-frame denoiser of that operation",
       "dependencies": [
         "oidn"
