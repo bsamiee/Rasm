@@ -8,6 +8,12 @@ package protocol CaseLabeled: Encodable {
     associatedtype RawValue = Never where RawValue == Never
 }
 
+package protocol TaggedDecoding: Decodable {
+    associatedtype Tag: RawRepresentable where Tag.RawValue == String
+
+    init(tag: Tag, from decoder: any Decoder) throws
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct Field: CodingKey {
@@ -50,4 +56,15 @@ extension CaseTagged {
 
 extension CaseLabeled {
     package func encode(to encoder: any Encoder) throws { try (Mirror(reflecting: self).children.first?.label ?? String(describing: self)).encode(to: encoder) }
+}
+
+extension TaggedDecoding {
+    package init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: Field.self)
+        let raw = try fields.decode(String.self, forKey: .tag)
+        guard let tag = Tag(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(forKey: .tag, in: fields, debugDescription: "\(raw) is not a valid \(Self.self)")
+        }
+        try self.init(tag: tag, from: decoder)
+    }
 }

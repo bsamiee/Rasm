@@ -90,6 +90,12 @@ let modules: [Target] = [
     // --- [MACOS]
 
     .systemLibrary(name: "SPI", path: "libs/swift/macos/SPI"),
+    .target(
+        name: "CAutomation",
+        path: "libs/swift/macos/CAutomation",
+        publicHeadersPath: "include",
+        linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("Carbon"), .linkedFramework("CoreGraphics")],
+    ),
     .target(name: "Privacy", dependencies: ["Encoding", "SPI", .product(name: "CasePaths", package: "swift-case-paths")], path: "libs/swift/macos/Privacy"),
     .target(
         name: "Launchd",
@@ -110,9 +116,10 @@ let modules: [Target] = [
     .target(
         name: "Automation",
         dependencies: [
-            "AppleEvents", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
-            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
+            "AppleEvents", "CAutomation", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
+            .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "DequeModule", package: "swift-collections"), .product(name: "Logging", package: "swift-log"),
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/macos/Automation",
@@ -233,6 +240,7 @@ let package = Package(
 
         // --- [LANGUAGE]
 
+        .package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"),
         .package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"),
         .package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.10.0"),
         .package(url: "https://github.com/apple/swift-collections", from: "1.7.6"),
