@@ -1,9 +1,9 @@
-import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
+import { imported } from '@rasm/nx/runtime';
 import { recorded } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Filter, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
@@ -16,11 +16,9 @@ const Reported = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey(Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const loaded = <A>(file: string, entry: string, specifier: string) => Effect.tryPromise({ try: (): Promise<A> => import(pathToFileURL(createRequire(entry).resolve(specifier)).href), catch: (cause) => new Cause.UnknownError(cause, `${file} resolves no ${specifier}`) });
-
 const surveyed = Effect.fnUntraced(function* ({ file, entry, name, attachmentsDir }: typeof Task.Type) {
     const folder = dirname(entry);
-    const [runner, defaults] = yield* Effect.all([loaded<{ readonly resolveConfig: typeof resolveConfig }>(file, entry, 'vitest/node'), loaded<{ readonly configDefaults: typeof configDefaults }>(file, entry, 'vitest/config')]);
+    const [runner, defaults] = yield* Effect.all([imported<{ readonly resolveConfig: typeof resolveConfig }>('vitest/node', entry), imported<{ readonly configDefaults: typeof configDefaults }>('vitest/config', entry)]);
     const config = yield* Effect.tryPromise({
         try: () =>
             retryOnRequireEsmRace(() =>
@@ -61,7 +59,7 @@ const surveyed = Effect.fnUntraced(function* ({ file, entry, name, attachmentsDi
 
 const read = Effect.fnUntraced(function* (task: typeof Task.Type) {
     const resolved = yield* recorded;
-    const plain = yield* loaded<typeof Vite>(task.file, task.entry, 'vite').pipe(
+    const plain = yield* imported<typeof Vite>('vite', task.entry).pipe(
         Effect.flatMap((vite) => Effect.tryPromise({ try: () => retryOnRequireEsmRace(() => vite.resolveConfig({ configFile: task.entry, root: dirname(task.entry), logLevel: 'silent' }, 'serve', 'test')), catch: (cause) => new Cause.UnknownError(cause, `${task.file} does not load for vite serve`) })),
         Effect.when(Effect.succeed(!task.suite)),
         Effect.map(Option.filter((config) => !Object.hasOwn(config, 'test'))),
