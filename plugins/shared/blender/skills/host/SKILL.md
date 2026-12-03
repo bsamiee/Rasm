@@ -40,6 +40,8 @@ Server `blender` reaches the GUI through extension `bl_ext.blender_lab.mcp` on p
 |  [18]   | `import_asset` on `mcp-for-blender`         | "Bring a found asset into the scene"                          |
 |  [19]   | `generate_3d` on `mcp-for-blender`          | "Generate a model from a prompt or image"                     |
 
+For a named object’s transform, materials, or mesh statistics, a material’s users, or a collection’s object count, read the matching resource template on `mcp-for-blender` before using Python.
+
 Pictures come from the source that draws current state:
 - `look` draws offscreen at call time with `target` naming objects, else frames every object, a ground plane included
 - `look` `mode` `frames` frames target at its current-frame position, and `view` `camera` on a camera covering the path reads motion

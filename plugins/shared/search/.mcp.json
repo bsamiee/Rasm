@@ -5,14 +5,14 @@
             "url": "https://api.githubcopilot.com/mcp/",
             "headers": {
                 "Authorization": "Bearer ${GH_PROJECTS_TOKEN}",
-                "X-MCP-Toolsets": "context,repos,issues,pull_requests,actions,git,dependabot,code_security,projects,labels,users,github_support_docs_search",
-                "X-MCP-Features": "file_blame,issue_dependencies,csv_output,mcp_apps_disable_form_deferral,duplicate_detection"
+                "X-MCP-Toolsets": "context,repos,issues,pull_requests,actions,git,dependabot,code_security,code_quality,projects,labels,users,github_support_docs_search",
+                "X-MCP-Features": "file_blame,issue_dependencies,csv_output,mcp_apps_disable_form_deferral,duplicate_detection,skills"
             },
             "default_tools_approval_mode": "approve",
             "bearer_token_env_var": "GH_PROJECTS_TOKEN",
             "http_headers": {
-                "X-MCP-Toolsets": "context,repos,issues,pull_requests,actions,git,dependabot,code_security,projects,labels,users,github_support_docs_search",
-                "X-MCP-Features": "file_blame,issue_dependencies,csv_output,mcp_apps_disable_form_deferral,duplicate_detection"
+                "X-MCP-Toolsets": "context,repos,issues,pull_requests,actions,git,dependabot,code_security,code_quality,projects,labels,users,github_support_docs_search",
+                "X-MCP-Features": "file_blame,issue_dependencies,csv_output,mcp_apps_disable_form_deferral,duplicate_detection,skills"
             }
         },
         "claudeCodeDocs": {

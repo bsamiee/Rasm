@@ -6,7 +6,7 @@ argument-hint: "[question]"
 
 # [SEARCH_WEB]
 
-Choose retrieval by source location and required evidence.
+Choose retrieval by source location and required evidence. For Claude Code or Claude Agent SDK setup, configuration, or troubleshooting, read the workflow resource named `claude` from `claudeCodeDocs` and fetch the current documentation page it identifies.
 
 - Evidence: cite returned source passages with dates and versions matching the question
 - Coverage: missing search results leave a claim unresolved
