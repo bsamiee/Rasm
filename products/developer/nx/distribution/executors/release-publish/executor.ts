@@ -1,25 +1,22 @@
-import { deliver } from '@rasm/nx/deliver';
-import { DryRun, UnparsedArguments } from '@rasm/nx/runtime';
-import { Config, Console, Effect, Option, Schema, Struct } from 'effect';
+import { executor } from '@rasm/nx/runtime';
+import { Config, Console, Effect, Option, Schema } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { find } from '#/host-packages';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = deliver(
-    DryRun.mapFields(
-        Struct.assign({
-            credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, where it is unset or empty the run publishes nothing, names the variable, and succeeds" }),
-            __unparsed__: UnparsedArguments,
-        }),
-    ).annotate({
+const execute = executor(
+    Schema.Struct({
+        dryRun: Schema.Boolean.annotate({ description: 'Prints what the run publishes and publishes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
+        credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, where it is unset or empty the run publishes nothing, names the variable, and succeeds" }),
+    }).annotate({
         title: 'Release publish',
         hidden: true,
         description:
             "Publishes each host package the target's dependency targets wrote to its host's store through the store's own upload, where the credential variable is set, the store lacks that version, and the checked-out commit holds the project's tag nx release made from release.releaseTag.pattern, and names the missing variable, tag, or the first upload a store takes by hand alone, where it is not; runs through nx release publish, a dry run previewing every project",
     }),
     function* ({ credential, dryRun, __unparsed__: words }, context) {
-        const [token, archives] = yield* Effect.all([Config.option(Config.String(credential)), find(context, ({ host, packed }) => (packed ? host.publish : undefined))]);
+        const [, token, archives] = yield* Effect.all([context.tag, Config.option(Config.String(credential)), find(context, ({ host, packed }) => (packed ? host.publish : undefined))]);
         yield* Effect.forEach(
             archives,
             Effect.fnUntraced(function* ([found, { store, command, open }]) {

@@ -5,7 +5,7 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints each change and makes none, as NX_DRY_RUN=true does"
+            "description": "Prints what the run publishes and publishes nothing, as NX_DRY_RUN=true does"
         },
         "cwd": {
             "type": "string",
@@ -28,15 +28,15 @@
         },
         "__unparsed__": {
             "type": "array",
+            "items": {
+                "type": "string"
+            },
             "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
             "hidden": true,
-            "x-priority": "internal",
-            "items": {
-                "type": "string"
-            }
+            "x-priority": "internal"
         }
     },
     "required": ["cwd", "package", "packages"],

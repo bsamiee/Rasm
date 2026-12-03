@@ -5,7 +5,7 @@ import { dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { text } from 'node:stream/consumers';
 import { findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { batchExecutor, UnparsedArguments } from '@rasm/nx/runtime';
+import { batchExecutor } from '@rasm/nx/runtime';
 import { Array, Cause, Clock, Effect, Exit, Formatter, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
 import type { CliOptions, parseCLI, TestsNotFoundError, Vitest } from 'vitest/node';
@@ -16,12 +16,11 @@ const Options = Schema.Struct({
     config: Schema.String.annotate({ description: 'Vitest configuration file the run loads, relative to the workspace root, whose folder the run starts from' }),
     projects: Schema.Array(Schema.String).annotate({ description: 'Vitest projects the task runs, passed as --project' }),
     attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: "Folder the task's projects write attachments to, relative to the workspace root, the run's attachmentsDir where the task runs alone" }),
-    __unparsed__: UnparsedArguments,
 }).annotate({
     title: 'Test',
     description: "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects",
 });
-const Run = Schema.fromJsonString(Schema.Struct({ root: Schema.String, group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Schema.toType(Options), project: Schema.Struct({ data: Schema.Struct({ root: Schema.String }) }) })) }));
+const Run = Schema.fromJsonString(Schema.Struct({ root: Schema.String, words: Schema.Array(Schema.String), group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Schema.toType(Options), project: Schema.Struct({ data: Schema.Struct({ root: Schema.String }) }) })) }));
 const Outcome = Schema.Exit(Schema.Array(Schema.Struct({ task: Schema.String, result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.optionalKey(Schema.Finite), endTime: Schema.optionalKey(Schema.Finite) }) })), Schema.ErrorInstance(), Schema.Defect()).pipe(
     Schema.toCodecJson,
     Schema.fromJsonString,
@@ -30,11 +29,11 @@ const Outcome = Schema.Exit(Schema.Array(Schema.Struct({ task: Schema.String, re
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const run = Effect.gen(function* () {
-    const { root, group } = yield* Effect.flatMap(
+    const { root, words, group } = yield* Effect.flatMap(
         Effect.promise(() => text(process.stdin)),
         Schema.decodeEffect(Run),
     );
-    const { config, attachmentsDir, __unparsed__: words } = Array.headNonEmpty(group).options;
+    const { config, attachmentsDir } = Array.headNonEmpty(group).options;
     const entry = resolve(root, config);
     const require: (specifier: 'vitest/node') => { readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError } = createRequire(entry);
     const node = require('vitest/node');
@@ -74,12 +73,12 @@ const execute = batchExecutor(Options, (tasks, { root }) =>
     Stream.fromIterable(Record.values(Array.groupBy(tasks, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))))).pipe(
         Stream.mapEffect(
             Effect.fnUntraced(function* (group) {
-                const { config } = Array.headNonEmpty(group).options;
+                const { config, __unparsed__: words } = Array.headNonEmpty(group).options;
                 const child = ChildProcess.make(process.execPath, [import.meta.filename], {
                     cwd: dirname(resolve(root, config)),
                     env: { NODE_ENV: 'test', ...process.env, TEST: 'true', VITEST: 'true' },
                     detached: false,
-                    stdin: Schema.encodeEffect(Run)({ root, group }).pipe(Effect.orDie, Stream.fromEffect, Stream.encodeText),
+                    stdin: Schema.encodeEffect(Run)({ root, words, group }).pipe(Effect.orDie, Stream.fromEffect, Stream.encodeText),
                     stdout: 'inherit',
                     stderr: 'inherit',
                     additionalFds: { fd3: { type: 'output' } },

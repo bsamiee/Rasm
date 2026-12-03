@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { Array, Effect, Schema } from 'effect';
 import { configure } from '#/file-api';
 
@@ -17,7 +17,6 @@ const execute = executor(
         fixes: Schema.optionalKey(Schema.Literal(true)).annotate({
             description: 'Builds in a tree of its own under clang-tidy-fixes of each build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, and applies the fixes with clang-apply-replacements --format before the next preset builds',
         }),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'ClangTidy',
         description:

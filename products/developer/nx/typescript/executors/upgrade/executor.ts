@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
-import { DryRun, executor, spawn } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, flow, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
 import npa from 'npm-package-arg';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
@@ -37,7 +37,7 @@ const select = (token: CST.Token | undefined): ReturnType<typeof read> =>
 
 const execute = executor(
     Schema.Struct({
-        ...DryRun.fields,
+        dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
         lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands moving the lockfile after a pin moves, run in order from the workspace root' }),
         supported: Schema.Record(
             Schema.String,

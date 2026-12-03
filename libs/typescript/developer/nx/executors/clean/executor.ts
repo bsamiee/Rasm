@@ -5,7 +5,7 @@ import { expandOutputs } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { globParent, globFiles, inside } from '#/files';
-import { executor, Folder, spawn, UnparsedArguments } from '#/runtime';
+import { executor, Folder, spawn } from '#/runtime';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -16,7 +16,6 @@ const execute = executor(
         cwd: Schema.String.annotate({ description: 'Folder the commands run in, relative to the workspace root', default: '.' }),
         folders: Schema.Array(Folder).annotate({ description: "Folders whose entries are removed, the entry holding Nx's workspace data emptied by nx reset once the run's tasks end", default: [] }),
         patterns: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Glob patterns relative to the workspace root, each match is removed as a declared output is', default: [] }),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Clean',
         description:

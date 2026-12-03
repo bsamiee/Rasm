@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { batchExecutor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
+import { batchExecutor, spawn } from '@rasm/nx/runtime';
 import { Array, Effect, Equal, FileSystem, Function, Option, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
@@ -17,7 +17,6 @@ const execute = batchExecutor(
         solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
             description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents, which the plugin infers where a reached project lacks the configuration',
         }),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Build',
         description: "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log",

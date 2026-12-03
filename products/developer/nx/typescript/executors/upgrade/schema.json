@@ -5,7 +5,7 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Prints each change and makes none, as NX_DRY_RUN=true does"
+            "description": "Prints each move and writes nothing, as NX_DRY_RUN=true does"
         },
         "lock": {
             "type": "array",
@@ -48,6 +48,18 @@
                 "additionalProperties": true
             },
             "description": "Pinned names, as a catalog or manifest spells them, whose moves stay among the versions an installed package lists in place of the dist-tag heads"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "Words after -- of the run, appended after the configured arguments",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal"
         }
     },
     "required": ["lock", "supported"],

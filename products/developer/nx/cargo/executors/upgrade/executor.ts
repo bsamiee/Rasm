@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { DryRun, executor, spawn } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -14,7 +14,7 @@ const Row = Schema.Union([Schema.String, Schema.Struct({ version: Schema.String,
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(
-    DryRun.annotate({
+    Schema.Struct({ dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey) }).annotate({
         title: 'Upgrade',
         description:
             'Moves every dependency requirement of a Cargo workspace to its newest release with cargo upgrade --incompatible allow, then each crates.io requirement on a stable release to the newest prerelease above it with cargo upgrade --package <crate>@<version>, then the lock with cargo update; a prerelease counts where it names no commit build and was published at or after the newest stable release, as cargo upgrade follows prereleases only from a requirement already on one',

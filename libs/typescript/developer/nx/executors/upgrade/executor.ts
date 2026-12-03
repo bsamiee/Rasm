@@ -1,13 +1,13 @@
 import { join } from 'node:path';
 import { Console, Effect, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
-import { DryRun, executor, spawn } from '#/runtime';
+import { executor, spawn } from '#/runtime';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(
     Schema.Struct({
-        ...DryRun.fields,
+        dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
         commands: Schema.NonEmptyArray(
             Schema.Struct({
                 apply: Schema.NonEmptyArray(Schema.String).annotate({ description: "The tool's argument list moving requirements and locks" }),

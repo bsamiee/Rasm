@@ -1,5 +1,5 @@
 import { basename, dirname, extname, join } from 'node:path';
-import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { Config, Effect, FileSystem, Option, Schema, Struct } from 'effect';
 import { execute as run } from '#/executors/run/executor';
 
@@ -14,7 +14,6 @@ const execute = executor(
             sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The codesign invocation that takes --sign <identity> and the file it signs' }),
             folder: Schema.String,
         }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Package',
         description:

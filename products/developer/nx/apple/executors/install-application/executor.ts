@@ -2,7 +2,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
 import { inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
-import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { Array, Boolean, Console, Effect, FileSystem, Option, Predicate, Schema } from 'effect';
 import { execute as run } from '#/executors/run/executor';
 
@@ -22,7 +22,6 @@ const execute = executor(
                 "xcodebuild archive and build invocations the plugin infers, each taking -archivePath in a temporary folder, then run again with -showBuildSettings -json, whose rows of an application that installs name the bundle in the archive's Products, or at TARGET_BUILD_DIR after a build, as an archive strips its products and leaves out the object files a Debug binary's debug map names, and its INSTALL_PATH",
         }),
         symbols: Schema.optionalKey(Schema.String).annotate({ description: "Folder each installed application's dSYM is copied into from its archive's dSYMs folder where the archive holds one, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it" }),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Install application',
         description:

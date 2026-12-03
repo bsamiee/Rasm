@@ -29,7 +29,7 @@ describe('executor-schemas sync generator', () => {
 
         const schema = readJson<Parameters<typeof combineOptionsForExecutor>[3]>(tree, 'packages/plugin/schema.json');
 
-        expect(combineOptionsForExecutor({}, '', { options: {} }, schema, 'plugin', null)).toStrictEqual({ cwd: '.' });
+        expect(combineOptionsForExecutor({}, '', { options: {} }, schema, 'plugin', null)).toStrictEqual({ cwd: '.', __unparsed__: [] });
         expect(() => {
             combineOptionsForExecutor({ cwd: 3 }, '', { options: {} }, schema, 'plugin', null);
         }).toThrow(/cwd/u);

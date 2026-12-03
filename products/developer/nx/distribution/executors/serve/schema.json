@@ -12,6 +12,18 @@
             "type": "string",
             "description": "Quiet time after the build's last write before the development server reloads it in each host, as a number and a unit",
             "default": "1 second"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "Words after -- of the run, appended after the configured arguments",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal"
         }
     },
     "required": ["answerTimeout", "reloadDebounce"],

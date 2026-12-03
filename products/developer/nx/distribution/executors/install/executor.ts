@@ -1,12 +1,12 @@
 import { platform } from 'node:process';
-import { executor, UnparsedArguments } from '@rasm/nx/runtime';
+import { executor } from '@rasm/nx/runtime';
 import { Cause, Console, Effect, Schema } from 'effect';
 import { find } from '#/host-packages';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(
-    Schema.Struct({ __unparsed__: UnparsedArguments }).annotate({
+    Schema.Struct({}).annotate({
         title: 'Install',
         description: "Installs what the project's build wrote in the run's configuration where its host loads it: each package built for this platform through the host's own installer, or the unpacked build folder for a host loading one",
     }),

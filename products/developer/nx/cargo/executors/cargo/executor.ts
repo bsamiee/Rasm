@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findAllProjectNodeDependencies } from '@nx/devkit/internal';
-import { batchExecutor, UnparsedArguments } from '@rasm/nx/runtime';
+import { batchExecutor } from '@rasm/nx/runtime';
 import { Array, Clock, Console, Effect, Equal, Match, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcess, CommandLine } from 'effect/process';
 
@@ -41,7 +41,6 @@ const execute = batchExecutor(
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         process: Schema.optionalKey(Schema.String).annotate({ description: 'Name of the cargo process the task runs in, tasks of a batch naming one or none sharing theirs, stated where cargo unifies features over the packages one process selects' }),
         suites: Schema.Boolean.annotate({ description: 'Decides the task by the libtest-json-plus suite events of its package in place of compiler artifacts, failing a package a passing run reports no suite of' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-        __unparsed__: UnparsedArguments,
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Paths the commands write, which the target's outputs name through {options.outputs.<n>}" }),
     }).annotate({
         title: 'Cargo',

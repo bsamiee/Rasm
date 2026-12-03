@@ -4,19 +4,15 @@ import { join } from 'node:path';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId, emitPluginWorkerLog, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
-import { Array, Boolean, Cause, Config, ConfigProvider, Console, Effect, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Effect, Formatter, Function, Inspectable, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Pull, Record, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
+import type { GitTagAndVersion } from 'nx/src/command-line/release/utils/git';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const UnparsedArguments = Schema.Array(Schema.String)
-    .annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' })
-    .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const DryRun = Schema.Struct({
-    dryRun: Schema.Boolean.annotate({ description: 'Prints each change and makes none, as NX_DRY_RUN=true does' }).pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed(false)),
-        Schema.decode({ decode: SchemaGetter.transformEffect((stated) => Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie, Effect.map(Boolean.or(stated)))), encode: SchemaGetter.passthrough() }),
-    ),
+const Run = Schema.Struct({
+    dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
+    __unparsed__: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 const Folder = Schema.Struct({
     variable: Schema.String.annotate({ description: 'Environment variable naming the folder' }),
@@ -71,28 +67,51 @@ const runtime = ManagedRuntime.make(services);
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(describeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
 
-const executor = <S extends Schema.Decoder<unknown>>(options: S, body: (stated: S['Type'], context: ExecutorContext & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Error> }) => Effect.fn.Return<unknown, Error | readonly Error[], NodeServices | Scope.Scope>) => {
-    const stated = Effect.fnUntraced(body);
+const decodeOptions = <S extends Schema.Decoder<object> & { readonly fields: object }>(options: S) =>
+    Effect.fnUntraced(function* (raw: unknown) {
+        const [stated, { dryRun, __unparsed__: words }] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Schema.decodeUnknownEffect(Run)(raw)]);
+        return { ...stated, dryRun, __unparsed__: words.filter((word) => !('dryRun' in options.fields && /^--(?:no-)?dry-?run(?:=|$)/iu.test(word))) };
+    });
+
+const executor = <S extends Parameters<typeof decodeOptions>[0]>(
+    options: S,
+    body: (
+        stated: S['Type'] & typeof Run.Type,
+        context: ExecutorContext & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Error>; readonly tag: Effect.Effect<Option.Option<GitTagAndVersion>, Error | Cause.Done<string>, NodeServices> },
+    ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, NodeServices | Scope.Scope>,
+) => {
+    const [decode, operate] = [decodeOptions(options), Effect.fnUntraced(body)];
     const execute = (raw: unknown, context: ExecutorContext) =>
         run(
             Effect.gen(function* () {
-                const [decoded, project, target] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Effect.fromNullishOr(context.projectGraph.nodes[context.projectName ?? '']), Effect.fromNullishOr(context.targetName)]);
+                const { configurationName, nxJsonConfiguration, projectGraph, root, taskGraph } = context;
+                const [decoded, project, target] = yield* Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[context.projectName ?? '']), Effect.fromNullishOr(context.targetName)]);
                 const files = Effect.gen(function* () {
                     const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
-                    const [id, inspector] = [createTaskId(project.name, target, context.configurationName), new HashPlanInspector(context.projectGraph, context.root)];
+                    const [id, inspector] = [createTaskId(project.name, target, configurationName), new HashPlanInspector(projectGraph, root)];
                     yield* Effect.promise(() => inspector.init());
-                    const written = inspector.inspectTaskInputs({ project: project.name, target, ...(context.configurationName !== undefined && { configuration: context.configurationName }) })[id]?.depOutputs ?? [];
-                    const dependencies = context.taskGraph?.dependencies[id] ?? [];
+                    const written = inspector.inspectTaskInputs({ project: project.name, target, ...(configurationName !== undefined && { configuration: configurationName }) })[id]?.depOutputs ?? [];
+                    const dependencies = taskGraph?.dependencies[id] ?? [];
                     return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`${id} depends on ${dependencies.map(Struct.get('id')).join(' ')}, which wrote no file its dependentTasksOutputFiles inputs match`);
                 });
-                return { success: (yield* stated(decoded, { ...context, project, files })) !== false };
+                const tag = Effect.gen(function* () {
+                    const [{ createNxReleaseConfig }, { getLatestGitTagForPattern, sanitizeProjectNameForGitTag }] = yield* Effect.promise(() => Promise.all([import('nx/src/command-line/release/config/config'), import('nx/src/command-line/release/utils/git')]));
+                    const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(projectGraph, {}, nxJsonConfiguration.release));
+                    const groups = error === null ? Record.toEntries(nxReleaseConfig?.groups ?? {}) : yield* new Cause.UnknownError(error, `nx.json release does not read: ${error.code}`);
+                    const tags = yield* spawn(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: root });
+                    const owners = groups.filter(([, { projects }]) => projects.includes(project.name));
+                    const reads = owners.map(([releaseGroupName, { releaseTag }]) => getLatestGitTagForPattern(releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project.name), releaseGroupName }, Function.constant(Promise.resolve(tags.split('\n'))), releaseTag));
+                    const held = Array.findFirst(yield* Effect.promise(() => Promise.all(reads)), Predicate.isNotNull);
+                    return decoded.dryRun || Option.isSome(held) ? held : yield* Cause.done(`Skipped ${project.name}: HEAD holds no tag of it`);
+                });
+                return { success: (yield* Pull.catchDone(operate(decoded, { ...context, project, files, tag }), (reason: string) => Console.log(reason))) !== false };
             }),
         );
     return Object.assign(execute, { options });
 };
 
-const batchExecutor = <S extends Schema.Decoder<unknown>>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type']; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error, NodeServices>) => {
-    const decode = Schema.decodeUnknownEffect(options);
+const batchExecutor = <S extends Parameters<typeof decodeOptions>[0]>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & typeof Run.Type; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error, NodeServices>) => {
+    const decode = decodeOptions(options);
     const execute = (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Readonly<Record<string, unknown>>, overrides: unknown, context: ExecutorContext]) => {
         const alone = call.length === 2;
         const context = alone ? call[1] : call[3];
@@ -124,4 +143,4 @@ const spawn = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batchExecutor, DryRun, executor, Folder, joinShellArgs, run, spawn, UnparsedArguments };
+export { batchExecutor, executor, Folder, joinShellArgs, run, spawn };

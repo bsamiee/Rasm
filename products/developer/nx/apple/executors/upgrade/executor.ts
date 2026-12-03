@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { DryRun, executor, spawn } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Cause, Console, DateTime, Effect, FileSystem, Option, Record, Schema, SemVer, Struct } from 'effect';
 import { execute as run } from '#/executors/run/executor';
@@ -12,7 +12,7 @@ const Tag = Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString
 
 const execute = executor(
     Schema.Struct({
-        ...DryRun.fields,
+        dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey),
         packages: Schema.Array(Schema.String).annotate({ description: 'Package folders the plugin infers, each passed as --package-path' }),
         requirements: Schema.Array(Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString })).annotate({ description: 'Remote requirements of each Package.swift whose range ends at the next major, the range from: states' }),
     }).annotate({

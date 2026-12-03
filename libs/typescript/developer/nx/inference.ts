@@ -86,7 +86,7 @@ const openCache = Effect.fnUntraced(function* (module: string, worker: readonly 
     );
     const readCode = yield* Effect.cached(
         Effect.sync(() => {
-            const files = resolveImports(workspaceRoot, [fileURLToPath(module), fileURLToPath(new URL('worker.ts', import.meta.url)), ...worker]);
+            const files = resolveImports(workspaceRoot, [fileURLToPath(module), fileURLToPath(import.meta.resolve('#/worker')), ...worker]);
             return { code: hashObject([owner.version, plugin.version, ...Array.map(files, hashFile)]), current: files.every((file) => statSync(file).mtimeMs <= loadTime) };
         }),
     );
@@ -152,7 +152,7 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
                 links.set(workspaceRoot, edges);
             }),
         load: Effect.fnUntraced(function* <F extends (task: never, edges: never) => Effect.Effect<object, Error>>(file: string, task: Omit<Parameters<F>[0], 'entry' | 'workspaceRoot'>) {
-            const started = Effect.map(Effect.fromOption(Array.head(worker)), (module) => new Worker(new URL('worker.ts', import.meta.url), { workerData: { module, task: { entry: join(workspaceRoot, file), workspaceRoot, ...task } } }));
+            const started = Effect.map(Effect.fromOption(Array.head(worker)), (module) => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: { module, task: { entry: join(workspaceRoot, file), workspaceRoot, ...task } } }));
             const peer = yield* Effect.acquireDisposable(started);
             const reply = yield* Effect.callback<Effect.Success<ReturnType<F>> & { readonly loaded: readonly string[] }, Error>((resume) => {
                 const end = (cause: unknown) => resume(Effect.fail(new Cause.UnknownError(cause, `${file}: its worker ends before it answers`)));

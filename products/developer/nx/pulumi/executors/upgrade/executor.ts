@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
-import { DryRun, executor, spawn } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
@@ -9,7 +9,7 @@ import { applyEdits, modify } from 'jsonc-parser';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Upgrade = DryRun.annotate({
+const Upgrade = Schema.Struct({ dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey) }).annotate({
     title: 'Upgrade',
     description:
         "Moves what nx.metadata.pulumi of the project's package.json names to its newest release in place: the version of each package to a release of GitHub repository pulumi/pulumi-<source>, the Terraform provider version beside an address, [<host>/]<namespace>/<type>, in its parameters to one the provider registry of that host lists, registry.opentofu.org where the address names none, and the URL and digest of each asset to the asset of that name, its version swapped, of a release of its GitHub repository; a prerelease counts where it names no commit build and was published at or after the pinned release where the source dates both; under a dry run prints each move and writes nothing",

@@ -1,4 +1,4 @@
-import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -10,7 +10,6 @@ const execute = executor(
         frameworks: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({
             description: 'Target frameworks each command runs once for with --framework, inferred for a multi-targeted project, which dotnet format otherwise analyzes for its first target framework alone',
         }),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Format',
         description:

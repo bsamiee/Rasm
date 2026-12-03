@@ -1,6 +1,6 @@
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
-import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { Array, Boolean, Cause, Config, Effect, FileSystem, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
@@ -37,7 +37,6 @@ const execute = executor(
         outputPath: Schema.String.annotate({ description: 'Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first' }),
         manifest: Schema.String.annotate({ description: 'blender_manifest.toml of the extension, relative to the workspace root' }),
         builder: Schema.Array(Schema.String).annotate({ description: 'uv arguments that run blender_ext.py' }),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Extension build',
         description:

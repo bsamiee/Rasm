@@ -3,6 +3,10 @@
     "version": 2,
     "type": "object",
     "properties": {
+        "dryRun": {
+            "type": "boolean",
+            "description": "Prints what the run publishes and publishes nothing, as NX_DRY_RUN=true does"
+        },
         "exports": {
             "type": "array",
             "description": "Archived apps whose disk image gets a Sparkle feed",
@@ -18,21 +22,17 @@
                 "additionalProperties": true
             }
         },
-        "dryRun": {
-            "type": "boolean",
-            "description": "Prints each change and makes none, as NX_DRY_RUN=true does"
-        },
         "__unparsed__": {
             "type": "array",
+            "items": {
+                "type": "string"
+            },
             "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
             "hidden": true,
-            "x-priority": "internal",
-            "items": {
-                "type": "string"
-            }
+            "x-priority": "internal"
         }
     },
     "required": ["exports"],

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { install } from '@rasm/nx/install';
-import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { Console, Effect, Schema } from 'effect';
 import { execute as run } from '#/executors/run/executor';
 
@@ -12,7 +12,6 @@ const execute = executor(
         run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The swift build invocation that writes the product' }),
         sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The codesign invocation that takes --sign <identity> and the signed file' }),
         product: Schema.String.annotate({ description: 'Executable product the plugin infers from swift package describe' }),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Install',
         description:

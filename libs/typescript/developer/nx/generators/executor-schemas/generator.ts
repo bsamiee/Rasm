@@ -4,6 +4,10 @@ import { Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Sche
 import { getImplementationFactory } from 'nx/src/config/schema-utils';
 import { run } from '#/runtime';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const WORDS = Schema.Array(Schema.String).pipe(Schema.optionalKey).annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const generate = Effect.fnUntraced(function* (tree: Tree) {
@@ -20,7 +24,8 @@ const generate = Effect.fnUntraced(function* (tree: Tree) {
         Effect.fnUntraced(function* ({ name, collection, folder, executor, row }) {
             const options = Option.liftPredicate(getImplementationFactory<unknown>(row.implementation, path.join(tree.root, folder), name, projects)(), Predicate.hasProperty('options')).pipe(Option.map(Struct.get('options')), Option.filter(Schema.isSchema));
             const found = yield* Effect.fromOption(options, () => new Cause.NoSuchElementError(`${collection} ${executor}: ${row.implementation} exports no function holding an options schema`));
-            const { schema, definitions } = JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(found, { includeAnnotationKey: (key) => key.startsWith('$') || key.startsWith('x-') || key === 'hidden' }));
+            const fields = Predicate.hasProperty(found, 'fields') && Predicate.isObject(found.fields) ? Record.filter(found.fields, Schema.isSchema) : {};
+            const { schema, definitions } = JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(Schema.Struct({ ...fields, __unparsed__: WORDS }).annotate({ ...found.ast.annotations }), { includeAnnotationKey: (key) => key.startsWith('$') || key.startsWith('x-') || key === 'hidden' }));
             const document: object = { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, version: 2, ...schema, ...(Record.isEmptyRecord(definitions) ? {} : { definitions }) };
             return { collection, executor, row, stated: { ...row, description: schema['description'], ...(schema['hidden'] === true && { hidden: true }) }, at: path.join(folder, row.schema), document };
         }),

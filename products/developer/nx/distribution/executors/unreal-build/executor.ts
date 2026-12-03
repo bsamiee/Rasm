@@ -6,7 +6,7 @@ import { escapeGlob } from '@nx/devkit';
 import { createTaskId, quoteShellArg } from '@nx/devkit/internal';
 import { globFiles, inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
-import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
+import { executor, spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Console, Effect, FileSystem, Glob, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
@@ -56,7 +56,6 @@ const execute = executor(
         archive: Schema.optionalKey(Schema.String).annotate({ description: 'Workspace-relative folder receiving the source archive of each engine, emptied first, absent archiving nothing' }),
         builds: Schema.String.annotate({ description: 'Workspace-relative folder of BuildPlugin packages archives and installs read', default: '.' }),
         users: Schema.Array(Schema.String).annotate({ description: '.uproject files enabling a plug-in outside their plug-in folders, each receiving the package of its engine', default: [] }),
-        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Unreal',
         description:
