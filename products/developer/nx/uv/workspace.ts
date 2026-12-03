@@ -59,8 +59,6 @@ class Metadata extends Schema.Opaque<Metadata>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const normalized = (name: string) => name.toLowerCase().replaceAll(/[-_.]+/gu, '-');
-
 const floor = (range: string) => {
     const stated = [...range.matchAll(CLAUSES)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['version']));
     const near = stated.flatMap((version) => Array.getSomes([version, inc(version, 'patch'), inc(version, 'minor')].map(Option.fromNullOr)));
@@ -161,7 +159,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             name: member.name,
             listed: member.listed,
             leaf: member.leaf,
-            distribution: `${normalized(member.name).replaceAll('-', '_')}-${resolution[member.id]?.version ?? '*'}`,
+            distribution: `${member.name.replaceAll('-', '_')}-${resolution[member.id]?.version ?? '*'}`,
             root: member.root,
             workspace,
             lock,
@@ -182,4 +180,4 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { LOCK, located, MANIFEST, type Member, Metadata, normalized, SCHEMA };
+export { LOCK, located, MANIFEST, type Member, Metadata, SCHEMA };

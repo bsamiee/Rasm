@@ -7,7 +7,7 @@ import { clean, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { VersionActions } from 'nx/release';
 import plugin from '#/package.json' with { type: 'json' };
-import { MANIFEST, normalized } from '#/workspace';
+import { MANIFEST } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -39,6 +39,8 @@ const Semantic = Schema.Struct({
 const WithoutPost = Semantic.mapFields(Struct.pick(['post']));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const normalized = (name: string) => name.toLowerCase().replaceAll(/[-_.]+/gu, '-');
 
 const semver = (version: string) =>
     Schema.decodeUnknownEffect(Semantic)(explain(version)).pipe(
