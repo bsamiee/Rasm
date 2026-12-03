@@ -137,7 +137,7 @@
         }
     },
     "conformance": {
-        "outputPath": ".artifacts/conformance/result.json",
+        "outputPath": false,
         "rules": [
             { "rule": "./tools/conformance/workspace/rule.ts" },
             { "rule": "./tools/conformance/targets/rule.ts" },
