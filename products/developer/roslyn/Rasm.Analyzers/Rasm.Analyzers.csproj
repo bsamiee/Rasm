@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Version>0.1.0-alpha.0</Version>
+        <Version>0.1.0-alpha.1</Version>
         <Description>Roslyn analyzers, code fixes, and source generators that keep C# functional over LanguageExt, Thinktecture, Microsoft.Extensions.Logging, RhinoCommon, and Eto</Description>
         <PackageTags>roslyn;analyzers;languageext;thinktecture;logging;rhinocommon;eto</PackageTags>
         <IsPackable>true</IsPackable>
