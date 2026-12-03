@@ -72,8 +72,7 @@ jobs:
                       runner: ubuntu-26.04
                       mise: ci-linux,ci-llvm,ci-clangsharp
                       targets: check,test,build
-                      graph: true
-                      hk: true
+                      checks: true
                       cmake: true
                       sanitizers: asan tsan fuzz
                       exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:browser,tag:host:unreal,tag:host:claude-code
@@ -105,8 +104,7 @@ jobs:
                       runner: xcode-27
                       mise: ci
                       targets: check,test,build,pack--dotnet
-                      graph: true
-                      hk: true
+                      checks: true
                       cmake: true
                       steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
                       exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin,tag:host:rhino,tag:host:unreal,tag:host:claude-code'
@@ -168,12 +166,12 @@ jobs:
               run: sudo security authorizationdb write system.privilege.taskport allow
             - if: ${{ matrix.cmake }}
               run: nx run-many --targets=typegen--cmake
-            - if: ${{ !cancelled() && matrix.graph }}
+            - if: ${{ !cancelled() && matrix.checks }}
               run: nx sync:check
-            - if: ${{ !cancelled() && matrix.graph }}
+            - if: ${{ !cancelled() && matrix.checks }}
               background: true
               run: nx conformance:check
-            - if: ${{ !cancelled() && matrix.hk }}
+            - if: ${{ !cancelled() && matrix.checks }}
               background: true
               run: |-
                   files=(--all)
