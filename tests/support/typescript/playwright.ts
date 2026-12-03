@@ -249,7 +249,9 @@ const loaded = test.extend<{ readonly extension: Extension }, { readonly built: 
             Effect.gen(function* () {
                 const { viewport, deviceScaleFactor, colorScheme, locale, timezoneId, contextOptions } = project.use;
                 const stated = Record.filter({ viewport, deviceScaleFactor, colorScheme, locale, timezoneId }, Predicate.isNotUndefined);
-                const context = yield* Effect.acquireDisposable(Effect.promise(() => chromium.launchPersistentContext('', { ...launchOptions, ...stated, ...contextOptions, headless, channel: 'chromium', ignoreDefaultArgs: ['--disable-extensions'] })));
+                const scale = Option.map(Option.fromUndefinedOr(deviceScaleFactor), (factor) => `--force-device-scale-factor=${factor}`);
+                const args = [...(launchOptions.args ?? []), ...Option.toArray(scale)];
+                const context = yield* Effect.acquireDisposable(Effect.promise(() => chromium.launchPersistentContext('', { ...launchOptions, args, ...stated, ...contextOptions, headless, channel: 'chromium', ignoreDefaultArgs: ['--disable-extensions'] })));
                 yield* Effect.promise(() => use(context));
             }).pipe(Effect.scoped, Effect.runPromise),
         { scope: 'worker' },
