@@ -24,7 +24,7 @@ use super::breakpoints::{self, Binding, Changes};
 use super::inspection::{self, Selected, Thrown, thrown_rows, variable};
 use super::{Capability, Cause, Core, Halt, Phase, Place, State, Stop, spelled};
 use crate::adapter::GRACE;
-use crate::tools::{Action, Context, Derang, Lifecycle, Location, Read, Resume, Subject};
+use crate::tools::{Action, Context, Derang, Lifecycle, Location, Read, Resume, Subject, Thread};
 use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -57,11 +57,14 @@ struct Local {
 pub(super) struct Visited {
     program: usize,
     thread: Option<i64>,
+    sequence: u64,
     stack: Vec<StackFrame>,
     values: BTreeMap<String, String>,
 }
 
 impl Visited {
+    pub(super) fn held(&self, halt: &Halt) -> Option<Vec<StackFrame>> { (self.sequence == halt.sequence).then(|| self.stack.clone()) }
+
     fn repeats(&self, halt: &Halt, frames: &[Located]) -> bool {
         let same = |earlier: &StackFrame, later: &StackFrame| {
             earlier.name == later.name && earlier.source.as_ref().and_then(|source| source.path.as_ref()) == later.source.as_ref().and_then(|source| source.path.as_ref())
@@ -181,7 +184,7 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
                 locals.as_ref().ok().map(|listed| listed.iter().map(|local| (local.value.name.clone(), local.value.value.clone())).chain(children.into_iter().flatten()).collect::<BTreeMap<_, _>>());
             let changed = values.as_ref().zip(previous.as_ref().filter(|_| repeated)).map(|(now, before)| before.changed(now));
             let stack = frames.iter().map(|located| located.frame.clone()).collect_vec();
-            let visited = values.map(|held| Visited { program, thread, stack, values: held }).or(previous);
+            let visited = values.map(|held| Visited { program, thread, sequence: halt.sequence, stack, values: held }).or(previous);
             let scopes = Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Scopes { thread, frame: focus, scope: None }, program: Some(program) });
             let whole = inspection::evaluated(session, program, thread, Some(focus), Context::Clipboard);
             let whole = debuggee.can(Capability::ClipboardContext).then_some(&whole as &(dyn Fn(&str) -> Call + Sync));
@@ -211,7 +214,7 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
             });
             let window = window.collect_vec();
             let none = frames.is_empty().then(|| Row::new(["frames"]).value("none"));
-            let more = later(session, end.saturating_cast(), known, Some(program)).filter(|_| !repeated);
+            let more = later(session, end.saturating_cast(), known, thread, Some(program)).filter(|_| !repeated);
             (exception.into_iter().flatten().chain(window).chain(none).chain(more).chain(shown).chain(failed).collect(), visited)
         }
     };
@@ -299,8 +302,8 @@ pub(super) fn frame_row(index: u64, Located { frame, class, file }: &Located, mo
     Row::new(["frame".to_owned(), index.to_string()]).value(&frame.name).facts(iter::chain(at, referenced).chain(library).chain(module))
 }
 
-pub(super) fn later(session: &Core, end: u64, known: u64, program: Option<usize>) -> Option<Row> {
-    let read = Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Frames { start: Some(end), .. }, program });
+pub(super) fn later(session: &Core, end: u64, known: u64, thread: Option<i64>, program: Option<usize>) -> Option<Row> {
+    let read = Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Frames { thread: thread.map(Thread::Id), start: Some(end), .. }, program });
     known.checked_sub(end).filter(|more| *more > 0).map(|more| Row::new(["frames"]).value(format!("{more} more")).call(read))
 }
 
@@ -340,7 +343,7 @@ pub(crate) async fn resume(
     cancelled: &CancellationToken,
 ) -> Result<Vec<Row>, DerangError> {
     let after = session.read(|held| held.stops);
-    let Selected { debuggee, index, thread: stopped } = inspection::current(session, program, true)?;
+    let Selected { debuggee, index, thread: stopped, frames: _ } = inspection::current(session, program, true)?;
     let limit = match action {
         Action::Pause => GRACE,
         Action::Wait | Action::Continue | Action::Next | Action::StepIn { into: _ } | Action::StepOut | Action::Until(_) | Action::Goto(_) | Action::RestartFrame { frame: _ } =>

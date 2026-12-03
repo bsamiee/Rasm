@@ -48,6 +48,12 @@ pub(crate) enum Context {
     Clipboard,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Every {
+    All,
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const RETENTION: SignedDuration = SignedDuration::from_hours(4);
@@ -329,12 +335,20 @@ impl Resume {
     const fn wait() -> u64 { 30 }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum Thread {
+    Id(i64),
+    #[schemars(description = "Every thread of the program")]
+    Every(Every),
+}
+
 #[skip_serializing_none]
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "of", rename_all = "lowercase")]
 pub(crate) enum Subject {
     Frames {
-        thread: Option<i64> = None,
+        thread: Option<Thread> = None,
         start: Option<u64> = None,
         count: Option<u64> = None,
     },
