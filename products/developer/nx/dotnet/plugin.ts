@@ -15,8 +15,7 @@ import { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets } from '#/tar
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECTS = ['.csproj', '.fsproj', '.vbproj'];
-const SOLUTIONS = ['.slnx', '.sln'];
-const FILES = `**/*{${[...PROJECTS, ...SOLUTIONS].join(',')}}`;
+const FILES = `**/*{${[...PROJECTS, '.slnx', '.sln'].join(',')}}`;
 const SIDES = combineGlobPatterns(['*{.props,.targets}', 'global.json', 'Directory.Build.rsp', 'nuget.config', 'NuGet.config', 'NuGet.Config'].map((file) => `**/${file}`));
 const PLATFORMS: Readonly<Record<string, NodeJS.Platform>> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const SOURCE = format({ dir: dirname(dirname(ANALYZER)), name: parse(ANALYZER).name, ext: '.csproj' });
@@ -203,11 +202,10 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
     const manifests = yield* Effect.forEach(report.nodes, (node) => manifested(workspaceRoot, dirname(node.file)));
     const anchor = anchored(workspaceRoot);
     const solutions = yield* Effect.forEach(
-        matched.filter((file) => SOLUTIONS.includes(extname(file))),
-        Effect.fnUntraced(function* (file: string) {
+        Record.toEntries(report.solutions),
+        Effect.fnUntraced(function* ([file, { members, inputs, upgrade: feeds }]: readonly [string, Report['solutions'][string]]) {
             const root = dirname(file);
             const [named, manifest] = yield* Effect.all([Effect.option(Effect.flatMap(fs.readFileString(join(workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named))), manifested(workspaceRoot, root)]);
-            const { members, inputs, upgrade: feeds } = Record.get(report.solutions, file).pipe(Option.getOrElse(() => ({ members: [], inputs: [], upgrade: [] })));
             const declared = Array.dedupe([file, ...inputs, ...members.filter(within)]).map((at) => posix.join('{workspaceRoot}', at));
             const moved = ['dotnet', relative(join(workspaceRoot, root), ANALYZER), 'upgrade', basename(file)] as const;
             const locked = ['dotnet', 'restore', basename(file), '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
