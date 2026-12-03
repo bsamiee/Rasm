@@ -5,6 +5,7 @@ import { rgb } from 'culori';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Schema } from 'effect';
 import type { Rolldown, UserConfig, UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
+import { injection } from '#/injection';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,8 +22,9 @@ const Manifest = Schema.fromJsonString(
         action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Schema.String) })),
         side_panel: Schema.optionalKey(Schema.Struct({ default_path: Schema.String })),
         options_ui: Schema.optionalKey(Schema.Struct({ page: Schema.String })),
+        web_accessible_resources: Schema.Struct({ resources: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
     }),
-).annotate({ description: 'The manifest.json keys of a Manifest V3 extension its build reads: target release, icon files, service worker, and each page Chrome opens' });
+).annotate({ description: 'The manifest.json keys of a Manifest V3 extension its build reads: target release, icon files, service worker, and each page Chrome or a web page opens' });
 
 const Brand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ brand: Schema.String }) })).annotate({ description: 'The package.json config.brand color an extension paints its icons and promo tiles in' });
 
@@ -53,7 +55,8 @@ const chrome = (directory: string): UserConfigFnPromise =>
             const source = yield* fs.readFileString(join(directory, 'manifest.json'));
             const manifest = yield* Schema.decodeEffect(Manifest)(source);
             const context = yield* Effect.context<Effect.Services<ReturnType<typeof emitted>>>();
-            const pages = [manifest.action?.default_popup, manifest.side_panel?.default_path, manifest.options_ui?.page].filter(Predicate.isNotUndefined);
+            const embedded = (manifest.web_accessible_resources ?? []).flatMap(({ resources }) => resources.filter((resource) => resource.endsWith('.html')));
+            const pages = [manifest.action?.default_popup, manifest.side_panel?.default_path, manifest.options_ui?.page, ...embedded].filter(Predicate.isNotUndefined);
             return {
                 build: {
                     target: `chrome${manifest.minimum_chrome_version}`,
@@ -64,6 +67,7 @@ const chrome = (directory: string): UserConfigFnPromise =>
                 },
                 plugins: [
                     checks(),
+                    injection(),
                     {
                         name: 'manifest',
                         generateBundle(this: Rolldown.PluginContext): Promise<void> {

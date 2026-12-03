@@ -1,15 +1,15 @@
-import { Array, Cause, Effect, pipe } from 'effect';
-import { build, type Plugin, type Rolldown } from 'vite';
+import { Array, Cause, Effect } from 'effect';
+import { build, type Plugin, type ResolvedBuildEnvironmentOptions, type Rolldown } from 'vite';
 import { checks } from '#/checks';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INJECTION = { query: /\?injection$/u, global: 'injected' } as const;
+const INJECTION = { query: /\?.*$/u, global: 'injected' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bundled = Effect.fnUntraced(function* (entry: string, target: string | string[] | false) {
-    const built = yield* Effect.tryPromise({
+const bundled = (entry: string, target: ResolvedBuildEnvironmentOptions['target']) =>
+    Effect.tryPromise({
         try: () =>
             build({
                 configFile: false,
@@ -18,13 +18,15 @@ const bundled = Effect.fnUntraced(function* (entry: string, target: string | str
                 build: { write: false, target, minify: true, sourcemap: false, assetsInlineLimit: () => true, lib: { entry, formats: ['iife'], name: INJECTION.global }, rolldownOptions: { output: { codeSplitting: false, exports: 'named' } } },
             }),
         catch: (cause) => new Cause.UnknownError(cause, `${entry} does not bundle into an injection`),
-    });
-    return yield* pipe(
-        Array.ensure(built).flatMap((output) => ('output' in output ? output.output : [])),
-        Array.findFirst((chunk): chunk is Rolldown.OutputChunk => chunk.type === 'chunk' && chunk.isEntry),
-        Effect.fromOption(() => new Cause.NoSuchElementError(`${entry} bundles into no entry chunk`)),
+    }).pipe(
+        Effect.map((built) => Array.findFirst(Array.ensure(built), (output) => 'output' in output)),
+        Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${entry} bundles into no entry chunk`))),
+        Effect.filterOrFail(
+            ({ output }) => output.length === 1,
+            ({ output }) => new Cause.IllegalArgumentError(`${entry} bundles into ${output.map(({ fileName }) => fileName).join(', ')}, and an injection is one file`),
+        ),
+        Effect.map(({ output: [chunk] }) => chunk),
     );
-});
 
 const wrapped = ({ code, exports }: Rolldown.OutputChunk): string => exports.map((name) => `export const ${name} = function (...args) { ${code}; return ${INJECTION.global}.${name}(...args); };`).join('\n');
 
@@ -33,10 +35,10 @@ const wrapped = ({ code, exports }: Rolldown.OutputChunk): string => exports.map
 const injection = (): Plugin => ({
     name: '@rasm/vite/injection',
     load: {
-        filter: { id: INJECTION.query },
+        filter: { id: /\?injection$/u },
         handler(id) {
             return bundled(id.replace(INJECTION.query, ''), this.environment.config.build.target).pipe(
-                Effect.tap((chunk) => Effect.sync(() => chunk.moduleIds.forEach((module) => this.addWatchFile(module)))),
+                Effect.tap((chunk) => Effect.sync(() => chunk.moduleIds.forEach((module) => this.addWatchFile(module.replace(INJECTION.query, ''))))),
                 Effect.map((chunk) => ({ code: wrapped(chunk), moduleType: 'js' as const })),
                 Effect.runPromise,
             );
