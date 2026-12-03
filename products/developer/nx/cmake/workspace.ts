@@ -2,7 +2,7 @@ import { type as system } from 'node:os';
 import { basename, delimiter, dirname, join, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
 import { hashArray, normalizePath } from '@nx/devkit';
-import { emitPluginWorkerLog, findProjectForPath } from '@nx/devkit/internal';
+import { findProjectForPath } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Option, Order, Record, Result, Schema, SemVer, Stdio, String, Struct } from 'effect';
@@ -491,16 +491,7 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
         : [...shown].map((name) => ({ name, configure: name, build: named('buildPresets', name), test: named('testPresets', name), package: named('packagePresets', name) }));
     const configures = Array.dedupe(planned.map(Struct.get('configure')));
     const found = yield* Effect.filterMapEffect(configures, (preset) => Effect.map(held(workspaceRoot, tree, preset), Result.fromOption(Function.constVoid)), { concurrency: 'unbounded' });
-    yield* Array.match(Array.difference(configures, found.map(Struct.get('preset'))), {
-        onEmpty: () => Effect.void,
-        onNonEmpty: (unread) => Effect.sync(() => emitPluginWorkerLog('warn', `${file} lists no projects of configure presets ${unread.join(', ')}, as no tree a configure recorded for them holds a File API reply; nx run-many -t typegen--cmake configures them`)),
-    });
     const readings = yield* Effect.forEach(found, (index) => Effect.map(replied(index, cwd), (reading) => ({ preset: index.preset, failed: index.failed, reading })), { concurrency: 'unbounded' });
-    yield* Effect.forEach(
-        readings.flatMap(({ preset, failed, reading }) => Option.toArray(Option.map(failed, (error) => ({ preset, error, project: Array.headNonEmpty(reading.codemodel.configurations).projects[0]?.name ?? tree })))),
-        ({ preset, error, project }) => Effect.sync(() => emitPluginWorkerLog('warn', `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run ${project}:typegen--cmake configures it again and prints the failure`)),
-        { discard: true },
-    );
     const configurations = yield* Effect.filterMapEffect(planned, (plan) =>
         Option.match(
             Array.findFirst(readings, ({ preset }) => preset === plan.configure),
@@ -524,6 +515,15 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
         presets,
         planned,
         configures,
+        warnings: [
+            ...Array.match(Array.difference(configures, found.map(Struct.get('preset'))), {
+                onEmpty: () => [],
+                onNonEmpty: (unread) => [`${file} lists no projects of configure presets ${unread.join(', ')}, as no tree a configure recorded for them holds a File API reply; nx run-many -t typegen--cmake configures them`],
+            }),
+            ...readings.flatMap(({ preset, failed, reading }) =>
+                Option.toArray(Option.map(failed, (error) => `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run ${Array.headNonEmpty(reading.codemodel.configurations).projects[0]?.name ?? tree}:typegen--cmake configures it again and prints the failure`)),
+            ),
+        ],
         sources: Array.dedupe([...tracked, manifest, ...configurations.flatMap(({ members }) => members.filter(Struct.get('packed')).map(({ root }) => posix.join(root, MANIFEST)))]),
         installed: Array.difference(Array.dedupe([user, ...local.map(Struct.get('file'))]), tracked).map((at) => join(workspaceRoot, at)),
         variables: Array.dedupe([...read.flatMap(({ text }) => [...text.matchAll(ENVIRONMENT)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name']))), ...(readings.some(({ reading }) => Option.isSome(reading.vcpkg)) ? [OVERLAYS] : [])]),

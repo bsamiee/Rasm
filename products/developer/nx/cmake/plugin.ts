@@ -1,6 +1,7 @@
 import { join, posix } from 'node:path';
 import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext } from '@nx/devkit';
+import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { type Anchor, anchored, caching, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, type Cause, Effect, FileSystem, Function, type PlatformError, Record, Struct } from 'effect';
@@ -35,6 +36,11 @@ const createNodes: CreateNodes = [
             extra: (entry) => Effect.map(Effect.provideService(watched(workspaceRoot, entry), FileSystem.FileSystem, fs), (replies) => [platform, ...entry.variables.map((name) => `${name}=${env[name] ?? ''}`), ...replies]),
         });
         const [entries, failures] = yield* Effect.partition(trees, (file) => Effect.mapBoth(pass.recall(file, evaluated(workspaceRoot, file)), { onFailure: (error): [string, Error] => [file, error], onSuccess: (entry) => ({ file, entry }) }), { concurrency: 'unbounded' });
+        yield* Effect.forEach(
+            entries.flatMap(({ entry }) => entry.warnings),
+            (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)),
+            { discard: true },
+        );
         const results = yield* Effect.forEach(entries, ({ file, entry }) => Effect.map(treeProjects(entry, settings, context, anchor), (projects) => [file, { projects }] as const));
         yield* link(workspaceRoot, Function.constant(entries.flatMap(({ entry }) => edges(entry))));
         return yield* Array.match(failures, { onEmpty: () => Effect.succeed(results), onNonEmpty: (errors) => Effect.fail(new AggregateCreateNodesError(errors, results)) });
