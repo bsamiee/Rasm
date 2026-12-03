@@ -1,5 +1,4 @@
 using System.Drawing;
-using Darkroom.Chain;
 using Rasm.Imaging.Pixels;
 using Rasm.Rhino.Render.Settings;
 using Rhino.DocObjects;

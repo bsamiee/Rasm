@@ -113,7 +113,7 @@ internal sealed class Programs(IMTLDevice device) {
     private Fin<IMTLComputePipelineState> Stitched(Seq<string> functions) =>
         from library in Library(typeof(Programs).Assembly)
         from linked in functions.Distinct().Add(StepFunction).Traverse(name => Function(library, name)).As()
-        from stitched in Refused(device.CreateLibrary(new MTLStitchedLibraryDescriptor { FunctionGraphs = new MTLFunctionStitchingGraph[] { Graph(functions) }, Functions = [.. linked] }, out NSError? error), error, functions)
+        from stitched in Refused(device.CreateLibrary(new MTLStitchedLibraryDescriptor { FunctionGraphs = [Graph(functions)], Functions = [.. linked] }, out NSError? error), error, functions)
         from run in Function(stitched, RunFunction)
         from program in Function(library, ProgramKernel)
         from pipeline in Refused(
@@ -123,7 +123,7 @@ internal sealed class Programs(IMTLDevice device) {
 
     private static MTLLinkedFunctions Linked(IMTLFunction run) {
         MTLLinkedFunctions linked = MTLLinkedFunctions.Create();
-        linked.PrivateFunctions = new IMTLFunction[] { run };
+        linked.PrivateFunctions = [run];
         return linked;
     }
 
@@ -487,7 +487,7 @@ public static class Calls {
 
     // --- [TABLES]
 
-    private static readonly ConditionalWeakTable<ColorRamp, PixelPass> Ramps = new();
+    private static readonly ConditionalWeakTable<ColorRamp, PixelPass> Ramps = [];
     private static readonly PixelExtent Texel = PixelExtent.Validated(1, 1).ThrowIfFail();
     private static readonly PixelExtent AcesColumns = PixelExtent.Validated(AcesHues + AcesWraps, AcesRows).ThrowIfFail();
 
@@ -523,7 +523,7 @@ public static class Calls {
             outlines: static outlines => outlines.Strokes.Map(static stroke => stroke.Color) + outlines.Paper.ToSeq()).Map(Lit);
 
     private static Table.Texels Texels(ReadOnlyMemory2D<float> values) =>
-        new Table.Texels([.. values.Span.ToArray().Cast<float>().Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
+        new([.. values.Span.ToArray().Cast<float>().Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
 
     private static PixelPass Colors(ColorRamp ramp) =>
         Ramps.GetValue(ramp, static held =>
@@ -595,7 +595,7 @@ public static class Calls {
             @fixed: static (_, held) => new WhiteLevelParameters { Value = held.Value },
             measured: static (state, measured) => new WhiteLevelParameters { Statistic = state.Bind(Statistic(state.Input, measured.Statistic, measured.Working)) });
 
-    private static Table.Pass Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new Table.Pass(new PixelPass.Measured(input, new Measurement.Luminance(statistic, working)));
+    private static Table.Pass Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new(new PixelPass.Measured(input, new Measurement.Luminance(statistic, working)));
 
     // --- [FIELDS]
 

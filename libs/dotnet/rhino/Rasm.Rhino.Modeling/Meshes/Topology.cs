@@ -59,10 +59,10 @@ public static class MeshTopology {
         from cut in IO.lift(() => method.Switch(
             (Mesh: mesh, Tolerances: tolerances, Options: options),
             byMeshes: static (at, of) => at.Mesh.Split(of.Meshes, at.Options),
-            self: static (at, _) => at.Mesh.SelfSplit(at.Options) ?? System.Array.Empty<Mesh>(),
-            non2Manifolds: static (at, _) => at.Mesh.SplitNon2Manifolds(textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? System.Array.Empty<Mesh>(),
+            self: static (at, _) => at.Mesh.SelfSplit(at.Options) ?? [],
+            non2Manifolds: static (at, _) => at.Mesh.SplitNon2Manifolds(textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? [],
             byProjectedPolylines: static (at, of) =>
-                at.Mesh.SplitWithProjectedPolylines(of.Curves, at.Tolerances.Absolute, textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? System.Array.Empty<Mesh>(),
+                at.Mesh.SplitWithProjectedPolylines(of.Curves, at.Tolerances.Absolute, textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? [],
             byPlane: static (at, of) => at.Mesh.Split(of.Plane),
             disjoint: static (at, _) => Divided(at.Mesh.SplitDisjointPieces()),
             atUnweldedEdges: static (at, _) => Divided(at.Mesh.ExplodeAtUnweldedEdges())))

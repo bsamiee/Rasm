@@ -133,7 +133,7 @@ internal static class Filters {
         return (width | 1, height | 1, odd);
     }
 
-    private static unsafe MPSImageConvolution Weighted(IMTLDevice device, int width, int height, float[] values) {
+    private static MPSImageConvolution Weighted(IMTLDevice device, int width, int height, float[] values) {
         fixed (float* weights = values)
             return Construct(device, (nuint)width, (nuint)height, (nint)weights);
     }
@@ -198,7 +198,7 @@ internal static class Filters {
         bloom.Levels < 1
             ? target.Scope.Copy(target.Source, target.Destination, target.Extent)
             : (from levels in toSeq(Range(0, bloom.Levels)).Fold(
-                   IO.pure((Extent: target.Extent, Coarse: target.Source, Levels: Seq<(PixelExtent Extent, MPSImage Image)>())),
+                   IO.pure((target.Extent, Coarse: target.Source, Levels: Seq<(PixelExtent Extent, MPSImage Image)>())),
                    (held, level) => held.Bind(state => Downsample(target.Scope, state, level)))
                from merged in toSeq(Range(0, bloom.Levels)).Fold(
                    IO.pure(levels.Coarse),
@@ -336,7 +336,7 @@ internal static class Filters {
     private static IO<Unit> Sectors(Target target, ImageFilter.KuwaharaSectors sectors) {
         ImageFilter.Convolution across = EdgeOperator.Scharr.Kernels[0] with { Weights = [.. EdgeOperator.Scharr.Kernels[0].Weights.Select(static weight => weight * EdgeOperator.Scharr.Gain)] };
         ImageFilter.Convolution down = new(
-            across.Height, across.Width, [.. Enumerable.Range(0, across.Weights.Length).Select(at => across.Weights[((at % across.Height) * across.Width) + (at / across.Height)])], across.Border);
+            across.Height, across.Width, [.. Enumerable.Range(0, across.Weights.Length).Select(at => across.Weights[(at % across.Height * across.Width) + (at / across.Height)])], across.Border);
         return (
             from horizontal in target.Scratch
             from vertical in target.Scratch
@@ -416,7 +416,7 @@ internal static class Filters {
         from marks in IO.lift(found.ToFin(Fault.Of(ImagingReason.Empty, stroke.Sources.Count)))
         from claims in target.Scratch
         from claimed in target.Scope.Dispatch(new OutlineClaim { First = state.Claims.IsNone.Flag }, claims, [marks, state.Claims.IfNone(marks)])
-        from freed in IO.lift(() => marks.Free())
+        from freed in IO.lift(marks.Free)
         from seeds in target.Scratch
         from seeded in target.Scope.Dispatch(new OutlineSeeds(), seeds, [claims])
         from labels in Steps(target.Extent).Fold(
@@ -427,13 +427,13 @@ internal static class Filters {
         from layer in target.Scope.Chain(target.Extent, labels, (read, write) =>
             target.Scope.Dispatch(
                 Parameters.Of(Widths(stroke, state.Layer.IsNone)).Called(Calls.Named(outlines)), write,
-                [read, claims, light, taper.IfNone(light), state.Layer.Match(Some: static held => (MPSImage)held, None: () => light)]))
+                [read, claims, light, taper.IfNone(light), state.Layer.Match(Some: static held => held, None: () => light)]))
         from replaced in IO.lift(() => (state.Claims.ToSeq() + state.Layer.ToSeq()).Iter(static image => image.Free()))
         select (Some(claims), Some(layer));
 
     private static IO<Option<MPSTemporaryImage>> Mark(Target target, ImageFilter.Outlines outlines, ContourMarks marks, MPSImage guide, MPSImage depth, Option<MPSTemporaryImage> prior) {
         uint first = prior.IsNone.Flag;
-        MPSImage held = prior.Match(Some: static image => (MPSImage)image, None: () => depth);
+        MPSImage held = prior.Match(Some: static image => image, None: () => depth);
         return
             from marked in target.Scratch
             from drawn in marks.Switch((Target: target, Outlines: outlines, First: first, Guide: guide, Depth: depth, Held: held, Marked: marked),

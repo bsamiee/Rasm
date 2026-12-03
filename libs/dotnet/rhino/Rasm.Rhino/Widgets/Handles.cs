@@ -84,7 +84,7 @@ public static class Handles {
                 var (radius, angle) => new Primitive.Path(Center(held).Offset(Turned(held.Plane, held.Axes), radius.Cosine(angle), radius.Sine(angle))),
             },
             scale: static (state, held) => new Primitive.Path(Scaled(state.Grip, held, state.Component, state.Value)),
-            along: static (state, held) => new Primitive.Ruler(held.Rail, [new Graduation(1d, 1, state.Component.Format) { Marks = [state.Value] }]) { Drawn = Some<(Scalar, Scalar)>((state.Value, state.Value)), Labeled = false });
+            along: static (state, held) => new Primitive.Ruler(held.Rail, [new Graduation(1d, 1, state.Component.Format) { Marks = [state.Value] }]) { Drawn = Some((state.Value, state.Value)), Labeled = false });
 
     // --- [MAPS]
 

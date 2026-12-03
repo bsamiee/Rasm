@@ -78,7 +78,7 @@ internal static unsafe class Denoise {
     // --- [EXECUTION]
 
     internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination) =>
-        pass.Filter.Switch((Scope: scope, Quality: pass.Quality, Color: color, Destination: destination),
+        pass.Filter.Switch((Scope: scope, pass.Quality, Color: color, Destination: destination),
             beauty: static (state, beauty) =>
                 from unguided in IO.lift(Fault.Unless(beauty.Guides.IsNone, ImagingReason.Unsupported, nameof(DenoiseGuides.Albedo)))
                 from filtered in Filtered(state.Scope, new OidnFilter([.. "RT\0"u8], [.. "color\0"u8], [([.. "hdr\0"u8], true)]), state.Quality, state.Color, state.Destination)

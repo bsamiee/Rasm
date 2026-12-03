@@ -157,7 +157,7 @@ internal static partial class SafeNativeMethods {
 
     internal static Fin<long> MaxResidentSetSize() =>
         getrusage(UsageOfSelf, out ResourceUsage usage) is 0
-            ? (long)usage.MaxResidentSetSize.Value
+            ? usage.MaxResidentSetSize.Value
             : Fault.Of(DarkroomReason.SystemCall, (nameof(getrusage), Marshal.GetLastPInvokeError()));
 }
 

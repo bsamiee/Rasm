@@ -6,7 +6,7 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal unsafe delegate RasmRhinoStatus GeometryEntry(void* source, void** made);
+internal delegate RasmRhinoStatus GeometryEntry(void* source, void** made);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

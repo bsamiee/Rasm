@@ -29,7 +29,7 @@ public abstract partial record Scope {
         public int Bins => (BinsPerStop * (TopStop + 1)) + 1;
 
         public static Fin<Histogram> Validated(int binsPerStop, int topStop, Gamut working) =>
-            Fault.Unless(binsPerStop >= 1 && topStop >= 0 && ((long)binsPerStop * ((long)topStop + 1)) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
+            Fault.Unless(binsPerStop >= 1 && topStop >= 0 && (binsPerStop * ((long)topStop + 1)) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
                 .Map(_ => new Histogram(binsPerStop, topStop, working));
 
         public Seq<float> Ticks => toSeq(Range(1, 4)).Map(static quarter => quarter / 4f) + toSeq(Range(1, TopStop)).Map(static stop => float.Exp2(stop));

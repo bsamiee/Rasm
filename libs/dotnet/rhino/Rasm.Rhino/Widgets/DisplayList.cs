@@ -131,7 +131,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     private readonly Pool<char> characters = new();
 
     private Pool[] Shapes =>
-        field ??= new Pool[] { components, operations, Scalars, pieces, formats, graduations, Stops, gradients, styles, Fonts, readoutRuns, rails, motions, joins, drags, primitives, parts, cells, panels, keys, objects, texts, characters };
+        field ??= [components, operations, Scalars, pieces, formats, graduations, Stops, gradients, styles, Fonts, readoutRuns, rails, motions, joins, drags, primitives, parts, cells, panels, keys, objects, texts, characters];
 
     private Pool[] All => field ??= [Values, .. Shapes];
 
@@ -146,15 +146,15 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     private sealed class Lowering {
         public List<Declaration> Declarations { get; } = [];
         public List<LaidPart> Parts { get; } = [];
-        public Dictionary<Part, uint> Indices { get; } = new(ReferenceEqualityComparer.Instance);
+        public Dictionary<Part, uint> Indices { get; } = [with(ReferenceEqualityComparer.Instance)];
         public List<LaidPanel> Panels { get; } = [];
-        public OrderedDictionary<(WidgetStyle Style, bool Panel), Unit> Requests { get; } = new();
-        public Dictionary<Primitive.Built, GeometryBase> Built { get; } = new();
-        public Dictionary<DisplayImage.Pixels, RasmRhinoHandle> Images { get; } = new();
-        public OrderedDictionary<CommonObject, Crossing> Crossings { get; } = new(ReferenceEqualityComparer.Instance);
-        public Dictionary<string, RasmRhinoRange> Strings { get; } = new(StringComparer.Ordinal);
-        public Dictionary<(ValueFormat Format, int Digits), uint> Formats { get; } = new();
-        public Dictionary<Rail, uint> Rails { get; } = new(ReferenceEqualityComparer.Instance);
+        public OrderedDictionary<(WidgetStyle Style, bool Panel), Unit> Requests { get; } = [];
+        public Dictionary<Primitive.Built, GeometryBase> Built { get; } = [];
+        public Dictionary<DisplayImage.Pixels, RasmRhinoHandle> Images { get; } = [];
+        public OrderedDictionary<CommonObject, Crossing> Crossings { get; } = [with(ReferenceEqualityComparer.Instance)];
+        public Dictionary<string, RasmRhinoRange> Strings { get; } = [with(StringComparer.Ordinal)];
+        public Dictionary<(ValueFormat Format, int Digits), uint> Formats { get; } = [];
+        public Dictionary<Rail, uint> Rails { get; } = [with(ReferenceEqualityComparer.Instance)];
         public List<Error> Faults { get; } = [];
     }
 
@@ -444,7 +444,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             carry: static (state, held) => new RasmRhinoInput { kind = RasmRhinoInputKind.Carry, edit = held.Drop.Index, onto = held.Onto, candidate_style = state.Candidate });
 
     private static Option<Property> Held(PartInput input) =>
-        input.Switch<Option<Property>>(
+        input.Switch(
             passive: static _ => None,
             press: static _ => None,
             choose: static held => Some(held.Of),

@@ -45,10 +45,8 @@ internal sealed class CommandBody<TInput>(CommandDefinition<TInput> definition) 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public abstract class RunHost : Command {
-    private readonly CommandBody<CommandInput.Run> body;
-
-    protected RunHost(CommandDefinition<CommandInput.Run> definition) => body = new(definition);
+public abstract class RunHost(CommandDefinition<CommandInput.Run> definition) : Command {
+    private readonly CommandBody<CommandInput.Run> body = new(definition);
 
     public sealed override Guid Id => body.Id;
 
@@ -83,15 +81,11 @@ public abstract class SelCommandHost<TInput> : SelCommand where TInput : Command
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => Body.Replay(replayData, base.ReplayHistory);
 }
 
-public abstract class SelectionHost : SelCommandHost<CommandInput.Selection> {
-    protected SelectionHost(CommandDefinition<CommandInput.Selection> definition) : base(definition) { }
-
+public abstract class SelectionHost(CommandDefinition<CommandInput.Selection> definition) : SelCommandHost<CommandInput.Selection>(definition) {
     protected sealed override bool SelFilter(RhinoObject rhObj) => Body.Definition.Input.Filter(rhObj);
 }
 
-public abstract class SubobjectsHost : SelCommandHost<CommandInput.Subobjects> {
-    protected SubobjectsHost(CommandDefinition<CommandInput.Subobjects> definition) : base(definition) { }
-
+public abstract class SubobjectsHost(CommandDefinition<CommandInput.Subobjects> definition) : SelCommandHost<CommandInput.Subobjects>(definition) {
     protected sealed override bool SelFilter(RhinoObject rhObj) => Body.Definition.Input.Filter(rhObj) is SelectionAnswer.Whole;
 
     protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
@@ -102,10 +96,8 @@ public abstract class SubobjectsHost : SelCommandHost<CommandInput.Subobjects> {
     }
 }
 
-public abstract class TransformationHost : TransformCommand {
-    private readonly CommandBody<CommandInput.Transformation> body;
-
-    protected TransformationHost(CommandDefinition<CommandInput.Transformation> definition) => body = new(definition);
+public abstract class TransformationHost(CommandDefinition<CommandInput.Transformation> definition) : TransformCommand {
+    private readonly CommandBody<CommandInput.Transformation> body = new(definition);
 
     public sealed override Guid Id => body.Id;
 

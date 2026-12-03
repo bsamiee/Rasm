@@ -111,7 +111,7 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
                 Placed(frame.Resized.Size - margins.Size, RectangleF.Inset(frame.Resized, margins).Center);
             },
             () => Placed(undo.Size, undo.Pivot)) {
-            Commit = Some<System.Action>(() => Owner.Document?.Undo.Do(new VerbNoun("Resize", Owner.Nomen.Name), undo)),
+            Commit = Some(() => Owner.Document?.Undo.Do(new VerbNoun("Resize", Owner.Nomen.Name), undo)),
         });
     }
 

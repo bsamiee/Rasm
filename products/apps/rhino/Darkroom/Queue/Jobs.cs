@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using Darkroom.Chain;
 using Darkroom.Output;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;

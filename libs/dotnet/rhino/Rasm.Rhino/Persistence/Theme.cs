@@ -75,7 +75,7 @@ public abstract partial record ColorBinding {
             set: static set => set.Modifiers.Bind(static modifier => modifier.Sources),
             inherit: static inherit => inherit.Source.Cons(inherit.Modifiers.Bind(static modifier => modifier.Sources)),
             pair: static pair => pair.Light.Sources + pair.Dark.Sources,
-            contrasting: static contrasting => ((ThemeKey)new ThemeKey.Ground()).Cons(contrasting.Test.Sources + contrasting.Passing.Sources + contrasting.Failing.Sources));
+            contrasting: static contrasting => new ThemeKey.Ground().Cons(contrasting.Test.Sources + contrasting.Passing.Sources + contrasting.Failing.Sources));
 
     internal Fin<Unicolour> Resolved(Func<ThemeKey, Fin<Unicolour>> value, bool dark, double floor) =>
         Switch(

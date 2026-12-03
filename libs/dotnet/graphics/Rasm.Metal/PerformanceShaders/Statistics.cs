@@ -357,7 +357,7 @@ internal static class Statistics {
     // --- [READ_BACK]
 
     internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels) =>
-        measurement.Switch<ReadOnlyMemory2D<Vector4>, Fin<MeasuredValue>>(texels,
+        measurement.Switch(texels,
             luminance: static (texels, luminance) => Counted(texels.Span[0, 0], luminance.Statistic).Map(static MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
             percentiles: static (texels, percentiles) => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High)).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X)),
             metering: static (texels, metering) => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),

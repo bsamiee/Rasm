@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Serialization;
 using Darkroom.Chain;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;

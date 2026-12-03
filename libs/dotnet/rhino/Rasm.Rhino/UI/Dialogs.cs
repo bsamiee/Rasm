@@ -5,7 +5,6 @@ using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
 using Eto.Drawing;
 using Rasm.Rhino.UI.Inputs;
-using Rasm.Rhino.UI.Rows;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

@@ -46,7 +46,7 @@ public sealed partial class MetalReason : IFaultReason {
 public sealed class PassEncoder : IDisposable {
     private const int ShaperSide = 256;
 
-    private static readonly Dictionary<ulong, PassEncoder> Encoders = new();
+    private static readonly Dictionary<ulong, PassEncoder> Encoders = [];
     private static readonly Lock Gate = new();
 
     static PassEncoder() => MTLDevice.GetAllDevices(static (device, _) => Evict(device), out _);
@@ -121,7 +121,7 @@ public sealed class PassEncoder : IDisposable {
 
     public static IO<MeasuredValue> Measure(PixelPass pass, Measurement measurement, Reporting reporting) =>
         from read in ReadBack(new PixelPass.Measured(pass, measurement), reporting)
-        from value in IO.lift(PerformanceShaders.Statistics.Read(measurement, read.Texels.AsMemory2D(read.Extent.Height, read.Extent.Width)))
+        from value in IO.lift(Statistics.Read(measurement, read.Texels.AsMemory2D(read.Extent.Height, read.Extent.Width)))
         select value;
 
     public static IO<ColorTransform> Bake(LutSpace space, int size, Func<PixelPass, PixelPass> chain, Gamut working, ColorEncoding target, Reporting reporting) =>
@@ -349,14 +349,14 @@ internal sealed class CommandScope {
             filtered: static (state, filtered) =>
                 from source in state.Scope.Image(filtered.Pass.Input)
                 from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, state.Output, PerformanceShaders.Filters.Extent(filtered.Pass.Filter, extent))
-                from _ in PerformanceShaders.Filters.Encode(state.Scope, filtered.Pass.Filter, source, destination)
+                from destination in state.Scope.Destination(state.Node, state.Output, Filters.Extent(filtered.Pass.Filter, extent))
+                from _ in Filters.Encode(state.Scope, filtered.Pass.Filter, source, destination)
                 select destination,
             measured: static (state, measured) =>
                 from source in state.Scope.Image(measured.Input)
                 from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, state.Output, PerformanceShaders.Statistics.Extent(measured.Measurement, extent))
-                from _ in PerformanceShaders.Statistics.Encode(state.Scope, measured.Measurement, source, destination)
+                from destination in state.Scope.Destination(state.Node, state.Output, Statistics.Extent(measured.Measurement, extent))
+                from _ in Statistics.Encode(state.Scope, measured.Measurement, source, destination)
                 select destination,
             convolved: static (state, convolved) =>
                 from source in state.Scope.Image(convolved.Pass.Input)
@@ -491,7 +491,7 @@ internal sealed class CommandScope {
                     Taps: region.Size.Width * region.Size.Height * call.Taps)))),
         };
 
-    private unsafe Fin<IMTLBuffer> Arguments(ImmutableArray<byte> parameters, Seq<(int Offset, MPSImage Image)> handles) {
+    private Fin<IMTLBuffer> Arguments(ImmutableArray<byte> parameters, Seq<(int Offset, MPSImage Image)> handles) {
         byte[] bytes = new byte[(int.Max(parameters.Length, Parameters.Span) + Parameters.Span - 1) / Parameters.Span * Parameters.Span];
         parameters.CopyTo(bytes, 0);
         foreach ((int offset, MPSImage image) in handles)
@@ -500,7 +500,7 @@ internal sealed class CommandScope {
             return Optional(Encoder.Device.CreateBuffer((nint)start, (nuint)bytes.Length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes.Length));
     }
 
-    private unsafe Unit Issued(
+    private Unit Issued(
         string name, Option<UInt128> node, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long Taps)> pieces, MPSImage destination,
         Seq<MPSImage> textures, IMTLBuffer arguments, Seq<(int Offset, MPSImage Image)> handles) {
         foreach ((int index, (ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long Taps) piece) in pieces.Index()) {

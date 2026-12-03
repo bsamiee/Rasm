@@ -34,7 +34,7 @@ public static class DisplayModeRules {
          select toHashMap(viewports.ToArray().Zip(materials.ToArray()))).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<Unit> RemoveDisplayMaterial(RhinoDoc doc, Guid id) =>
+    private static IO<Unit> RemoveDisplayMaterial(RhinoDoc doc, Guid id) =>
         Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }));
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>

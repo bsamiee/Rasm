@@ -83,7 +83,7 @@ internal sealed record CrtDisplay(
                 Matrix3x2.CreateScale(Vector2.One / Scales, context.Extent.Point(new Vector2(0.5f))), Sampling.Linear, (WrapMode.Black, WrapMode.Black)));
 
     private PixelPass.Positional Rastered(PixelPass input, PassContext context) =>
-        new PixelPass.Positional(input, new PositionalOperation.Raster(
+        new(input, new PositionalOperation.Raster(
             Lines, Interlaced, TelevisionSystem.Ntsc.Frame((float)Timing.At(context).TotalSeconds), Scales, Mask, Pitch.Pixels(context.Extent), MaskStrength, ScanlineDepth));
 
     private Fin<CoordinateMap> Glass(PixelExtent extent) =>
@@ -213,7 +213,7 @@ internal sealed record AnalogVideo(
         taps.Map(PixelPass (kernel) => new PixelPass.Filtered(plane, new ImageFilter.Separable(kernel, [1d], WrapMode.Clamp)));
 
     private static PixelPass.Filtered Derivative(PixelPass plane, ImmutableArray<float> weights) =>
-        new PixelPass.Filtered(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
+        new(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
 
     private static PixelPass Added(PixelPass plane, PixelPass other, float weight) =>
         BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))), 1f, []).WithAlpha(plane);
@@ -221,7 +221,7 @@ internal sealed record AnalogVideo(
     // --- [SNOW]
 
     private PixelPass.Positional Snowed(PixelPass input, PassContext context) =>
-        new PixelPass.Positional(input, new PositionalOperation.Snow(
+        new(input, new PositionalOperation.Snow(
             Lines, SnowLength.Pixels(context.Extent), Snow, SnowDensity, Hum, Fraction((double)HumRate * Now(context)), Matrix.Luminance, new HashSeed(Seed, Shot(context), SnowStream)));
 
     // --- [TIME]

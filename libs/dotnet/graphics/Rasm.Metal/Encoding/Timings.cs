@@ -45,7 +45,7 @@ internal sealed class Timings {
         return recording;
     }
 
-    private unsafe Origin Now(Reporting reporting) {
+    private Origin Now(Reporting reporting) {
         (ulong cpu, ulong gpu) = (0UL, 0UL);
         device.GetSampleTimestamps((nuint)(&cpu), (nuint)(&gpu));
         return new Origin(gpu, CAAnimation.CurrentMediaTime(), reporting.Time.GetUtcNow(), Activity.Current?.Context ?? default);

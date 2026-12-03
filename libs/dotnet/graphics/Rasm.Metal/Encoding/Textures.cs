@@ -69,7 +69,7 @@ internal sealed class Textures(IMTLDevice device) {
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
     private readonly Lock gate = new();
-    private readonly Dictionary<TextureKey, CacheEntry> entries = new();
+    private readonly Dictionary<TextureKey, CacheEntry> entries = [];
     private long uses;
 
     // --- [CACHE]
@@ -177,7 +177,7 @@ internal sealed class Textures(IMTLDevice device) {
             return Written(curve.Span, extent.Width, extent.Height);
         });
 
-    private unsafe Fin<IMTLTexture> Written(ReadOnlySpan<Vector4> texels, int width, int height) {
+    private Fin<IMTLTexture> Written(ReadOnlySpan<Vector4> texels, int width, int height) {
         Fin<IMTLTexture> created = Created(width, height, MTLStorageMode.Shared, 1);
         if (created is Fin<IMTLTexture>.Succ { Value: var texture }) {
             fixed (Vector4* start = texels)
@@ -207,7 +207,7 @@ internal sealed class Textures(IMTLDevice device) {
         Memoized(table.Values, static values => Hashed(static (digest, held) => digest.Integer(held.Length).Flag(held.HalfDomain).Floats(held.DomainMinimum).Floats(held.DomainMaximum)
             .Bytes(MemoryMarshal.AsBytes(held.Channel(0))).Bytes(MemoryMarshal.AsBytes(held.Channel(1))).Bytes(MemoryMarshal.AsBytes(held.Channel(2))), values));
 
-    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> Memo = new();
+    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> Memo = [];
 
     private static UInt128 Memoized<T>(T value, Func<T, UInt128> digest) where T : class => Memo.GetValue(value, held => new StrongBox<UInt128>(digest((T)held))).Value;
 

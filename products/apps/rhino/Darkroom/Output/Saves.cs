@@ -3,7 +3,6 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance;
 using Darkroom.Catalog;
 using Darkroom.Chain;
 using Darkroom.Queue;

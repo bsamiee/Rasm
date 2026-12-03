@@ -80,7 +80,7 @@ internal static class Filters {
     private static IO<Unit> Iterated(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means) =>
         from moments in IO.lift(PixelExtent.Validated(count, 2))
         from labels in scope.Scratch(extent)
-        from settled in toSeq(Enumerable.Range(0, ClusterPasses)).Fold(IO.pure((MPSImage)seeds), (prior, _) =>
+        from settled in toSeq(Enumerable.Range(0, ClusterPasses)).Fold(IO.pure(seeds), (prior, _) =>
             from current in prior
             from next in scope.Scratch(moments)
             from labelled in scope.Dispatch(new PaletteLabels(), labels, [colors, current], count)

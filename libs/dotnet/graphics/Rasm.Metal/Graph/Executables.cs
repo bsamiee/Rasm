@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
@@ -36,7 +35,7 @@ internal sealed class OperationKey(GraphOperation operation) : NSObject {
 
     public override bool IsEqual(NSObject? anObject) => anObject is OperationKey other && other.operation == operation;
 
-    public override nuint GetNativeHash() => (nuint)(uint)operation.GetHashCode();
+    public override nuint GetNativeHash() => (uint)operation.GetHashCode();
 }
 
 internal sealed record Margins(int Left, int Top, int Right, int Bottom) {
@@ -141,7 +140,7 @@ internal static class Tensors {
 
         internal MPSGraphTensor Scalar(double value) => graph.Constant(value, MPSDataType.Float32);
 
-        internal unsafe MPSGraphTensor Values<T>(ReadOnlySpan<T> values, MPSDataType type) where T : unmanaged {
+        internal MPSGraphTensor Values<T>(ReadOnlySpan<T> values, MPSDataType type) where T : unmanaged {
             fixed (T* start = values) {
                 using NSData data = NSData.FromBytes((nint)start, (nuint)(values.Length * sizeof(T)));
                 return graph.Constant(data, [values.Length], type);

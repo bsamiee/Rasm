@@ -408,7 +408,7 @@ internal static class Styles {
         from host in IO.lift(static () => (PickboxRadius: (float)ModelAidSettings.MousePickboxRadius, Face: AppearanceSettings.DefaultFontFaceName, Ease: Eased()))
         from shadows in accessibility.ReduceTransparency
             ? IO.pure(HashMap<(float, float, float), RasmRhinoHandle>())
-            : styles.Choose(static style => style.Shadow.Map(shadow => (Blur: shadow.Blur, Alpha: shadow.Alpha, Corner: CornerOf(style))))
+            : styles.Choose(static style => style.Shadow.Map(shadow => (shadow.Blur, shadow.Alpha, Corner: CornerOf(style))))
                 .Distinct()
                 .Traverse(static key => Shadowed(key))
                 .As()

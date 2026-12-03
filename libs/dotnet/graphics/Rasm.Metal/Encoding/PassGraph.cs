@@ -44,8 +44,8 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     // --- [DIGESTS]
 
-    private readonly Dictionary<PixelPass, UInt128> digests = new();
-    private readonly OrderedDictionary<UInt128, Node> lowered = new();
+    private readonly Dictionary<PixelPass, UInt128> digests = [];
+    private readonly OrderedDictionary<UInt128, Node> lowered = [];
 
     internal UInt128 Digest(PixelPass pass) {
         if (digests.TryGetValue(pass, out UInt128 known))
@@ -113,7 +113,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
     private static bool Constant(Work work, Seq<bool> inputs) => work is not (Work.Frame or Work.Guide) && inputs.ForAll(identity);
 
     private static PixelPass Resolved(PixelPass pass) =>
-        pass.Switch<PixelPass>(
+        pass.Switch(
             frame: static frame => frame,
             guide: static guide => guide,
             image: static image => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
@@ -141,7 +141,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     private static Seq<Call> Straight(Seq<Call> steps) => Calls.Unpremultiply.Cons(steps).Add(Calls.Premultiply);
 
-    private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply());
+    private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
 
     private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
 
@@ -177,7 +177,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
 internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, UInt128> Pass, Func<ImageSource, UInt128> Content) {
     private static readonly AtomHashMap<Type, Shape> Shapes = AtomHashMap<Type, Shape>();
-    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> Settled = new();
+    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> Settled = [];
 
     internal Seq<UInt128> Appended(XxHash128 digest, object? value) =>
         value is null

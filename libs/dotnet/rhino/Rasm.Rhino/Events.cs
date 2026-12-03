@@ -62,7 +62,7 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
     private Seq<EventRow<TEvent>> Rows { get; }
 
     public HostEvent<TCase> Of<TCase>() where TCase : TEvent =>
-        new EventFamily<TEvent>(Label, Subject, Rows.Filter(static row => row.Case == typeof(TCase))).Choose<TCase>(static raised => raised is TCase found ? Some(found) : None);
+        new EventFamily<TEvent>(Label, Subject, Rows.Filter(static row => row.Case == typeof(TCase))).Choose(static raised => raised is TCase found ? Some(found) : None);
 
     internal EventFamily<TEvent> On<TCase>(RasmRhinoEventKind kind, Func<RasmRhinoEvent, Option<TCase>> decode) where TCase : TEvent =>
         new(Label, Subject, Rows.Add(new EventRow<TEvent>(kind, typeof(TCase), raised => decode(raised).Map(static found => (TEvent)found))));

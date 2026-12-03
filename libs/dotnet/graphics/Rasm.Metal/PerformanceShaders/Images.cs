@@ -36,7 +36,7 @@ internal static class Images {
         internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step) =>
             from next in scope.Scratch(extent)
             from encoded in step(prior, next)
-            from freed in IO.lift(() => prior.Free())
+            from freed in IO.lift(prior.Free)
             select next;
 
         // --- [ENCODING]

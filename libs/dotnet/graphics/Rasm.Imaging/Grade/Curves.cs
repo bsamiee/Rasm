@@ -54,7 +54,7 @@ public sealed partial class HueCurveKind {
             .DistinctBy(static point => point.X)
             .OrderBy(static point => point.X));
         Seq<(double X, double Y)> knots = periodic ? [(points[^1].X - 1d, points[^1].Y - slope), .. points, (points[0].X + 1d, points[0].Y + slope)] : points;
-        (double[] xs, double[] ys) = (knots.Map(static knot => knot.X).ToArray(), knots.Map(static knot => knot.Y).ToArray());
+        (double[] xs, double[] ys) = ([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)]);
         IInterpolation spline = xs.Length > 2 ? CubicSpline.InterpolatePchipSorted(xs, ys) : LinearSpline.InterpolateSorted(xs, ys);
         return new([.. xs.Select(static x => (float)x)], [.. ys.Select(static y => (float)y)], [.. xs.Select(x => (float)spline.Differentiate(x - Turns(x)))], periodic ? Some(slope) : None);
     }

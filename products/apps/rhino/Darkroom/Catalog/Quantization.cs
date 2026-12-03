@@ -1,7 +1,6 @@
 using System.Text.Json.Serialization;
 using Darkroom.Chain;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 

@@ -10,9 +10,9 @@ namespace Rasm.Rhino;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal unsafe delegate RasmRhinoStatus Entry<T>(RasmRhinoSession* session, T* value) where T : unmanaged;
+internal delegate RasmRhinoStatus Entry<T>(RasmRhinoSession* session, T* value) where T : unmanaged;
 
-internal unsafe delegate RasmRhinoStatus Registration(RasmRhinoSession* session, void* context, RasmRhinoHandle* handle);
+internal delegate RasmRhinoStatus Registration(RasmRhinoSession* session, void* context, RasmRhinoHandle* handle);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

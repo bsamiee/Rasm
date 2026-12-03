@@ -96,7 +96,7 @@ public sealed partial class Prune {
     public bool Removes => this != Keep;
 
     internal Fin<Option<Func<RhinoDoc, T, bool>>> Resolve<T>(Option<Func<RhinoDoc, T, bool>> purge) =>
-        Map<Fin<Option<Func<RhinoDoc, T, bool>>>>(
+        Map(
             keep: Fault.Of(RhinoReason.Invalid, nameof(Keep)),
             delete: Option<Func<RhinoDoc, T, bool>>.None,
             purge: purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Purge), typeof(T)))).Map(static held => Some(held)));

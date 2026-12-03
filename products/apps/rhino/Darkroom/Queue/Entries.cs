@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Text.Json;
-using Darkroom.Chain;
 using Darkroom.Output;
 using Rasm.Imaging.Pixels;
 using Rasm.Rhino;

@@ -29,7 +29,7 @@ public static class CurveConstruction {
     public static IO<Ribbon> RibbonOffset(Curve curve, RibbonOffsetParameters parameters) =>
         from answered in Products.Of(() => parameters.RibbonSurfaceGenerationMethod is RibbonOffsetSurfaceMethod.None
             ? (curve.RibbonOffset(parameters.OffsetDistance, parameters.BlendRadius, parameters.OffsetLocation, parameters.OffsetPlaneVector3d, parameters.OffsetTolerance,
-                out Curve[] sections, out Surface[] ruled), (Rails: System.Array.Empty<Curve>(), Sections: sections, Surfaces: (GeometryBase[])ruled))
+                out Curve[] sections, out Surface[] ruled), (Rails: System.Array.Empty<Curve>(), Sections: sections, Surfaces: ruled))
             : (curve.RibbonOffset(parameters, out Curve[] rails, out Curve[] crossSections, out Brep[] breps), (Rails: rails, Sections: crossSections, Surfaces: (GeometryBase[])breps)))
         from rails in Products.Many(() => answered.Out.Rails, required: false)
         from sections in Products.Many(() => answered.Out.Sections, required: false)

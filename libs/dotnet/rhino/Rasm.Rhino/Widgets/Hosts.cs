@@ -11,7 +11,6 @@ using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Objects;
 using Rasm.Rhino.UI.Inputs;
-using Rasm.Rhino.UI.Numeric;
 using Rasm.Rhino.UI.Rows;
 using Rasm.Rhino.UI.Styling;
 using Rasm.Rhino.Viewport;
@@ -102,7 +101,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
                 (whole, written) => Merged(items(whole), read, written),
                 (whole, given) => Spread(items(whole), read, change, given.ToArray()).Map(changed => set(whole, changed))),
             run => Edit((whole, given) => items(whole).TraverseM(item => run(item, given)).As().Map<Func<T, Fin<T>>>(changes =>
-                current => items(current).Zip(changes).Traverse(static pair => pair.Item2(pair.Item1)).As().Map(changed => set(current, changed))))));
+                current => items(current).Zip(changes).Traverse(static pair => pair.Second(pair.First)).As().Map(changed => set(current, changed))))));
 
     private uint Property(string caption, Measure measure, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set) {
         uint first = declared(measure);
@@ -179,7 +178,7 @@ internal abstract unsafe class WidgetPeer : IDisposable {
         from frames in views.TraverseM(Viewports.Frame).As()
         from main in IO.lift(Conversions.Required(NSScreen.MainScreen))
         let rates = frames.Choose(static frame => Optional(Eto.Forms.Screen.FromRectangle(frame)?.ControlObject as NSScreen)).Map(static screen => (double)screen.MaximumFramesPerSecond)
-        select 1d / (rates.IsEmpty ? (double)main.MaximumFramesPerSecond : rates.Fold(0d, Math.Max));
+        select 1d / (rates.IsEmpty ? main.MaximumFramesPerSecond : rates.Fold(0d, Math.Max));
 
     internal static IO<UnitsAndTolerances> Tolerances(WidgetHost host) =>
         IO.lift(() => host.Switch(
@@ -263,7 +262,7 @@ internal sealed unsafe class WidgetPeer<T>(
             RasmRhinoDisplayEventKind.Dropped => Dropped(ValuesOf(raised), raised.replacement),
             RasmRhinoDisplayEventKind.Ran => Committed(at => at.Declared.Ran(raised.edit, new EditArgument(TextOf(raised), Conversions.Present(raised.@object.id), raised.point))),
             RasmRhinoDisplayEventKind.Canceled => Canceled,
-            RasmRhinoDisplayEventKind.Transformed => Committed(_ => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WidgetBinding<T>.Transformed)))).Map<Func<T, Fin<T>>>(transform =>
+            RasmRhinoDisplayEventKind.Transformed => Committed(_ => IO.lift(binding.Transformed.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WidgetBinding<>.Transformed)))).Map<Func<T, Fin<T>>>(transform =>
                 state => transform(state, raised.xform))),
             RasmRhinoDisplayEventKind.Removed => ended.Map(static _ => RasmRhinoStatus.Done),
             RasmRhinoDisplayEventKind.Detached => Detached.Map(static _ => RasmRhinoStatus.Done),
@@ -531,7 +530,7 @@ public static unsafe class Hosts {
                 },
                 fresh => fresh.Each(
                         static selection => selection.Map(static held => held.State),
-                        static (selection, states) => selection.Zip(states).Map(static pair => (pair.Item1.Id, pair.Item2)))
+                        static (selection, states) => selection.Zip(states).Map(static pair => (pair.First.Id, pair.Second)))
                     .Map(definition)
                     .IfNone(Widget.Empty) with { Parts = [] },
                 host,

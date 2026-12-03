@@ -13,9 +13,7 @@ namespace Rasm.Rhino.Render.Views;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public abstract class DefinedTab<TSelf> : HostedPanel<TSelf, View.Tab> where TSelf : DefinedTab<TSelf>, IDefined<View.Tab> {
-    protected DefinedTab(RhinoDoc document) : base(document, HostedView.Styled) { }
-
+public abstract class DefinedTab<TSelf>(RhinoDoc document) : HostedPanel<TSelf, View.Tab>(document, HostedView.Styled) where TSelf : DefinedTab<TSelf>, IDefined<View.Tab> {
     public IO<Option<RenderWindow>> Window => IO.lift(() => Conversions.Present(RenderTabs.SidePaneUiIdFromTab(this)).Bind(static id => Optional(RenderWindow.FromSessionId(id))));
 
     public void OnVisibilityChanged(bool visible) => Hosted.Shown(visible);
@@ -32,9 +30,7 @@ public abstract class DefinedTab<TSelf> : HostedPanel<TSelf, View.Tab> where TSe
         IO.lift(() => Optional(RenderTabs.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId) as TSelf));
 }
 
-public abstract class DefinedPane<TSelf> : HostedPanel<TSelf, View.Pane> where TSelf : DefinedPane<TSelf>, IDefined<View.Pane> {
-    protected DefinedPane(RhinoDoc document) : base(document, HostedView.Styled) { }
-
+public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf, View.Pane>(document, HostedView.Styled) where TSelf : DefinedPane<TSelf>, IDefined<View.Pane> {
     public IO<Option<RenderWindow>> Window =>
         IO.lift(() => Optional(RenderPanelInstances.FindExistingPanelData(owner: null, Session.PlugIn.Id, typeof(TSelf).GUID))
             .Bind(data => Conversions.Present(RenderPanelInstances.SidePaneUiIdFromPanelObject(data, this)))

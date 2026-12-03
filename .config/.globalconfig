@@ -123,10 +123,11 @@ dotnet_diagnostic.ROS0003.severity = error
 
 # --- [OPTIONS]
 
-roslynator_array_creation_type_style = implicit_when_type_is_obvious
+roslynator_array_creation_type_style = implicit
 roslynator_doc_comment_summary_style = single_line
 roslynator_empty_string_style = literal
 roslynator_enum_flag_value_style = shift_operator
 roslynator_infinite_loop_style = while
 roslynator_null_check_style = pattern_matching
 roslynator_object_creation_parentheses_style = omit
+roslynator_use_collection_expression = true

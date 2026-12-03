@@ -75,7 +75,7 @@ public sealed record Frame {
 
     // --- [PASSES]
 
-    public unsafe void Describe(MTLRenderPipelineDescriptor descriptor) {
+    public void Describe(MTLRenderPipelineDescriptor descriptor) {
         RasmRhinoFrame facts = Facts;
         descriptor.ColorAttachments[0].PixelFormat = (MTLPixelFormat)facts.color_pixel_formats[0];
         descriptor.ColorAttachments[1].PixelFormat = (MTLPixelFormat)facts.color_pixel_formats[1];

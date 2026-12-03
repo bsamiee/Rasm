@@ -76,12 +76,12 @@ public static class Graduations {
     private static readonly Seq<string> Points = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
     public static Seq<Graduation> Angular(DocObjects.DimensionStyle.AngleDisplayFormat display) =>
-        (display switch {
+        display switch {
             DocObjects.DimensionStyle.AngleDisplayFormat.DecimalDegrees => (Rows: Decades(Second.Degrees).TakeWhile(static row => row.Count < 1) + Degrees, Unit: AngleUnit.Degree),
             DocObjects.DimensionStyle.AngleDisplayFormat.DegMinSec => (Rows: Sexagesimal + Degrees, Unit: AngleUnit.Degree),
             DocObjects.DimensionStyle.AngleDisplayFormat.Radians => (Rows: Decades(Second.Radians), Unit: AngleUnit.Radian),
             DocObjects.DimensionStyle.AngleDisplayFormat.Grads => (Rows: Decades(Second.Gradians), Unit: AngleUnit.Gradian),
-        }) switch {
+        } switch {
             var (rows, unit) => Spanned(rows, count => Angle.From(count, unit).Radians.ToDouble(), new ValueFormat.Angle(display), Angle.FromRevolutions(1).Radians.ToDouble()),
         };
 

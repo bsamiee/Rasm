@@ -31,7 +31,7 @@ public static class Decoding {
             .Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
-    private static unsafe void Drawn(CGImage image, CGColorSpace space, PixelExtent extent, Span<float> block) {
+    private static void Drawn(CGImage image, CGColorSpace space, PixelExtent extent, Span<float> block) {
         fixed (float* data = block) {
             using CGBitmapContext context = new((nint)data, extent.Width, extent.Height, 8 * sizeof(float), extent.Width * sizeof(Vector4), space,
                 CGBitmapFlags.FloatComponents | CGBitmapFlags.PremultipliedLast | (BitConverter.IsLittleEndian ? CGBitmapFlags.ByteOrder32Little : CGBitmapFlags.ByteOrder32Big));

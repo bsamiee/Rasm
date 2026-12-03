@@ -295,7 +295,7 @@ public sealed partial class LutFormat {
             Vector3 index = new(scan.Row(row)[..3]);
             if (Vector3.Truncate(index) != index || Vector3.AnyWhereAllBitsSet(Vector3.LessThan(index, Vector3.Zero) | Vector3.GreaterThan(index, new Vector3(size - 1))))
                 return Fault.Of(ImagingReason.Malformed, index, scan.Line(row));
-            int node = (((((int)index.Z * size) + (int)index.Y) * size) + (int)index.X);
+            int node = ((((int)index.Z * size) + (int)index.Y) * size) + (int)index.X;
             if (filled[node])
                 return Fault.Of(ImagingReason.Malformed, index, scan.Line(row));
             filled[node] = true;

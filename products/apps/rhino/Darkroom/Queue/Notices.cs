@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using Darkroom.Chain;
 using NtfyCator.Messages;
 using Rasm.Rhino;
 using Rasm.Telemetry;
@@ -13,14 +12,12 @@ internal sealed record NoticeSettings(Uri Server, Option<string> Topic);
 
 [Union]
 internal abstract partial record QueueEvent {
-    private readonly string title;
-
-    private QueueEvent(NtfyPriority priority, Option<string> tag, string title) => (Priority, Tag, this.title) = (priority, tag, title);
+    private QueueEvent(NtfyPriority priority, Option<string> tag, string title) => (Priority, Tag, Title) = (priority, tag, title);
 
     public NtfyPriority Priority { get; }
     public Option<string> Tag { get; }
 
-    public string Title => LocalText.Of(title, Session.PlugIn.Name).Local;
+    public string Title => LocalText.Of(field, Session.PlugIn.Name).Local;
 
     public abstract string Description(DateTimeZone zone);
 

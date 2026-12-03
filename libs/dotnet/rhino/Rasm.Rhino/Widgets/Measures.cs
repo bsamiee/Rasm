@@ -104,7 +104,7 @@ public static class Measures {
         Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label)))
             .Map(value => items[(int)Math.Round(value, MidpointRounding.ToEven)], item => items.TakeWhile(held => !held.Equals(item)).Count);
 
-    public static Measure<bool> Flag(string off, string on) => Choice<bool>([false, true], held => held ? on : off);
+    public static Measure<bool> Flag(string off, string on) => Choice([false, true], held => held ? on : off);
 
     // --- [SPACES]
 
