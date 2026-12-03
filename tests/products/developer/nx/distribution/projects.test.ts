@@ -30,7 +30,7 @@ describe('host manifests', () => {
     it('leaves an extension beside the plug-ins of an Unreal project apart from that project', async ({ workspace }) => {
         const graph = await workspace.write({ 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine" }', 'Game/Plugins/Web/clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' }).graph({ createNodes });
 
-        expect([graph.dependencies['Game'], Object.keys(graph.nodes['clipper']?.data.targets ?? {}).filter((target) => target.startsWith('install'))]).toStrictEqual([[], []]);
+        expect([graph.dependencies['Game'], Object.keys(graph.nodes['clipper']?.data.targets ?? {}).filter((target) => target.startsWith('install'))]).toStrictEqual([[], ['install', 'install--chrome']]);
     });
 
     it('refuses a manifest its host format cannot read, naming the file', async ({ workspace }) => {
