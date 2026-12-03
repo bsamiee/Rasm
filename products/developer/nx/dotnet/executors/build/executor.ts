@@ -78,13 +78,6 @@ const built = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyRe
     });
 });
 
-const grouped = <A extends { readonly project: string; readonly outputs?: readonly string[] }>(planned: readonly (readonly [string, A])[]) => {
-    const keyed = ([, options]: readonly [string, A]) => Struct.omit(options, ['project', 'outputs']);
-    return Array.dedupe(planned.map(keyed))
-        .map((key) => planned.filter((each) => Equal.equals(keyed(each), key)))
-        .filter((group) => Array.isReadonlyArrayNonEmpty(group));
-};
-
 const ordered = (graph: TaskGraph, root: string, planned: readonly Planned[]) =>
     Stream.paginate(
         planned,
@@ -95,7 +88,9 @@ const ordered = (graph: TaskGraph, root: string, planned: readonly Planned[]) =>
                 const ready = group.filter(([task]) => (graph.dependencies[task] ?? []).every(({ id }) => !waiting.has(id) || held.has(id)));
                 return ready.length === group.length ? group : runnable(ready);
             };
-            const next = Array.findFirst(grouped(pending).map(runnable), Array.isReadonlyArrayNonEmpty);
+            const keyed = ([, options]: Planned) => Struct.omit(options, ['project', 'outputs']);
+            const groups = Array.dedupe(pending.map(keyed)).map((key) => pending.filter((each) => Equal.equals(keyed(each), key)));
+            const next = Array.findFirst(groups.map(runnable), Array.isReadonlyArrayNonEmpty);
             const cycled: TaskResult = { success: false, terminalOutput: `Task cycle among ${[...waiting].join(', ')}, as each waits on a task of another batch, drop one dependsOn entry of it` };
             const results = yield* Option.match(next, { onNone: () => Effect.succeed(pending.map(([task]) => ({ task, result: cycled }))), onSome: (group) => Effect.scoped(built(root, group)) });
             const rest = Option.map(next, (group) => pending.filter((each) => !group.includes(each)));
@@ -115,4 +110,4 @@ const batch = batched(Build, (graph, inputs, context) => ordered(graph, context.
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Build, batch, execute, grouped };
+export { Build, batch, execute };
