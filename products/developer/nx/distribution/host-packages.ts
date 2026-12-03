@@ -78,9 +78,9 @@ const YAK: Readonly<Record<string, string>> = { darwin: 'mac', win32: 'win' };
 
 const Platforms = Schema.String.pipe(Schema.Array, Schema.optionalKey);
 const Extension = Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Platforms, build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Platforms })) })) });
-const Listed = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Platforms })) });
+const Extensions = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Platforms })) });
 const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors: Schema.Array(Schema.String), description: Schema.String });
-const Pushed = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
+const Distributions = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
 const Stub = Schema.fromJsonString(Schema.Struct({ main_library: Schema.Struct({ install_names: Schema.Array(Schema.Struct({ name: Schema.String })) }) }));
 const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, key: Schema.optionalKey(Schema.Uint8ArrayFromBase64) }));
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
@@ -138,14 +138,14 @@ const find = Effect.fnUntraced(function* <A>({ files, project, projectGraph, roo
         Effect.fnUntraced(function* (file) {
             const folder = posix.join(file, posix.relative(host.manifest, '.'));
             const [at, packed] = [join(root, folder), folder.endsWith(host.archive)];
-            const stored = fs.stream(at).pipe(
+            const manifest = fs.stream(at).pipe(
                 Stream.pipeThroughChannel(Zip.decode()),
                 Stream.filter(({ header }) => Glob.match(Glob.make(`{,*/}${host.manifest}`), header.path)),
                 Stream.mapEffect(({ body }) => body.pipe(Stream.decodeText, Stream.mkString)),
                 Stream.runHead,
                 Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} does not read as a zip archive`)),
             );
-            const text = packed ? yield* Effect.flatMap(stored, Effect.fromOption) : yield* fs.readFileString(join(root, file));
+            const text = packed ? yield* Effect.flatMap(manifest, Effect.fromOption) : yield* fs.readFileString(join(root, file));
             const { version, ...fields } = yield* Effect.flatMap(route(text, join(root, file), [host]), Effect.fromOption);
             const entries = sources.filter(inside(folder)).map((other) => [posix.relative(folder, other), join(root, other)] as const);
             return { ...fields, host, version: yield* Effect.fromNullishOr(version), at, packed, text, entries, tags };
@@ -190,7 +190,7 @@ const HOSTS: readonly Host[] = [
             open: ({ at, name, version, platforms = [] }, store, token) =>
                 HttpClient.get(`${store}/api/v1/extensions/`).pipe(
                     Effect.flatMap(HttpClientResponse.filterStatusOk),
-                    Effect.flatMap(HttpClientResponse.schemaBodyJson(Listed)),
+                    Effect.flatMap(HttpClientResponse.schemaBodyJson(Extensions)),
                     Effect.map(({ data }) => ({
                         exists: data.some((extension) => extension.id === name && extension.version === version && Array.difference(platforms, extension.platforms ?? []).length === 0),
                         push: Effect.promise(() => openAsBlob(at)).pipe(
@@ -244,8 +244,8 @@ const HOSTS: readonly Host[] = [
                       );
             const platforms = Record.values(Record.filter(YAK, (_, os) => found.tags.includes(`os:${os}`)));
             yield* spawned(['yak', 'build', ...(platforms.length === 1 ? ['--platform', ...platforms] : []), ...words], { cwd: stage });
-            const tagged = (name: string) => name.replace(/(?<=-)(?:any|rh\d+_\d+)(?=-(?:mac|win|any)\.yak$)/iu, (built) => (built.localeCompare(tag, 'en', { numeric: true }) < 0 ? tag : built));
-            yield* Effect.forEach(yield* fs.glob('*.yak', { root: stage }), (name) => fs.copyFile(join(stage, name), join(dirname(file), tagged(name))), { discard: true });
+            const retag = (name: string) => name.replace(/(?<=-)(?:any|rh\d+_\d+)(?=-(?:mac|win|any)\.yak$)/iu, (built) => (built.localeCompare(tag, 'en', { numeric: true }) < 0 ? tag : built));
+            yield* Effect.forEach(yield* fs.glob('*.yak', { root: stage }), (name) => fs.copyFile(join(stage, name), join(dirname(file), retag(name))), { discard: true });
         }),
         install: { command: 'yak install', help: 'yak install --help', platforms: Struct.keys(YAK), run: ({ at, name }, words) => Effect.asVoid(Effect.andThen(spawned(['yak', 'uninstall', name]), spawned(['yak', 'install', at, ...words]))) },
         publish: {
@@ -254,7 +254,7 @@ const HOSTS: readonly Host[] = [
             credential: 'YAK_TOKEN',
             open: ({ at, name, version }, store, token, words) =>
                 HttpClient.get(`${store}/versions/${name}/${version}`).pipe(
-                    Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Pushed.Type>({ distributions: [] }), orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), HttpClientResponse.schemaBodyJson(Pushed)) })),
+                    Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Distributions.Type>({ distributions: [] }), orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), HttpClientResponse.schemaBodyJson(Distributions)) })),
                     Effect.map(({ distributions }) => ({
                         exists: distributions.some(({ filename }) => filename.toLowerCase() === basename(at).toLowerCase()),
                         push: Effect.as(spawned(['yak', 'push', at, '--source', store, ...words], { env: { YAK_TOKEN: token } }), Option.none()),
@@ -303,28 +303,28 @@ const HOSTS: readonly Host[] = [
                 if (key === undefined) {
                     return { exists: false, push: Effect.succeedSome(`${name} states no key in its manifest.json: its first version uploads by hand at ${store}, then the public key the dashboard shows goes in as key, and each later version publishes here`) };
                 }
-                const [api, variable] = ['https://chromewebstore.googleapis.com', 'CHROME_WEB_STORE_PUBLISHER'];
+                const [origin, variable] = ['https://chromewebstore.googleapis.com', 'CHROME_WEB_STORE_PUBLISHER'];
                 const [publisher, client] = yield* Effect.all([Effect.mapError(Config.NonEmptyString(variable), (cause) => new Cause.UnknownError(cause, `${variable} names no Chrome Web Store publisher`)), HttpClient.HttpClient]);
-                const authorized = HttpClient.filterStatusOk(HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token)));
+                const api = HttpClient.filterStatusOk(HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token)));
                 const id = hash('sha256', key, 'hex')
                     .slice(0, 32)
                     .replaceAll(/./gu, (digit) => (Number.parseInt(digit, 16) + 10).toString(36));
                 const item = `publishers/${publisher}/items/${id}`;
-                const status = Effect.flatMap(authorized.get(`${api}/v2/${item}:fetchStatus`), HttpClientResponse.schemaBodyJson(Status));
+                const status = Effect.flatMap(api.get(`${origin}/v2/${item}:fetchStatus`), HttpClientResponse.schemaBodyJson(Status));
                 const { publishedItemRevisionStatus, submittedItemRevisionStatus } = yield* status;
-                const settled = Effect.repeat(status, { schedule: Schedule.spaced('2 seconds'), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' });
+                const processed = Effect.repeat(status, { schedule: Schedule.spaced('2 seconds'), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' });
                 return {
                     exists: [publishedItemRevisionStatus, submittedItemRevisionStatus].flatMap(Struct.get('distributionChannels')).some(({ crxVersion }) => crxVersion === version),
-                    push: HttpClientRequest.bodyFile(HttpClientRequest.post(`${api}/upload/v2/${item}:upload`), at, { contentType: 'application/zip' }).pipe(
-                        Effect.flatMap((request) => authorized.execute(request)),
+                    push: HttpClientRequest.bodyFile(HttpClientRequest.post(`${origin}/upload/v2/${item}:upload`), at, { contentType: 'application/zip' }).pipe(
+                        Effect.flatMap((request) => api.execute(request)),
                         Effect.flatMap(HttpClientResponse.schemaBodyJson(Upload)),
-                        Effect.flatMap(({ uploadState }) => (uploadState === 'IN_PROGRESS' ? Effect.map(settled, Struct.get('lastAsyncUploadState')) : Effect.succeed(uploadState))),
+                        Effect.flatMap(({ uploadState }) => (uploadState === 'IN_PROGRESS' ? Effect.map(processed, Struct.get('lastAsyncUploadState')) : Effect.succeed(uploadState))),
                         Effect.timeout('5 minutes'),
                         Effect.filterOrFail(
                             (state) => state === 'SUCCEEDED',
                             (state) => new Cause.UnknownError(state, `${at} uploads to ${store} in state ${state}, so nothing is submitted for review`),
                         ),
-                        Effect.andThen(authorized.post(`${api}/v2/${item}:publish`)),
+                        Effect.andThen(api.post(`${origin}/v2/${item}:publish`)),
                         Effect.as(Option.none()),
                     ),
                 };

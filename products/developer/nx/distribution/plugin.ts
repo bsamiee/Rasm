@@ -30,7 +30,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
     const locks = new Map((yield* globbed(workspaceRoot, patterns)).map((file) => [posix.dirname(file), file] as const));
     const members = yield* forEach(workspaces, (file) => Effect.sync(() => readJsonFile<Partial<PackageJson>>(join(workspaceRoot, file))));
     const manifests = yield* forEach(files, (file) => Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), (text) => route(text, file)));
-    const requirements = members.map(([file, { name = posix.dirname(file), dependencies, devDependencies, optionalDependencies, peerDependencies }]) => ({ root: posix.dirname(file), name, required: Record.keys({ ...dependencies, ...devDependencies, ...optionalDependencies, ...peerDependencies }) }));
+    const requirements = members.map(([file, { name = posix.dirname(file), dependencies, devDependencies, optionalDependencies, peerDependencies }]) => ({ root: posix.dirname(file), name, names: Record.keys({ ...dependencies, ...devDependencies, ...optionalDependencies, ...peerDependencies }) }));
     const items = manifests.flatMap(([file, found]) => Option.toArray(found).map((fields) => ({ ...fields, file, root: posix.join(file, posix.relative(fields.host.manifest, '.')) })));
     const uses = Array.cartesianWith(
         items.filter(({ packages }) => packages !== undefined),
@@ -49,16 +49,16 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
     return items.map((item, index): CreateNodesResultArray[number] => {
         const { file, root, name, version, folders, packages, host } = item;
         const { technology, archive, build, pack } = host;
-        const [manifest, source, builder, configured] = [posix.relative(root, file), input(root), `build--${technology}`, Struct.pick(host, ['configurations'])];
+        const [manifest, source, builder, variants] = [posix.relative(root, file), input(root), `build--${technology}`, Struct.pick(host, ['configurations'])];
         const packer = packages === undefined ? builder : `pack--${technology}`;
-        const required = uses.filter(({ user }) => user === item);
+        const dependencies = uses.filter(({ user }) => user === item);
         const loaders = graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable).filter((other) => other.folders !== undefined);
         const hosts = folders === undefined ? uses.filter(({ plugin, contained }) => plugin === item && contained).map(({ user }) => user) : [item];
         const users = loaders.filter((other) => !hosts.includes(other));
-        const installs = required.filter(({ contained }) => !contained).map(({ plugin }) => plugin.name);
+        const installs = dependencies.filter(({ contained }) => !contained).map(({ plugin }) => plugin.name);
         const builds = hosts.length > 0 ? [{ projects: hosts.map((other) => other.name), target: 'build' }] : [];
-        const packaged = requirements.find((member) => member.root === root)?.name;
-        const dependents = requirements.filter((member) => packaged !== undefined && member.required.includes(packaged)).map(Struct.get('name'));
+        const packageName = requirements.find((member) => member.root === root)?.name;
+        const dependents = requirements.filter((member) => packageName !== undefined && member.names.includes(packageName)).map(Struct.get('name'));
         const { [technology]: nativeSdks = [] } = settings.nativeSdks;
         const { outputPath = build === undefined ? '{projectRoot}/Saved' : '{projectRoot}' } = settings;
         const inputs: NonNullable<TargetConfiguration['inputs']> = [
@@ -72,39 +72,39 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             ...loaders.map((other) => ({ runtime: line([...engine, other.file]) })),
         ];
         const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: 'install' }] }) };
-        const loaded = { descriptor: file, hosts: loaders.map((other) => other.file) };
-        const depending = { ...loaded, dependencies: required.filter(({ referenced }) => referenced).map((use) => use.plugin.file) };
+        const editor = { descriptor: file, hosts: loaders.map((other) => other.file) };
+        const packaging = { ...editor, dependencies: dependencies.filter(({ referenced }) => referenced).map((use) => use.plugin.file) };
         const operations: Readonly<Record<string, (TargetConfiguration & { readonly command: string; readonly help?: string }) | undefined>> = {
             build: UndefinedOr.map(build, ({ options, ...operation }) => ({
                 ...cached,
                 ...operation,
                 ...(pack !== undefined && { dependsOn: ['build--*'] }),
                 outputs: [`{options.outputPath}/*${archive}`],
-                ...configured,
+                ...variants,
                 options: { outputPath, ...options?.(file), ...(nativeSdks.length > 0 && { nativeSdks }) },
             })),
             check: UndefinedOr.map(host.check, ({ argv, ...operation }) => ({ ...cached, executor: 'nx:run-commands', ...operation, outputs: [], options: { command: line([...argv, root]) } })),
             ...(folders !== undefined && {
-                build: { ...cached, command: 'UnrealBuildTool', outputs: ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))].map((output) => posix.join('{workspaceRoot}', root, output)), options: { ...loaded, arguments: ['Development'] } },
-                typegen: { command: 'UnrealBuildTool -Mode=GenerateClangDatabase', inputs: ['default', '^default'], options: { ...loaded, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders } },
-                check: { ...cached, command: "UnrealBuildTool's Clang static analyzer", outputs: [], options: { ...loaded, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } },
+                build: { ...cached, command: 'UnrealBuildTool', outputs: ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))].map((output) => posix.join('{workspaceRoot}', root, output)), options: { ...editor, arguments: ['Development'] } },
+                typegen: { command: 'UnrealBuildTool -Mode=GenerateClangDatabase', inputs: ['default', '^default'], options: { ...editor, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders } },
+                check: { ...cached, command: "UnrealBuildTool's Clang static analyzer", outputs: [], options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } },
             }),
             ...(packages !== undefined && {
-                build: { ...cached, command: 'AutomationTool BuildPlugin -StrictIncludes', outputs: ['{options.package}', ...Record.keys(packages).map((folder) => posix.join('{workspaceRoot}', root, folder, '*'))], options: { ...depending, package: posix.join(outputPath, 'package') } },
+                build: { ...cached, command: 'AutomationTool BuildPlugin -StrictIncludes', outputs: ['{options.package}', ...Record.keys(packages).map((folder) => posix.join('{workspaceRoot}', root, folder, '*'))], options: { ...packaging, package: posix.join(outputPath, 'package') } },
                 test: {
                     ...cached,
                     command: 'UnrealEditor-Cmd -ExecCmds="Automation RunTests ^<plug-in name>.;Quit" in each project loading it',
                     inputs: [...inputs, ...loaders.map((other) => ({ input: input(other.root), projects: other.name }))],
                     dependsOn: [`install--${technology}`],
                     outputs: ['{options.report}'],
-                    options: { ...loaded, arguments: ['Development'], report: posix.join(outputPath, 'report') },
+                    options: { ...editor, arguments: ['Development'], report: posix.join(outputPath, 'report') },
                 },
                 pack: {
                     ...cached,
                     command: 'the Fab store checks, then one zip per engine of its tracked sources, installed packages, and EngineVersion',
                     dependsOn: [builder],
                     outputs: ['{options.archive}'],
-                    options: { ...depending, builds: posix.join(outputPath, 'package'), archive: posix.join(outputPath, 'archive') },
+                    options: { ...packaging, builds: posix.join(outputPath, 'package'), archive: posix.join(outputPath, 'archive') },
                 },
             }),
             ...(users.length > 0 && {
@@ -126,7 +126,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
                 { ...(build === undefined && { executor: 'unreal-build', parallelism: false }), ...target, metadata: describe(`Runs the ${verb} of the ${technology} project its ${manifest} declares through ${command}`, help) },
             ]),
             ...UndefinedOr.map(host.install, ({ command, help, unpacked }) => ({
-                [`install--${technology}`]: { dependsOn: [unpacked === true ? `build--!(${technology})` : builder], ...configured, metadata: describe(`Installs what build wrote in the run's configuration where its host loads it with ${command}`, help) },
+                [`install--${technology}`]: { dependsOn: [unpacked === true ? `build--!(${technology})` : builder], ...variants, metadata: describe(`Installs what build wrote in the run's configuration where its host loads it with ${command}`, help) },
             })),
             ...UndefinedOr.map(host.serve, (command) => ({
                 [`serve--${technology}`]: { continuous: true, dependsOn: [`build--!(${technology})`], metadata: describe(`Serves what build wrote to the running hosts that load it with ${command}, until the run ends`) },
@@ -144,7 +144,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             name,
             metadata: { technologies: [technology] },
             tags: build === undefined ? [...Object.keys(UNREAL).map((os) => `os:${os}`), `host:${technology}`] : [],
-            ...(required.length > 0 && { implicitDependencies: required.map((use) => use.plugin.name) }),
+            ...(dependencies.length > 0 && { implicitDependencies: dependencies.map((use) => use.plugin.name) }),
             ...(host.write !== undefined && version !== undefined && { release: { version: { versionActionsOptions: { manifest } } } }),
             targets: build === undefined && loaders.length === 0 ? {} : targets,
         };

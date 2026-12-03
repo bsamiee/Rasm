@@ -17,14 +17,14 @@ import { route, zip } from '#/host-packages';
 
 const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
 const Platforms = Schema.String.pipe(Schema.Array, Schema.optionalKey);
-const Listed = Schema.fromJsonString(Schema.Struct({ FabURL: Schema.optionalKey(Schema.String), Modules: Schema.Array(Schema.Struct({ Name: Schema.String, PlatformAllowList: Platforms, PlatformDenyList: Platforms })) }));
+const Manifest = Schema.fromJsonString(Schema.Struct({ FabURL: Schema.optionalKey(Schema.String), Modules: Schema.Array(Schema.Struct({ Name: Schema.String, PlatformAllowList: Platforms, PlatformDenyList: Platforms })) }));
 const Filter = Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const check = ({ FabURL, Modules }: typeof Listed.Type, dependencies: readonly string[], packages: readonly string[], code: readonly { readonly file: string; readonly text: string }[], archived: readonly string[], { FilterPlugin }: typeof Filter.Type) => {
+const check = ({ FabURL, Modules }: typeof Manifest.Type, dependencies: readonly string[], packages: readonly string[], code: readonly { readonly file: string; readonly text: string }[], archived: readonly string[], { FilterPlugin }: typeof Filter.Type) => {
     const segments = archived.map((file) => file.split('/'));
-    const named = segments.filter(([, ...rest]) => !inside('Source/ThirdParty')(rest.join('/'))).flat();
+    const names = segments.filter(([, ...rest]) => !inside('Source/ThirdParty')(rest.join('/'))).flat();
     return [
         ...(Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
         ...Modules.filter(({ PlatformAllowList, PlatformDenyList }) => PlatformAllowList === undefined && PlatformDenyList === undefined).map(({ Name }) => `module ${Name} lists no platforms (Fab 4.3.6.b)`),
@@ -32,7 +32,7 @@ const check = ({ FabURL, Modules }: typeof Listed.Type, dependencies: readonly s
         ...dependencies.map((at) => `it depends on workspace plug-in ${at}, where Fab takes engine plug-ins alone (Fab 4.3.6.d)`),
         ...code.filter(({ text }) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(text)).map(({ file }) => `${file} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
         ...archived.filter((file) => /\.(?:exe|msi)$/iu.test(file)).map((file) => `${file} is an .exe or .msi (Fab 4.3.6.1.e)`),
-        ...Array.dedupe(named.filter((segment) => !/^\w+(?:\.\w+)*$/u.test(segment))).map((segment) => `${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`),
+        ...Array.dedupe(names.filter((segment) => !/^\w+(?:\.\w+)*$/u.test(segment))).map((segment) => `${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`),
         ...archived.filter((file) => /^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file)).map((file) => `${file} is build output (Fab 4.3.7.3.a)`),
         ...Array.dedupe(segments.flatMap((segment) => segment.slice(1, -1).slice(0, 1)))
             .filter((folder) => !(['Config', 'Content', 'Resources', 'Source'].includes(folder) || Object.hasOwn(FilterPlugin, `/${folder}/...`)))
@@ -68,12 +68,12 @@ const execute = executor(
         const { dir: folder, base, name } = parse(plugin);
         const text = yield* fs.readFileString(plugin);
         const { packages = {} } = yield* Effect.flatMap(route(text, descriptor), Effect.fromOption);
-        const [loading, absent] = yield* Effect.partition(hosts, (at) => Effect.mapError(findEngine(resolve(root, at)), (error) => ({ at, error })));
-        yield* Effect.forEach(absent, ({ at, error }) => (loading.length === 0 ? Effect.fail(error) : Console.log(`Skipped ${at}: ${error.message}`)), { discard: true });
-        const engines = Array.dedupeWith(loading, (one, other) => one.root === other.root);
+        const [editors, skips] = yield* Effect.partition(hosts, (at) => Effect.mapError(findEngine(resolve(root, at)), (error) => ({ at, error })));
+        yield* Effect.forEach(skips, ({ at, error }) => (editors.length === 0 ? Effect.fail(error) : Console.log(`Skipped ${at}: ${error.message}`)), { discard: true });
+        const engines = Array.dedupeWith(editors, (one, other) => one.root === other.root);
         if (configuration.length > 0) {
-            const given = ['-WaitMutex', '-NoHotReload', ...configuration, ...(databases.length > 0 ? [`-OutputDir=${folder}`] : []), ...(report === undefined ? words : [])];
-            yield* Effect.forEach(loading, ({ project, scripts, platform }) => spawned([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', platform, `-Project=${project}`, ...given], { cwd: root }), { discard: true });
+            const flags = ['-WaitMutex', '-NoHotReload', ...configuration, ...(databases.length > 0 ? [`-OutputDir=${folder}`] : []), ...(report === undefined ? words : [])];
+            yield* Effect.forEach(editors, ({ project, scripts, platform }) => spawned([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', platform, `-Project=${project}`, ...flags], { cwd: root }), { discard: true });
         }
         const beside = yield* Effect.filter(databases.map((at) => resolve(folder, at)).filter(Predicate.not(inside(folder))), (at) => fs.exists(at));
         yield* Effect.forEach(beside, (at) => fs.copyFile(join(folder, 'compile_commands.json'), join(at, 'compile_commands.json')), { discard: true });
@@ -101,50 +101,50 @@ const execute = executor(
         }
         if (report !== undefined) {
             yield* Effect.forEach(
-                loading,
+                editors,
                 Effect.fnUntraced(function* ({ project, saved, binaries }) {
                     const host = parse(project).name;
-                    const exported = resolve(root, report, host);
-                    const log = join(exported, `${host}.log`);
+                    const reportFolder = resolve(root, report, host);
+                    const log = join(reportFolder, `${host}.log`);
                     const crashes = Effect.map(
                         Effect.forEach([saved, join(dirname(project), 'Saved')], (at) => fs.glob(join(Glob.escape(at), 'Crashes', '*'))),
                         Array.flatten,
                     );
-                    yield* fs.remove(exported, { recursive: true, force: true });
+                    yield* fs.remove(reportFolder, { recursive: true, force: true });
                     const before = yield* crashes;
-                    const exited = yield* Effect.result(spawned([join(binaries, 'UnrealEditor-Cmd'), project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${exported}`, `-abslog=${log}`, ...words], { cwd: root }));
-                    const left = Array.difference(yield* crashes, before);
-                    const read = yield* Effect.result(Effect.flatMap(fs.readFileString(join(exported, 'index.json')), Schema.decodeEffect(Report)));
-                    const failed = Result.match(read, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success') });
+                    const run = yield* Effect.result(spawned([join(binaries, 'UnrealEditor-Cmd'), project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reportFolder}`, `-abslog=${log}`, ...words], { cwd: root }));
+                    const crashFolders = Array.difference(yield* crashes, before);
+                    const tests = yield* Effect.result(Effect.flatMap(fs.readFileString(join(reportFolder, 'index.json')), Schema.decodeEffect(Report)));
+                    const unsuccessful = Result.match(tests, { onFailure: () => [], onSuccess: (index) => index.tests.filter(({ state }) => state !== 'Success') });
                     const failures = [
-                        ...(failed.length > 0 ? [new Cause.UnknownError(failed, `${name} automation tests ended without success: ${failed.map(({ fullTestPath, state }) => [fullTestPath, state].join(' ')).join(', ')}`)] : []),
-                        ...Array.getFailures([exited, Result.mapError(read, (cause) => new Cause.UnknownError(cause, `${exported} holds no automation test named ${name}`))]),
+                        ...(unsuccessful.length > 0 ? [new Cause.UnknownError(unsuccessful, `${name} automation tests ended without success: ${unsuccessful.map(({ fullTestPath, state }) => [fullTestPath, state].join(' ')).join(', ')}`)] : []),
+                        ...Array.getFailures([run, Result.mapError(tests, (cause) => new Cause.UnknownError(cause, `${reportFolder} holds no automation test named ${name}`))]),
                     ];
-                    yield* failures.length === 0 ? Effect.void : new Cause.UnknownError(failures[0], left.length === 0 ? `${host} logged its ${name} automation run to ${log}` : `${host} logged its ${name} automation run to ${log} and left crash folders ${left.join(', ')}`);
+                    yield* failures.length === 0 ? Effect.void : new Cause.UnknownError(failures[0], crashFolders.length === 0 ? `${host} logged its ${name} automation run to ${log}` : `${host} logged its ${name} automation run to ${log} and left crash folders ${crashFolders.join(', ')}`);
                 }),
                 { discard: true },
             );
         }
         if (archive !== undefined) {
-            const tracked = (yield* globbed(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')])).map((file) => posix.relative(posix.dirname(descriptor), file));
+            const sources = (yield* globbed(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')])).map((file) => posix.relative(posix.dirname(descriptor), file));
             const code = yield* Effect.forEach(
-                tracked.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
+                sources.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
                 (file) => Effect.map(fs.readFileString(join(folder, file)), (read) => ({ file: posix.join(posix.dirname(descriptor), file), text: read })),
             );
-            const listed = yield* Effect.mapError(Schema.decodeEffect(Listed)(text), (cause) => new Cause.UnknownError(cause, `${descriptor} lists no Modules`));
-            const filter = yield* Schema.decodeEffect(Filter)(tracked.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(folder, 'Config', 'FilterPlugin.ini'))) : {});
+            const manifest = yield* Effect.mapError(Schema.decodeEffect(Manifest)(text), (cause) => new Cause.UnknownError(cause, `${descriptor} lists no Modules`));
+            const filter = yield* Schema.decodeEffect(Filter)(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(folder, 'Config', 'FilterPlugin.ini'))) : {});
             const place = (from: string, at = '') => Array.map((file: string) => [posix.join(name, at, file), join(from, at, file)] as const);
             yield* fs.remove(resolve(root, archive), { recursive: true, force: true });
             yield* fs.makeDirectory(resolve(root, archive), { recursive: true });
             yield* Effect.forEach(
                 engines,
                 Effect.fnUntraced(function* ({ version, platform }) {
-                    const [edited, built] = [join(yield* fs.makeTempDirectoryScoped(), base), resolve(root, builds, version, name)];
-                    yield* fs.writeFileString(edited, applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
-                    const installed = yield* Effect.forEach(Record.keys(packages), (at) => Effect.map(fs.readDirectory(join(built, at), { recursive: true }), place(built, at)));
-                    const ignored = new Set(Record.keys(packages).map((at) => posix.join(name, at, platform, '.gitignore')));
-                    const entries = new Map([...installed.flat().filter(([file]) => !ignored.has(file)), ...place(folder)(tracked), [posix.join(name, base), edited]]);
-                    const findings = check(listed, dependencies, Record.keys(packages), code, [...entries.keys()], filter);
+                    const [manifestFile, packaging] = [join(yield* fs.makeTempDirectoryScoped(), base), resolve(root, builds, version, name)];
+                    yield* fs.writeFileString(manifestFile, applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
+                    const libraries = yield* Effect.forEach(Record.keys(packages), (at) => Effect.map(fs.readDirectory(join(packaging, at), { recursive: true }), place(packaging, at)));
+                    const ignoreFiles = new Set(Record.keys(packages).map((at) => posix.join(name, at, platform, '.gitignore')));
+                    const entries = new Map([...libraries.flat().filter(([file]) => !ignoreFiles.has(file)), ...place(folder)(sources), [posix.join(name, base), manifestFile]]);
+                    const findings = check(manifest, dependencies, Record.keys(packages), code, [...entries.keys()], filter);
                     yield* findings.length === 0 ? zip({ entries: [...entries] }, resolve(root, archive, `${name}-${version}.zip`)) : new Cause.UnknownError(findings, `${descriptor} fails the Fab store checks: ${findings.join('; ')}`);
                 }),
                 { discard: true },

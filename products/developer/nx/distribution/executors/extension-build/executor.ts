@@ -1,7 +1,7 @@
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Boolean, Cause, Config, Effect, FileSystem, Option, Path, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Boolean, Cause, Config, Effect, FileSystem, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 
@@ -61,14 +61,14 @@ const execute = executor(
         }
         const [source, work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
         const registry = path.join(work, 'pylock.toml');
-        const exported = ['--no-default-groups', '--no-emit-project'];
-        const [bundled, whole] = yield* Effect.all([lock(['--only-group', 'blender']), lock(exported)], { concurrency: 'unbounded' });
-        yield* uv([...pylock, ...exported, '--no-emit-local', '--output-file', registry, ...bundled.packages.flatMap((each) => ['--no-emit-package', each.name])]);
+        const selection = ['--no-default-groups', '--no-emit-project'];
+        const [blender, whole] = yield* Effect.all([lock(['--only-group', 'blender']), lock(selection)], { concurrency: 'unbounded' });
+        yield* uv([...pylock, ...selection, '--no-emit-local', '--output-file', registry, ...blender.packages.flatMap((each) => ['--no-emit-package', each.name])]);
         const wheels = whole.packages.flatMap((each) => each.wheels ?? []).map(({ url, hashes: { sha256 } }) => ({ url, sha256, file: decodeURIComponent(path.basename(new URL(url).pathname)) }));
-        const identified = new Map(wheels.map((wheel) => [identify(path.basename(wheel.file, '.whl')), wheel]));
-        const owned = (yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? [];
+        const index = new Map(wheels.map((wheel) => [identify(path.basename(wheel.file, '.whl')), wheel]));
+        const files = (yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? [];
         yield* Effect.forEach(
-            owned.map(({ file }) => path.join(root, file)),
+            files.map(({ file }) => path.join(root, file)),
             (file) => Effect.flatMap(fs.realPath(file), (from) => fs.copy(from, path.join(source, path.relative(member, file)))),
             { concurrency: 'unbounded', discard: true },
         );
@@ -77,9 +77,9 @@ const execute = executor(
             (local) => uv(['build', local, '--wheel', '--out-dir', vendor]),
             { concurrency: 'unbounded', discard: true },
         );
-        const vendored = yield* fs.glob('*.whl', { root: vendor });
-        yield* uv(['run', '--script', yield* path.fromFileUrl(new URL(import.meta.resolve('#/executors/extension-build/vendored.py'))), source, ...vendored.map((wheel) => path.join(vendor, wheel))], root);
-        const installed = yield* Effect.forEach(
+        const locals = yield* fs.glob('*.whl', { root: vendor });
+        yield* uv(['run', '--script', yield* path.fromFileUrl(new URL(import.meta.resolve('#/executors/extension-build/vendored.py'))), source, ...locals.map((wheel) => path.join(vendor, wheel))], root);
+        const records = yield* Effect.forEach(
             platforms ?? Record.keys(TARGETS),
             Effect.fnUntraced(function* (platform) {
                 const target = yield* Effect.mapError(Effect.fromNullishOr(TARGETS[platform]), (cause) => new Cause.UnknownError(cause, `${name} lists platform ${platform}, where uv selects wheels for ${Record.keys(TARGETS).join(', ')}`));
@@ -89,19 +89,22 @@ const execute = executor(
             }),
             { concurrency: 'unbounded' },
         );
-        const chosen = yield* Effect.validate(
-            installed.flat(),
+        const selections = yield* Effect.validate(
+            records.flat(),
             Effect.fnUntraced(function* ({ platform, record }) {
                 const info = path.basename(path.dirname(record), '.dist-info');
-                const wheel = identified.get(identify(info, (yield* fs.readFileString(record)).match(/(?<=^Tag:\s*)\S+$/gmu) ?? []));
+                const wheel = index.get(identify(info, (yield* fs.readFileString(record)).match(/(?<=^Tag:\s*)\S+$/gmu) ?? []));
                 return { platform, wheel: yield* Effect.mapError(Effect.fromNullishOr(wheel), (cause) => new Cause.UnknownError(cause, `${info} uv installs for ${platform} carries the tags of no wheel the lock names`)) };
             }),
         );
-        const store = Option.match(yield* Config.option(Config.String('CACHE_DIR')), { onNone: () => path.join(work, 'wheels'), onSome: (folder) => path.join(folder, 'blender', 'wheels') });
+        const store = yield* Config.String('CACHE_DIR').pipe(
+            Config.map((folder) => path.join(folder, 'blender', 'wheels')),
+            Config.withDefault(path.join(work, 'wheels')),
+        );
         yield* fs.makeDirectory(store, { recursive: true });
-        const absent = yield* Effect.filter(Array.dedupe(chosen.map(Struct.get('wheel'))), ({ sha256 }) => Effect.map(fs.exists(path.join(store, `${sha256}.whl`)), Boolean.not));
+        const downloads = yield* Effect.filter(Array.dedupe(selections.map(Struct.get('wheel'))), ({ sha256 }) => Effect.map(fs.exists(path.join(store, `${sha256}.whl`)), Boolean.not));
         yield* Effect.forEach(
-            absent,
+            downloads,
             Effect.fnUntraced(function* ({ url, sha256 }) {
                 const part = path.join(yield* fs.makeTempDirectoryScoped({ directory: store }), sha256);
                 const integrity = `sha256-${Uint8Array.fromHex(sha256).toBase64()}`;
@@ -111,13 +114,13 @@ const execute = executor(
             { concurrency: 'unbounded', discard: true },
         );
         yield* Effect.forEach(
-            platforms === undefined ? [{ fields: document, bundle: chosen }] : platforms.map((platform) => ({ fields: { ...document, platforms: [platform] }, bundle: chosen.filter((each) => each.platform === platform) })),
+            platforms === undefined ? [{ fields: document, bundle: selections }] : platforms.map((platform) => ({ fields: { ...document, platforms: [platform] }, bundle: selections.filter((each) => each.platform === platform) })),
             Effect.fnUntraced(function* ({ fields, bundle }) {
                 const stage = yield* fs.makeTempDirectoryScoped();
-                const files = Array.dedupe(bundle.map(Struct.get('wheel'))).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
+                const copies = Array.dedupe(bundle.map(Struct.get('wheel'))).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
                 yield* fs.copy(source, stage);
-                yield* Effect.forEach(files, ({ from, to }) => fs.copy(from, path.join(stage, to)), { concurrency: 'unbounded', discard: true });
-                yield* fs.writeFileString(path.join(stage, name), patch(text, { ...fields, wheels: files.map(Struct.get('to')).toSorted() }));
+                yield* Effect.forEach(copies, ({ from, to }) => fs.copy(from, path.join(stage, to)), { concurrency: 'unbounded', discard: true });
+                yield* fs.writeFileString(path.join(stage, name), patch(text, { ...fields, wheels: copies.map(Struct.get('to')).toSorted() }));
                 yield* build(stage);
             }),
             { concurrency: 'unbounded', discard: true },

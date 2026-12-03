@@ -46,19 +46,19 @@ const findEngine = Effect.fnUntraced(function* (descriptor: string) {
         Effect.flatMap(Schema.decodeEffect(Launcher)),
         Effect.orElseSucceed(() => ({ InstallationList: [] })),
     );
-    const listed: Readonly<Record<string, string>> = { ...Record.fromIterableWith(InstallationList, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...Installations };
-    const stamped = (at: string) => path.join(at, 'Engine', 'Build', 'Build.version');
-    const enclosing = descriptor.split(path.sep).map((_, depth) => path.resolve(descriptor, ...Array.makeBy(depth + 1, () => '..')));
-    const named = /[/\\]/u.test(association) ? path.resolve(path.dirname(descriptor), association) : (listed[association] ?? listed[`UE_${association}`]);
-    const found = association === '' ? yield* Effect.findFirst(enclosing, (at) => fs.exists(stamped(at))) : Option.fromUndefinedOr(named);
+    const installations: Readonly<Record<string, string>> = { ...Record.fromIterableWith(InstallationList, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...Installations };
+    const versionFile = (at: string) => path.join(at, 'Engine', 'Build', 'Build.version');
+    const ancestors = descriptor.split(path.sep).map((_, depth) => path.resolve(descriptor, ...Array.makeBy(depth + 1, () => '..')));
+    const location = /[/\\]/u.test(association) ? path.resolve(path.dirname(descriptor), association) : (installations[association] ?? installations[`UE_${association}`]);
+    const folder = association === '' ? yield* Effect.findFirst(ancestors, (at) => fs.exists(versionFile(at))) : Option.fromUndefinedOr(location);
     const refusal = association === '' ? 'names no engine, and no engine tree encloses it' : `names engine "${association}", which Install.ini and LauncherInstalled.dat under ${settings} do not list`;
-    const root = yield* Effect.mapError(Effect.fromOption(found), (cause) => new Cause.UnknownError(cause, `${descriptor} ${refusal}`));
-    const stamp = yield* Effect.mapError(fs.readFileString(stamped(root)), (cause) => new Cause.UnknownError(cause, `${descriptor} associates the engine at ${root}, which holds no Engine/Build/Build.version`));
-    const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(Version)(stamp);
+    const root = yield* Effect.mapError(Effect.fromOption(folder), (cause) => new Cause.UnknownError(cause, `${descriptor} ${refusal}`));
+    const text = yield* Effect.mapError(fs.readFileString(versionFile(root)), (cause) => new Cause.UnknownError(cause, `${descriptor} associates the engine at ${root}, which holds no Engine/Build/Build.version`));
+    const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(Version)(text);
     const version = `${MajorVersion}.${MinorVersion}`;
     const user = (yield* fs.exists(path.join(root, 'Engine', 'Build', 'InstalledBuild.txt'))) ? path.join(settings, 'UnrealEngine', version) : path.join(root, 'Engine');
     const compiler = Effect.flatMap(host.compiler(root), ([command, ...args]) => spawner.lines(ChildProcess.make(command, [...args, '--version'])));
-    const identity = Effect.map(compiler, (lines) => [stamp, ...Array.take(lines, 1)].join(''));
+    const identity = Effect.map(compiler, (lines) => [text, ...Array.take(lines, 1)].join(''));
     return { project: descriptor, association, root, identity, platform: host.name, version, saved: path.join(user, 'Saved'), binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles') };
 });
 
