@@ -6,14 +6,6 @@ import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import { refused } from '@rasm/testing/errors';
 import { it, outputs, pathed } from '@rasm/testing/nx';
 import { Effect, Predicate, Schema, Struct } from 'effect';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
-import { createNodes as packageJsonNodes, name as packageJsonName } from 'nx/src/plugins/package-json';
-import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
-import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
-import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
-import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
-import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,17 +32,6 @@ const shared = {
     'crates/b/src/lib.rs': 'pub fn b() -> u32 {\n    common::one()\n}\n',
 };
 const Listed = Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ manifest_path: Schema.String })) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const built = async (root: string, cache: FileMapCache | null) => {
-    resetWorkspaceContext();
-    const plugin = new LoadedNxPlugin({ name: 'plugin-under-test', ...cargo }, { plugin: 'plugin-under-test' });
-    const defaults = [new LoadedNxPlugin({ name: packageJsonName, createNodes: packageJsonNodes }, { plugin: packageJsonName }), new LoadedNxPlugin(ProjectJsonProjectsPlugin, { plugin: ProjectJsonProjectsPlugin.name })];
-    const read = await retrieveProjectConfigurations({ specifiedPlugins: [plugin], defaultPlugins: defaults }, root, readNxJson(root));
-    const { fileMap, rustReferences } = await retrieveWorkspaceFiles(root, read.projectRootMap);
-    return buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, cache, [plugin], read.sourceMaps);
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -87,10 +68,10 @@ describe('inferred projects', () => {
             'crates/replacement/Cargo.toml': '[package]\nname = "replacement"\nversion = "0.1.0"\nedition = "2024"\n',
             'crates/replacement/src/lib.rs': 'pub fn one() -> u32 { 1 }\n',
         });
-        const before = await built(workspace.root, null);
+        const before = await workspace.built(cargo);
 
         workspace.write({ 'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.dependencies]\nselection = { package = "replacement", path = "crates/replacement" }\n` });
-        const after = await built(workspace.root, before.projectFileMapCache);
+        const after = await workspace.built(cargo, undefined, before.projectFileMapCache);
 
         expect([before, after].map(({ projectGraph }) => projectGraph.dependencies['cli']?.map(Struct.get('target')).toSorted())).toStrictEqual([['core_kit'], ['replacement']]);
     });

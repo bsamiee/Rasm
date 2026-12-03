@@ -20,6 +20,7 @@ import { getFilesForOutputsBatch, ReadinessProbe } from 'nx/src/native';
 import { createNodes as packageJsonNodes, name as packageJsonName } from 'nx/src/plugins/package-json';
 import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
 import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
+import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
@@ -92,7 +93,7 @@ const pathed = (folder: string, scripts: Record.ReadonlyRecord<string, string>) 
 
 const shimmed = (folder: string, scripts: Record.ReadonlyRecord<string, string>) => scripted(folder, scripts, Array.dedupe([folder, ...(env['PATH']?.split(delimiter) ?? [])]).join(delimiter));
 
-const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options: T | undefined) {
+const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options: T | undefined, files: FileMapCache | null) {
     resetWorkspaceContext();
     const bound: NxPlugin = {
         name: 'plugin-under-test',
@@ -103,7 +104,7 @@ const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, cre
     const defaults = [new LoadedNxPlugin({ name: packageJsonName, createNodes: packageJsonNodes }, { plugin: packageJsonName }), new LoadedNxPlugin(ProjectJsonProjectsPlugin, { plugin: ProjectJsonProjectsPlugin.name })];
     const read = yield* Effect.promise(() => retrieveProjectConfigurations({ specifiedPlugins: [loaded], defaultPlugins: defaults }, root, readNxJson(root)));
     const { fileMap, rustReferences } = yield* Effect.promise(() => retrieveWorkspaceFiles(root, read.projectRootMap));
-    return (yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, null, [loaded], read.sourceMaps))).projectGraph;
+    return yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, files, [loaded], read.sourceMaps));
 });
 
 const configured = Effect.fnUntraced(function* (graph: ProjectGraph, project: string, target: string, configuration: string | undefined) {
@@ -231,7 +232,10 @@ class Workspace {
     // --- [GRAPH]
 
     graph<T>(plugin: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T): Promise<ProjectGraph> {
-        return Effect.runPromise(graphed(this.root, plugin, options));
+        return this.built(plugin, options).then(({ projectGraph }) => projectGraph);
+    }
+    built<T>(plugin: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T, files: FileMapCache | null = null) {
+        return Effect.runPromise(graphed(this.root, plugin, options, files));
     }
     cached(graph: ProjectGraph, project: string, target: string, configuration?: string) {
         return new Set(getFilesForOutputsBatch(this.root, [outputs(graph, project, target, configuration)]).flat());

@@ -3,12 +3,6 @@ import { basename, join, posix } from 'node:path';
 import { createNodes } from '@rasm/nx-uv';
 import type { Workspace } from '@rasm/testing/nx';
 import { Record, Struct } from 'effect';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
-import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
-import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
-import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
-import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { describe, expect } from 'vitest';
 import { it } from '#/fixtures';
 
@@ -35,14 +29,6 @@ const WORDS = {
 const locked = (workspace: Workspace, folder = '.') => execFileSync(...workspace.spawned('uv', ['lock', '--offline', '--quiet'], { cwd: join(workspace.root, folder) }));
 
 const sourced = (folder: string) => ({ 'pyproject.toml': `[project]\nname = "uv-tutorial"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n\n[tool.uv.sources]\nwords = { path = "${folder}" }\n` });
-
-const built = async (root: string, cache: FileMapCache | null) => {
-    resetWorkspaceContext();
-    const plugin = new LoadedNxPlugin({ name: 'plugin-under-test', createNodes }, { plugin: 'plugin-under-test' });
-    const read = await retrieveProjectConfigurations({ specifiedPlugins: [plugin], defaultPlugins: [] }, root, readNxJson(root));
-    const { fileMap, rustReferences } = await retrieveWorkspaceFiles(root, read.projectRootMap);
-    return buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, cache, [plugin], read.sourceMaps);
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -146,10 +132,10 @@ describe('uv workspace members', () => {
     ])('rebuilds over the cached graph the dependency of a member that the source mapping of the root manifest $case', async ({ before, after, edges }, { workspace }) => {
         locked(workspace.write({ ...WORDS, ...sourced(before) }), 'vendor/words');
         locked(workspace);
-        const first = await built(workspace.root, null);
+        const first = await workspace.built({ createNodes });
 
         locked(workspace.write(sourced(after)));
-        const second = await built(workspace.root, first.projectFileMapCache);
+        const second = await workspace.built({ createNodes }, undefined, first.projectFileMapCache);
 
         expect([first, second].map(({ projectGraph }) => (projectGraph.dependencies['library'] ?? []).map(Struct.get('target')).toSorted())).toStrictEqual(edges);
     });
