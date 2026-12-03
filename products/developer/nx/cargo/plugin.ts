@@ -1,19 +1,18 @@
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { getNamedInputs, globWithWorkspaceContext, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { getNamedInputs, globWithWorkspaceContext, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { type Anchor, anchored, caching, inferring, inside, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Config, Effect, FileSystem, Function, flow, identity, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, flow, identity, Option, Record, Schema, String, Struct } from 'effect';
 import { crateInputs, projectTargets, released } from '#/targets';
-import { CLIPPY, CONFIG, DENY, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, type Workspace, workspaces } from '#/workspace';
+import { CLIPPY, CONFIG, DENY, Environment, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, type Workspace, workspaces } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONFIGURED = [...CONFIG, ...CLIPPY, NEXTEST, ...Object.values(DENY).flat()].map((file) => `**/${file}`);
 const LAYOUT = ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'] as const;
 const PANICKING = /\bpanic\s*=\s*"/u;
-const VARIABLES = ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_TARGET', 'CARGO_RESOLVER_FEATURE_UNIFICATION', 'CARGO_RESOLVER_LOCKFILE_PATH', 'CARGO_UNSTABLE_FEATURE_UNIFICATION', 'CLIPPY_CONF_DIR'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -53,7 +52,7 @@ const createNodes: CreateNodes = [
         const { workspaceRoot } = context;
         const anchor = anchored(workspaceRoot);
         const { stored, loaded } = placed(workspaceRoot);
-        const [configured, stated] = yield* Effect.all([Effect.promise(() => globWithWorkspaceContext(workspaceRoot, CONFIGURED)), Effect.forEach(VARIABLES, (name) => Config.String(name).pipe(Config.withDefault('')))], { concurrency: 'unbounded' });
+        const [configured, stated] = yield* Effect.all([Effect.promise(() => globWithWorkspaceContext(workspaceRoot, CONFIGURED)), Environment], { concurrency: 'unbounded' });
         const files = new Set([...manifests, ...configured]);
         const pass = yield* caching<{ readonly sources: readonly string[]; readonly readings: readonly Reading[]; readonly failures: readonly [string, Error][] }>({
             name: 'cargo.hash',
@@ -61,7 +60,7 @@ const createNodes: CreateNodes = [
             extra: () =>
                 Effect.map(
                     Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join))),
-                    (laid) => [...laid, ...stated, platform, arch],
+                    (laid) => [...laid, hashObject(stated), platform, arch],
                 ),
             keep: ({ failures }) => failures.length === 0,
         });

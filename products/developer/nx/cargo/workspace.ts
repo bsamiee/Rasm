@@ -99,6 +99,16 @@ const Settings = Schema.Struct({
     description:
         'The [env], [unstable], [build], and [resolver] tables of a Cargo configuration file, an [env] table row merging field by field across layers and yielding to the process environment unless force = true, an [env] value with relative = true, a build.target spec file, and a resolver.lockfile-path resolving against the folder holding its .cargo folder',
 });
+const Environment = Config.all({
+    exported: Config.option(Config.String('CARGO_BUILD_TARGET')),
+    resolving: Config.option(Config.Literals(Unification.literals, 'CARGO_RESOLVER_FEATURE_UNIFICATION')),
+    gated: Config.option(Config.Boolean('CARGO_UNSTABLE_FEATURE_UNIFICATION')),
+    directed: Config.option(Config.String('CLIPPY_CONF_DIR')),
+    relocated: Config.option(Config.String('CARGO_RESOLVER_LOCKFILE_PATH')),
+    targetDir: Config.option(Config.String('CARGO_TARGET_DIR')),
+    buildTargetDir: Config.option(Config.String('CARGO_BUILD_TARGET_DIR')),
+    toolchain: Config.option(Config.String('RUSTUP_TOOLCHAIN')),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -124,17 +134,13 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     const types = Array.difference(Array.dedupe(metadata.packages.flatMap(({ targets }) => targets.flatMap((target) => target.crate_types))), ['lib', 'rlib']);
     const found = (stems: readonly string[]) => above(root).flatMap((at) => stems.map((stem) => posix.join(at, stem)).filter((file) => files.has(file)));
     const settings = found(SETTINGS);
-    const [{ profile, workspace }, host, toolchain, layers, exported, resolving, gated, directed, relocated] = yield* Effect.all(
+    const [{ profile, workspace }, host, toolchain, layers, { exported, resolving, gated, directed, relocated }] = yield* Effect.all(
         [
             decoded(Manifest, join(metadata.workspace_root, MANIFEST)),
             Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd: metadata.workspace_root }), String.trim),
             pinned(metadata.workspace_root, found(TOOLCHAIN)),
             Effect.forEach(settings, (file) => decoded(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }),
-            Config.option(Config.String('CARGO_BUILD_TARGET')),
-            Config.option(Config.Literals(Unification.literals, 'CARGO_RESOLVER_FEATURE_UNIFICATION')),
-            Config.option(Config.Boolean('CARGO_UNSTABLE_FEATURE_UNIFICATION')),
-            Config.option(Config.String('CLIPPY_CONF_DIR')),
-            Config.option(Config.String('CARGO_RESOLVER_LOCKFILE_PATH')),
+            Environment,
         ],
         { concurrency: 'unbounded' },
     );
@@ -264,4 +270,4 @@ const workspaces = (workspaceRoot: string, manifests: readonly string[], files: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, MANIFEST, Manifest, type Member, NEXTEST, placed, type Reading, resolved, Target, Unification, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, Environment, MANIFEST, Manifest, type Member, NEXTEST, placed, type Reading, resolved, Target, Unification, type Workspace, workspaces };
