@@ -13,9 +13,8 @@ Covers C# and every CoreCLR program, test assembly, and component a test loads, 
 ## [01]-[GATE]
 
 Facts read before a session, in order:
-1. `dncdbg --version` answers on the program folder's PATH, else a `viewizard/dncdbg` release archive installs it beside `libdbgshim`
-2. `dotnet build <project> -c Debug` writes `<dll>`, the program or test assembly that runs the code, with the locals and sequence points optimization removes
-3. `<dll>` or the apphost beside it is `program`
+1. `dotnet build <project> -c Debug` writes `<dll>`, the program or test assembly that runs the code, with the locals and sequence points optimization removes
+2. `<dll>` or the apphost beside it is `program`
 
 ## [02]-[ROUTES]
 
@@ -37,7 +36,7 @@ Question to route:
 
 Launch facts:
 - `stop_on_entry: true` stops at the first line of `Main` with its arguments readable
-- `functions: [{name}]` binds `Namespace.Type.Method`, `Type.Method`, or `Method` of a synchronous method
+- `function` binds `Namespace.Type.Method`, `Type.Method`, or `Method` of a synchronous method
 - Function breakpoints on an `async` method or iterator bind nothing, so the program runs past them: line breakpoint inside it
 - Release builds launched read locals, as DNCDbg turns JIT optimization off for an assembly with symbols
 
@@ -72,7 +71,7 @@ Attach readings:
 
 ## [05]-[TESTS]
 
-Test assemblies run one test under `launch` of `<tests.dll>` with `exceptions: ["user-unhandled"]`, which stops at the failing assertion:
+Test assemblies run one test under `launch` of `<tests.dll>` with filter `user-unhandled`, which stops at the failing assertion:
 
 | [INDEX] | [RUNNER]                   | [SIGN]                               | [ARGS]                                    |
 | :-----: | :------------------------- | :----------------------------------- | :---------------------------------------- |
@@ -91,15 +90,15 @@ VSTest holds its host on `VSTEST_HOST_DEBUG=1 dotnet test <project> --filter "Fu
 
 DNCDbg's exception filters:
 
-| [INDEX] | [FILTERS]            | [STOPS]                                                     |
-| :-----: | :------------------- | :---------------------------------------------------------- |
-|  [01]   | None                 | Unhandled exception, unwound                                |
-|  [02]   | `["user-unhandled"]` | Exception leaving project code for code without symbols     |
-|  [03]   | `["all"]`            | Every throw, caught ones and library throw helpers included |
+| [INDEX] | [FILTER]         | [STOPS]                                                     |
+| :-----: | :--------------- | :---------------------------------------------------------- |
+|  [01]   | None             | Unhandled exception, unwound                                |
+|  [02]   | `user-unhandled` | Exception leaving project code for code without symbols     |
+|  [03]   | `all`            | Every throw, caught ones and library throw helpers included |
 
 Readings:
 - `[External Code]` frames stand for runtime and library frames under Just My Code
-- Unhandled stop frames read `[Exception] <method>`, unwound, with scopes refused `0x80004005`: `launch` again with `exceptions: ["all"]`
+- Unhandled stop frames read `[Exception] <method>`, unwound, with scopes refused `0x80004005`: `launch` again with filter `all`
 - `$exception` evaluates the exception in flight, and each frame's scope lists it as a local
 - `$pid` and `$tid` evaluate in a condition, `$tid == <id>` holding a breakpoint to one thread
 - Frames after an `await` run on a thread-pool thread, the awaiting caller absent until its continuation runs: breakpoint in the caller

@@ -1,6 +1,6 @@
 ---
 name: debugging
-description: "Use when Swift code misbehaves at runtime and its cause is unproven (failing or crashing test, trap, thrown error, hung task, data race, executor violation, leak), covering Swift sessions of the debugger server, test runners, error and failure stops, sanitizers, backtraces, and dSYMs"
+description: "Use when Swift code misbehaves at runtime and its cause is unproven (failing or crashing test, trap, thrown error, hung task, data race, executor violation, leak), covering Swift sessions, test runners, error and failure stops, sanitizers, backtraces, and dSYMs"
 ---
 
 # [SWIFT_DEBUGGING]
@@ -78,7 +78,7 @@ PLATFORM="$(xcrun --show-sdk-platform-path)"
 - Missing `DYLD_FRAMEWORK_PATH` -> `Fatal error: Failed to open test bundle` naming `XCTest.framework`
 - Missing `DYLD_LIBRARY_PATH` -> `Fatal error: Failed to open test bundle` naming `libXCTestSwiftSupport.dylib`
 
-Failure stops take `functions`:
+Failure stops take `function`:
 - `failureBreakpoint` stops on each failed Swift Testing expectation and `_XCTFailureBreakpoint` on each XCTest failure, above the test's frame
 - Lines holding a macro (`#expect`, `#require`) bind inside its expansion and answer `bound, moved to line <n>`, the test's locals one frame down
 

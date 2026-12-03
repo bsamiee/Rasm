@@ -9,6 +9,9 @@
         "derang": {
             "type": "stdio",
             "command": "derang",
+            "env": {
+                "MallocSpaceEfficient": "1"
+            },
             "timeout": 600000,
             "default_tools_approval_mode": "approve",
             "tool_timeout_sec": 600

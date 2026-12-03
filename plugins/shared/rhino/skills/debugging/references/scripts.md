@@ -7,18 +7,18 @@ Covers scripts RhinoCode runs and Grasshopper 2 script components, under DNCDbg 
 RhinoCode compiles each C# script run into a module DNCDbg reads:
 - Run builds emit an embedded PDB at `OptimizationLevel.Debug` and load from memory into a collectible load context, so no Debug build and no open editor is needed
 - Documents are `file:///<path>` for a script file, `file:///Users/<user>/.rhinocode/stage/<name>` for text `run_csharp` passes, and `rhinocode:///grasshopper/2/<component id>/<title>` for a component
-- Frames of a script module read `external, no source`, while their locals and evaluations read as any C# frame
+- Frames of a script file name its path at wrapper lines, component frames name no file, and locals and evaluations of both read as any C# frame
 - Top-level lines compile into method `__RhinoCodeScript__.__RunScript__`, shifted by the lines its wrapper adds
 - Line breakpoints by a script's path bind a wrapper line, and their stop refuses `next` and `continue` with `0x8013132d` until `session` `detach`
 - Conditions on a script breakpoint crash DNCDbg in `EvalMetadataHelpers::FindType` and leave Rhino's runtime suspended, so values are read after the stop
-- RhinoCode catches every exception a script throws, so `exceptions` `["all"]` stops at the throw
+- RhinoCode catches every exception a script throws, so filter `all` stops at the throw
 
-Script breakpoints are `functions` alone, bound again in the module each run loads:
+Script breakpoints take `function` alone, bound again in the module each run loads:
 - `__RhinoCodeScript__.__RunScript__` stops at the script's first top-level line
 - `<Type.Method>` stops in a method of a type the script declares
 
 Sessions run in order:
-1. `session` attaches as a compiled plug-in session does, with `functions` `<Type.Method>`
+1. `session` attaches as a compiled plug-in session does, with `function` `<Type.Method>`
 2. `run_csharp` schedules the run after its call returns:
 
 ```csharp
@@ -26,7 +26,7 @@ System.Threading.Tasks.Task.Delay(500).ContinueWith(_ => Rhino.RhinoApp.InvokeOn
 ```
 
 3. `resume` `wait` answers the stop, read and stepped as any C# stop
-4. `breakpoints` `functions` `[]` before the next `run_csharp` call ends a `__RhinoCodeScript__.__RunScript__` breakpoint, as each call compiles its own text into it
+4. `breakpoints` `remove` before the next `run_csharp` call ends a `__RhinoCodeScript__.__RunScript__` breakpoint, as each call compiles its own text into it
 
 ## [02]-[PYTHON]
 
@@ -34,7 +34,7 @@ Rhino runs Python 3 on an embedded CPython 3.13 whose environment, `sys.prefix`,
 - `PYTHONPATH` in Rhino's launch environment reaches `sys.path`, so a folder holding debugpy for CPython 3.13 on arm64 imports
 - `uv pip install --target <folder> --python-version 3.13 --python-platform aarch64-apple-darwin debugpy` fills that folder
 - `sys.executable` is `Rhinoceros`, so `debugpy.listen` without `debugpy.configure(python=...)` starts another Rhino in place of its adapter
-- RhinoCode runs a script under its URI, so a breakpoint by its path reads `bound` and never stops, and a `functions` stop reads `external, no source`
+- RhinoCode runs a script under its URI, so a breakpoint by its path reads `bound` and never stops, and a `function` stop's frames name no file
 - Scripts `runpy` runs carry their real path, so their line breakpoints stop and their frames show source
 - `#! python3` on line 1 marks a script as Python 3, and `.py` files resolve once Python 3 started in that Rhino
 - Script output reaches Rhino's command window alone, never `read` `output`
@@ -73,6 +73,6 @@ Sessions run in order:
 
 Script components run their Run build under the same engines:
 - With a main window, a component's Debug build runs only while its script editor shows, a gate DNCDbg and debugpy never meet
-- C# components take `functions` `<Type.Method>` on a method their script declares
-- Python components take `functions` on a function their script defines, as their frames carry the component's URI
+- C# components take `function` `<Type.Method>` on a method their script declares
+- Python components take `function` on a function their script defines, as their frames carry the component's URI
 - `Script > Expire` clears cached compiler results and solves again after a fix

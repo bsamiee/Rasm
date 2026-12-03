@@ -14,7 +14,7 @@ Breakpoints bind only where the Blueprint compiler wrote debug sites:
 ## [02]-[NATIVE_STOPS]
 
 `cpp` sessions on an editor stop on script errors with no Blueprint breakpoint:
-1. Attach by the native route of `SKILL.md`, with `functions` `[{"name": "FFrame::KismetExecutionMessage"}]` for script errors and warnings, or `FBlueprintCoreDelegates::ThrowScriptException` for every script event, which bind by name with no symbols package
+1. Attach by the native route of `SKILL.md`, with `function` `FFrame::KismetExecutionMessage` for script errors and warnings, or `FBlueprintCoreDelegates::ThrowScriptException` for every script event, which bind by name with no symbols package
 2. Reproduce in PIE or in a test run of the editor
 3. At the stop, `evaluate` `{"expression": "expression -- (void)PrintScriptCallstack()", "context": "repl"}` writes the script stack to the log, as `UnrealEditor-Core` exports the function `extern "C"`
 4. `GetLogEntries` over `unreal-mcp` or the log file reads the stack

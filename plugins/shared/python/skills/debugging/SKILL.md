@@ -9,11 +9,10 @@ Covers CPython programs under debugpy and CPython's own stack, fault, and profil
 
 ## [01]-[ENVIRONMENT]
 
-Launches prefer `debugpy` in the program's Python environment. If it is absent, an installed `debugpy-adapter` can run the selected interpreter. Test launches still import `pytest` in that interpreter.
+Sessions run a `debugpy` uv resolves for the program's interpreter, with nothing added to its environment. Test launches import `pytest` in that interpreter.
 
 Launch readings:
-- Launch output `No module named 'debugpy'` -> add `debugpy` to the named interpreter's environment
-- `tracer: pure python` -> debugpy holds no compiled tracer for this interpreter (prerelease, free-threaded build): stops hold, timing defects can move
+- `evaluate` `'_pydevd_bundle.pydevd_cython' in __import__('sys').modules` `False` -> debugpy holds no compiled tracer for this interpreter (prerelease, free-threaded build): stops hold, timing defects can move
 - Adapter output `Timed out waiting for debuggee to spawn` -> process-wide lazy imports stopped debugpy's startup: launch with `env` `{"PYTHON_LAZY_IMPORTS": "normal"}`, no `-X lazy_imports=all`
 
 ## [02]-[ROUTES]
@@ -33,7 +32,7 @@ Launch readings:
 Failing tests stop where they fail, with no breakpoint set:
 
 ```json
-{"action": "launch", "language": "python", "test": "<file>::<test>", "cwd": "<project>", "args": ["<flags of the failing run>"]}
+{"action": "launch", "test": "<file>::<test>", "cwd": "<project>", "args": ["<flags of the failing run>"]}
 ```
 
 - `test` takes a pytest node id relative to `cwd` (`tests/test_cart.py::TestCart::test_total[0.5]`)
@@ -85,7 +84,7 @@ debugpy's exception filters:
 |  [02]   | `userUnhandled` | Raise in program code a library catches (executor, server) |
 |  [03]   | `raised`        | Every raise in program code, caught ones included          |
 
-- Attaches arm no filter, so an attach states `exceptions` `["uncaught", "userUnhandled"]`
+- Attaches arm no filter, so an attach states filters `uncaught` and `userUnhandled`
 - Services, task runners, and executors catch their handlers' exceptions, so `uncaught` stays silent there and `userUnhandled` stops at the raise
 - Failures returned as values raise nothing: a function breakpoint on the code building one, with a `condition` over it, stops there
 

@@ -5,7 +5,7 @@ description: "Use when writing code an Unreal Engine module or a package it link
 
 # [CPP_UNREAL]
 
-Covers code an Unreal editor, commandlet, or automation run executes on a Mac, and the C++ its modules compile. Use `tool:debugging` for the debugging method and `debugger` sessions, `cpp:debugging` for C++ values and LLDB commands, `python:debugging` for debugpy sessions, and `cpp:coding` for the C++ a fix writes.
+Covers code an Unreal editor, commandlet, or automation run executes on a Mac, and the C++ its modules compile. Use `tool:debugging` for the method and sessions, `cpp:debugging` for C++ values and LLDB commands, `python:debugging` for debugpy sessions, and `cpp:coding` for the C++ a fix writes.
 
 [REFERENCES]:
 - [01]-[BLUEPRINT](references/blueprint.md): Script stops, the editor's Blueprint debugger, and headless compile checks
@@ -71,7 +71,7 @@ Engine processes start under a wait flag and take an attach, as a PID found by n
         "action": "attach",
         "language": "cpp",
         "pid": <pid>,
-        "functions": [{ "name": "<Class>::<Method>" }],
+        "breakpoints": [{ "function": "<Class>::<Method>" }],
         "settings": {
             "initCommands": ["command script import \"<engine>/Extras/LLDBDataFormatters/UEDataFormatters_2ByteChars.py\""],
             "postRunCommands": ["process handle SIGUSR2 --stop false --pass true --notify false"]

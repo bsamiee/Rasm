@@ -63,8 +63,8 @@ Trigger forms by code:
 - Code running while Rhino starts -> launch with `DOTNET_DefaultDiagnosticPortSuspend=1`, which holds the runtime until the attach resumes it
 
 Compiled plug-in sessions run in order:
-1. `session` `attach` with language `dotnet`, `<pid>`, and `functions` `<Namespace.Type.Method>` answers `state: running`
-    - Library code more than one loaded plug-in carries -> `functions`, as DNCDbg binds a line in one module alone
+1. `session` `attach` with language `dotnet`, `<pid>`, and `function` `<Namespace.Type.Method>` answers `state: running`
+    - Library code more than one loaded plug-in carries -> `function`, as DNCDbg binds a line in one module alone
 2. Trigger in its form above
 3. `resume` `wait` answers the stop, and no `rhino-mcp-platform` call answers until a `resume` runs Rhino on
 4. Evaluations read values alone, as an expression runs methods inside Rhino and one that times out goes on running there
@@ -90,7 +90,7 @@ Native code in Rhino needs `get-task-allow`, which a re-sign alone gives, while 
 4. `codesign -d --entitlements - "/Applications/Rhino 9.app"` lists `get-task-allow`
 5. Rhino launches with `PAL_MachExceptionMode=2`, as CoreCLR otherwise takes LLDB's stop at a library load and Rhino hangs in `dlopen`
 6. `session` `attach` with language `cpp`, `<pid>`, and `settings` `{"postRunCommands": ["process handle SIGUSR1 -p true -s false -n false"]}`, as CoreCLR suspends threads with `SIGUSR1` and each signal otherwise stops Rhino
-7. `breakpoints` by the absolute path of the source file, or `functions` for an exported entry
+7. `breakpoints` by the absolute path of the source file, or `function` for an exported entry
 8. Trigger in the scheduled form of `[03]`, then `resume` `wait`
 
 Native rules in Rhino:
@@ -115,7 +115,7 @@ Reads that stop nothing:
 
 Readings in Rhino, meaning, action:
 - `rhino-mcp-platform` call times out, or `run_csharp` fails with `TaskCanceledException` -> a session holds Rhino stopped -> `resume` `wait`, then `continue`
-- `bound` with no stop in library code -> a copy in another loaded plug-in holds the line -> `functions` breakpoint
+- `bound` with no stop in library code -> a copy in another loaded plug-in holds the line -> `function` breakpoint
 - `You are debugging a Release build of <assembly>` in `read` `output` -> it loaded before the attach and stops nowhere -> Debug build installed, or a startup trigger
 - Native stop on `SIGUSR1` -> the attach lacked its `process handle` line -> `repl` `process handle SIGUSR1 -p true -s false -n false`, then `resume` `continue`
 - "Make This Rhino Debuggable?" at a launch the task did not ask for -> `MRKeepDebuggableAfterUpdate` is set -> close it without re-signing, then gate step 3

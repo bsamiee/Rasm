@@ -35,7 +35,7 @@ Endpoints open through the [template](templates/debug_endpoint.py), installed on
 2. `MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion) uv pip install --target <scripts>/modules --python-version 3.<minor> --python-platform aarch64-apple-darwin debugpy`
 3. Template copied to `<scripts>/startup/debug_endpoint.py`, which registers before extensions import
 
-- Installs without the deployment target take debugpy's pure wheel, which attaches with `tracer: pure python`
+- Installs without the deployment target take debugpy's pure wheel, with no `debugpy/_vendored/pydevd/_pydevd_bundle/pydevd_cython.*.so` under `<scripts>/modules`
 - Every process the template armed holds `<temp>/blender-debug/<pid>.stacks`
 - `<temp>` is the launching shell's `TMPDIR`, `getconf DARWIN_USER_TEMP_DIR` for a GUI the Dock opened, and `/tmp` when that folder is missing
 
@@ -61,14 +61,14 @@ BLENDER_DEBUGPY_PORT=<port> blender --python-use-system-env --background --pytho
 ## [03]-[SESSION]
 
 Sessions attach once the endpoint listens:
-1. `session` with the call below, its answer reading `tracer: compiled`, then `state: running`
+1. `session` with the call below, its answer reading `state: running`
 2. Trigger ([04]) from a one-shot timer, as a stop holds the main thread and every Blender MCP call until the program resumes
 3. `resume` `wait` answers the stop with frames, the exception, and locals
 
 ```json
 {"action": "attach", "language": "python", "address": "127.0.0.1:<port>",
  "breakpoints": [{"file": "<absolute source file>", "statement": "<text of the line>"}],
- "exceptions": ["raised"],
+ "exceptions": [{"filter": "raised"}],
  "settings": {"pathMappings": [{"localRoot": "<source folder>", "remoteRoot": "<folder Blender loads the code from>"}],
               "rules": [{"path": "<folder Blender loads the code from>/**", "include": true}, {"path": "**", "include": false}]}}
 ```
@@ -79,7 +79,6 @@ Arguments and their reasons:
 - `rules` apply in order and the first match decides, so the include stands first
 - `pathMappings` name an installed copy's source, code Blender loads from its source path taking none
 - Packages bundled inside an extension take their own mapping before the extension root, as the first matching root wins
-- `tracer: pure python` -> debugpy holds no compiled tracer for Blender's Python minor, install of [02] again
 
 Trigger from `execute_blender_code` of the `blender` MCP server once its GUI connection in `blender:host` works. The timer returns at once:
 

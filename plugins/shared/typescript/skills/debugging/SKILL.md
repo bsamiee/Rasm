@@ -31,9 +31,7 @@ Each question takes one route:
 
 ## [02]-[ADAPTER]
 
-js-debug's DAP server runs under the project's Node:
-- `dapDebugServer.js` sits in folder `js-debug/src` of js-debug release asset `js-debug-dap-<version>.tar.gz`
-- Launched processes carry `--require <js-debug>/bootloader.js --inspect-publish-uid=http` in `NODE_OPTIONS`, which every Node process they start inherits
+js-debug runs under the project's Node, and launched processes hold `--require <js-debug>/bootloader.js --inspect-publish-uid=http` in `NODE_OPTIONS`, which every Node process they start inherits.
 
 ## [03]-[LAUNCH]
 
@@ -59,7 +57,7 @@ Running processes attach by `pid` with `wait_seconds` 3, answering `running` wit
 
 js-debug takes conditions, hit counts, and logpoints, and refuses function breakpoints:
 - Set logpoints in Node's type-stripped `.ts` files on launch. js-debug 1.140.1 can evaluate expressions twice if added after the file loads
-- Exception filters are `all` and `uncaught`, none armed by default: `exceptions: ["uncaught"]` stops on an uncaught throw or rejection, `["all"]` on every throw
+- Exception filters are `all` and `uncaught`, none armed by default: `uncaught` stops on an uncaught throw or rejection, `all` on every throw
 - Top-level throws of an ES module stop under `uncaught` as `Paused on promise rejection` inside `node:internal/modules/esm`, and under `all` at the throw
 - Snapshot locals hold the innermost block scope, and `read` `scopes` lists function, closure, module, and global scopes by ref
 
@@ -103,4 +101,3 @@ node inspect --probe <file>:<line> --expr '<expression>' --max-hit 1 --json --pi
 - Stop shows values from before an edit -> built output older than its source runs: rebuild, then launch again
 - Output `either --process-timeout or --inspect-publish-uid can be used, not both` -> `--process-timeout` in the run's `NODE_OPTIONS` or arguments refuses every inspector, so the debug run drops it
 - Evaluation of an outer variable answers `ReferenceError: <name> is not defined` -> V8 keeps only variables a closure reads, so `evaluate` takes `frame` of the declaring function
-- `node` or `dapDebugServer.js` missing from the project's PATH -> `[02]`

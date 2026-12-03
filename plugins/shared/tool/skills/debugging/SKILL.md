@@ -5,7 +5,7 @@ description: "Use when a program misbehaves at runtime and its cause is unproven
 
 # [TOOL_DEBUGGING]
 
-Derang runs as the Tool plugin's `debugger` MCP server. Use it to stop and inspect programs with runtime defects. Use macOS stack and crash reports when a program hangs or exits.
+Use the Tool plugin's `derang` MCP server to stop and inspect programs with runtime defects. Use macOS stack and crash reports when a program hangs or exits.
 
 - Use the `debugging` skill of the program's language or host for its launch forms, attach routes, and runtime stack tools
 - Use `code:test` for the test that keeps a fixed defect fixed
@@ -47,18 +47,18 @@ Program state decides the first call:
 |  [02]   | Running with state worth keeping    | `session` `attach` by pid, address, or websocket                |
 |  [03]   | Running and hung                    | `sample`, then `attach` and `pause` to read the frames it names |
 |  [04]   | Ended in a crash it repeats         | Crash report, then `launch`, which stops at the fault           |
-|  [05]   | Ended in a crash it does not repeat | Crash report or core alone                                      |
+|  [05]   | Ended in a crash it does not repeat | Crash report, or `attach` by `core` and `program`               |
 
 ## [03]-[ANSWERS]
 
-Answers lead with rows of what any session did since the previous call, then rows of the session called:
+Answers lead with a session's stop, end, and output since its previous answer, then rows of the call:
 
 | [INDEX] | [ROW]                                      | [MEANING]                                                         |
 | :-----: | :----------------------------------------- | :---------------------------------------------------------------- |
 |  [01]   | `state: stopped, <reason>`                 | Stop on a breakpoint, step, exception, pause, or signal           |
 |  [02]   | `exception: <id>`, `trace: <line>`         | Exception of the stop with its message and stack text             |
 |  [03]   | `frame <i>: <function>, <file>:<line>`     | Frame of the stopped thread, 0 the top                            |
-|  [04]   | `frames <a>-<b>: external, no source`      | Run of frames with no source on disk                              |
+|  [04]   | `frames <a>-<b>: <function> to <function>` | Run of frames outside program source, first and last              |
 |  [05]   | `local <name>: <value>, type <T>, ref <n>` | Local of the first frame with source, `ref` naming its children   |
 |  [06]   | `changed <name>: <before> -> <after>`      | Local a repeated stop in one frame changed, `changed: none` alone |
 |  [07]   | `state: exited, code <n>`                  | Program ended                                                     |
@@ -66,12 +66,11 @@ Answers lead with rows of what any session did since the previous call, then row
 |  [09]   | `unbound <file>:<line>`                    | Breakpoint never bound before the exit                            |
 |  [10]   | `output: <line>`                           | Program or adapter line printed since the last answer             |
 |  [11]   | `child <n>: <name>`                        | Child process the session follows                                 |
-|  [12]   | `session <m> state: <state>`               | Another session stopped or ended                                  |
+|  [12]   | `session <id>: <state>`                    | Stop or end since the session's previous answer                   |
 |  [13]   | `state: running`                           | Program runs: run the code path, then `resume` `wait`             |
 
 - Rows ending in `- <tool> {<arguments>}` name the call that reads more or waits again
 - Errors name their reason and subject, quote the adapter's or tool's own text, and end in a `next:` row naming the call that recovers
-- Calls name `session` wherever another agent starts sessions on one connection, as each start moves the target
 
 ## [04]-[BREAKPOINTS]
 
@@ -79,7 +78,7 @@ Call `breakpoints` with no edits to list states, stop counts, and declared excep
 - `file` with `line` or `statement` -> source line, `column` picking one function of a line holding more in JavaScript and C#
 - `function` -> entry of a named function, where the adapter declares function breakpoints
 - `watch` with the `reference` of its scope or value -> write or read of a variable in native code, its watch dropped once the process ends
-- `exceptions` with a `condition` -> exception type in Python, expression where the adapter takes one
+- `exceptions` `[{"filter": "<filter>"}]` -> stop at what a declared filter names, `condition` an exception type in Python, an expression elsewhere
 
 Breakpoint states and the next action:
 - `bound` -> adapter accepted the line, no proof that a loaded copy of the code runs it
@@ -126,7 +125,7 @@ Cores:
 - `evaluate` `repl` `process save-core --style modified-memory <path>` writes a core of a stopped native session
 - Kernel cores of a crash need `get-task-allow` on their binary, `ulimit -c unlimited` in its launching shell, and `/cores` writable by its user
 - Kernel cores hold the whole address space, gigabytes for a small program
-- `xcrun lldb --batch -c <core> -o 'thread backtrace all' -- <binary>` reads every thread of one
+- `attach` by `core` and `program` reads one as a session stopped at its signal, which refuses `resume` and ends by `detach`
 
 Symbols of native code:
 - `dwarfdump --uuid <binary> <binary>.dSYM` prints both UUIDs, which match where file and line resolve
@@ -143,7 +142,7 @@ Cleanup removes what the session added:
 `detach` answer row `program:` and its next action:
 - `ended`, `running` -> released
 - `stopped` -> `ps -o stat= -p <pid>` starting `T` takes one `kill -CONT <pid>`
-- `left running`, `left suspended ...`, `may be left suspended ...`, `unread ...` -> its answered request or new log line proves it runs, else end it
+- `left running`, `left suspended ...`, `may be left suspended`, `unread ...` -> its answered request or new log line proves it runs, else end it
 
 ## [09]-[REPORT]
 

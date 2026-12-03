@@ -21,4 +21,4 @@ dotnet test --project <tests.csproj> --configuration Debug -- --debug --filter-m
 - `env` holds each `RuntimeEnvironmentVariable` the test project sets, as a direct run reads no MSBuild item
 - `initCommands` pass `SIGUSR1` before any target exists, as CoreCLR suspends threads with it and each signal otherwise stops the run
 - `--debug` stays off a native run, as the test platform waits for a managed debugger alone
-- `repl` `bt` names the native frames a stop reads as `external, no source`
+- `repl` `bt` names the native frames a stop lists without a file

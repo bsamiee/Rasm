@@ -27,7 +27,7 @@ Drivers read `driver.is_valid` and `driver.is_simple_expression` first:
 Installed Blender carries the hardened runtime with no `get-task-allow` (`codesign -d --entitlements - <app>`), which refuses LLDB launch and attach with `Not allowed to attach to process`. Native frames come from a copy signed ad hoc:
 1. `cp -Rc <app> <run>/Blender.app` and `codesign --force --sign - <run>/Blender.app`
 2. `session` launches `<run>/Blender.app/Contents/MacOS/Blender` with `language` `cpp`, the program's arguments, and `--disable-crash-handler`
-3. `functions` `<namespace>::<function>` stops on entry, and the answer lists frames with no source
+3. `function` `<namespace>::<function>` stops on entry, and the answer lists frames without a file
 4. `repl` `bt` prints each frame's function
 5. `rm -rf <run>/Blender.app` once the session detaches
 

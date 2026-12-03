@@ -51,7 +51,7 @@ Facts read before a session, in order:
 |  [03]   | C++ or Objective-C exception                      | Exception filter of `[05]`                       |
 |  [04]   | Trap, abort, or uncaught throw                    | Launch with no breakpoint, read `[05]`           |
 |  [05]   | Memory error, undefined behavior, race, leak      | `references/sanitizers.md`                       |
-|  [06]   | Fails optimized, passes at `-O0`                  | Optimized build at `-g`, `functions` stop        |
+|  [06]   | Fails optimized, passes at `-O0`                  | Optimized build at `-g`, `function` stop         |
 |  [07]   | Frames of the program's own code without source   | Debug info by `[06]`                             |
 |  [08]   | Process died, or a state to keep                  | Core file by `[07]`                              |
 |  [09]   | Process already running                           | Attach by `[08]`                                 |
@@ -81,9 +81,9 @@ CTest holds each case's program, arguments, folder, and environment, and that pr
 Launch facts:
 - Catch2 runs one case named as an argument (`<program> --list-tests` lists names), GoogleTest one `--gtest_filter=<suite>.<case>`
 - Catch2 `CHECK` and `REQUIRE` lines bind 2 locations, so a step from the first stops on the same line, and `step_in` enters Catch2's own code first
-- Calls under test take a stop inside them, by `functions` `[{"name": "<function>"}]` or a line of their body, in place of a step from an assertion
+- Calls under test take a stop inside them, by `function` or a line of their body, in place of a step from an assertion
 - Paths relative to `<root>` resolve against the client's git root, and another root takes `"settings": {"sourceMap": [[".", "<root>"]]}`
-- Wrong source maps read every frame as `external, no source`
+- Wrong source maps leave every frame without a file
 - `lldb-dap` keys of `settings`: `initCommands` run before the target exists, `preRunCommands` before the launch, `launchCommands` in its place
 
 ## [04]-[VALUES]
@@ -120,7 +120,7 @@ Value facts:
 ## [05]-[EXCEPTIONS_AND_TRAPS]
 
 Exception filters are `cpp_throw`, `cpp_catch`, `objc_throw`, and `objc_catch`, none armed by default, set through `exceptions` of `session` or `breakpoints`:
-- Uncaught C++ throw with no filter -> `signal SIGABRT` naming `terminating due to uncaught exception of type <type>: <what>`, and the first frame with source past the external run is the `throw`
+- Uncaught C++ throw with no filter -> `signal SIGABRT` naming `terminating due to uncaught exception of type <type>: <what>`, and the first frame with source past the runtime's frames is the `throw`
 - `cpp_throw` -> stop in `__cxa_throw` at every throw, caught ones included, with frame 1 the `throw` line
 - `objc_throw` -> stop naming the `NSException` reason, the first frame with source the sending line
 - Uncaught Objective-C exception with no filter -> `signal SIGABRT` naming the reason, `trace:` rows listing the throw stack
@@ -138,7 +138,7 @@ Debug info reaches LLDB on macOS from one of 2 places:
 Readings:
 - Program's `read {"of": "modules"}` row names `<program>.dSYM/Contents/Resources/DWARF/<program>` -> dSYM, its own path -> debug map
 - `debug map object file "<object>" changed ... since this executable was linked` in output -> link again
-- `stop: unread`, naming `debug map object file ... does not exist` -> objects moved or deleted, so build again or write a dSYM
+- `locals: unread`, naming `debug map object file ... does not exist` -> objects moved or deleted, so build again or write a dSYM
 - No message and no stop -> object missing, read the debug map's list
 
 Commands:
@@ -150,15 +150,6 @@ Commands:
 Cores beside the forms of `tool:debugging`:
 - `codesign -f -s - --entitlements <plist> <program>` signs a program ad hoc with the `get-task-allow` a macOS crash core needs, `<plist>` holding the key as `true`
 - Crash on Linux: `coredumpctl dump <pid> -o <file>` writes systemd's copy, and a sanitizer report leaves one under the options of `references/sanitizers.md`
-
-Cores load through a launch that stops on entry:
-
-```json
-{"action": "launch", "language": "cpp", "program": "<program>", "stop_on_entry": true, "settings": {"launchCommands": ["target create --core <core> <program>"]}, "wait_seconds": 120}
-```
-
-- `stopped, entry` -> frames and locals of the stopped thread, repl `thread backtrace all` for every thread
-- `mach-o-core does not support resuming processes` -> `stop_on_entry` absent
 - Program and dSYM are the build that wrote the core, with matching UUIDs
 
 ## [08]-[ATTACH]

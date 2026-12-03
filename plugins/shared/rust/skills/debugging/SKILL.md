@@ -80,7 +80,7 @@ Sessions arm exception filter `rust_panic`:
 - Backtraces in output cover the panicking thread, and `read` `threads` lists other threads
 - `RUST_BACKTRACE` (`1`, `full`) governs panic output, `RUST_LIB_BACKTRACE` overrides it for `Backtrace::capture`, and each process reads them once
 
-Objective-C exceptions abort a Rust program with `fatal runtime error: Rust cannot catch foreign exceptions, aborting` and no Rust frame naming them. Launch with `functions` `objc_exception_throw`, and at the stop `repl` `po $x0` prints the exception's reason (`$rdi` on x86_64), frame 1 names its method, and a `<crate>::` frame below called it.
+Objective-C exceptions abort a Rust program with `fatal runtime error: Rust cannot catch foreign exceptions, aborting` and no Rust frame naming them. Launch with `function` `objc_exception_throw`, and at the stop `repl` `po $x0` prints the exception's reason (`$rdi` on x86_64), frame 1 names its method, and a `<crate>::` frame below called it.
 
 ## [05]-[VALUES]
 
@@ -119,10 +119,10 @@ Async code runs as futures a runtime polls:
 
 - Formatter line names another toolchain, or `Could not find LLDB data formatters` -> launch again under the program's toolchain
     - `"settings": {"_adapterSettings": {"scriptConfig": {"lang": {"rust": {"toolchain": "<toolchain>"}}}}}`
-- Std frames read `external, no source` -> another `rustc` built the program, `strings <program> | rg -o -m1 '/rustc/[0-9a-f]{40}'` names its hash
+- Std frames name no file -> another `rustc` built the program, `strings <program> | rg -o -m1 '/rustc/[0-9a-f]{40}'` names its hash
     - Launch again with `"settings": {"sourceMap": {"/rustc/<hash>": "<sysroot of that toolchain>/lib/rustlib/src/rust"}}`
 - Function breakpoint `pending` with `Resolved locations: 0` -> name differs from the printed path, take the `/re` form
-- Dependency frames read `external, no source` -> `[profile.<profile>.package.<crate>] debug = "full"`, rebuild
+- Dependency frames name no file -> `[profile.<profile>.package.<crate>] debug = "full"`, rebuild
 - Debug build behaves and optimized build does not -> read `references/checks.md` before blaming the optimizer
 
 ## [09]-[PROOF]

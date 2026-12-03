@@ -16,12 +16,11 @@ node -e 'const c = require(process.argv[1]); const f = process.argv[2]; console.
 
 3. `node -e 'console.log(JSON.stringify(require(process.argv[1]).GetInstalledApplications()))' "<package>/dist/core/ESDCore.js" 2>/dev/null` lists each installed host's `specifier` (`<app>-<version>`) and name, launching none
 
-Stops run through server `debugger` language `extendscript`, a Debug Adapter Protocol adapter over `<package>/dist/core`:
+Stops run through `session` language `extendscript`, which runs Adobe's core under VS Code's signed helper:
 - `session` `launch` with `program` and `settings` `{"specifier": "<specifier>"}` runs a `.jsx` file as written, or a `.js` or `.ts` file lowered to ES3 with its map
 - Lowered programs keep their own lines in breakpoints, frames, and the thrown line
 - `session` `attach` with `specifier` `<specifier>` holds breakpoints for scripts the host runs later, keyed by the file path the engine names each script by
 - When the adapter requires an engine, set `settings.engine` to a listed name. InDesign's default engine is `main`
-- `Cannot find module` at launch or attach -> neither the program's project nor the client's depends on the adapter package
 - Breakpoints read `bound` once the engine lists them, and a breakpoint on a function's first line stands in for a function breakpoint
 - Uncaught throws stop as `exception` with their message, and a run then ends naming the thrown line
 - Conditions and hit counts run in the host, and logpoints print through `$.writeln` into the session output
@@ -30,10 +29,9 @@ Stops run through server `debugger` language `extendscript`, a Debug Adapter Pro
 - Frames of a body sent by `do javascript` name the script by a number and give its source by reference
 
 Host gates:
-- Illustrator answers debug messages only from VS Code's signed helper, under `/AllowVSCodeDebuggerConnections 1` written with Illustrator quit
+- Illustrator answers debug messages only from that helper, under `/AllowVSCodeDebuggerConnections 1` written with Illustrator quit
 - `rg -a -o '/AllowVSCodeDebuggerConnections [01]' ~/Library/Preferences/Adobe\ Illustrator\ */*/Adobe\ Illustrator\ Prefs` reads that preference per build
-- Illustrator attach timing out at `<connect/>` -> preference off, or the adapter running outside `ELECTRON_RUN_AS_NODE=1 "<VS Code helper>"`
-- `<VS Code helper>` is `<VS Code>.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)`, and plain Node never passes the gate
+- Illustrator attach timing out at `<connect/>` -> preference off
 - Photoshop answers Adobe's own tools alone, so its scripts take UXP sessions
 - InDesign, After Effects, Premiere Pro, and Media Encoder answer any sender
 - `do javascript` runs code at debug level 0, which passes every breakpoint, so a body sets `$.level = 1` before `$.evalFile(new File("<file>"))` to stop in `<file>`
