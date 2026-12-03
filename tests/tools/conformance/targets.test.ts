@@ -76,7 +76,7 @@ describe('targets', () => {
     });
 
     it('reports a target depending on a target that forwards the parameters of the run to its tool targets, by name or across graph edges', async () => {
-        const rows = ['lib | lib build depends on build,', 'lib | lib build--tsc depends on codegen,'];
+        const rows = ['lib | lib:build depends on build,', 'lib | lib:build--tsc depends on codegen,'];
         const lib = project('lib', { targets: { build: run({ dependsOn: ['^build'] }), 'build--tsc': run({ dependsOn: ['app:codegen'] }) } });
         const peer = project('peer', { targets: { build: aggregate('build'), 'build--tsc': run() } });
         expect(reported(await checked(app, lib, peer), rows)).toStrictEqual(rows);

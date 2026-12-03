@@ -1,18 +1,11 @@
 import { createConformanceRule } from '@nx/conformance';
-import { type ProjectGraph, readProjectsConfigurationFromProjectGraph, type TargetDependencyConfig } from '@nx/devkit';
-import { createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, getExecutorInformation, type NormalizedTargetDependencyConfig, normalizeDependencyConfigDefinition, parseExecutor } from '@nx/devkit/internal';
+import { readProjectsConfigurationFromProjectGraph } from '@nx/devkit';
+import { createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, getExecutorInformation, normalizeDependencyConfigDefinition, parseExecutor } from '@nx/devkit/internal';
 import { Ajv } from 'ajv';
-import { Array, Formatter, Predicate, pipe, Record, Result, Struct } from 'effect';
+import { Array, Formatter, pipe, Record, Result, Struct } from 'effect';
 import project from 'nx/schemas/project-schema.json' with { type: 'json' };
 import { isGlobPattern } from 'nx/src/utils/globs';
 import { combineOptionsForExecutor } from 'nx/src/utils/params';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const resolves = (graph: ProjectGraph, name: string, entry: string | TargetDependencyConfig, expanded: readonly NormalizedTargetDependencyConfig[]) => {
-    const { projects, target } = expandDependencyConfigSyntaxSugar(entry, graph, name);
-    return expanded.some((selected) => selected.dependencies === true || (projects === undefined && isGlobPattern(target)) || selected.projects.some((held) => selected.target in (graph.nodes[held]?.data.targets ?? {})));
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -28,10 +21,15 @@ export default createConformanceRule({
         const nodes = Object.values(projectGraph.nodes);
         const declared = nodes.flatMap(({ name, data }) => Record.collect(data.targets ?? {}, (target, configuration) => ({ name, target, configuration })));
         const names = Array.dedupe(declared.map(Struct.get('target')));
-        const entries = declared.flatMap(({ name, target, configuration }) => (configuration.dependsOn ?? []).map((entry) => ({ name, target, entry, expanded: normalizeDependencyConfigDefinition(Predicate.isString(entry) ? entry : { ...entry }, name, projectGraph, [...names]) })));
+        const entries = declared.flatMap(({ name, target, configuration }) =>
+            (configuration.dependsOn ?? []).map((entry) => {
+                const stated = expandDependencyConfigSyntaxSugar(entry, projectGraph, name);
+                return { name, target, entry, stated, expanded: normalizeDependencyConfigDefinition(stated, name, projectGraph, names) };
+            }),
+        );
         const forwarding = pipe(
             entries,
-            Array.filterMap(({ target, entry }) => (!Predicate.isString(entry) && entry.params === 'forward' && isGlobPattern(entry.target) ? Result.succeed({ aggregate: target, pattern: entry.target }) : Result.failVoid)),
+            Array.filterMap(({ target, stated }) => (stated.params === 'forward' && isGlobPattern(stated.target) ? Result.succeed({ aggregate: target, pattern: stated.target }) : Result.failVoid)),
             Array.dedupeWith((left, right) => left.aggregate === right.aggregate && left.pattern === right.pattern),
             Array.map(({ aggregate, pattern }) => ({ aggregate, pattern, tools: new Set(findMatchingTargetNames(pattern, names)) })),
         );
@@ -47,9 +45,11 @@ export default createConformanceRule({
                 Array.map(({ name, label, configuration, named }) => ({ name, label, checked: Result.try((): unknown => combineOptionsForExecutor({}, named, configuration, getExecutorInformation(...parseExecutor(configuration.executor ?? 'nx:run-commands'), tree.root, projects).schema, null, null)) })),
                 Array.filterMap(({ name, label, checked }) => Result.map(Result.flip(checked), (cause) => ({ sourceProject: name, message: `${label} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` }))),
             ),
-            ...entries.filter(({ name, entry, expanded }) => !resolves(projectGraph, name, entry, expanded)).map(({ name, target, entry }) => ({ sourceProject: name, message: `${name}:${target} dependsOn ${JSON.stringify(entry)} names no target, name an existing target or drop the entry` })),
+            ...entries
+                .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && isGlobPattern(stated.target)) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
+                .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${JSON.stringify(entry)} names no target, name an existing target or drop the entry` })),
             ...entries.flatMap(({ name, target, expanded }) =>
-                expanded.flatMap(({ target: depended }) => (patterns[depended] ?? []).map(({ pattern }) => ({ sourceProject: name, message: `${name} ${target} depends on ${depended}, which forwards the parameters of the run to its tool targets, depend on ${pattern} in its place` }))),
+                expanded.flatMap(({ target: depended }) => (patterns[depended] ?? []).map(({ pattern }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} depends on ${depended}, which forwards the parameters of the run to its tool targets, depend on ${pattern} in its place` }))),
             ),
         ];
         return Promise.resolve({ severity: 'high' as const, details: { violations } });
