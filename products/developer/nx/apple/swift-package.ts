@@ -1,12 +1,12 @@
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DependencyType, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { globbed, inside } from '@rasm/nx/files';
+import { globFiles, inside } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
-import { spawned } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Glob, Graph, Option, Result, Schema, SemVer } from 'effect';
 import which from 'which';
-import { INPUTS, rooted } from '#/targets';
+import { INPUTS, workspacePath } from '#/targets';
 import type { Container } from '#/xcode-project';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -49,7 +49,7 @@ const describe = (file: string, { described, dumped, ...bins }: typeof SwiftPack
             plist: bundled.find((held) => held === join(at, 'Info.plist')),
             entitlements: bundled.filter((held) => held === join(at, `${target.name}.entitlements`)),
             uses: target.product_dependencies.flatMap((used) => (owners[used] ?? [[used, null]]).map(([, owner]) => ({ used, owner }))),
-            inputs: [join(rooted(at), '**/*'), ...exclude.map((row) => rooted(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`])],
+            inputs: [join(workspacePath(at), '**/*'), ...exclude.map((row) => workspacePath(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`])],
         };
     });
     const requirements = described.dependencies
@@ -57,7 +57,7 @@ const describe = (file: string, { described, dumped, ...bins }: typeof SwiftPack
         .filter(([url, range]) => !isAbsolute(url) && SemVer.equals(range.upper_bound, range.lower_bound.pipe(SemVer.release, SemVer.bumpMajor)))
         .map(([url, { lower_bound: from }]) => ({ package: folder, url, from: SemVer.format(from) }));
     const locals = dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem).map(({ identity, path, nameForTargetDependencyResolutionOnly: key = identity }) => ({ key: key.toLowerCase(), path }));
-    const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => join(rooted(folder), entry));
+    const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => join(workspacePath(folder), entry));
     return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, products: described.products, published, targets, requirements, locals, inputs };
 };
 
@@ -89,9 +89,9 @@ const relate = (workspaceRoot: string, packages: readonly ReturnType<typeof desc
 };
 
 const packageParts = ({ file, folder, name, root, title, built, products, published, targets, requirements, ...bins }: ReturnType<typeof describe>, read: readonly string[], outputPath: string | undefined) => {
-    const inputs = [...read, join(rooted(folder), 'Package.resolved'), ...INPUTS];
+    const inputs = [...read, join(workspacePath(folder), 'Package.resolved'), ...INPUTS];
     const whole = Array.isReadonlyArrayNonEmpty(products) && products.every(({ type }) => 'executable' in type) && targets.every(({ resources = [] }) => resources.length === 0);
-    const listOutputs = (bin: string) => (whole ? products.map((product) => rooted(join(bin, product.name))) : []);
+    const listOutputs = (bin: string) => (whole ? products.map((product) => workspacePath(join(bin, product.name))) : []);
     const suite = targets.find(({ type }) => type === 'test');
     const pinned = ['--package-path', folder, '--force-resolved-versions', '--disable-index-store'];
     const build = ['swift', 'build', ...pinned];
@@ -151,7 +151,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
         const pack: TargetConfiguration = {
             executor: 'package',
             dependsOn: ['...', ...(part.root === root && !built ? ['build--swift-build'] : [])],
-            inputs: ['...', rooted(plist), ...inputs],
+            inputs: ['...', workspacePath(plist), ...inputs],
             options: { products: ['...', { ...signed, executable: join(bins.release, product), folder: output }] },
             outputs: ['...', join('{workspaceRoot}', outputPath === undefined ? escapeGlob(output) : output, `${product}.zip`)],
             metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
@@ -163,7 +163,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
 const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, caching }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[], outputPath: string | undefined) {
     const driver = yield* Effect.promise(() => which('swift', { nothrow: true }));
     const toolchain = Option.all([developer, Option.fromNullOr(driver)]);
-    const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), globbed(workspaceRoot, ['**/{Info.plist,*.entitlements}'])]);
+    const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), globFiles(workspaceRoot, ['**/{Info.plist,*.entitlements}'])]);
     yield* Effect.when(
         Effect.sync(() => emitPluginWorkerLog('warn', `No project is inferred from ${manifests.join(', ')}: swift is absent on this host`)),
         Effect.succeed(Option.isNone(toolchain) && manifests.length > 0),
@@ -172,7 +172,7 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, cac
     const { recall } = yield* caching<typeof SwiftPackage.Encoded & { readonly sources: readonly string[]; readonly installed: readonly string[] }>({ name: 'packages', modules: ['#/swift-package'], extra: () => Effect.succeed([...installed, ...Option.toArray(toolchains)]) });
     const read = Effect.fnUntraced(function* (file: string) {
         const folder = dirname(file);
-        const swift = (command: string, ...argv: readonly string[]) => spawned(['swift', command, '--package-path', folder, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot });
+        const swift = (command: string, ...argv: readonly string[]) => spawn(['swift', command, '--package-path', folder, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot });
         const bin = (...argv: readonly string[]) => Effect.map(swift('build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));
         const spawns = Effect.all({ described: swift('package', 'describe', '--type', 'json'), dumped: swift('package', 'dump-package'), debug: bin(), release: bin('--configuration', 'release') }, { concurrency: 'unbounded', mode: 'result' });
         const fresh = Effect.map(

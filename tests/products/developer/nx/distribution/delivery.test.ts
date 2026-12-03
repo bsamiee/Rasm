@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-distribution';
 import { execute as pack } from '@rasm/nx-distribution/executors/package';
 import { execute as attach } from '@rasm/nx/executors/attach';
-import { it, shimmed } from '@rasm/testing/nx';
+import { it, prependPath } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -34,7 +34,7 @@ const clipper = {
 describe('attach--gh', () => {
     it('uploads the zip an extension with no Nx configuration packs, with the visible files the pack targets of each package requiring it wrote', async ({ workspace }) => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
-        shimmed(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { echo clipper@1.2.4; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
+        prependPath(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { echo clipper@1.2.4; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
         workspace.write({ '.gitignore': '.bin\n.artifacts\n*.txt\n', 'nx.json': JSON.stringify({ release: { projects: ['*'], projectsRelationship: 'independent' } }), ...clipper }).committed('clipper@1.2.4');
         const graph = await workspace.graph({ createNodes });
 

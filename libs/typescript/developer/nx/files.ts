@@ -8,12 +8,12 @@ import { isContainedRelativePath } from 'nx/src/utils/path';
 
 const inside = (folder: string) => (file: string) => isContainedRelativePath(relative(folder, file));
 
-const within = (at: string) => isContainedRelativePath(at) && !normalizePath(at).split('/').includes('node_modules');
+const isWorkspacePath = (at: string) => isContainedRelativePath(at) && !normalizePath(at).split('/').includes('node_modules');
 
-const based = (glob: string) => posix.normalize(Array.takeWhile(glob.split('/'), (segment) => escapeGlob(segment) === segment).join('/'));
+const globParent = (glob: string) => posix.normalize(Array.takeWhile(glob.split('/'), (segment) => escapeGlob(segment) === segment).join('/'));
 
-const globbed = (root: string, patterns: readonly string[], exclude: readonly string[] = []) => Effect.promise(() => (patterns.length === 0 ? Promise.resolve([]) : globWithWorkspaceContext(root, [...patterns], [...exclude])));
+const globFiles = (root: string, patterns: readonly string[], exclude: readonly string[] = []) => Effect.promise(() => (patterns.length === 0 ? Promise.resolve([]) : globWithWorkspaceContext(root, [...patterns], [...exclude])));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { based, globbed, inside, within };
+export { globParent, globFiles, inside, isWorkspacePath };

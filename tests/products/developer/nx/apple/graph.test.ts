@@ -5,7 +5,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
 import { refused } from '@rasm/testing/errors';
-import { it as nx, pathed, shimmed } from '@rasm/testing/nx';
+import { it as nx, replacePath, prependPath } from '@rasm/testing/nx';
 import { Effect, Option, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
@@ -76,7 +76,7 @@ const it = nx
     .extend('swift', ({ workspace }, { onCleanup }) => {
         const folder = `${workspace.root}-swift`;
         const shim = (stamp: string) => {
-            shimmed(folder, { swift: `# ${stamp}\nprintf '%s\\n' "$*" >> ${folder}/calls.log\nPATH="\${PATH#*:}"\nexec swift "$@"` });
+            prependPath(folder, { swift: `# ${stamp}\nprintf '%s\\n' "$*" >> ${folder}/calls.log\nPATH="\${PATH#*:}"\nexec swift "$@"` });
         };
         shim('first');
         onCleanup(() => {
@@ -257,7 +257,7 @@ describe('a core built inside the workspace', () => {
 describe('hosts lacking a tool the plugin reads', () => {
     it('presents no project and warns once where swift is absent', async ({ workspace, warned }) => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'other/Package.swift': PACKAGE.replace('"Proj"', '"Other"') });
-        pathed(join(workspace.root, 'empty'), {});
+        replacePath(join(workspace.root, 'empty'), {});
 
         const graph = await workspace.graph({ createNodes, createDependencies });
 

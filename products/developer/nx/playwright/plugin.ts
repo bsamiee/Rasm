@@ -1,9 +1,9 @@
 import { posix } from 'node:path';
 import { env } from 'node:process';
 import { hashObject } from '@nx/devkit/internal';
-import { globbed } from '@rasm/nx/files';
+import { globFiles } from '@rasm/nx/files';
 import { infer, PLATFORM } from '@rasm/nx/inference';
-import { line } from '@rasm/nx/runtime';
+import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, Order, Record, Schema, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
 import { read } from '#/config';
@@ -13,7 +13,7 @@ import { read } from '#/config';
 const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
     const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({
         modules: ['#/config', '#/worker'],
-        extra: ({ environment, scanned }) => globbed(workspace.workspaceRoot, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
+        extra: ({ environment, scanned }) => globFiles(workspace.workspaceRoot, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
     });
     const configs = files.filter((file) => workspace.isProject(posix.dirname(file)));
     return yield* workspace.forEach(
@@ -27,7 +27,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
             const packed = suites.filter(({ found, outputDir }) => found && outputPath !== undefined && apart(outputPath)(outputDir));
             const reached = new Set(packed.flatMap(Struct.get('closure')));
             const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, found }) => selectable && found && !reached.has(name)) : suites;
-            const test = (chosen: typeof suites, ...flags: readonly string[]) => `playwright test --forbid-only {args} ${line([...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags])}`.trimEnd();
+            const test = (chosen: typeof suites, ...flags: readonly string[]) => `playwright test --forbid-only {args} ${joinShellArgs([...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags])}`.trimEnd();
             const needs = {
                 dependsOn: ['codegen--*', '^codegen--*', '^build--vite', ...Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: rows.map(Struct.get('project')), target, waitFor: 'ready' as const }))],
                 cache: true,

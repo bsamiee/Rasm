@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { refused } from '@rasm/testing/errors';
-import { pathed, type Workspace } from '@rasm/testing/nx';
+import { replacePath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, type MockInstance, vi } from 'vitest';
 import { node, report, it as serverless } from '#/analyzer';
 
@@ -44,7 +44,7 @@ const shasum = (workspace: Workspace, ...flags: readonly string[]) => spawnSync(
 
 const reporting = (folder: string) => {
     const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-    pathed(folder, { dotnet: `echo launched >> ${folder}/launches.log\nexec /bin/cat .stub/report.json` });
+    replacePath(folder, { dotnet: `echo launched >> ${folder}/launches.log\nexec /bin/cat .stub/report.json` });
     return { logged, launches: () => (existsSync(join(folder, 'launches.log')) ? readFileSync(join(folder, 'launches.log'), 'utf-8').trim().split('\n').length : 0) };
 };
 

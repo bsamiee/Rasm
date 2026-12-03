@@ -4,7 +4,7 @@ import { ZipFile } from 'node:zlib';
 import { createNodes } from '@rasm/nx-distribution';
 import { execute as extension } from '@rasm/nx-distribution/executors/extension-build';
 import { execute } from '@rasm/nx-distribution/executors/package';
-import { it, shimmed, type Workspace } from '@rasm/testing/nx';
+import { it, prependPath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -45,7 +45,7 @@ const listed = (workspace: Workspace, archive: string) => {
 describe('build--blender', () => {
     it('stages the sources of an extension whose folder name holds glob characters', async ({ workspace }) => {
         const uv = `case "$*" in *export*) printf 'requires-python = "==3.13.*"\\npackages = []\\n' ;; *--target*) for folder; do :; done; mkdir -p "$folder" ;; *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; (cd "$2" && find . -type f | sort) > "$4/marker_tools-1.2.3.zip" ;; esac`;
-        shimmed(join(workspace.root, '.bin'), { uv });
+        prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace.write({ 'tools[1]/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n', 'tools[1]/pyproject.toml': '', 'tools[1]/panels/mark.py': '' }).graph({ createNodes }, settings);
 
         await workspace.execute(extension, graph, 'marker_tools', 'build--blender');
@@ -149,7 +149,7 @@ describe('build--yak', () => {
         const log = join(workspace.root, 'otool.log');
         vi.stubEnv(variable, join(workspace.root, 'sdk'));
         vi.stubEnv('FIXTURE_OTOOL_LOG', log);
-        shimmed(join(workspace.root, '.bin'), {
+        prependPath(join(workspace.root, '.bin'), {
             yak: listing,
             otool: 'printf "%s\\n" "$@" > "$FIXTURE_OTOOL_LOG"\nprintf "\\t@rpath/libRhino.dylib (compatibility version 1.0.0)\\n"',
         });
@@ -170,7 +170,7 @@ describe('build--yak', () => {
     });
 
     it('replaces an earlier archive when the default output folder is also the source folder', async ({ workspace }) => {
-        shimmed(join(workspace.root, '.bin'), { yak: listing });
+        prependPath(join(workspace.root, '.bin'), { yak: listing });
         const graph = await workspace.write({ 'rhino/manifest.yml': yak, 'rhino/marker-1.2.2-any-any.yak': 'earlier archive' }).graph({ createNodes });
 
         await workspace.execute(execute, graph, 'marker', 'build--yak');

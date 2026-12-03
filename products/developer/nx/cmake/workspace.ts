@@ -2,8 +2,8 @@ import { type as system } from 'node:os';
 import { basename, delimiter, dirname, join, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency } from '@nx/devkit';
-import { globbed, inside, within } from '@rasm/nx/files';
-import { spawned } from '@rasm/nx/runtime';
+import { globFiles, inside, isWorkspacePath } from '@rasm/nx/files';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, type PlatformError, Record, Schema, String, Struct } from 'effect';
 import { toProjectName } from 'nx/src/config/to-project-name';
 import { BacktraceGraph, decode, readReply } from '#/file-api';
@@ -57,7 +57,7 @@ const findPorts = Effect.fnUntraced(function* ({ manifest, installed, triplet, o
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
-    const list = <S extends Schema.Decoder<unknown>>(schema: S, command: string, words: readonly string[]) => Effect.flatMap(spawned(['vcpkg', command, '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...words], { cwd }), decode(schema, `vcpkg ${command} --x-install-root=${installed}`));
+    const list = <S extends Schema.Decoder<unknown>>(schema: S, command: string, words: readonly string[]) => Effect.flatMap(spawn(['vcpkg', command, '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...words], { cwd }), decode(schema, `vcpkg ${command} --x-install-root=${installed}`));
     const registries = yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (file) => readOptional(Registries, join(manifest, file)), { concurrency: 'unbounded' });
     const searched = [
         ...[...Option.toArray(overlays).flatMap(String.split(';')), ...(env[OVERLAYS] ?? '').split(delimiter)].filter(String.isNonEmpty).map((at) => resolve(cwd, at)),
@@ -104,17 +104,17 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, tree: strin
     const cwd = join(workspaceRoot, tree);
     const manifest = variable('VCPKG_MANIFEST_DIR');
     const stated = Option.all({ manifest, installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') });
-    const listed = Effect.flatMap(spawned(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), decode(Tests, `ctest --test-dir ${folder}`));
+    const listed = Effect.flatMap(spawn(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), decode(Tests, `ctest --test-dir ${folder}`));
     const ported = Effect.forEach(Option.toArray(stated), (at) => findPorts({ ...at, overlays: variable(OVERLAYS) }, cwd));
     const [{ backtraceGraph, tests }, ports] = yield* Effect.all([listed, ported], { concurrency: 'unbounded' });
     const rooted = [
         ...projects.map((project) => ({ ...project, manifest: posix.join(project.root, MANIFEST), artifacts: Array.empty<string>() })),
         ...ports.flat().map(({ name, root, directory, artifacts }) => ({ name, root: source(root), directory: source(directory), manifest: posix.join(source(root), 'vcpkg.json'), install: false, directories: [], artifacts: artifacts.map(source) })),
     ];
-    const owned = (at: string) => within(at) && !inside(built('.'))(at);
+    const owned = (at: string) => isWorkspacePath(at) && !inside(built('.'))(at);
     const sources = [...files.inputs, ...targets.flatMap(({ sources: compiled = [], interfaceSources = [] }) => [...compiled, ...interfaceSources])].map(({ path }) => source(path));
     const candidates = Array.dedupe([...rooted.map(Struct.get('manifest')), ...sources]).filter(owned);
-    const held = new Set(yield* globbed(workspaceRoot, candidates.map(escapeGlob)));
+    const held = new Set(yield* globFiles(workspaceRoot, candidates.map(escapeGlob)));
     const kept = rooted.filter((member) => held.has(member.manifest));
     const roots = new Set(kept.map(Struct.get('root')));
     const tested = new Set(tests.flatMap(({ backtrace }) => findListFile(backtraceGraph, backtrace)).map((file) => source(dirname(file))));
@@ -165,7 +165,7 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: strin
     const fs = yield* FileSystem.FileSystem;
     const tree = posix.dirname(file);
     const [user, manifest] = [posix.join(tree, 'CMakeUserPresets.json'), posix.join(tree, MANIFEST)];
-    const listing = yield* spawned(['cmake', '--list-presets=all'], { cwd: join(workspaceRoot, tree) });
+    const listing = yield* spawn(['cmake', '--list-presets=all'], { cwd: join(workspaceRoot, tree) });
     const shown = new Map(Array.chunksOf(listing.split(/^Available (?<kind>\w+) presets:$/mu).slice(1), 2).map(([kind, names = '']) => [kind, new Set(names.matchAll(/(?<=^ {2}").+?(?="(?: +- .*)?$)/gmu).map(([name]) => name))] as const));
     const project = yield* include(workspaceRoot, tree, file);
     const local = yield* include(workspaceRoot, tree, user).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])));

@@ -1,4 +1,4 @@
-import { executor, spawned, Words } from '@rasm/nx/runtime';
+import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -10,7 +10,7 @@ const execute = executor(
         frameworks: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({
             description: 'Target frameworks each command runs once for with --framework, inferred for a multi-targeted project, which dotnet format otherwise analyzes for its first target framework alone',
         }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Format',
         description:
@@ -21,7 +21,7 @@ const execute = executor(
         const env = Option.match(cache, { onNone: () => ({}), onSome: (folder) => ({ TMPDIR: path.join(folder, 'dotnet-format') }) });
         yield* Effect.forEach(Object.values(env), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
         const selections = frameworks.length === 0 ? [[]] : frameworks.map((framework) => ['--framework', framework]);
-        yield* Effect.validate(Array.cartesian(commands, selections), ([command, selection]) => spawned(['dotnet', ...command, project, ...selection, ...words], { cwd: root, env }), { discard: true });
+        yield* Effect.validate(Array.cartesian(commands, selections), ([command, selection]) => spawn(['dotnet', ...command, project, ...selection, ...words], { cwd: root, env }), { discard: true });
     },
 );
 

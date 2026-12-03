@@ -3,7 +3,7 @@ import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { stdout } from 'node:process';
 import { execute } from '@rasm/nx-cargo/executors/cargo';
-import { it, spanned } from '@rasm/testing/nx';
+import { it, taskTimes } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { cargo, shared, toolchain } from '#/fixtures';
@@ -80,7 +80,7 @@ describe('cargo batch', () => {
         const results = await workspace.batch(execute, graph, ['app', 'two'], 'build--cargo');
 
         const after = vi.getRealSystemTime();
-        expect(results).toStrictEqual({ 'two:build--cargo': spanned(before, after), 'app:build--cargo': spanned(before, after) });
+        expect(results).toStrictEqual({ 'two:build--cargo': taskTimes(before, after), 'app:build--cargo': taskTimes(before, after) });
         expect((results['app:build--cargo']?.endTime ?? 0) - (results['two:build--cargo']?.endTime ?? 0)).toBeGreaterThan(0);
     });
 
@@ -120,7 +120,7 @@ describe('nextest batch', () => {
         const results = await workspace.batch(execute, graph, ['app', 'two'], 'test--nextest');
 
         const after = vi.getRealSystemTime();
-        expect(results).toStrictEqual({ 'two:test--nextest': spanned(before, after), 'app:test--nextest': spanned(before, after) });
+        expect(results).toStrictEqual({ 'two:test--nextest': taskTimes(before, after), 'app:test--nextest': taskTimes(before, after) });
         expect(['two', 'app'].filter((crate) => (results[`${crate}:test--nextest`]?.endTime ?? 0) < Number(readFileSync(join(workspace.root, 'crates', crate, 'ran'), 'utf-8')))).toStrictEqual([]);
     });
 });

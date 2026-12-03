@@ -1,6 +1,6 @@
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
-import { executor, spawned, Words } from '@rasm/nx/runtime';
+import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
 import { Array, Boolean, Cause, Config, Effect, FileSystem, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
@@ -37,7 +37,7 @@ const execute = executor(
         outputPath: Schema.String.annotate({ description: 'Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first' }),
         manifest: Schema.String.annotate({ description: 'blender_manifest.toml of the extension, relative to the workspace root' }),
         builder: Schema.Array(Schema.String).annotate({ description: 'uv arguments that run blender_ext.py' }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Extension build',
         description:
@@ -46,7 +46,7 @@ const execute = executor(
     function* ({ outputPath, manifest, builder, __unparsed__: words }, { project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const [member, name, output] = [path.join(root, path.dirname(manifest)), path.basename(manifest), path.join(root, outputPath)];
-        const uv = (args: readonly string[], cwd = member) => spawned(['uv', '--color', 'never', ...args], { cwd });
+        const uv = (args: readonly string[], cwd = member) => spawn(['uv', '--color', 'never', ...args], { cwd });
         const pylock = ['export', '--locked', '--format', 'pylock.toml'];
         const lock = (args: readonly string[]) => uv([...pylock, ...args]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
         const text = yield* fs.readFileString(path.join(root, manifest));

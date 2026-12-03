@@ -1,5 +1,5 @@
 import type { Tree } from '@nx/devkit';
-import { run, spawned } from '@rasm/nx/runtime';
+import { run, spawn } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/versioning';
 import ast from '@xml-tools/ast';
 import xml, { type DocumentCstNode } from '@xml-tools/parser';
@@ -48,7 +48,7 @@ class DotnetVersionActions extends versionActions({
         const search = ['dotnet', 'package', 'search', this.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'] as const;
         return run(
             Effect.gen(function* () {
-                const { searchResult } = yield* Effect.flatMap(spawned(search, { cwd: tree.root }), Schema.decodeEffect(Search));
+                const { searchResult } = yield* Effect.flatMap(spawn(search, { cwd: tree.root }), Schema.decodeEffect(Search));
                 const versions = Array.getSuccesses(searchResult.flatMap(({ packages }) => packages.map(({ version }) => SemVer.parse(version))));
                 return Array.match(versions, { onEmpty: () => null, onNonEmpty: (found) => ({ currentVersion: SemVer.format(Array.max(found, SemVer.Order)), logText: search.join(' ') }) });
             }),

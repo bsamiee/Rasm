@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createNodes } from '@rasm/nx-vitest';
 import { execute } from '@rasm/nx-vitest/executors/test';
-import { spanned } from '@rasm/testing/nx';
+import { taskTimes } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
@@ -155,7 +155,7 @@ describe('batched test--vitest tasks', () => {
         const results = await workspace.batch(execute, graph, ['a', 'b'], 'test--vitest');
 
         const after = vi.getRealSystemTime();
-        expect(results).toStrictEqual({ 'a:test--vitest': spanned(before, after), 'b:test--vitest': spanned(before, after) });
+        expect(results).toStrictEqual({ 'a:test--vitest': taskTimes(before, after), 'b:test--vitest': taskTimes(before, after) });
         expect([(results['a:test--vitest']?.endTime ?? 0) - (results['a:test--vitest']?.startTime ?? 0) >= 300, (results['a:test--vitest']?.startTime ?? 0) > (results['b:test--vitest']?.startTime ?? Infinity)]).toStrictEqual([true, true]);
     });
 

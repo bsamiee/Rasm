@@ -3,7 +3,7 @@ import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { joinPathFragments, readCachedProjectGraph, type Tree } from '@nx/devkit';
 import { Array, DateTime, Effect, FileSystem, Option, Order, Predicate, Schema, SemVer, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
-import { run, spawned } from '#/runtime';
+import { run, spawn } from '#/runtime';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,7 +68,7 @@ const updateLockFiles =
                     Array.filterMap(nodes, ({ data }) => Schema.decodeUnknownResult(LockOptions)(data.release?.version?.versionActionsOptions)),
                     (left: typeof LockOptions.Type, right: typeof LockOptions.Type) => left.lock === right.lock,
                 );
-                const changed = yield* Effect.filter(locks, ({ lock, workspace = lock }) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawned(argv, { cwd: join(cwd, dirname(workspace)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
+                const changed = yield* Effect.filter(locks, ({ lock, workspace = lock }) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawn(argv, { cwd: join(cwd, dirname(workspace)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
                 return { changedFiles: changed.map(Struct.get('lock')), deletedFiles: [] };
             }),
         );

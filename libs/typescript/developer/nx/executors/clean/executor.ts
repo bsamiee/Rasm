@@ -4,8 +4,8 @@ import { Array, Console, Effect, FileSystem, Order, Path, Schema } from 'effect'
 import { expandOutputs } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-import { based, globbed, inside } from '#/files';
-import { executor, Folder, spawned, Words } from '#/runtime';
+import { globParent, globFiles, inside } from '#/files';
+import { executor, Folder, spawn, UnparsedArguments } from '#/runtime';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ const execute = executor(
         cwd: Schema.String.annotate({ description: 'Folder the commands run in, relative to the workspace root', default: '.' }),
         folders: Schema.Array(Folder).annotate({ description: "Folders whose entries are removed, the entry holding Nx's workspace data emptied by nx reset once the run's tasks end", default: [] }),
         patterns: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Glob patterns relative to the workspace root, each match is removed as a declared output is', default: [] }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Clean',
         description:
@@ -24,10 +24,10 @@ const execute = executor(
     }),
     function* ({ targets, commands, cwd, folders, patterns = [], __unparsed__: words }, { project, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        yield* Effect.forEach(commands, (command) => spawned(Array.appendAll(command, words), { cwd: path.join(root, cwd) }), { discard: true });
+        yield* Effect.forEach(commands, (command) => spawn(Array.appendAll(command, words), { cwd: path.join(root, cwd) }), { discard: true });
         const declared = Array.dedupe(targets.flatMap((target) => [{}, ...Object.values<Record<string, unknown>>(project.data.targets?.[target]?.configurations ?? {})].flatMap((options) => getOutputsForTargetAndConfiguration({ project: project.name, target }, options, project))));
         const outputs = declared.filter((output) => !output.startsWith('!'));
-        const tracked = yield* globbed(
+        const tracked = yield* globFiles(
             root,
             [...outputs, ...patterns].flatMap((glob) => [glob, posix.join(glob, '**')]),
         );
@@ -38,7 +38,7 @@ const execute = executor(
         const [emptied, unread] = yield* Effect.partition(Array.getSomes(folders), (folder) => fs.glob('*', { root: folder, dot: true }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))));
         const cached = emptied.flat().filter((entry) => !inside(entry)(workspaceDataDirectoryForWorkspace(root)));
         const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`Removed ${at}`)));
-        const bases = [project.data.root, ...outputs.map(based)];
+        const bases = [project.data.root, ...outputs.map(globParent)];
         const parents = Array.dedupe(removed.flatMap(ancestorDirectories)).filter((at) => at !== project.data.root && bases.some((base) => inside(base)(at)));
         const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) =>
             fs.readDirectory(path.join(root, parent)).pipe(

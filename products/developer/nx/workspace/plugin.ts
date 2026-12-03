@@ -2,9 +2,9 @@ import { join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { type CreateNodesResultArray, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog, type PackageJson } from '@nx/devkit/internal';
-import { globbed, inside } from '@rasm/nx/files';
+import { globFiles, inside } from '@rasm/nx/files';
 import { aggregates, infer } from '@rasm/nx/inference';
-import { line, run } from '@rasm/nx/runtime';
+import { joinShellArgs, run } from '@rasm/nx/runtime';
 import { Config, Effect, Formatter, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
@@ -32,10 +32,10 @@ const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Opti
     );
     const manifest = workspace.relativize(resolve(workspaceRoot, manifestAt));
     const pixiLock = posix.join(posix.dirname(manifest), 'pixi.lock');
-    const [found, miseLocks] = yield* Effect.all([globbed(workspaceRoot, [MISE, '.github/workflows/*', pixiLock]), globbed(workspaceRoot, ['.config/mise.*.lock'])]);
+    const [found, miseLocks] = yield* Effect.all([globFiles(workspaceRoot, [MISE, '.github/workflows/*', pixiLock]), globFiles(workspaceRoot, ['.config/mise.*.lock'])]);
     const environments = miseLocks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
     const lock = ['mise', ...(environments.length > 0 ? ['--env', environments.join(',')] : []), 'lock'];
-    const locking = (...mode: readonly string[]) => ({ executor: 'nx:run-commands', options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', ...mode])), parallel: false } });
+    const locking = (...mode: readonly string[]) => ({ executor: 'nx:run-commands', options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => joinShellArgs(['mise', ...env, 'lock', ...mode])), parallel: false } });
     const targets: Readonly<Record<string, TargetConfiguration>> = {
         ...(found.includes(MISE) && {
             'check--mise': {

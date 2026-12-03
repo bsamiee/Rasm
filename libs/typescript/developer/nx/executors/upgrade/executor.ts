@@ -1,13 +1,13 @@
 import { join } from 'node:path';
 import { Console, Effect, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
-import { Dry, executor, spawned } from '#/runtime';
+import { DryRun, executor, spawn } from '#/runtime';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(
     Schema.Struct({
-        ...Dry.fields,
+        ...DryRun.fields,
         commands: Schema.NonEmptyArray(
             Schema.Struct({
                 apply: Schema.NonEmptyArray(Schema.String).annotate({ description: "The tool's argument list moving requirements and locks" }),
@@ -22,7 +22,7 @@ const execute = executor(
             commands,
             ({ apply, preview, env }) => {
                 const argv = dryRun ? preview : apply;
-                return argv === undefined ? Console.log(`Would run ${CommandLine.display(apply)}`) : spawned(argv, { cwd: join(root, cwd), env, stdout: 'inherit', stderr: 'inherit' });
+                return argv === undefined ? Console.log(`Would run ${CommandLine.display(apply)}`) : spawn(argv, { cwd: join(root, cwd), env, stdout: 'inherit', stderr: 'inherit' });
             },
             { discard: true },
         );

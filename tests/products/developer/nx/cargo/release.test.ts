@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execute } from '@rasm/nx-cargo/executors/cargo';
 import { execute as publish } from '@rasm/nx-cargo/executors/release-publish';
-import { outputs, shimmed, taskGraph, it as workspaced } from '@rasm/testing/nx';
+import { outputs, prependPath, taskGraph, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 import { cargo, toolchain } from '#/fixtures';
 
@@ -38,7 +38,7 @@ const PUBLISHED = 'publish --package=file://<root>/rust/crates/app#app --locked'
 const it = workspaced.extend('tagged', ({ workspace }) => async (tags: readonly string[], status: number, written: Readonly<Record<string, string>> = {}) => {
     workspace.write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release: { projects: ['*'], projectsRelationship: 'independent' } }) }).committed(...tags);
     const graph = await workspace.graph(cargo);
-    shimmed(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
+    prependPath(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
     vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
     vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
     await workspace.execute(publish, graph, 'app', 'nx-release-publish');

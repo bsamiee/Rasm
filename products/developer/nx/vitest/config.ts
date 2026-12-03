@@ -1,7 +1,7 @@
 import { dirname, isAbsolute, join, posix } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
-import { inside, within } from '@rasm/nx/files';
+import { inside, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import { Array, Cause, Effect, Record, Result, Schema, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -30,7 +30,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, isProject, load, rela
         const home = relativize(base);
         const folders = suite.listed ? ancestorDirectories(posix.join(home, 'package.json')) : [dirname(file)];
         const owner = Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root isProject`));
-        return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(relativize).filter(within) }));
+        return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(relativize).filter(isWorkspacePath) }));
     });
     const grouped = Array.groupBy(projects, Struct.get('root'));
     const shared = Record.size(grouped) === 1 ? [...(outputPath === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [];
@@ -39,7 +39,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, isProject, load, rela
     const suites = Record.collect(grouped, (root, group) => {
         const own = loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root);
         const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
-        const homes = group.map(Struct.get('home')).filter((home) => home !== root && within(home));
+        const homes = group.map(Struct.get('home')).filter((home) => home !== root && isWorkspacePath(home));
         const written = Array.dedupe([...Array.fromNullishOr(outputPath), ...[...group.flatMap(Struct.get('written')), ...shared].map(relativize)]).filter(inside('.'));
         return {
             root,

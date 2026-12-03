@@ -4,9 +4,9 @@ import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob } from '@nx/devkit';
 import { createTaskId, quoteShellArg } from '@nx/devkit/internal';
-import { globbed, inside } from '@rasm/nx/files';
+import { globFiles, inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
-import { executor, spawned, Words } from '@rasm/nx/runtime';
+import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
 import { Array, Cause, Console, Effect, FileSystem, Glob, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
@@ -56,7 +56,7 @@ const execute = executor(
         archive: Schema.optionalKey(Schema.String).annotate({ description: 'Workspace-relative folder receiving the source archive of each engine, emptied first, absent archiving nothing' }),
         builds: Schema.String.annotate({ description: 'Workspace-relative folder of BuildPlugin packages archives and installs read', default: '.' }),
         users: Schema.Array(Schema.String).annotate({ description: '.uproject files enabling a plug-in outside their plug-in folders, each receiving the package of its engine', default: [] }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Unreal',
         description:
@@ -73,7 +73,7 @@ const execute = executor(
         const engines = Array.dedupeWith(editors, (one, other) => one.root === other.root);
         if (configuration.length > 0) {
             const flags = ['-WaitMutex', '-NoHotReload', ...configuration, ...(databases.length > 0 ? [`-OutputDir=${folder}`] : []), ...(report === undefined ? words : [])];
-            yield* Effect.forEach(editors, ({ project, scripts, platform }) => spawned([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', platform, `-Project=${project}`, ...flags], { cwd: root }), { discard: true });
+            yield* Effect.forEach(editors, ({ project, scripts, platform }) => spawn([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', platform, `-Project=${project}`, ...flags], { cwd: root }), { discard: true });
         }
         const beside = yield* Effect.filter(databases.map((at) => resolve(folder, at)).filter(Predicate.not(inside(folder))), (at) => fs.exists(at));
         yield* Effect.forEach(beside, (at) => fs.copyFile(join(folder, 'compile_commands.json'), join(at, 'compile_commands.json')), { discard: true });
@@ -82,7 +82,7 @@ const execute = executor(
                 engines,
                 Effect.fnUntraced(function* (engine) {
                     const variables = { UNREAL_ENGINE_ROOT: engine.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', yield* engine.identity].join('\n')) };
-                    const nx = (args: readonly string[]) => spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...args], { cwd: root, env: variables, stdout: 'inherit', stderr: 'inherit' });
+                    const nx = (args: readonly string[]) => spawn([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...args], { cwd: root, env: variables, stdout: 'inherit', stderr: 'inherit' });
                     yield* Effect.forEach(
                         Record.toEntries(packages),
                         Effect.fnUntraced(function* ([at, { project, target, configuration: variant }]) {
@@ -94,7 +94,7 @@ const execute = executor(
                         }),
                         { discard: true },
                     );
-                    yield* spawned([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${resolve(root, output, engine.version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...words], { cwd: root });
+                    yield* spawn([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${resolve(root, output, engine.version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...words], { cwd: root });
                 }),
                 { discard: true },
             );
@@ -112,7 +112,7 @@ const execute = executor(
                     );
                     yield* fs.remove(reportFolder, { recursive: true, force: true });
                     const before = yield* crashes;
-                    const run = yield* Effect.result(spawned([join(binaries, 'UnrealEditor-Cmd'), project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reportFolder}`, `-abslog=${log}`, ...words], { cwd: root }));
+                    const run = yield* Effect.result(spawn([join(binaries, 'UnrealEditor-Cmd'), project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reportFolder}`, `-abslog=${log}`, ...words], { cwd: root }));
                     const crashFolders = Array.difference(yield* crashes, before);
                     const tests = yield* Effect.result(Effect.flatMap(fs.readFileString(join(reportFolder, 'index.json')), Schema.decodeEffect(Report)));
                     const unsuccessful = Result.match(tests, { onFailure: () => [], onSuccess: (index) => index.tests.filter(({ state }) => state !== 'Success') });
@@ -126,7 +126,7 @@ const execute = executor(
             );
         }
         if (archive !== undefined) {
-            const sources = (yield* globbed(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')])).map((file) => posix.relative(posix.dirname(descriptor), file));
+            const sources = (yield* globFiles(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')])).map((file) => posix.relative(posix.dirname(descriptor), file));
             const code = yield* Effect.forEach(
                 sources.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
                 (file) => Effect.map(fs.readFileString(join(folder, file)), (read) => ({ file: posix.join(posix.dirname(descriptor), file), text: read })),

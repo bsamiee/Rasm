@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-typescript';
 import { execute } from '@rasm/nx-typescript/executors/upgrade';
-import { it, shimmed } from '@rasm/testing/nx';
+import { it, prependPath } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -45,7 +45,7 @@ describe('upgrade pins', () => {
             time: { '10.6.8': '2026-11-20T08:21:41.941Z', '11.0.0-beta.3': '2026-11-13T15:44:40.887Z' },
         },
     ])('holds $case, touching neither the catalog nor the lockfile: $name $pin', async ({ name, pin, tags, time }, { workspace }) => {
-        shimmed(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
+        prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
         const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph({ createNodes });
 
@@ -60,7 +60,7 @@ describe('upgrade lock steps', () => {
         { manager: 'pnpm', files: { ...PNPM, 'pnpm-workspace.yaml': CATALOG.pinned }, file: 'pnpm-workspace.yaml', text: CATALOG.moved, ran: ['pnpm dedupe'] },
         { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe'] },
     ])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
-        shimmed(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
+        prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
         const graph = await workspace.write({ ...files, ...published('@react-aria/live-announcer', ANNOUNCER) }).graph({ createNodes });
 
         const { success } = await workspace.execute(execute, graph, 'root', `upgrade--${manager}`);

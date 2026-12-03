@@ -1,7 +1,7 @@
 import { dirname, posix } from 'node:path';
 import web from '@nx/web/package.json' with { type: 'json' };
 import { infer } from '@rasm/nx/inference';
-import { line } from '@rasm/nx/runtime';
+import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, Schema } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
 import storybook from 'storybook/package.json' with { type: 'json' };
@@ -32,7 +32,7 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
             const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };
             const targets = {
                 'build--storybook': {
-                    command: line([storybook.name, 'build', ...(outputPath === undefined ? [] : ['--output-dir', posix.relative(root, outputPath)])]),
+                    command: joinShellArgs([storybook.name, 'build', ...(outputPath === undefined ? [] : ['--output-dir', posix.relative(root, outputPath)])]),
                     ...needs,
                     cache: true,
                     outputs: [posix.join('{workspaceRoot}', written), ...['output-dir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],

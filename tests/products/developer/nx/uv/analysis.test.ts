@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-uv';
 import { refused } from '@rasm/testing/errors';
-import { shimmed, type Workspace } from '@rasm/testing/nx';
+import { prependPath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 import { BUILT, it } from '#/fixtures';
 
@@ -31,7 +31,7 @@ const locked = (workspace: Workspace, folder: string) => execFileSync(...workspa
 
 const counted = (workspace: Workspace, name: string) => {
     const log = join(workspace.root, 'tmp', `${name}.log`);
-    shimmed(join(workspace.root, 'tmp', name), { uv: `echo "$*" >> "${log}"\nPATH="\${PATH#*:}" exec uv "$@"` });
+    prependPath(join(workspace.root, 'tmp', name), { uv: `echo "$*" >> "${log}"\nPATH="\${PATH#*:}" exec uv "$@"` });
     return () => (existsSync(log) ? readFileSync(log, 'utf-8').trim().split('\n') : []).filter((call) => call.includes('workspace metadata'));
 };
 

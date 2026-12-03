@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import { globAsync, readJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
-import { run, spawned } from '@rasm/nx/runtime';
+import { run, spawn } from '@rasm/nx/runtime';
 import { Array, Cache, Effect, Equal, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
@@ -16,7 +16,7 @@ const TestTarget = Schema.Struct({ target: Schema.Struct({ containerPath: Contai
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dump = (cwd: string) => (folder: string) => Effect.flatMap(spawned(['swift', 'package', '--package-path', folder, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd }), Schema.decodeEffect(PackageDump));
+const dump = (cwd: string) => (folder: string) => Effect.flatMap(spawn(['swift', 'package', '--package-path', folder, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd }), Schema.decodeEffect(PackageDump));
 
 const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof dump>, file: string) {
     const base = join(file, '..', '..', '..', '..');

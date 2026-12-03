@@ -29,7 +29,7 @@ import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import collection from '#/executors.json' with { type: 'json' };
-import { inside, within } from '#/files';
+import { inside, isWorkspacePath } from '#/files';
 import plugin from '#/package.json' with { type: 'json' };
 import { request, run } from '#/runtime';
 
@@ -54,7 +54,7 @@ const readImports = (files: readonly string[]) => findImports({ [plugin.name]: [
 const resolveImports = (workspaceRoot: string, files: readonly string[], seen: ReadonlySet<string> = new Set(files)): readonly string[] => {
     const resolutions = readImports(files).map(([specifier, file]) => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => findManifest(specifier, file) }));
     const [modules, unresolved] = Array.partition(resolutions, identity);
-    const contained = (at: string) => isAbsolute(at) && within(relative(workspaceRoot, at));
+    const contained = (at: string) => isAbsolute(at) && isWorkspacePath(relative(workspaceRoot, at));
     const next = Array.dedupe(modules).filter((at) => contained(at) && !seen.has(at));
     const packages = unresolved.filter(Predicate.isNotUndefined).map((at) => dirname(realpathSync(at)));
     const rest = Array.isReadonlyArrayNonEmpty(next) ? resolveImports(workspaceRoot, next, seen.union(new Set(next))) : [];
@@ -139,7 +139,7 @@ const openWorkspace = (module: string, context: CreateNodesContext, { name: owne
         load: Effect.fnUntraced(function* <S extends Schema.Decoder<{ readonly loaded: readonly string[] }>>(file: string, answer: S, task: object = {}) {
             const worker = Effect.sync(() => new Worker(createRequire(module).resolve('#/worker'), { workerData: { entry: join(workspaceRoot, file), workspaceRoot, ...task } }));
             const config = yield* request(worker, answer, file);
-            return { ...config, loaded: Array.dedupe([file, ...config.loaded.map(relativize)]).filter(within) };
+            return { ...config, loaded: Array.dedupe([file, ...config.loaded.map(relativize)]).filter(isWorkspacePath) };
         }),
         findPackages: (file: string, specifiers: readonly string[], files: readonly string[] = []) => {
             const entry = join(workspaceRoot, file);
@@ -165,7 +165,7 @@ const openWorkspace = (module: string, context: CreateNodesContext, { name: owne
             return [
                 ...loaded.filter(outside).map((at) => posix.join('{workspaceRoot}', at)),
                 ...Array.difference(Array.dedupe(extended), Array.fromNullishOr(getRootTsConfigFileName()))
-                    .filter((at) => within(at) && outside(at))
+                    .filter((at) => isWorkspacePath(at) && outside(at))
                     .map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
             ];
         }),
@@ -185,7 +185,7 @@ const findExecutorModules = ({ workspaceRoot, isProject, relativize }: Workspace
         read.getOrInsertComputed(executor, () => {
             const [provider, name] = parseExecutor(executor);
             const folder = Option.liftThrowable(readModulePackageJson)(provider, [workspaceRoot]).pipe(
-                Option.filter(({ path }) => Predicate.and(within, isProject)(relativize(dirname(path)))),
+                Option.filter(({ path }) => Predicate.and(isWorkspacePath, isProject)(relativize(dirname(path)))),
                 Option.flatMapNullishOr(({ path, packageJson }) => UndefinedOr.map(packageJson.executors, (at) => join(dirname(path), at))),
                 Option.flatMap((at) => Option.filterMap(Option.fromUndefinedOr(readJsonFile<ExecutorsJson>(at).executors?.[name]), (entry) => (Predicate.isString(entry) ? Result.failVoid : Result.succeed(dirname(join(dirname(at), entry.schema)))))),
             );

@@ -1,7 +1,7 @@
 import { findPackageJSON } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { inside, within } from '@rasm/nx/files';
+import { inside, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 
@@ -36,8 +36,8 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, load, relativize, fin
         cache: Option.getOrUndefined(Option.liftPredicate(relativize(cache), inside('.'))),
         installed,
         env: {
-            directory: env.directory.pipe(Option.map(relativize), Option.filter(within), Option.getOrUndefined),
-            files: Array.dedupe(loads.map(Struct.get('env')).flatMap(Struct.get('files')).map(relativize)).filter(within),
+            directory: env.directory.pipe(Option.map(relativize), Option.filter(isWorkspacePath), Option.getOrUndefined),
+            files: Array.dedupe(loads.map(Struct.get('env')).flatMap(Struct.get('files')).map(relativize)).filter(isWorkspacePath),
             prefixes: env.prefixes,
         },
         sources: [...loaded, relativize(page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(join(workspaceRoot, file)))).map(relativize)],

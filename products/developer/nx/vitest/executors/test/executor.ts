@@ -4,8 +4,8 @@ import { availableParallelism } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { batched, request, Words } from '@rasm/nx/runtime';
-import { imported } from '@rasm/nx/worker';
+import { batchExecutor, request, UnparsedArguments } from '@rasm/nx/runtime';
+import { importFrom } from '@rasm/nx/worker';
 import { Array, Cause, Clock, Effect, Exit, Formatter, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestsNotFoundError, Vitest } from 'vitest/node';
 
@@ -15,7 +15,7 @@ const Options = Schema.Struct({
     config: Schema.String.annotate({ description: 'Vitest configuration file the run loads, relative to the workspace root, whose folder the run starts from' }),
     projects: Schema.Array(Schema.String).annotate({ description: 'Vitest projects the task runs, passed as --project' }),
     attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: "Folder the task's projects write attachments to, relative to the workspace root, the run's attachmentsDir where the task runs alone" }),
-    __unparsed__: Words,
+    __unparsed__: UnparsedArguments,
 }).annotate({
     title: 'Test',
     description: "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects",
@@ -29,7 +29,7 @@ const run = Effect.gen(function* () {
     const { root, group } = yield* Effect.promise((): Promise<readonly unknown[]> => once(process, 'message')).pipe(Effect.flatMap(([message]) => Schema.decodeUnknownEffect(Run)(message)));
     const { config, attachmentsDir, __unparsed__: words } = Array.headNonEmpty(group).options;
     const entry = resolve(root, config);
-    const node = yield* imported<{ readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError }>('vitest/node', entry);
+    const node = yield* importFrom<{ readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError }>('vitest/node', entry);
     const { filter, options } = node.parseCLI(['vitest', 'run', ...words]);
     const alone = group.length === 1;
     const vitest = yield* Effect.tryPromise({
@@ -62,7 +62,7 @@ const run = Effect.gen(function* () {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = batched(Options, (tasks, { root }) =>
+const execute = batchExecutor(Options, (tasks, { root }) =>
     Stream.fromIterable(Record.values(Array.groupBy(tasks, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))))).pipe(
         Stream.mapEffect(
             Effect.fnUntraced(function* (group) {

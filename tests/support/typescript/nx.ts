@@ -54,16 +54,16 @@ const environment = (root: string, set: Record.ReadonlyRecord<string, string> = 
     return { ...inherited, NX_DAEMON: 'false', NX_TUI: 'false', FORCE_COLOR: '0', PATH: [join(root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter), ...set };
 };
 
-function bounded(file: string, args: readonly string[]): Spawned<SpawnSyncOptionsWithBufferEncoding>;
-function bounded<O extends SpawnSyncOptions>(file: string, args: readonly string[], options: O): Spawned<O>;
-function bounded(file: string, args: readonly string[], options: SpawnSyncOptions = {}): Spawned<SpawnSyncOptions> {
+function limitToTest(file: string, args: readonly string[]): Spawned<SpawnSyncOptionsWithBufferEncoding>;
+function limitToTest<O extends SpawnSyncOptions>(file: string, args: readonly string[], options: O): Spawned<O>;
+function limitToTest(file: string, args: readonly string[], options: SpawnSyncOptions = {}): Spawned<SpawnSyncOptions> {
     const { timeout, result } = Option.getOrThrowWith(Option.fromUndefinedOr(TestRunner.getCurrentTest<RunnerTestCase | undefined>()), () => new Cause.NoSuchElementError(`${file} spawns outside a test, whose timeout bounds the child`));
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
     const left = Math.max(1, (result?.startTime ?? now) + timeout - now);
     return [file, file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, ...args] : args, { ...options, timeout: left }];
 }
 
-const refusing = (tool: string) => {
+const refusalCases = (tool: string) => {
     const command = Schema.String.check(Schema.isPattern(new RegExp(`^${RegExp.escape(tool)} `, 'u')));
     return [
         { case: 'a missing executable', scripts: {}, refusal: Schema.TaggedStruct('PlatformError', { reason: Schema.TaggedStruct('NotFound', { method: Schema.Literal('spawn'), pathOrDescriptor: command }) }) },
@@ -71,7 +71,7 @@ const refusing = (tool: string) => {
     ];
 };
 
-const scripted = (folder: string, scripts: Record.ReadonlyRecord<string, string>, path: string) => {
+const writeScripts = (folder: string, scripts: Record.ReadonlyRecord<string, string>, path: string) => {
     mkdirSync(folder, { recursive: true });
     Record.toEntries(scripts).forEach(([name, body]) => writeFileSync(join(folder, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }));
     vi.stubEnv('PATH', path);
@@ -80,11 +80,11 @@ const scripted = (folder: string, scripts: Record.ReadonlyRecord<string, string>
     });
 };
 
-const pathed = (folder: string, scripts: Record.ReadonlyRecord<string, string>) => scripted(folder, scripts, folder);
+const replacePath = (folder: string, scripts: Record.ReadonlyRecord<string, string>) => writeScripts(folder, scripts, folder);
 
-const shimmed = (folder: string, scripts: Record.ReadonlyRecord<string, string>) => scripted(folder, scripts, Array.dedupe([folder, ...(env['PATH']?.split(delimiter) ?? [])]).join(delimiter));
+const prependPath = (folder: string, scripts: Record.ReadonlyRecord<string, string>) => writeScripts(folder, scripts, Array.dedupe([folder, ...(env['PATH']?.split(delimiter) ?? [])]).join(delimiter));
 
-const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options: T | undefined, files: FileMapCache | null) {
+const buildGraph = Effect.fnUntraced(function* <T>(root: string, { createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options: T | undefined, files: FileMapCache | null) {
     resetWorkspaceContext();
     const bound: NxPlugin = {
         name: 'plugin-under-test',
@@ -100,13 +100,13 @@ const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, cre
 
 const taskGraph = (graph: ProjectGraph, projects: readonly string[], targets: readonly string[], configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => createTaskGraph(graph, {}, [...projects], [...targets], configuration, { ...overrides });
 
-const tasked = (tasks: TaskGraph, project: string, target: string) =>
+const findTask = (tasks: TaskGraph, project: string, target: string) =>
     Option.getOrThrowWith(
         Array.findFirst(Record.values(tasks.tasks), ({ target: at }) => at.project === project && at.target === target),
         () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
     );
 
-const outputs = (graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => tasked(taskGraph(graph, [project], [target], configuration, overrides), project, target).outputs;
+const outputs = (graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => findTask(taskGraph(graph, [project], [target], configuration, overrides), project, target).outputs;
 
 const targetOptions = <S extends Schema.Constraint>(schema: S, graph: ProjectGraph, project: string, target: string, configuration?: string) =>
     Schema.decodeUnknownPromise(Schema.toEncoded(schema))(
@@ -137,7 +137,7 @@ const listen = (port = 0, listener?: RequestListener) => {
     );
 };
 
-const spanned = (from: number, to: number): unknown => {
+const taskTimes = (from: number, to: number): unknown => {
     const instant = Schema.Finite.check(Schema.isBetween({ minimum: from, maximum: to }));
     return expect.schemaMatching(Schema.toStandardSchemaV1(Schema.Struct({ startTime: instant, endTime: instant }).check(Schema.makeFilter(({ startTime, endTime }) => startTime <= endTime || `ends at ${endTime} before it starts at ${startTime}`))));
 };
@@ -160,7 +160,7 @@ class Workspace {
     readonly root = realpathSync(mkdtempSync(join(tmpdir(), 'nx-workspace-')));
 
     static readonly scoped = Effect.acquireRelease(
-        Effect.sync(() => entered()),
+        Effect.sync(() => enterWorkspace()),
         ({ close }) => Effect.sync(close),
     ).pipe(Effect.map(({ workspace }) => workspace));
 
@@ -215,13 +215,13 @@ class Workspace {
         return this.built(plugin, options).then(({ projectGraph }) => projectGraph);
     }
     built<T>(plugin: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T, files: FileMapCache | null = null) {
-        return Effect.runPromise(graphed(this.root, plugin, options, files));
+        return Effect.runPromise(buildGraph(this.root, plugin, options, files));
     }
     cached(graph: ProjectGraph, project: string, target: string, configuration?: string) {
         return new Set(getFilesForOutputsBatch(this.root, [outputs(graph, project, target, configuration)]).flat());
     }
     ready(graph: ProjectGraph, project: string, target: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
-        return getReadyWhen(tasked(taskGraph(graph, [project], [target], undefined, overrides), project, target), graph, readProjectsConfigurationFromProjectGraph(graph).projects, this.root, env);
+        return getReadyWhen(findTask(taskGraph(graph, [project], [target], undefined, overrides), project, target), graph, readProjectsConfigurationFromProjectGraph(graph).projects, this.root, env);
     }
     poll(graph: ProjectGraph, project: string, target: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
         const probe = Option.filter(Option.fromNullishOr(this.ready(graph, project, target, overrides)), ({ kind }) => kind !== 'signal' && kind !== 'logMatches');
@@ -236,14 +236,14 @@ class Workspace {
 
     hashed(graph: ProjectGraph, project: string, target: string, configuration?: string, variables: NodeJS.ProcessEnv = env) {
         const tasks = taskGraph(graph, [project], [target], configuration);
-        return Effect.promise(() => createTaskHasher(graph, readNxJson(this.root)).hashTask(tasked(tasks, project, target), tasks, variables)).pipe(
+        return Effect.promise(() => createTaskHasher(graph, readNxJson(this.root)).hashTask(findTask(tasks, project, target), tasks, variables)).pipe(
             Effect.map(({ value }) => value),
             Effect.runPromise,
         );
     }
     planned(graph: ProjectGraph, project: string, target: string, excluded = false) {
         const inspector = new HashPlanInspector(graph, this.root);
-        const { id } = tasked(taskGraph(graph, [project], [target]), project, target);
+        const { id } = findTask(taskGraph(graph, [project], [target]), project, target);
         return Effect.promise(() => inspector.init()).pipe(
             Effect.flatMap(() => Effect.fromOption(Record.get(inspector.inspectTaskInputs({ project, target }, {}, {}, excluded), id), () => new Cause.NoSuchElementError(`${id} has no hash plan`))),
             Effect.runPromise,
@@ -255,7 +255,7 @@ class Workspace {
     spawned(file: string, args: readonly string[]): Spawned<SpawnSyncOptionsWithBufferEncoding>;
     spawned<O extends SpawnSyncOptions>(file: string, args: readonly string[], options: O, set?: Record.ReadonlyRecord<string, string>): Spawned<O>;
     spawned(file: string, args: readonly string[], options: SpawnSyncOptions = {}, set: Record.ReadonlyRecord<string, string> = {}): Spawned<SpawnSyncOptions> {
-        return bounded(file, args, { cwd: this.root, env: environment(this.root, set), ...options });
+        return limitToTest(file, args, { cwd: this.root, env: environment(this.root, set), ...options });
     }
     context(graph: ProjectGraph, projectName: string, targetName: string, configurationName?: string): ExecutorContext {
         return {
@@ -290,7 +290,7 @@ class Workspace {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const entered = () => {
+const enterWorkspace = () => {
     const [previous, workspace] = [{ cwd: cwd(), root: workspaceRoot, pixi: Record.filter(env, (value, name): value is string => Predicate.isString(value) && name.startsWith('PIXI_')) }, new Workspace()];
     chdir(workspace.root);
     setWorkspaceRoot(workspace.root);
@@ -309,15 +309,15 @@ const entered = () => {
     };
 };
 
-const opened = (finished: (close: () => void) => void) => {
-    const { workspace, close } = entered();
+const openWorkspace = (finished: (close: () => void) => void) => {
+    const { workspace, close } = enterWorkspace();
     finished(close);
     return workspace;
 };
 
 const it = test
-    .extend('workspace', ({ onTestFinished: finished }) => opened(finished))
-    .extend('fileWorkspace', { scope: 'file' }, ({}, { onCleanup }) => opened(onCleanup))
+    .extend('workspace', ({ onTestFinished: finished }) => openWorkspace(finished))
+    .extend('fileWorkspace', { scope: 'file' }, ({}, { onCleanup }) => openWorkspace(onCleanup))
     .extend('scratch', ({}, { onCleanup }) => {
         const made = new DisposableStack();
         onCleanup(() => made.dispose());
@@ -326,4 +326,4 @@ const it = test
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { bounded, environment, it, listen, outputs, pathed, refusing, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, versionActions, Workspace };
+export { limitToTest, environment, it, listen, outputs, replacePath, refusalCases, prependPath, taskTimes, targetOptions, taskGraph, typescript, unportable, versionActions, Workspace };

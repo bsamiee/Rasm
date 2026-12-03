@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { type CreateNodesResultArray, escapeGlob, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { type PackageJson, quoteShellArg } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { line } from '@rasm/nx/runtime';
+import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, Graph, Predicate, Record, Result, Schema, String, UndefinedOr } from 'effect';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { exports as resolveExports } from 'resolve.exports';
@@ -49,14 +49,14 @@ const { createNodes } = infer(import.meta.url, '**/package.json', Schema.Struct(
             const targets: Readonly<Record<string, TargetConfiguration>> = {
                 'clean--pulumi': {
                     configurations: { cache: { commands: [removal] } },
-                    metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${line(removal)}, keeping the stacks, backups, and history of its local backend, which are state`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
+                    metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${joinShellArgs(removal)}, keeping the stacks, backups, and history of its local backend, which are state`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
                 },
                 ...(!Record.isEmptyRecord(packages) && {
                     'codegen--pulumi': {
                         executor: 'nx:run-commands',
                         options: {
                             commands: Record.toEntries(packages).flatMap(([name, { source, version, parameters }]) => [
-                                line(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', 'nodejs', '--local', '--out', posix.join('sdks', name), '--', ...parameters]),
+                                joinShellArgs(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', 'nodejs', '--local', '--out', posix.join('sdks', name), '--', ...parameters]),
                                 `cd ${quoteShellArg(posix.join('sdks', name, 'nodejs'))} && node scripts/postinstall.js`,
                             ]),
                             cwd: root,
@@ -87,7 +87,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', Schema.Struct(
             const builds = hosted ? [hosts?.buildTargetName ?? 'build--*'] : [...(tracked.has(entry) ? [] : ['build--*']), ...(untracked.isDisjointFrom(globs) ? [] : ['^build--*'])];
             const order = (verb: string) => [...builds, `^${verb}--*`, ...(hosted ? [{ projects, target: `${verb}--*` }] : [])];
             const run = (args: string, dependsOn: ReturnType<typeof order> = []): TargetConfiguration => {
-                const command = `${line(['node', posix.relative(root, entry)])} ${args}`;
+                const command = `${joinShellArgs(['node', posix.relative(root, entry)])} ${args}`;
                 return {
                     command,
                     options: { cwd: root },

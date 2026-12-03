@@ -3,7 +3,7 @@ import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
-import { line } from '@rasm/nx/runtime';
+import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Option, Record, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -100,9 +100,9 @@ const targets = (node: Node, closure: readonly Node[], paths: Option.Option<stri
                     parallel: false,
                     cwd: '{projectRoot}',
                     commands: [
-                        { command: line(['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`]), forwardAllArgs: false },
-                        ...node.results.map((at) => ({ command: line(['node', '--eval', "fs.globSync('**/*.trx', { cwd: process.argv[1] }).forEach((at) => fs.rmSync(path.join(process.argv[1], at)))", posix.relative(root, at)]), forwardAllArgs: false })),
-                        line(['dotnet', 'test', '--no-build', '--configuration', configuration]),
+                        { command: joinShellArgs(['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`]), forwardAllArgs: false },
+                        ...node.results.map((at) => ({ command: joinShellArgs(['node', '--eval', "fs.globSync('**/*.trx', { cwd: process.argv[1] }).forEach((at) => fs.rmSync(path.join(process.argv[1], at)))", posix.relative(root, at)]), forwardAllArgs: false })),
+                        joinShellArgs(['dotnet', 'test', '--no-build', '--configuration', configuration]),
                     ],
                 })),
                 dependsOn: ['build--dotnet'],

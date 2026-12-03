@@ -1,18 +1,18 @@
 import { Array, Config, Console, Effect, Option, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { deliver } from '#/deliver';
-import { Dry, spawned, Words } from '#/runtime';
+import { DryRun, spawn, UnparsedArguments } from '#/runtime';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = deliver(
     Schema.Struct({
-        ...Dry.fields,
+        ...DryRun.fields,
         publish: Schema.NonEmptyArray(Schema.String).annotate({ description: "The tool's publish argument list, followed by each file the target's dependentTasksOutputFiles inputs match" }),
         preview: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey).annotate({ description: "Arguments the tool's own dry run adds to publish, run under a dry run in place of publish; absent prints publish and runs nothing" }),
         credential: Schema.String.annotate({ description: "Environment variable holding the destination's credential, an OIDC token request for a registry's trusted publishing included, where it is unset or empty the run publishes nothing, names it, and succeeds" }),
         flag: Schema.optionalKey(Schema.String).annotate({ description: 'Argument the tool takes the credential under, for a tool reading no variable itself' }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Publish',
         hidden: true,
@@ -25,7 +25,7 @@ const execute = deliver(
         const added = dryRun ? Option.fromUndefinedOr(preview) : Option.map(token, (value): readonly string[] => (flag === undefined ? [] : [flag, value]));
         yield* Option.match(added, {
             onNone: () => Console.log(dryRun ? `Would run ${CommandLine.display(command)}` : `Skipped ${CommandLine.display(command)}: ${credential} is not set`),
-            onSome: (more) => spawned(Array.appendAll(command, more), { cwd, stdout: 'inherit', stderr: 'inherit' }),
+            onSome: (more) => spawn(Array.appendAll(command, more), { cwd, stdout: 'inherit', stderr: 'inherit' }),
         });
     },
 );

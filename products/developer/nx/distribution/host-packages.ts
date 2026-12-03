@@ -8,7 +8,7 @@ import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
-import { type executor, type Folder, line, spawned } from '@rasm/nx/runtime';
+import { type executor, type Folder, joinShellArgs, spawn } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Order, pipe, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, Struct } from 'effect';
@@ -69,8 +69,8 @@ interface Host {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
-const LOCATED = "shutil.which('blender_ext.py', os.F_OK)";
-const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${LOCATED}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
+const BLENDER_EXT_PATH = "shutil.which('blender_ext.py', os.F_OK)";
+const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${BLENDER_EXT_PATH}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
 const BLENDER: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', linux: 'linux', win32: 'windows' };
 const YAK: Readonly<Record<string, string>> = { darwin: 'mac', win32: 'win' };
 
@@ -163,7 +163,7 @@ const HOSTS: readonly Host[] = [
         technology: 'blender',
         archive: '.zip',
         lock: 'uv.lock',
-        runtime: line(['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${LOCATED}, 'rb'), 'sha256').hexdigest())`]),
+        runtime: joinShellArgs(['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${BLENDER_EXT_PATH}, 'rb'), 'sha256').hexdigest())`]),
         read: (text) =>
             Effect.fromResult(Toml.parse(text)).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(Extension)),
@@ -173,13 +173,13 @@ const HOSTS: readonly Host[] = [
                 }),
             ),
         write: (text, version) => Effect.map(Effect.fromResult(Toml.parse(text)), (document) => patch(text, { ...document, version })),
-        build: { executor: 'extension-build', command: 'blender_ext.py build', help: line(['uv', ...BUILDER, 'build', '--help']), options: (manifest) => ({ manifest, builder: BUILDER }) },
-        check: { command: 'blender_ext.py validate', help: line(['uv', ...BUILDER, 'validate', '--help']), argv: ['uv', ...BUILDER, 'validate'] },
+        build: { executor: 'extension-build', command: 'blender_ext.py build', help: joinShellArgs(['uv', ...BUILDER, 'build', '--help']), options: (manifest) => ({ manifest, builder: BUILDER }) },
+        check: { command: 'blender_ext.py validate', help: joinShellArgs(['uv', ...BUILDER, 'validate', '--help']), argv: ['uv', ...BUILDER, 'validate'] },
         install: {
             command: 'blender --command extension install-file',
             help: 'blender --command extension install-file --help',
             run: ({ at, name }, words) =>
-                Effect.flatMap(spawned(['blender', '--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', at, ...words], { stdout: 'pipe' }), (stdout) =>
+                Effect.flatMap(spawn(['blender', '--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', at, ...words], { stdout: 'pipe' }), (stdout) =>
                     new RegExp(`^STATUS (Installed|Reinstalled) "${RegExp.escape(name)}"$`, 'mu').test(stdout) ? Effect.void : new Cause.UnknownError(stdout, `${at}: blender exited 0 without installing it: ${stdout.trim()}`),
                 ),
         },
@@ -233,7 +233,7 @@ const HOSTS: readonly Host[] = [
                     return { header, names: libraries.flatMap(({ main_library }) => main_library.install_names) };
                 }),
             );
-            const linked = sdks.some(({ names }) => names.length > 0) ? yield* spawned(['otool', '-L', ...found.entries.map(([, at]) => at)]) : '';
+            const linked = sdks.some(({ names }) => names.length > 0) ? yield* spawn(['otool', '-L', ...found.entries.map(([, at]) => at)]) : '';
             const sdk = sdks.find(({ names }) => names.some(({ name }) => linked.includes(`\t${name} (compatibility version `)));
             const tag =
                 sdk === undefined
@@ -243,11 +243,11 @@ const HOSTS: readonly Host[] = [
                           Effect.mapBoth({ onFailure: (cause) => new Cause.UnknownError(cause, `${sdk.header} states no VERSION_WITH_PERIODS`), onSuccess: ([release]) => `rh${release.replace('.', '_')}` }),
                       );
             const platforms = Record.values(Record.filter(YAK, (_, os) => found.tags.includes(`os:${os}`)));
-            yield* spawned(['yak', 'build', ...(platforms.length === 1 ? ['--platform', ...platforms] : []), ...words], { cwd: stage });
+            yield* spawn(['yak', 'build', ...(platforms.length === 1 ? ['--platform', ...platforms] : []), ...words], { cwd: stage });
             const retag = (name: string) => name.replace(/(?<=-)(?:any|rh\d+_\d+)(?=-(?:mac|win|any)\.yak$)/iu, (built) => (built.localeCompare(tag, 'en', { numeric: true }) < 0 ? tag : built));
             yield* Effect.forEach(yield* fs.glob('*.yak', { root: stage }), (name) => fs.copyFile(join(stage, name), join(dirname(file), retag(name))), { discard: true });
         }),
-        install: { command: 'yak install', help: 'yak install --help', platforms: Struct.keys(YAK), run: ({ at, name }, words) => Effect.asVoid(Effect.andThen(spawned(['yak', 'uninstall', name]), spawned(['yak', 'install', at, ...words]))) },
+        install: { command: 'yak install', help: 'yak install --help', platforms: Struct.keys(YAK), run: ({ at, name }, words) => Effect.asVoid(Effect.andThen(spawn(['yak', 'uninstall', name]), spawn(['yak', 'install', at, ...words]))) },
         publish: {
             store: 'https://yak.rhino3d.com',
             command: 'yak push',
@@ -257,7 +257,7 @@ const HOSTS: readonly Host[] = [
                     Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Distributions.Type>({ distributions: [] }), orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), HttpClientResponse.schemaBodyJson(Distributions)) })),
                     Effect.map(({ distributions }) => ({
                         exists: distributions.some(({ filename }) => filename.toLowerCase() === basename(at).toLowerCase()),
-                        push: Effect.as(spawned(['yak', 'push', at, '--source', store, ...words], { env: { YAK_TOKEN: token } }), Option.none()),
+                        push: Effect.as(spawn(['yak', 'push', at, '--source', store, ...words], { env: { YAK_TOKEN: token } }), Option.none()),
                     })),
                 ),
         },

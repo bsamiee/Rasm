@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
-import { Dry, executor, spawned } from '@rasm/nx/runtime';
+import { DryRun, executor, spawn } from '@rasm/nx/runtime';
 import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, flow, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
 import npa from 'npm-package-arg';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
@@ -32,7 +32,7 @@ const select = (token: CST.Token | undefined): ReturnType<typeof read> =>
 
 const execute = executor(
     Schema.Struct({
-        ...Dry.fields,
+        ...DryRun.fields,
         lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands moving the lockfile after a pin moves, run in order from the workspace root' }),
         supported: Schema.Record(
             Schema.String,
@@ -113,7 +113,7 @@ const execute = executor(
         yield* Effect.forEach(moves, ({ token, spelled, head }) => Effect.sync(() => CST.setScalarValue(token, `${spelled}${SemVer.format(head.version)}`)), { discard: true });
         const written = dryRun ? [] : [...new Map(moves.map(({ file, tokens }) => [file, tokens]))];
         yield* Effect.forEach(written, ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
-        yield* Effect.forEach(written.length === 0 ? [] : lock, (argv) => spawned(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(written.length === 0 ? [] : lock, (argv) => spawn(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
     },
 );

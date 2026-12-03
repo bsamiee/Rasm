@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
-import { answer, imported } from '@rasm/nx/worker';
+import { answer, importFrom } from '@rasm/nx/worker';
 import { Array, Effect, MutableRef, Predicate, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
@@ -13,7 +13,7 @@ const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }))
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 await answer(Schema.Struct({ entry: Schema.String, outDir: Schema.optional(Schema.String), command: Schema.Literals(['build', 'serve']) }), function* ({ entry, outDir, command }, edges) {
-    const vite = yield* imported<{ readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix }>('vite', entry);
+    const vite = yield* importFrom<{ readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix }>('vite', entry);
     yield* Effect.sync(() => Object.assign(process, { cwd: () => dirname(entry) }));
     const serves = MutableRef.make(false);
     const capture = {

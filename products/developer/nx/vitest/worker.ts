@@ -2,7 +2,7 @@ import { dirname, parse, resolve } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
-import { answer, imported } from '@rasm/nx/worker';
+import { answer, importFrom } from '@rasm/nx/worker';
 import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
@@ -18,13 +18,13 @@ await answer(Schema.Struct({ entry: Schema.String }), function* ({ entry }) {
     yield* Effect.sync(() => Object.assign(process.env, { NODE_ENV: 'test', ...process.env, TEST: 'true', VITEST: 'true' }));
     const folder = dirname(entry);
     if (parse(entry).name === 'vite.config') {
-        const vite = yield* imported<typeof Vite>('vite', entry);
+        const vite = yield* importFrom<typeof Vite>('vite', entry);
         const plain = yield* Effect.promise(() => retryOnRequireEsmRace(() => vite.resolveConfig({ configFile: entry, root: folder, logLevel: 'silent' }, 'serve', 'test')));
         if (!Object.hasOwn(plain, 'test')) {
             return { loaded: plain.configFileDependencies };
         }
     }
-    const [runner, defaults] = yield* Effect.all([imported<{ readonly resolveConfig: typeof resolveConfig }>('vitest/node', entry), imported<{ readonly configDefaults: typeof configDefaults }>('vitest/config', entry)]);
+    const [runner, defaults] = yield* Effect.all([importFrom<{ readonly resolveConfig: typeof resolveConfig }>('vitest/node', entry), importFrom<{ readonly configDefaults: typeof configDefaults }>('vitest/config', entry)]);
     const config = yield* Effect.promise(() =>
         retryOnRequireEsmRace(() =>
             runner.resolveConfig(

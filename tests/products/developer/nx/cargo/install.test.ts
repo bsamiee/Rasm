@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { execute } from '@rasm/nx-cargo/executors/cargo';
-import { it, shimmed } from '@rasm/testing/nx';
+import { it, prependPath } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 import { cargo, toolchain } from '#/fixtures';
 
@@ -25,7 +25,7 @@ describe('install--cargo', () => {
         onTestFinished(() => {
             vi.unstubAllEnvs();
         });
-        shimmed(join(workspace.root, '.install/bin'), {});
+        prependPath(join(workspace.root, '.install/bin'), {});
         const graph = await workspace.write(crates).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 

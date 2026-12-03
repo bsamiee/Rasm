@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { Dry, executor, spawned } from '@rasm/nx/runtime';
+import { DryRun, executor, spawn } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -14,7 +14,7 @@ const Row = Schema.Union([Schema.String, Schema.Struct({ version: Schema.String,
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(
-    Dry.annotate({
+    DryRun.annotate({
         title: 'Upgrade',
         description:
             'Moves every dependency requirement of a Cargo workspace to its newest release with cargo upgrade --incompatible allow, then each crates.io requirement on a stable release to the newest prerelease above it with cargo upgrade --package <crate>@<version>, then the lock with cargo update; a prerelease counts where it names no commit build and was published at or after the newest stable release, as cargo upgrade follows prereleases only from a requirement already on one',
@@ -24,8 +24,8 @@ const execute = executor(
         const cwd = join(root, project.data.root);
         const words = dryRun ? ['--dry-run'] : [];
         const shell = { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
-        yield* spawned(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
-        const { packages } = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }), Schema.decodeEffect(Metadata));
+        yield* spawn(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
+        const { packages } = yield* Effect.flatMap(spawn(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }), Schema.decodeEffect(Metadata));
         const { workspace } = yield* Effect.flatMap(Effect.fromResult(Toml.parse(yield* fs.readFileString(join(cwd, 'Cargo.toml')))), Schema.decodeUnknownEffect(Catalog));
         const shared = Record.collect(Record.filter(workspace?.dependencies ?? {}, Schema.is(Row)), (name, row) => (Predicate.isString(row) ? { name, req: row } : { name: row.package ?? name, req: row.version }));
         const required = Array.groupBy([...packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === 'registry+https://github.com/rust-lang/crates.io-index')), ...shared], Struct.get('name'));
@@ -37,8 +37,8 @@ const execute = executor(
             const above = Option.flatMap(stable, ({ version }) => newest(version, offered));
             return Option.toArray(above).flatMap(({ version }) => ['--package', `${name}@${SemVer.format(version)}`]);
         });
-        yield* selected.length === 0 ? Effect.void : spawned(['cargo', 'upgrade', '--incompatible', 'allow', ...selected, ...words], shell);
-        yield* spawned(['cargo', 'update', ...words], shell);
+        yield* selected.length === 0 ? Effect.void : spawn(['cargo', 'upgrade', '--incompatible', 'allow', ...selected, ...words], shell);
+        yield* spawn(['cargo', 'update', ...words], shell);
     },
 );
 

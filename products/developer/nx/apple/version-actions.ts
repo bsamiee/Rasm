@@ -1,5 +1,5 @@
 import { extname } from 'node:path';
-import { spawned } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/versioning';
 import { type Array, Cause, Effect, Schema, Stream } from 'effect';
 import { analyzer } from '#/xcode-project';
@@ -14,7 +14,7 @@ const ProjectVersion = Schema.fromJsonString(Schema.Struct({ version: Schema.opt
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spawnWithInput = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => spawned(argv, { stdin: Stream.encodeText(Stream.make(input)) });
+const spawnWithInput = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => spawn(argv, { stdin: Stream.encodeText(Stream.make(input)) });
 
 const readVersion = (text: string, marketing: readonly string[]) => Effect.flatMap(analyzer, (core) => spawnWithInput([core, 'version', ...marketing], text)).pipe(Effect.flatMap(Schema.decodeEffect(ProjectVersion)));
 

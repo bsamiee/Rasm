@@ -5,7 +5,7 @@ import { Array, Cause, Effect, Option, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const imported = <A>(specifier: string, from: string) => Effect.tryPromise({ try: (): Promise<A> => import(pathToFileURL(createRequire(from).resolve(specifier)).href), catch: (cause) => new Cause.UnknownError(cause, `${from} resolves no ${specifier}`) });
+const importFrom = <A>(specifier: string, from: string) => Effect.tryPromise({ try: (): Promise<A> => import(pathToFileURL(createRequire(from).resolve(specifier)).href), catch: (cause) => new Cause.UnknownError(cause, `${from} resolves no ${specifier}`) });
 
 const answer = <S extends Schema.Decoder<unknown>>(task: S, body: (task: S['Type'], edges: readonly (readonly [url: string, specifier: string])[]) => Effect.fn.Return<{ readonly loaded?: readonly string[]; readonly [field: string]: unknown }, Error>) => {
     const edges: (readonly [url: string, specifier: string])[] = [];
@@ -27,4 +27,4 @@ const answer = <S extends Schema.Decoder<unknown>>(task: S, body: (task: S['Type
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { answer, imported };
+export { answer, importFrom };

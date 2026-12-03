@@ -5,7 +5,7 @@ import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { execute } from '@rasm/nx/executors/clean';
-import { based, inside } from '@rasm/nx/files';
+import { globParent, inside } from '@rasm/nx/files';
 import nx from '@rasm/nx/package.json' with { type: 'json' };
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
@@ -52,7 +52,7 @@ export default createConformanceRule({
             const bases = configured.flatMap(({ node, target, id, label, options }) =>
                 getOutputsForTargetAndConfiguration({ project: node.name, target }, options, node)
                     .filter((output) => !output.startsWith('!'))
-                    .map((output) => ({ owner: id, project: node.name, label, base: based(output) })),
+                    .map((output) => ({ owner: id, project: node.name, label, base: globParent(output) })),
             );
             const writers = Array.groupBy(bases, Struct.get('base'));
             const removed = new Set(

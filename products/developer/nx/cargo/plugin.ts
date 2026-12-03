@@ -8,7 +8,7 @@ import { type CargoWorkspace, MANIFEST, readWorkspaces } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const COMPILED = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
+const COMPILER_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
 const SOURCES: NonNullable<TargetConfiguration['inputs']> = ['default', '^default'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,8 +82,8 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
     const tested = targets.some(Struct.get('test'));
     const documented = targets.some(Struct.get('doctest'));
     const outputs = (profile: string) => workspace.artifacts.flatMap((artifacts) => products.map(({ folder, file }) => workspacePath(posix.join(artifacts, ...folder, profile, file))));
-    const install = Array.prependAll(['install', '--path', posix.relative(cwd, root) || '.', ...COMPILED], workspace.toolchain);
-    const checked = Array.make([...features, ...COMPILED], ...strategies.map((strategy) => [...features, '--profile', strategy, ...COMPILED]));
+    const install = Array.prependAll(['install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS], workspace.toolchain);
+    const checked = Array.make([...features, ...COMPILER_FLAGS], ...strategies.map((strategy) => [...features, '--profile', strategy, ...COMPILER_FLAGS]));
     const linting = workspace.libraries.length > 0;
     const cleaned = ['dev', 'release', ...profiles];
     const packed = workspace.artifacts.filter(() => versioned && packable).map((artifacts) => workspacePath(posix.join(artifacts, 'package', `${name}-${version}.crate`)));
@@ -92,11 +92,11 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
             'build--cargo': cargoTarget(
                 'build',
                 `Builds ${name} with cargo build from the committed Cargo.lock`,
-                { ...selected, commands: [{ args: ['build', ...COMPILED] }], outputs: outputs('debug') },
+                { ...selected, commands: [{ args: ['build', ...COMPILER_FLAGS] }], outputs: outputs('debug') },
                 {
                     ...(workspace.artifacts.length > 0 && { cache: true }),
                     outputs: outputs('debug').map((_, index) => `{options.outputs.${index}}`),
-                    configurations: Record.fromIterableWith(['release', ...profiles], (profile) => [profile, { commands: [{ args: ['build', ...COMPILED, '--profile', profile] }], outputs: outputs(profile) }]),
+                    configurations: Record.fromIterableWith(['release', ...profiles], (profile) => [profile, { commands: [{ args: ['build', ...COMPILER_FLAGS, '--profile', profile] }], outputs: outputs(profile) }]),
                 },
             ),
         }),
@@ -123,11 +123,11 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
                 { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('dylint', '--all', '--fail-on-no-libraries'), trailing: ['--', ...selection] })) },
                 { cache: true, inputs: [...SOURCES, ...workspace.libraries, { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] },
             ),
-            'fix--dylint': cargoTarget('dylint', `Applies the Dylint suggestions for ${name} with cargo dylint --fix`, { ...selected, commands: [{ args: ['dylint', '--all', '--fail-on-no-libraries', '--fix'], trailing: ['--', '--allow-dirty', ...features, ...COMPILED] }] }),
+            'fix--dylint': cargoTarget('dylint', `Applies the Dylint suggestions for ${name} with cargo dylint --fix`, { ...selected, commands: [{ args: ['dylint', '--all', '--fail-on-no-libraries', '--fix'], trailing: ['--', '--allow-dirty', ...features, ...COMPILER_FLAGS] }] }),
         }),
-        'check--rustdoc': cargoTarget('doc', `Reports the rustdoc lint findings of ${name} under every feature with cargo doc --no-deps --all-features`, { ...selected, commands: [{ args: ['doc', '--no-deps', '--all-features', ...COMPILED] }] }, { cache: true }),
+        'check--rustdoc': cargoTarget('doc', `Reports the rustdoc lint findings of ${name} under every feature with cargo doc --no-deps --all-features`, { ...selected, commands: [{ args: ['doc', '--no-deps', '--all-features', ...COMPILER_FLAGS] }] }, { cache: true }),
         'check--clippy': cargoTarget('clippy', `Reports the clippy findings of ${name} with cargo clippy`, { ...selected, commands: Array.map(checked, (selection) => ({ args: Array.make('clippy', ...selection) })) }, { cache: true, inputs: [...SOURCES, ...linted.map(workspacePath), { env: 'CLIPPY_CONF_DIR' }] }),
-        'fix--clippy': cargoTarget('clippy --fix', `Applies the clippy suggestions for ${name} with cargo clippy --fix`, { ...selected, commands: [{ args: ['clippy', '--fix', '--allow-dirty', ...features, ...COMPILED] }] }),
+        'fix--clippy': cargoTarget('clippy --fix', `Applies the clippy suggestions for ${name} with cargo clippy --fix`, { ...selected, commands: [{ args: ['clippy', '--fix', '--allow-dirty', ...features, ...COMPILER_FLAGS] }] }),
         ...(kinds.has('bin') &&
             !kinds.has('test') && {
                 'install--cargo': cargoTarget(

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { refused } from '@rasm/testing/errors';
-import { pathed, shimmed, type Workspace } from '@rasm/testing/nx';
+import { replacePath, prependPath, type Workspace } from '@rasm/testing/nx';
 import { Array, Option, Predicate } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/analyzer';
@@ -17,7 +17,7 @@ const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <Targ
 const counted = (workspace: Workspace, folder: string) => {
     const dotnet = execFileSync(...workspace.spawned('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' })).trim();
     mkdirSync(join(folder, 'sdk', '10.0.100'), { recursive: true });
-    shimmed(folder, { dotnet: `case "$1" in *MsbuildAnalyzer.dll) echo analyzed >> ${folder}/analyses.log ;; esac\nexec ${dotnet} "$@"` });
+    prependPath(folder, { dotnet: `case "$1" in *MsbuildAnalyzer.dll) echo analyzed >> ${folder}/analyses.log ;; esac\nexec ${dotnet} "$@"` });
     return { folder, analyses: () => (existsSync(join(folder, 'analyses.log')) ? readFileSync(join(folder, 'analyses.log'), 'utf-8').trim().split('\n').length : 0) };
 };
 
@@ -127,7 +127,7 @@ describe('files outside the workspace', () => {
 
 describe('analyzer process', () => {
     it('infers every project of another ecosystem and no MSBuild project where no folder of PATH holds dotnet, warning once', async ({ workspace, scratch }) => {
-        pathed(scratch('dotnet-absent-'), {});
+        replacePath(scratch('dotnet-absent-'), {});
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 
         const graph = await workspace.write({ 'package.json': JSON.stringify({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': JSON.stringify({ name: '@fixture/web' }), 'apps/App/App.csproj': LIBRARY, 'libs/Core/Core.csproj': LIBRARY }).graph({ createNodes, createDependencies });
@@ -137,7 +137,7 @@ describe('analyzer process', () => {
 
     it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
         vi.stubEnv('NX_DOTNET_PROJECT_GRAPH_TIMEOUT', '1');
-        pathed(scratch('dotnet-hanging-'), { dotnet: 'exec /bin/sleep 20' });
+        replacePath(scratch('dotnet-hanging-'), { dotnet: 'exec /bin/sleep 20' });
 
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies });
 
@@ -146,7 +146,7 @@ describe('analyzer process', () => {
     });
 
     it('refuses a report it cannot decode, naming the command that builds the analyzer', async ({ workspace, scratch }) => {
-        pathed(scratch('dotnet-garbled-'), { dotnet: 'echo Unhandled exception. System.IO.FileNotFoundException' });
+        replacePath(scratch('dotnet-garbled-'), { dotnet: 'echo Unhandled exception. System.IO.FileNotFoundException' });
 
         await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(/printed a report this plugin cannot read, .* dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj --output \S+\/analyzer\/dist builds it: /u));
     });

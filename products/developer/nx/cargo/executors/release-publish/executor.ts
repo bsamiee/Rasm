@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { deliver } from '@rasm/nx/deliver';
-import { Dry, spawned, Words } from '@rasm/nx/runtime';
+import { DryRun, spawn, UnparsedArguments } from '@rasm/nx/runtime';
 import { Config, Console, Option, Record, Schema, SemVer, String, Struct } from 'effect';
 import { readReleases } from '#/registry';
 
@@ -9,12 +9,12 @@ import { readReleases } from '#/registry';
 
 const execute = deliver(
     Schema.Struct({
-        ...Dry.fields,
+        ...DryRun.fields,
         cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
         package: Schema.String.annotate({ description: 'Crate to publish' }),
         packages: Schema.Record(Schema.String, Schema.String).annotate({ description: 'Folder of each workspace crate the crate reaches through path dependencies, relative to the Nx workspace root, by package name, published beside it under a dry run' }),
         registry: Schema.optionalKey(Schema.String).annotate({ description: 'Registry the crate names alone in its publish list, which cargo publish infers; it selects the sparse index this executor reads and the token variable it requires' }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Release publish',
         hidden: true,
@@ -29,7 +29,7 @@ const execute = deliver(
         const published = Option.filter(Option.map(tag, Struct.get('extractedVersion')), (version) => versions.some((held) => SemVer.format(held.version) === version));
         const selected = Record.collect({ ...(dryRun && packages), [named]: project.data.root }, (name, folder) => `--package=${pathToFileURL(resolve(root, folder)).href}#${name}`);
         yield* dryRun || (Option.isSome(token) && Option.isNone(published))
-            ? spawned(['cargo', 'publish', ...selected, ...(dryRun ? ['--dry-run'] : []), '--locked', ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
+            ? spawn(['cargo', 'publish', ...selected, ...(dryRun ? ['--dry-run'] : []), '--locked', ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
             : Console.log(`Skipped ${named}: ${Option.match(published, { onNone: () => `${credential} is not set`, onSome: (version) => `registry holds ${version}` })}`);
     },
 );

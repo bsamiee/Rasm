@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
-import { Dry, executor, spawned } from '@rasm/nx/runtime';
+import { DryRun, executor, spawn } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
@@ -9,7 +9,7 @@ import { applyEdits, modify } from 'jsonc-parser';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Upgrade = Dry.annotate({
+const Upgrade = DryRun.annotate({
     title: 'Upgrade',
     description:
         "Moves what nx.metadata.pulumi of the project's package.json names to its newest release in place: the version of each package to a release of GitHub repository pulumi/pulumi-<source>, the Terraform provider version beside an address, [<host>/]<namespace>/<type>, in its parameters to one the provider registry of that host lists, registry.opentofu.org where the address names none, and the URL and digest of each asset to the asset of that name, its version swapped, of a release of its GitHub repository; a prerelease counts where it names no commit build and was published at or after the pinned release where the source dates both; under a dry run prints each move and writes nothing",
@@ -35,7 +35,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, { project, root }) {
     const github = [
         ...Record.collect(packages, (name, { source, version: from }) => ({ path: ['packages', name], from, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
         ...Record.collect(assets, (key, { url: [, subject, , from, , name] }) => ({ path: ['assets', key], from, subject, edits: (to: string, files: readonly (typeof Asset.Type)[]) => files.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })) })),
-    ].map((pin) => ({ ...pin, listing: Effect.flatMap(spawned(['gh', 'api', '--paginate', '--jq', query, `repos/${pin.subject}/releases?per_page=100`]), (pages) => Schema.decodeEffect(Pages)(pages.trim().split('\n'))) }));
+    ].map((pin) => ({ ...pin, listing: Effect.flatMap(spawn(['gh', 'api', '--paginate', '--jq', query, `repos/${pin.subject}/releases?per_page=100`]), (pages) => Schema.decodeEffect(Pages)(pages.trim().split('\n'))) }));
     const providers = Record.filterMap(packages, ({ parameters }) => Schema.decodeUnknownResult(Provider)(parameters));
     const terraform = Record.collect(providers, (name, [address, from]) => {
         const { host, pathname, href } = new URL(`https://${address.replace(/^[^/]+\/[^/]+$/u, 'registry.opentofu.org/$&')}`);

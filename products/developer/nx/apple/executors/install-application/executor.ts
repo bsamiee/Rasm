@@ -2,7 +2,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
 import { inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
-import { executor, spawned, Words } from '@rasm/nx/runtime';
+import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
 import { Array, Boolean, Console, Effect, FileSystem, Option, Predicate, Schema } from 'effect';
 import { execute as run } from '#/executors/run/executor';
 
@@ -22,7 +22,7 @@ const execute = executor(
                 "xcodebuild archive and build invocations the plugin infers, each taking -archivePath in a temporary folder, then run again with -showBuildSettings -json, whose rows of an application that installs name the bundle in the archive's Products, or at TARGET_BUILD_DIR after a build, as an archive strips its products and leaves out the object files a Debug binary's debug map names, and its INSTALL_PATH",
         }),
         symbols: Schema.optionalKey(Schema.String).annotate({ description: "Folder each installed application's dSYM is copied into from its archive's dSYMs folder where the archive holds one, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it" }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Install application',
         description:
@@ -37,7 +37,7 @@ const execute = executor(
             Effect.fnUntraced(function* (argv, index) {
                 const archive = join(stage, `${index}.xcarchive`);
                 yield* Effect.promise(() => run({ runs: [[...argv, '-archivePath', archive]], __unparsed__: words }, context));
-                const rows = yield* Effect.flatMap(spawned([...argv, ...words, '-showBuildSettings', '-json'], { cwd }), Schema.decodeEffect(Settings));
+                const rows = yield* Effect.flatMap(spawn([...argv, ...words, '-showBuildSettings', '-json'], { cwd }), Schema.decodeEffect(Settings));
                 return rows.map(({ action, buildSettings }) => ({ ...buildSettings, archive, folder: action === 'archive' ? join(archive, 'Products', buildSettings.INSTALL_PATH) : buildSettings.TARGET_BUILD_DIR }));
             }),
         );
@@ -51,24 +51,24 @@ const execute = executor(
                 field,
             })),
         );
-        const stale = yield* Effect.filter(approvals, ({ ledger, row, field }) => spawned(['plutil', '-extract', `${row}.${field}`, 'raw', '-n', '-o', '-', ledger], { cwd }).pipe(Effect.option, Effect.map(Predicate.not(Option.contains(silenced)))));
+        const stale = yield* Effect.filter(approvals, ({ ledger, row, field }) => spawn(['plutil', '-extract', `${row}.${field}`, 'raw', '-n', '-o', '-', ledger], { cwd }).pipe(Effect.option, Effect.map(Predicate.not(Option.contains(silenced)))));
         yield* Effect.forEach(
             stale,
             Effect.fnUntraced(function* ({ ledger, row, field }) {
                 yield* fs.makeDirectory(dirname(ledger), { recursive: true });
-                yield* Effect.when(spawned(['plutil', '-create', 'xml1', ledger], { cwd }), Effect.map(fs.exists(ledger), Boolean.not));
-                yield* Effect.ignore(spawned(['plutil', '-insert', row, '-dictionary', ledger], { cwd }));
-                yield* spawned(['plutil', '-replace', `${row}.${field}`, '-date', silenced, ledger], { cwd });
+                yield* Effect.when(spawn(['plutil', '-create', 'xml1', ledger], { cwd }), Effect.map(fs.exists(ledger), Boolean.not));
+                yield* Effect.ignore(spawn(['plutil', '-insert', row, '-dictionary', ledger], { cwd }));
+                yield* spawn(['plutil', '-replace', `${row}.${field}`, '-date', silenced, ledger], { cwd });
             }),
             { discard: true },
         );
-        yield* stale.some(({ home }) => home === env['HOME']) ? Effect.ignore(spawned(['killall', '-HUP', 'replayd'], { cwd })) : Effect.void;
+        yield* stale.some(({ home }) => home === env['HOME']) ? Effect.ignore(spawn(['killall', '-HUP', 'replayd'], { cwd })) : Effect.void;
         const kept = Array.cartesianWith(Array.fromNullishOr(symbols), applications, (folder, { archive, FULL_PRODUCT_NAME }) => [join(archive, 'dSYMs', `${FULL_PRODUCT_NAME}.dSYM`), resolve(cwd, folder, `${FULL_PRODUCT_NAME}.dSYM`)] as const);
         yield* Effect.forEach(kept, ([from, to]) => Effect.when(Effect.andThen(fs.remove(to, { recursive: true, force: true }), fs.copy(from, to)), fs.exists(from)), { discard: true });
         const pairs = applications.map(({ folder, FULL_PRODUCT_NAME, INSTALL_PATH }) => [join(folder, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const);
         yield* install(pairs);
-        yield* Effect.forEach(pairs, ([, to]) => Effect.when(spawned(['open', '-n', '-g', '-j', '-W', to], { cwd }), fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents'))), { discard: true });
-        const running = (yield* spawned(['ps', '-axo', 'comm='], { cwd })).split('\n');
+        yield* Effect.forEach(pairs, ([, to]) => Effect.when(spawn(['open', '-n', '-g', '-j', '-W', to], { cwd }), fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents'))), { discard: true });
+        const running = (yield* spawn(['ps', '-axo', 'comm='], { cwd })).split('\n');
         const replaced = pairs.filter(([, to]) => running.some(inside(join(to, 'Contents', 'MacOS')))).map(([, to]) => basename(to, '.app'));
         yield* replaced.length === 0 ? Effect.void : Console.log(`${replaced.join(', ')} runs the build it launched from, relaunch it to run this one`);
     },

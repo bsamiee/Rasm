@@ -1,4 +1,4 @@
-import { spawned } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Effect, Function, Schema, SemVer, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 
@@ -10,7 +10,7 @@ const Release = Schema.Struct({ version: Schema.SemVerFromString, yanked: Schema
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd }: { readonly registry?: string | undefined; readonly cwd: string }) {
-    const index = registry === undefined ? 'sparse+https://index.crates.io/' : yield* Effect.flatMap(spawned(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd }), Schema.decodeEffect(Index));
+    const index = registry === undefined ? 'sparse+https://index.crates.io/' : yield* Effect.flatMap(spawn(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd }), Schema.decodeEffect(Index));
     const lower = name.toLowerCase();
     const shard = lower.length < 4 ? [lower.length, ...(lower.length === 3 ? [lower.slice(0, 1)] : [])] : [lower.slice(0, 2), lower.slice(2, 4)];
     const response = yield* HttpClient.get(new URL([...shard, lower].join('/'), index.replace('sparse+', '')));

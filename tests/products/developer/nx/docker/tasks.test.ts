@@ -5,7 +5,7 @@ import { stderr } from 'node:process';
 import { readTargetOptions } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-docker';
 import { execute } from '@rasm/nx/executors/clean';
-import { it, shimmed, taskGraph } from '@rasm/testing/nx';
+import { it, prependPath, taskGraph } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { workspaceRoot } from 'nx/src/utils/workspace-root';
@@ -68,7 +68,7 @@ describe('engine project', () => {
     ])('starts, updates, and sets the discard default on Colima only when the VM is stopped, with status $status', async ({ code, steps }, { workspace }) => {
         const home = join(workspace.root, '.cache/colima');
         homed(home);
-        shimmed(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$1" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit ${code}; fi` });
+        prependPath(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$1" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit ${code}; fi` });
         const graph = await workspace.write(HOSTED).graph({ createNodes });
 
         const { success } = await workspace.run(graph, 'docker', 'install--docker');
@@ -79,7 +79,7 @@ describe('engine project', () => {
     it('forwards the arguments a run states to colima start alone, on a stopped VM', async ({ workspace }) => {
         const home = join(workspace.root, '.cache/colima');
         homed(home);
-        shimmed(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$*" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit 1; fi` });
+        prependPath(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$*" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit 1; fi` });
         const graph = await workspace.write(HOSTED).graph({ createNodes });
         const context = workspace.context(graph, 'docker', 'install--docker');
 
@@ -101,7 +101,7 @@ describe('engine project', () => {
     ])('runs $steps for clean--docker under $case on a stopped VM', async ({ configuration, steps }, { workspace }) => {
         const recorded = join(workspace.root, 'commands');
         homed(join(workspace.root, '.cache/colima'));
-        shimmed(join(workspace.root, '.cache/bin'), { colima: `printf 'colima %s\\n' "$1" >> '${recorded}'\nif [ "$1" = status ]; then exit 1; fi`, docker: `printf 'docker %s\\n' "$1" >> '${recorded}'` });
+        prependPath(join(workspace.root, '.cache/bin'), { colima: `printf 'colima %s\\n' "$1" >> '${recorded}'\nif [ "$1" = status ]; then exit 1; fi`, docker: `printf 'docker %s\\n' "$1" >> '${recorded}'` });
         const graph = await workspace.write(HOSTED).graph({ createNodes });
 
         await workspace.execute(execute, graph, 'docker', 'clean--docker', configuration);

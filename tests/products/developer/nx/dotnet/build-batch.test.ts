@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execute } from '@rasm/nx-dotnet/executors/build';
 import { execute as format } from '@rasm/nx-dotnet/executors/format';
-import { pathed, spanned, taskGraph } from '@rasm/testing/nx';
+import { replacePath, taskTimes, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/analyzer';
@@ -87,7 +87,7 @@ describe('one MSBuild run per batch', () => {
         );
 
         const after = vi.getRealSystemTime();
-        expect(ran).toStrictEqual({ 'lib:build--dotnet': spanned(before, after), 'app:build--dotnet': spanned(before, after) });
+        expect(ran).toStrictEqual({ 'lib:build--dotnet': taskTimes(before, after), 'app:build--dotnet': taskTimes(before, after) });
         expect((ran['app:build--dotnet']?.endTime ?? 0) - (ran['lib:build--dotnet']?.endTime ?? 0)).toBeGreaterThan(0);
     });
 });
@@ -155,7 +155,7 @@ describe('batch order', () => {
     it('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs', async ({ workspace, scratch }) => {
         const folder = scratch('dotnet-batches-');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] })).graph({});
-        pathed(folder, { dotnet: `[ "$2" = results ] && exec /usr/bin/printf '{}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log` });
+        replacePath(folder, { dotnet: `[ "$2" = results ] && exec /usr/bin/printf '{}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log` });
 
         await Array.fromAsync(
             execute(

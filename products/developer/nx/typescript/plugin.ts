@@ -5,10 +5,10 @@ import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
 import { DependencyType, detectPackageManager, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, getLockFileName, hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal';
-import { based, globbed, inside, within } from '@rasm/nx/files';
+import { globParent, globFiles, inside, isWorkspacePath } from '@rasm/nx/files';
 import { infer, type Workspace } from '@rasm/nx/inference';
-import { line, spawned } from '@rasm/nx/runtime';
-import { imported } from '@rasm/nx/worker';
+import { joinShellArgs, spawn } from '@rasm/nx/runtime';
+import { importFrom } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
@@ -60,7 +60,7 @@ const Oxlintrc = Schema.Struct({ ...JsPlugins.fields, extends: Schema.Unknown.pi
 const findManifest = UndefinedOr.liftThrowable(findPackageJSON);
 
 const readJscpd = (workspaceRoot: string, config: string) =>
-    spawned(['jscpd', '--debug', '.'], { cwd: workspaceRoot }).pipe(
+    spawn(['jscpd', '--debug', '.'], { cwd: workspaceRoot }).pipe(
         Effect.flatMap(Schema.decodeEffect(JscpdOptions)),
         Effect.map(({ pattern, ignore }) => ({
             sources: [config],
@@ -87,7 +87,7 @@ const readWorker = Effect.fnUntraced(function* ({ workspaceRoot, relativize }: W
     const { exports } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(Effect.flatMap(Schema.decodeEffect(PackageExports)));
     const cloudflare = yield* Effect.tryPromise({ try: (): Promise<{ readonly loadConfig: typeof loadConfig }> => import(pathToFileURL(join(dirname(manifest), exports['.'].import)).href), catch: unresolved });
     const { dependencies } = yield* Effect.tryPromise({ try: () => cloudflare.loadConfig(at), catch: (cause) => new Cause.UnknownError(cause, `${file} does not load as a Cloudflare config`) });
-    const sources = Array.dedupe([file, ...[...dependencies].map(relativize)]).filter(within);
+    const sources = Array.dedupe([file, ...[...dependencies].map(relativize)]).filter(isWorkspacePath);
     return { sources, installed: [...Array.fromNullishOr(findManifest('cf', at)), manifest], inputs: Array.cartesianWith(['{workspaceRoot}'], sources, posix.join) };
 });
 
@@ -109,23 +109,23 @@ const resolveProgram = ({ relativize }: Workspace, entry: Entry, members: readon
     });
     return {
         extended: raws.flatMap(({ extends: bases = [] }) => Array.ensure(bases)).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec)),
-        included: [...raws.flatMap(({ from, files, include = files === undefined ? ['**/*'] : [] }) => include.map(based).flatMap((base) => [posix.join(from, base), posix.join(from, base, '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}')])), ...absent.map(relativize)],
+        included: [...raws.flatMap(({ from, files, include = files === undefined ? ['**/*'] : [] }) => include.map(globParent).flatMap((base) => [posix.join(from, base), posix.join(from, base, '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}')])), ...absent.map(relativize)],
         commands: checked.map(({ file, parsed: { projectReferences = [] } }) => {
             const named = relative(dirname(entry.file), file);
             const built = projectReferences.length > 0;
-            return line(['tsc', ...(built ? ['--build'] : []), ...(named === TSCONFIG ? [] : [...(built ? [] : ['-p']), named])]);
+            return joinShellArgs(['tsc', ...(built ? ['--build'] : []), ...(named === TSCONFIG ? [] : [...(built ? [] : ['-p']), named])]);
         }),
         outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
         informed: Array.dedupe(placed.flatMap(Struct.get('informed'))),
         cleared: Array.dedupe(placed.flatMap(Struct.get('cleared'))),
-        sources: Array.dedupe([...[entry, ...members, ...external].flatMap<string>(({ chain }) => chain), ...[entry, ...holding].flatMap(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(relativize)).filter(within),
+        sources: Array.dedupe([...[entry, ...members, ...external].flatMap<string>(({ chain }) => chain), ...[entry, ...holding].flatMap(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(relativize)).filter(isWorkspacePath),
     };
 };
 
 const readPrograms = Effect.fnUntraced(function* (workspace: Workspace, compiler: string, roots: ReadonlySet<string>, manifests: ReadonlyMap<string, { readonly linked: readonly { readonly path: string }[] }>, configs: Array.NonEmptyReadonlyArray<string>) {
     const { workspaceRoot, relativize } = workspace;
     const unopened = (cause: unknown) => new Cause.UnknownError(cause, `${compiler}/sync opens no snapshot of ${workspaceRoot}`);
-    const native = yield* imported<{ readonly API: typeof API }>(`${compiler}/sync`, resolve(workspaceRoot, Array.headNonEmpty(configs)));
+    const native = yield* importFrom<{ readonly API: typeof API }>(`${compiler}/sync`, resolve(workspaceRoot, Array.headNonEmpty(configs)));
     const api = yield* Effect.acquireDisposable(Effect.sync(() => new native.API({ cwd: workspaceRoot })));
     const fs = yield* FileSystem.FileSystem;
     const parsedConfigs = new Map<string, ParsedCommandLine>();
@@ -159,7 +159,7 @@ const readPrograms = Effect.fnUntraced(function* (workspace: Workspace, compiler
     );
     const members = (listed: readonly string[]) => listed.flatMap((file) => Array.fromNullishOr(opened.get(file)));
     const programs = reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => resolveProgram(workspace, opened.get(entry.file) ?? entry, members(owned), members(external), Array.difference([...owned, ...external], [...opened.keys()])))] as const);
-    const tracked = new Set(yield* globbed(workspaceRoot, Array.dedupe(Array.getSuccesses(programs.map(([, program]) => program)).flatMap(Struct.get('sources')))));
+    const tracked = new Set(yield* globFiles(workspaceRoot, Array.dedupe(Array.getSuccesses(programs.map(([, program]) => program)).flatMap(Struct.get('sources')))));
     const completeProgram = (config: string, manifest: string, { extended, sources, ...program }: ReturnType<typeof resolveProgram>): Program => ({
         ...program,
         sources: Array.dedupe([manifest, ...sources]),
@@ -173,8 +173,8 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
     const members = roots.filter((root) => root !== '.');
     const [configs, unowned] = yield* Effect.all(
         [
-            globbed(workspaceRoot, ['**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}']),
-            globbed(
+            globFiles(workspaceRoot, ['**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}']),
+            globFiles(
                 workspaceRoot,
                 [SCRIPTS],
                 members.map((root) => posix.join(root, '**')),
@@ -207,7 +207,7 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
     return (root: string, { dependsOn, inputs }: Required<Pick<TargetConfiguration, 'dependsOn' | 'inputs'>>) => {
         const held = governing.filter(({ config }) => root === '.' || inside(posix.dirname(config))(root) || inside(root)(config));
         const nested = root === '.' ? [] : members.flatMap((at) => (at !== root && inside(root)(at) ? ['--ignore-pattern', posix.join(posix.relative(root, at), '**')] : []));
-        const command = line(['oxlint', ...nested, ...(root === '.' ? unowned : ['.'])]);
+        const command = joinShellArgs(['oxlint', ...nested, ...(root === '.' ? unowned : ['.'])]);
         const scope = root === '.' ? 'the files no other project folder holding a TypeScript program contains' : 'the files of the project folder';
         const help = { command: `${exec} oxlint --help`, example: { args: ['--type-check'] } };
         const row = {
@@ -241,7 +241,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
     const catalogs = getCatalogManager(workspaceRoot);
     const base = join(workspaceRoot, MANIFEST);
     const roots = new Set([...new Set(files.map(posix.dirname))].filter((root) => (root === '.' ? files.includes(MANIFEST) : workspace.isProject(root))));
-    const held = [...files, ...(yield* globbed(workspaceRoot, ['**/cloudflare.config.ts']))].filter((file) => roots.has(posix.dirname(file)));
+    const held = [...files, ...(yield* globFiles(workspaceRoot, ['**/cloudflare.config.ts']))].filter((file) => roots.has(posix.dirname(file)));
     const manifests = yield* workspace.forEach(
         held.filter((file) => basename(file) === MANIFEST),
         Effect.fnUntraced(function* (file) {
@@ -252,7 +252,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const unregistered = Record.keys(Record.filter(specs, (spec) => spec !== null && (URL.canParse(spec) || isRelativePath(spec))));
             const installed = unregistered.flatMap((name) => Array.fromNullishOr(findManifest(name, at)));
             const folders = yield* Effect.forEach(installed, (path) => fs.realPath(dirname(path)), { concurrency: 'unbounded' });
-            return { manifest, linked: Array.zipWith(installed, folders, (path, folder) => ({ path, target: workspace.relativize(folder) })).filter(({ target }) => within(target)) };
+            return { manifest, linked: Array.zipWith(installed, folders, (path, folder) => ({ path, target: workspace.relativize(folder) })).filter(({ target }) => isWorkspacePath(target)) };
         }),
     );
     const edges = manifests.flatMap(([sourceFile, { linked }]) => linked.map(({ target }): RawProjectGraphDependency => ({ source: posix.dirname(sourceFile), target, type: DependencyType.static, sourceFile })));
@@ -260,7 +260,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
     const compilations = yield* workspace.caching<Program>({
         modules: [import.meta.filename],
         extra: Effect.fnUntraced(function* ({ included, ignored }: Program) {
-            const listed = yield* globbed(workspaceRoot, included);
+            const listed = yield* globFiles(workspaceRoot, included);
             return [...roots, ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
         }),
     });
@@ -290,7 +290,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
         const tsc = {
             executor: 'nx:run-commands',
             options: {
-                commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: line(['node', '--eval', 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })', ...stale.map((at) => posix.relative(root, at))]), forwardAllArgs: false }, ...commands] }),
+                commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: joinShellArgs(['node', '--eval', 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })', ...stale.map((at) => posix.relative(root, at))]), forwardAllArgs: false }, ...commands] }),
                 cwd: root,
                 parallel: false,
             },
@@ -339,8 +339,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                         commands: UndefinedOr.match(
                             UndefinedOr.map(outputPath, (at) => posix.relative(root, at)),
                             {
-                                onUndefined: () => [line(argv)],
-                                onDefined: (folder) => [{ command: line(['node', '--eval', 'fs.mkdirSync(process.argv[1], { recursive: true })', folder]), forwardAllArgs: false }, line([...argv, flag, posix.join(folder, ...template)])],
+                                onUndefined: () => [joinShellArgs(argv)],
+                                onDefined: (folder) => [{ command: joinShellArgs(['node', '--eval', 'fs.mkdirSync(process.argv[1], { recursive: true })', folder]), forwardAllArgs: false }, joinShellArgs([...argv, flag, posix.join(folder, ...template)])],
                             },
                         ),
                         cwd: root,
@@ -374,7 +374,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const config = yield* Effect.findFirst(scanned, (at) => fs.exists(join(workspaceRoot, at)));
             const jscpd = yield* Effect.transposeOption(Option.map(config, (at) => pass.recall(at, readJscpd(workspaceRoot, at))));
             const knip = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(findManifest('knip', base)), (at) => pass.recall(at, readKnip(at))));
-            const command = line(['knip', ...(knipConfig === undefined ? [] : ['--config', knipConfig])]);
+            const command = joinShellArgs(['knip', ...(knipConfig === undefined ? [] : ['--config', knipConfig])]);
             const targets = Record.getSomes<string, TargetConfiguration>({
                 [`upgrade--${manager}`]: Option.some({
                     options: { supported, lock: lock.map((step) => [manager, step]) },

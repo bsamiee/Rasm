@@ -8,8 +8,8 @@ const INPUTS: NonNullable<TargetConfiguration['inputs']> = [{ runtime: 'swift -p
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rooted = (at: string) => join('{workspaceRoot}', escapeGlob(at));
+const workspacePath = (at: string) => join('{workspaceRoot}', escapeGlob(at));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { INPUTS, rooted };
+export { INPUTS, workspacePath };

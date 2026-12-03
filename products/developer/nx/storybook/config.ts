@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { inside, within } from '@rasm/nx/files';
+import { inside, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Option, Schema } from 'effect';
 import storybook from 'storybook/package.json' with { type: 'json' };
@@ -28,7 +28,7 @@ const read = Effect.fnUntraced(function* ({ load, findPackages }: Workspace, fil
     return {
         packages: Array.dedupe([...framework.packages, ...config.packages]),
         projects: framework.projects,
-        globs: Array.dedupe([...stories.map(({ directory, files }) => posix.join(directory, expandGroups(files))).filter(inside('.')), ...Array.getSomes(statics).map(normalizePath).filter(within).map(escapeGlob)]),
+        globs: Array.dedupe([...stories.map(({ directory, files }) => posix.join(directory, expandGroups(files))).filter(inside('.')), ...Array.getSomes(statics).map(normalizePath).filter(isWorkspacePath).map(escapeGlob)]),
         loaded,
         ...(statics.every(Option.isSome) ? { sources: loaded, installed: [...framework.installed, ...config.installed] } : { sources: [] }),
     };

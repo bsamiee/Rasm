@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { hashArray, normalizePath, type ProjectGraphProjectNode } from '@nx/devkit';
-import { spawned } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Schema, String, Struct } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 
@@ -54,12 +54,12 @@ const decode =
     (text: string) =>
         Effect.mapError(Schema.decodeEffect(schema)(text), (cause) => new Cause.UnknownError(cause, `${subject} holds no JSON in the form @rasm/nx-cmake reads`));
 
-const record = (workspaceRoot: string, tree: string, preset: string) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'cmake', hashArray([tree, preset]));
+const locateRecord = (workspaceRoot: string, tree: string, preset: string) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'cmake', hashArray([tree, preset]));
 
 const findReply = Effect.fnUntraced(
     function* (workspaceRoot: string, tree: string, preset: string) {
         const fs = yield* FileSystem.FileSystem;
-        const folder = yield* fs.readFileString(record(workspaceRoot, tree, preset));
+        const folder = yield* fs.readFileString(locateRecord(workspaceRoot, tree, preset));
         const reply = join(folder, '.cmake/api/v1/reply');
         const names = (yield* fs.readDirectory(reply)).toSorted();
         const newest = (kind: string) => names.findLast(String.startsWith(`${kind}-`))?.slice(kind.length);
@@ -103,7 +103,7 @@ const readReply = Effect.fnUntraced(function* (workspaceRoot: string, tree: stri
 const require = createRequire(import.meta.url);
 
 const configure = Effect.fnUntraced(function* ({ root, project }: { readonly root: string; readonly project: ProjectGraphProjectNode }, tree: string, preset: string, words: readonly string[]) {
-    yield* spawned(['cmake', '--preset', preset, '-C', require.resolve('#/executors/configure/file-api.cmake'), ...words], { cwd: join(root, tree), env: { NX_CMAKE_RECORD: record(root, tree, preset) }, stdout: 'inherit', stderr: 'inherit' });
+    yield* spawn(['cmake', '--preset', preset, '-C', require.resolve('#/executors/configure/file-api.cmake'), ...words], { cwd: join(root, tree), env: { NX_CMAKE_RECORD: locateRecord(root, tree, preset) }, stdout: 'inherit', stderr: 'inherit' });
     const { folder, targets, tidy } = yield* readReply(root, tree, preset);
     const built = Array.dedupe(targets.filter((target) => target.root === project.data.root && target.abstract !== true).map(Struct.get('name')));
     return { folder, tidy, targets: Effect.fromOption(Option.liftPredicate(built, Array.isArrayNonEmpty), () => new Cause.NoSuchElementError(`${folder} holds no target of ${project.data.root}, as its configure adds none`)) };

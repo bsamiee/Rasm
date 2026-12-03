@@ -4,16 +4,16 @@ import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog, hashFile } from '@nx/devkit/internal';
-import { globbed, within } from '@rasm/nx/files';
+import { globFiles, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import nx from '@rasm/nx/package.json' with { type: 'json' };
-import { spawned } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import generated from '#/generators.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 import type { swiftPackages } from '#/swift-package';
-import { INPUTS, rooted } from '#/targets';
+import { INPUTS, workspacePath } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -76,10 +76,10 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, failures, 
             Effect.flatMap(Schema.decodeEffect(Stamp)),
             Effect.orElseSucceed(() => ({ sources: [], files: { [stamp]: '' } })),
         );
-        const { sources, files: hashes } = within(stamp) ? yield* readStamp : { sources: [], files: {} };
-        const changed = Array.union(yield* globbed(workspaceRoot, sources), Record.keys(hashes)).filter((file) => hashes[file] !== hashFile(join(workspaceRoot, file)));
+        const { sources, files: hashes } = isWorkspacePath(stamp) ? yield* readStamp : { sources: [], files: {} };
+        const changed = Array.union(yield* globFiles(workspaceRoot, sources), Record.keys(hashes)).filter((file) => hashes[file] !== hashFile(join(workspaceRoot, file)));
         yield* Effect.when(new Cause.UnknownError(changed, `the ${CORE} core predates ${changed.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(changed.length > 0));
-        const analysis = spawned([binary, 'analyze', ...containers], { cwd: workspaceRoot }).pipe(
+        const analysis = spawn([binary, 'analyze', ...containers], { cwd: workspaceRoot }).pipe(
             Effect.flatMap(Schema.decodeEffect(Report)),
             Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
             Effect.map((report) => ({ report, sources: [FILES, '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}'], installed: [binary] })),
@@ -160,8 +160,8 @@ const xcodePart = (workspaceRoot: string, container: Container, { packageAt, inp
     });
     const results = (count: number) => (outputPath === undefined ? {} : { outputs: Array.makeBy(count, (index) => `{options.results.${index}}`) });
     const paths = [...container.inputs, lock, ...Array.fromNullishOr(seed), ...(workspace ? [join(built, 'contents.xcworkspacedata')] : [])];
-    const buildFiles = container.buildFiles.filter(within).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
-    const read = ['{projectRoot}/**/*', ...paths.filter(within).map(rooted), ...packages.flatMap(Struct.get('read')), ...buildFiles.flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]), { runtime: 'xcodebuild -version' }, ...INPUTS];
+    const buildFiles = container.buildFiles.filter(isWorkspacePath).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
+    const read = ['{projectRoot}/**/*', ...paths.filter(isWorkspacePath).map(workspacePath), ...packages.flatMap(Struct.get('read')), ...buildFiles.flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]), { runtime: 'xcodebuild -version' }, ...INPUTS];
     const ran = { executor: 'run', cache: true, parallelism: false, inputs: read, ...(schemes.some((scheme) => scheme.containers.every(isPackage)) && { syncGenerators: Struct.keys(generated.generators).map((generator) => `${plugin.name}:${generator}`) }) };
     const targets: Record<string, TargetConfiguration> = {
         ...(schemes.length > 0 && {

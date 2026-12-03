@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
-import { line } from '@rasm/nx/runtime';
+import { joinShellArgs } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Glob, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -106,7 +106,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                 const outside = inside(workspace.root)(cwd) ? [] : ['--project', posix.relative(cwd, workspace.root)];
                 const run = ['uv', 'run', '--frozen', '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
                 const target: TargetConfiguration = {
-                    command: line([...run, ...command, ...leading, ...paths.map((at) => posix.relative(cwd, at) || '.'), ...trailing]),
+                    command: joinShellArgs([...run, ...command, ...leading, ...paths.map((at) => posix.relative(cwd, at) || '.'), ...trailing]),
                     options: { cwd, ...(environment !== undefined && { env: { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) } }) },
                     cache: true,
                     inputs: [
@@ -114,7 +114,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                         ...exclusions,
                         ...Array.cartesianWith(Array.dedupe([cwd, ...paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), configs, (at, file) => input(at, file)),
                         ...variables.map((env) => ({ env })),
-                        { runtime: line(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', workspace.root]) },
+                        { runtime: joinShellArgs(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', workspace.root]) },
                         ...resolution,
                         ...(resolves
                             ? [
@@ -129,7 +129,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                               ]
                             : []),
                     ],
-                    metadata: { description, help: { command: `uv run ${line(command)} --help`, example: {} } },
+                    metadata: { description, help: { command: `uv run ${joinShellArgs(command)} --help`, example: {} } },
                 };
                 return { target, patterns: Array.cartesianWith(paths, matches, (at, file) => posix.join(escapeGlob(at), '**', file)) };
             }),
@@ -151,7 +151,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
         }),
         ...(packaged && {
             'build--uv': {
-                command: line(['uv', 'build', '--package', name, '--no-sources', ...(outputPath === undefined ? [] : ['--out-dir', posix.relative(workspace.root, outputPath), '--clear', '--no-create-gitignore'])]),
+                command: joinShellArgs(['uv', 'build', '--package', name, '--no-sources', ...(outputPath === undefined ? [] : ['--out-dir', posix.relative(workspace.root, outputPath), '--clear', '--no-create-gitignore'])]),
                 options: { cwd: workspace.root },
                 cache: true,
                 inputs: [...files, input(workspace.root, MANIFEST), ...settings, version],
@@ -163,7 +163,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
         ...(packaged &&
             !Record.isEmptyRecord(scripts) && {
                 'install--uv': {
-                    command: `${line(['uv', '--color', 'never', 'export', '--locked', '--package', name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${line(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((local) => ['--reinstall-package', local]), ...option('--python', range || undefined), '.'])}`,
+                    command: `${joinShellArgs(['uv', '--color', 'never', 'export', '--locked', '--package', name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${joinShellArgs(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((local) => ['--reinstall-package', local]), ...option('--python', range || undefined), '.'])}`,
                     options: { cwd: root },
                     inputs: [...files, ...resolution],
                     metadata: {

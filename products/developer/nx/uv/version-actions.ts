@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
-import { run, spawned } from '@rasm/nx/runtime';
+import { run, spawn } from '@rasm/nx/runtime';
 import { updateLockFiles, versionActions } from '@rasm/nx/versioning';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct } from 'effect';
@@ -87,7 +87,7 @@ class UvVersionActions extends versionActions({
             Effect.gen({ self: this }, function* () {
                 const { name } = yield* read(tree, this.projectGraphNode);
                 const compile = ['uv', '--color', 'never', 'pip', 'compile', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
-                const stdout = yield* spawned(compile, { cwd: join(tree.root, this.projectGraphNode.data.root), stdin: Stream.encodeText(Stream.make(name)) });
+                const stdout = yield* spawn(compile, { cwd: join(tree.root, this.projectGraphNode.data.root), stdin: Stream.encodeText(Stream.make(name)) });
                 const { packages } = yield* Effect.flatMap(Effect.fromResult(Toml.parse(stdout)), Schema.decodeUnknownEffect(Pylock));
                 return { currentVersion: yield* semver(packages[0].version), logText: compile.join(' ') };
             }),

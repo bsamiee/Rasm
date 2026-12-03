@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { chdir } from 'node:process';
 import { execute } from '@rasm/nx-cmake/executors/cmake';
 import { refused } from '@rasm/testing/errors';
-import { it as nx, pathed, targetOptions } from '@rasm/testing/nx';
+import { it as nx, replacePath, targetOptions } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
@@ -104,7 +104,7 @@ describe('graph cache', () => {
 
     it('serves the graph with no process while nothing cmake read changes, and reads the reply of the next configure once a list file changes', async ({ workspace }) => {
         const tooled = await configuredGraph(workspace.write(configured));
-        pathed(join(workspace.root, '.bin'), {});
+        replacePath(join(workspace.root, '.bin'), {});
         const bare = await workspace.graph(cmake);
         vi.unstubAllEnvs();
 

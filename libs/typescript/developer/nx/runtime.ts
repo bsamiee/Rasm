@@ -11,10 +11,10 @@ import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Words = Schema.Array(Schema.String)
+const UnparsedArguments = Schema.Array(Schema.String)
     .annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' })
     .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const Dry = Schema.Struct({
+const DryRun = Schema.Struct({
     dryRun: Schema.Boolean.annotate({ description: 'Prints each change and makes none, as NX_DRY_RUN=true does' }).pipe(
         Schema.withDecodingDefaultKey(Effect.succeed(false)),
         Schema.decode({ decode: SchemaGetter.transformEffect((stated) => Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie, Effect.map(Boolean.or(stated)))), encode: SchemaGetter.passthrough() }),
@@ -33,7 +33,7 @@ const Folder = Schema.Struct({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const hosted = Layer.provideMerge(
+const services = Layer.provideMerge(
     Layer.effect(ChildProcessSpawner.ChildProcessSpawner)(
         Effect.gen(function* () {
             const node = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -56,10 +56,10 @@ const hosted = Layer.provideMerge(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const legible = (error: unknown): Error =>
+const describeError = (error: unknown): Error =>
     error instanceof AggregateCreateNodesError
         ? new AggregateCreateNodesError(
-              error.errors.map(([file, each]) => [file, legible(each)]),
+              error.errors.map(([file, each]) => [file, describeError(each)]),
               error.partialResults,
           )
         : new Cause.UnknownError(
@@ -69,9 +69,9 @@ const legible = (error: unknown): Error =>
                   .join('\n'),
           );
 
-const runtime = ManagedRuntime.make(hosted);
+const runtime = ManagedRuntime.make(services);
 
-const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(legible), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
+const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(describeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
 
 const executor = <S extends Schema.Decoder<unknown>>(options: S, body: (stated: S['Type'], context: ExecutorContext & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Error> }) => Effect.fn.Return<unknown, Error | readonly Error[], NodeServices | Scope.Scope>) => {
     const stated = Effect.fnUntraced(body);
@@ -93,7 +93,7 @@ const executor = <S extends Schema.Decoder<unknown>>(options: S, body: (stated: 
     return Object.assign(execute, { options });
 };
 
-const batched = <S extends Schema.Decoder<unknown>>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type']; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error, NodeServices>) => {
+const batchExecutor = <S extends Schema.Decoder<unknown>>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type']; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error, NodeServices>) => {
     const decode = Schema.decodeUnknownEffect(options);
     const execute = (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Readonly<Record<string, unknown>>, overrides: unknown, context: ExecutorContext]) => {
         const alone = call.length === 2;
@@ -106,8 +106,8 @@ const batched = <S extends Schema.Decoder<unknown>>(options: S, body: (tasks: re
                 Stream.unwrap,
                 Stream.tap(({ result }) => Effect.when(Console.log(result.terminalOutput), Effect.succeed(alone && String.isNonEmpty(result.terminalOutput)))),
                 Stream.map(({ task, result }) => ({ task, result, success: result.success })),
-                Stream.mapError(legible),
-                Stream.provide(hosted),
+                Stream.mapError(describeError),
+                Stream.provide(services),
                 Stream.toReadableStream(),
             )
             .values();
@@ -115,9 +115,9 @@ const batched = <S extends Schema.Decoder<unknown>>(options: S, body: (tasks: re
     return Object.assign(execute, { options });
 };
 
-const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
+const joinShellArgs = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
 
-const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { tee, ...options }: ChildProcess.CommandOptions & { readonly tee?: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError> | undefined } = {}) {
+const spawn = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { tee, ...options }: ChildProcess.CommandOptions & { readonly tee?: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError> | undefined } = {}) {
     const handle = yield* ChildProcess.make(Array.headNonEmpty(argv), Array.tailNonEmpty(argv), { extendEnv: true, stdin: 'ignore', detached: false, ...options });
     const printed = tee === undefined ? handle.stdout : Stream.tapSink(handle.stdout, tee);
     const [stdout, stderr, code] = yield* Effect.all([printed.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' });
@@ -135,4 +135,4 @@ const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, Dry, executor, Folder, line, request, run, spawned, Words };
+export { batchExecutor, DryRun, executor, Folder, joinShellArgs, request, run, spawn, UnparsedArguments };

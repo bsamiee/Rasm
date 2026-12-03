@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-docker';
 import { execute } from '@rasm/nx-docker/executors/upgrade';
-import { pathed, refusing, shimmed, it as workspaced } from '@rasm/testing/nx';
+import { replacePath, refusalCases, prependPath, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,7 +26,7 @@ describe('upgrade--docker', () => {
     ])('moves an image to the newest tag regctl lists in its form, rewriting no other byte, with $case: $service', async ({ service, listed, moved, asked }, { workspace }) => {
         const [file, recorded] = [join(workspace.root, 'stack/package.json'), join(workspace.root, 'asked')];
         const graph = await workspace.write({ 'stack/package.json': manifest(service) }).graph({ createNodes });
-        shimmed(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')} | grep -Ex -- "$5"` });
+        prependPath(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')} | grep -Ex -- "$5"` });
 
         const { success } = await workspace.execute(execute, graph, 'stack', 'upgrade--docker');
 
@@ -35,7 +35,7 @@ describe('upgrade--docker', () => {
 
     it('prints each move under a dry run and writes nothing', async ({ workspace, log }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph({ createNodes });
-        shimmed(join(workspace.root, '.bin'), { regctl: String.raw`printf '%s\n' 17.2 17.3` });
+        prependPath(join(workspace.root, '.bin'), { regctl: String.raw`printf '%s\n' 17.2 17.3` });
 
         const { success } = await workspace.execute(execute, graph, 'stack', 'upgrade--docker', undefined, { dryRun: true });
 
@@ -46,7 +46,7 @@ describe('upgrade--docker', () => {
         const file = join(workspace.root, 'stack/package.json');
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph({ createNodes });
         workspace.write({ upgraded: manifest('docker.io/library/postgres:17.2', { vitest: '5.0.0' }) });
-        shimmed(join(workspace.root, '.bin'), { regctl: `cp '${join(workspace.root, 'upgraded')}' '${file}'\nprintf '%s\\n' 17.2 17.3` });
+        prependPath(join(workspace.root, '.bin'), { regctl: `cp '${join(workspace.root, 'upgraded')}' '${file}'\nprintf '%s\\n' 17.2 17.3` });
 
         await workspace.execute(execute, graph, 'stack', 'upgrade--docker');
 
@@ -55,16 +55,16 @@ describe('upgrade--docker', () => {
 
     it('moves each image whose tags regctl lists and fails the run, naming the repository whose listing failed', async ({ workspace }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2', { sidecar: 'ghcr.io/acme/gone:1.0.0' }) }).graph({ createNodes });
-        shimmed(join(workspace.root, '.bin'), { regctl: `if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi\nprintf '%s\\n' 17.2 17.3` });
+        prependPath(join(workspace.root, '.bin'), { regctl: `if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi\nprintf '%s\\n' 17.2 17.3` });
 
         await expect(workspace.execute(execute, graph, 'stack', 'upgrade--docker')).rejects.toThrow(/ghcr\.io\/acme\/gone .*\nunauthorized/u);
 
         expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { sidecar: 'ghcr.io/acme/gone:1.0.0' }));
     });
 
-    it.for(refusing('regctl'))('fails the run and writes nothing with $case of regctl', async ({ scripts }, { workspace }) => {
+    it.for(refusalCases('regctl'))('fails the run and writes nothing with $case of regctl', async ({ scripts }, { workspace }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph({ createNodes });
-        pathed(join(workspace.root, '.bin'), scripts);
+        replacePath(join(workspace.root, '.bin'), scripts);
 
         await expect(workspace.execute(execute, graph, 'stack', 'upgrade--docker')).rejects.toThrow('regctl');
 

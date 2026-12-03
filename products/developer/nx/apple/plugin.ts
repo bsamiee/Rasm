@@ -1,9 +1,9 @@
 import { platform } from 'node:process';
 import { type CreateNodesResultArray, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { mergeTargetConfigurations } from '@nx/devkit/internal';
-import { globbed, inside } from '@rasm/nx/files';
+import { globFiles, inside } from '@rasm/nx/files';
 import { infer } from '@rasm/nx/inference';
-import { spawned } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { swiftPackages } from '#/swift-package';
 import { FILES, xcodeContainers, xcodePart } from '#/xcode-project';
@@ -56,8 +56,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, Schema
     }
     const { workspaceRoot, failures, link } = workspace;
     const fs = yield* FileSystem.FileSystem;
-    const manifests = (yield* globbed(workspaceRoot, ['**/Package.swift'])).toSorted();
-    const selected = Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), fs.readLink('/var/db/xcode_select_link'), Effect.map(spawned(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]);
+    const manifests = (yield* globFiles(workspaceRoot, ['**/Package.swift'])).toSorted();
+    const selected = Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), fs.readLink('/var/db/xcode_select_link'), Effect.map(spawn(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]);
     const developer = yield* Effect.option(Effect.tap(selected, (path) => fs.access(path)));
     const containers = yield* xcodeContainers(workspace, files, manifests, developer);
     const packages = yield* swiftPackages(workspace, manifests, developer, containers, outputPath);

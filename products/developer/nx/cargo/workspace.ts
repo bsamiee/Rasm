@@ -2,9 +2,9 @@ import { basename, join, posix, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import type { TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { globbed, inside } from '@rasm/nx/files';
+import { globFiles, inside } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
-import { spawned } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equal, FileSystem, Graph, Option, Predicate, Record, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -91,7 +91,7 @@ const Environment = Config.all(
 const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }: Workspace, manifest: string, files: ReadonlySet<string>) {
     const fs = yield* FileSystem.FileSystem;
     const Local = Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transform(relativize), encode: SchemaGetter.forbiddenEncoding }));
-    const { packages, metadata, target_directory, workspace_root: root } = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata(Local)));
+    const { packages, metadata, target_directory, workspace_root: root } = yield* Effect.flatMap(spawn(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata(Local)));
     const cwd = join(workspaceRoot, root);
     const nearest = (names: readonly string[], folder = root) => Array.cartesianWith(ancestorDirectories(posix.join(folder, MANIFEST)), names, posix.join).filter((file) => files.has(file));
     const decodeFile = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
@@ -101,11 +101,11 @@ const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }
             Effect.flatMap(Schema.decodeUnknownEffect(schema)),
             Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
         );
-    const pinned = Effect.forEach(Array.take(nearest(CONFIGS.toolchain), 1), () => Effect.map(spawned(['rustup', 'show', 'active-toolchain'], { cwd }), (stdout) => `+${Array.headNonEmpty(String.split(stdout, ' '))}`)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
+    const pinned = Effect.forEach(Array.take(nearest(CONFIGS.toolchain), 1), () => Effect.map(spawn(['rustup', 'show', 'active-toolchain'], { cwd }), (stdout) => `+${Array.headNonEmpty(String.split(stdout, ' '))}`)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
     const [{ profile = {} }, host, toolchain, layers, environment] = yield* Effect.all(
         [
             decodeFile(Manifest, posix.join(root, MANIFEST)),
-            Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd }), String.trim),
+            Effect.map(spawn(['rustc', '--print', 'host-tuple'], { cwd }), String.trim),
             pinned,
             Effect.forEach(nearest(CONFIGS.settings), (file) => Effect.map(decodeFile(Settings, file), (settings) => ({ settings, from: join(workspaceRoot, posix.dirname(posix.dirname(file))) })), { concurrency: 'unbounded' }),
             Environment,
@@ -124,7 +124,7 @@ const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }
         { onNone: () => [{ argument: [], folder: [] }], onSome: ({ value, from }) => Array.ensure(value).map((target) => ({ argument: ['--target', target.endsWith('.json') ? resolve(from, target) : target], folder: [basename(target, '.json')] })) },
     );
     const types = Array.difference(Array.dedupe(packages.flatMap(({ targets }) => targets.flatMap(Struct.get('crate_types')))), ['lib', 'rlib']);
-    const printed = yield* Effect.forEach(triples, ({ argument }) => spawned(['rustc', ...argument, '--print', 'file-names', '--crate-name', '_', ...types.flatMap((type) => ['--crate-type', type]), '-'], { cwd }), { concurrency: 'unbounded' });
+    const printed = yield* Effect.forEach(triples, ({ argument }) => spawn(['rustc', ...argument, '--print', 'file-names', '--crate-name', '_', ...types.flatMap((type) => ['--crate-type', type]), '-'], { cwd }), { concurrency: 'unbounded' });
     const uplifted = Array.zip(triples, printed).flatMap(([{ folder }, stdout]) => Array.zip(types, String.split(stdout, '\n')).map(([type, file]) => ({ folder, type, file })));
     const rows = layers.flatMap(({ settings: { env }, from }) => Array.fromNullishOr(env?.CLIPPY_CONF_DIR).map((row) => ({ from, ...(Predicate.isString(row) ? { value: row } : row) })));
     const isSet = (option: 'force' | 'relative') => Array.findFirst(rows, (row) => Option.fromUndefinedOr(row[option])).pipe(Option.contains(true));
@@ -204,7 +204,7 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
     const cache = yield* workspace.caching<{ readonly sources: readonly string[]; readonly workspaces: readonly CargoWorkspace[] }>({
         modules: [import.meta.filename],
         extra: () =>
-            Effect.map(globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join)), (laid) => [
+            Effect.map(globFiles(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join)), (laid) => [
                 ...manifests,
                 ...laid,
                 hashObject(Record.getSomes(environment)),
@@ -216,7 +216,7 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
     const { workspaces } = yield* cache.recall(
         MANIFEST,
         Effect.gen(function* () {
-            const files = new Set([...manifests, ...(yield* globbed(workspaceRoot, configured))]);
+            const files = new Set([...manifests, ...(yield* globFiles(workspaceRoot, configured))]);
             const sorted = manifests.toSorted((left, right) => left.split('/').length - right.split('/').length || left.localeCompare(right));
             const read = yield* Effect.reduce(
                 sorted,
@@ -237,7 +237,7 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
     );
     const roots = new Map(workspaces.flatMap(({ members }) => members.map(({ root }) => [root, root] as const)));
     const tested = yield* Effect.flatMap(
-        globbed(workspaceRoot, ['**/*.rs']),
+        globFiles(workspaceRoot, ['**/*.rs']),
         Effect.filter((file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) => /\bpanic\s*=\s*"/u.test(text)), { concurrency: 'unbounded' }),
     );
     const panicking = new Set(tested.map((file) => findProjectForPath(file, roots)));

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-pulumi';
 import { execute } from '@rasm/nx-pulumi/executors/upgrade';
-import { shimmed, it as workspaced } from '@rasm/testing/nx';
+import { prependPath, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -43,7 +43,7 @@ const it = workspaced
     .extend('upgraded', ({ workspace }) => async (pulumi: string, served: Readonly<Record<string, readonly object[]>>, options: object = {}, meanwhile = '') => {
         const documents: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(served).map(([path, listed]) => [path, listed.map((document) => JSON.stringify(document)).join('\n')] as const));
         const graph = await workspace.write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/package.json': program(pulumi) }).graph({ createNodes });
-        shimmed(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
+        prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
         vi.stubGlobal('fetch', ({ host, pathname }: URL) => Promise.resolve(new Response(documents[`${host}${pathname}`], { status: `${host}${pathname}` in documents ? 200 : 404 })));
         const [ended] = await Promise.allSettled([workspace.execute(execute, graph, 'infra', 'upgrade--pulumi', undefined, options)]);
         return { ...ended, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };

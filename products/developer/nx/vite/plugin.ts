@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import process from 'node:process';
 import { getReadyCheckReadyWhen, hashFile, hashObject } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { line } from '@rasm/nx/runtime';
+import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
 
@@ -27,7 +27,7 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
                     `^${workspace.input(root)}`,
                     ...(yield* workspace.configInputs(root, loaded)),
                     ...Array.fromNullishOr(env.directory).map((at) => ({ fileset: posix.join('{workspaceRoot}', at, '.env*'), includeIgnored: true })),
-                    { runtime: line(['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes]) },
+                    { runtime: joinShellArgs(['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes]) },
                     { env: 'NODE_ENV' },
                     { dependentTasksOutputFiles: '**/*', transitive: true },
                     { externalDependencies: packages },
@@ -37,7 +37,7 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
             const targets = {
                 ...(built !== undefined && {
                     'build--vite': {
-                        command: line(['vite', 'build', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at, '--emptyOutDir'])]),
+                        command: joinShellArgs(['vite', 'build', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at, '--emptyOutDir'])]),
                         ...needs,
                         dependsOn: [...needs.dependsOn, '^build--vite'],
                         cache: true,
@@ -48,7 +48,7 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
                         'serve--vite': { ...server('serve'), command: 'vite', metadata: { description: 'Serves every environment of the Vite config with vite', help: { command: `${workspace.exec} vite --help`, example: { args: ['--port', '<port>'] } } } },
                         'preview--vite': {
                             ...server('preview'),
-                            command: line(['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])]),
+                            command: joinShellArgs(['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])]),
                             dependsOn: ['build--vite'],
                             metadata: { description: 'Serves the build output of the Vite config with vite preview', help: { command: `${workspace.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
                         },

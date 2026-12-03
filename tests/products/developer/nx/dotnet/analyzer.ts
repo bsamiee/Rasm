@@ -1,5 +1,5 @@
 import { join, parse } from 'node:path';
-import { shimmed, it as workspaced } from '@rasm/testing/nx';
+import { prependPath, it as workspaced } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { vi } from 'vitest';
 
@@ -59,7 +59,7 @@ const it = workspaced.extend('serverless', { auto: true }, ({}, { onCleanup }) =
 
 const reported = it.extend('analyzer', { auto: true }, ({ workspace }) => {
     const folder = join(workspace.root, '.stub', 'dotnet');
-    shimmed(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\nexec /bin/cat ${STUB.report}` });
+    prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\nexec /bin/cat ${STUB.report}` });
     return { folder };
 });
 

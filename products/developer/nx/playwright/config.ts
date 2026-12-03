@@ -1,14 +1,14 @@
 import { posix } from 'node:path';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { within } from '@rasm/nx/files';
+import { isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Result, Schema, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
-const NX = /(?:^|\s)nx(?:@\S+)?\s/u;
+const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
+const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,15 +28,15 @@ const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 const read = Effect.fnUntraced(function* ({ load, relativize, findPackages }: Workspace, file: string, outputPath: string | undefined) {
     const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load(file, Config, { outputPath });
     const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
-    const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(RUN.exec(command)?.groups), () => command));
-    const unread = unparsed.filter((command) => NX.test(command));
+    const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
+    const unread = unparsed.filter((command) => NX_COMMAND.test(command));
     yield* Effect.forEach(unread, (command) => Effect.sync(() => emitPluginWorkerLog('warn', `${plugin.name} reads no Nx task from webServer command "${command}" in ${file}, so test--playwright waits on no server task`)), { discard: true });
     return {
         packages,
         installed,
         environment,
-        loaded: [...loaded, ...scripts.map(relativize).filter(within)],
-        scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(relativize(testDir), '**/*'))).filter(within),
+        loaded: [...loaded, ...scripts.map(relativize).filter(isWorkspacePath)],
+        scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(relativize(testDir), '**/*'))).filter(isWorkspacePath),
         servers: Array.dedupe(tasks),
         reported: Array.dedupe(reported.map(relativize)),
         suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: relativize(suite.outputDir) })),

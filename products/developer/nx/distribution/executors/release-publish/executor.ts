@@ -1,5 +1,5 @@
 import { deliver } from '@rasm/nx/deliver';
-import { Dry, Words } from '@rasm/nx/runtime';
+import { DryRun, UnparsedArguments } from '@rasm/nx/runtime';
 import { Config, Console, Effect, Option, Schema, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { find } from '#/host-packages';
@@ -7,10 +7,10 @@ import { find } from '#/host-packages';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = deliver(
-    Dry.mapFields(
+    DryRun.mapFields(
         Struct.assign({
             credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, where it is unset or empty the run publishes nothing, names the variable, and succeeds" }),
-            __unparsed__: Words,
+            __unparsed__: UnparsedArguments,
         }),
     ).annotate({
         title: 'Release publish',

@@ -1,8 +1,8 @@
 import { basename, join, posix, relative } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
-import { globbed, inside } from '@rasm/nx/files';
-import { spawned } from '@rasm/nx/runtime';
+import { globFiles, inside } from '@rasm/nx/files';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -53,11 +53,11 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
     const fs = yield* FileSystem.FileSystem;
     const uv = ['uv', '--color', 'never', 'workspace'] as const;
     const cwd = join(workspaceRoot, posix.dirname(lock));
-    const reply = yield* Effect.result(spawned([...uv, 'metadata', '--frozen', '--preview-features', 'workspace-metadata', '--output-version', 'preview', '--quiet'], { cwd, env: { UV_PROJECT_ENVIRONMENT: posix.join(posix.basename(lock), 'environment') } }));
+    const reply = yield* Effect.result(spawn([...uv, 'metadata', '--frozen', '--preview-features', 'workspace-metadata', '--output-version', 'preview', '--quiet'], { cwd, env: { UV_PROJECT_ENVIRONMENT: posix.join(posix.basename(lock), 'environment') } }));
     const metadata = yield* Result.match(reply, {
         onSuccess: Schema.decodeEffect(Metadata),
         onFailure: (refusal) =>
-            Effect.mapBoth(Effect.all([spawned([...uv, 'list'], { cwd }), spawned([...uv, 'list', '--paths'], { cwd })], { concurrency: 'unbounded' }), {
+            Effect.mapBoth(Effect.all([spawn([...uv, 'list'], { cwd }), spawn([...uv, 'list', '--paths'], { cwd })], { concurrency: 'unbounded' }), {
                 onFailure: () => refusal,
                 onSuccess: ([names, paths]): typeof Metadata.Type => ({ workspace: { path: cwd, id: cwd }, members: Array.zipWith(String.linesIterator(names), String.linesIterator(paths), (name, path) => ({ name, path, id: name })), resolution: {} }),
             }),
@@ -71,7 +71,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
     const locals = Record.filterMap(resolution, ({ source }) => Result.map(Result.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory ?? source?.path, Function.constVoid), locate));
     const folders = Array.dedupe([...projects.map((member) => member.root), ...Record.values(locals)].flatMap((at) => ancestorDirectories(posix.join(at, MANIFEST))));
     const sources = [lock, posix.join(root, 'package.json'), ...Array.cartesianWith(folders, Record.keys(PYTEST), posix.join), ...projects.map((member) => posix.join(member.root, '__init__.py'))].map(escapeGlob);
-    const files = yield* globbed(workspaceRoot, sources);
+    const files = yield* globFiles(workspaceRoot, sources);
     const tables = new Map(
         yield* Effect.validate(
             files.filter((at) => posix.basename(at) in PYTEST),

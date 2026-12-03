@@ -1,5 +1,5 @@
 import { basename, dirname, extname, join } from 'node:path';
-import { executor, spawned, Words } from '@rasm/nx/runtime';
+import { executor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
 import { Config, Effect, FileSystem, Option, Schema, Struct } from 'effect';
 import { execute as run } from '#/executors/run/executor';
 
@@ -14,7 +14,7 @@ const execute = executor(
             sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The codesign invocation that takes --sign <identity> and the file it signs' }),
             folder: Schema.String,
         }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Package',
         description:
@@ -29,7 +29,7 @@ const execute = executor(
         yield* Effect.forEach(notary, ([secret]) => fs.writeFileString(key, secret, { mode: 0o600 }), { discard: true });
         const submits = notary.map(([, id, issuer]) => ['xcrun', 'notarytool', 'submit', '--wait', '--key', key, '--key-id', id, '--issuer', issuer]);
         yield* Effect.promise(() => run({ runs: exports.map(Struct.get('run')) }, context));
-        const applications = yield* Effect.forEach(exports, ({ archive }) => Effect.map(spawned(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archive, 'Info.plist')], { cwd: context.root }), (application) => ({ archive, application })));
+        const applications = yield* Effect.forEach(exports, ({ archive }) => Effect.map(spawn(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archive, 'Info.plist')], { cwd: context.root }), (application) => ({ archive, application })));
         const archived = applications.flatMap(({ archive, application }) => {
             const [folder, bundle, name] = [dirname(archive), basename(application), basename(application, extname(application))];
             const [volume, image, zip] = [join(staging, name), join(folder, `${name}.dmg`), join(folder, `${name}.zip`)];

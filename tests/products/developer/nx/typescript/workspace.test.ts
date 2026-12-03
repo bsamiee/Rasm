@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
-import { it, pathed, refusing, typescript, type Workspace } from '@rasm/testing/nx';
+import { it, replacePath, refusalCases, typescript, type Workspace } from '@rasm/testing/nx';
 import { assert, describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -45,8 +45,8 @@ describe('workspace root checks', () => {
         expect(files.includes(file)).toBe(scanned);
     });
 
-    it.for(refusing('jscpd'))('refuses the graph with the command and $case of jscpd', async ({ scripts, refusal }, { workspace }) => {
-        pathed(join(workspace.root, '.bin'), scripts);
+    it.for(refusalCases('jscpd'))('refuses the graph with the command and $case of jscpd', async ({ scripts, refusal }, { workspace }) => {
+        replacePath(join(workspace.root, '.bin'), scripts);
 
         await expect(workspace.write({ ...ROOT, '.jscpd.json': '{}' }).graph({ createNodes })).rejects.toSatisfy(refused(refusal));
     });

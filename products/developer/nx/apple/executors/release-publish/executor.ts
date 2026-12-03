@@ -1,7 +1,7 @@
 import { basename, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deliver } from '@rasm/nx/deliver';
-import { Dry, spawned, Words } from '@rasm/nx/runtime';
+import { DryRun, spawn, UnparsedArguments } from '@rasm/nx/runtime';
 import cf from 'cf/package.json' with { type: 'json' };
 import { Array, Cause, Config, Console, Effect, FileSystem, Function, Option, Predicate, Schema, Stream, Struct } from 'effect';
 
@@ -13,9 +13,9 @@ const Assets = Schema.fromJsonString(Schema.Struct({ assets: Schema.Array(Schema
 
 const execute = deliver(
     Schema.Struct({
-        ...Dry.fields,
+        ...DryRun.fields,
         exports: Schema.Array(Schema.Struct({ archive: Schema.String.annotate({ description: 'The .xcarchive whose app states its Sparkle feed in SUFeedURL, beside the disk image pack--ditto writes of that app' }) })).annotate({ description: 'Archived apps whose disk image gets a Sparkle feed' }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Release publish',
         hidden: true,
@@ -42,15 +42,15 @@ const execute = deliver(
                 }
                 const [key, bucket] = held;
                 const [image] = images;
-                const application = yield* spawned(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archive, 'Info.plist')], { cwd });
-                const feed = new URL(yield* spawned(['plutil', '-extract', 'SUFeedURL', 'raw', '-n', '-o', '-', join(archive, 'Products', application, 'Contents', 'Info.plist')], { cwd }));
-                const { assets } = yield* Effect.flatMap(spawned(['gh', 'release', 'view', tag, '--json', 'assets'], { cwd }), Schema.decodeEffect(Assets));
+                const application = yield* spawn(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archive, 'Info.plist')], { cwd });
+                const feed = new URL(yield* spawn(['plutil', '-extract', 'SUFeedURL', 'raw', '-n', '-o', '-', join(archive, 'Products', application, 'Contents', 'Info.plist')], { cwd }));
+                const { assets } = yield* Effect.flatMap(spawn(['gh', 'release', 'view', tag, '--json', 'assets'], { cwd }), Schema.decodeEffect(Assets));
                 const asset = yield* Effect.mapError(Effect.fromOption(Array.findFirst(assets, ({ name }) => name === image)), (cause) => new Cause.UnknownError(cause, `${tag} holds no ${image}`));
                 const staging = yield* fs.makeTempDirectoryScoped();
                 const appcast = join(staging, 'appcast.xml');
                 yield* Effect.forEach(images, (name) => fs.copyFile(join(cwd, folder, name), join(staging, name)), { discard: true });
-                yield* spawned(['generate_appcast', '--ed-key-file', '-', '--download-url-prefix', new URL('.', asset.url).href, '-o', appcast, ...words, staging], { cwd, stdin: Stream.encodeText(Stream.make(key)) });
-                yield* spawned([fileURLToPath(new URL(cf.bin.cf, import.meta.resolve('cf/package.json'))), 'r2', 'objects', 'put', feed.pathname.slice(1), '--bucket-name', bucket, '--file', appcast, '--content-type', 'application/xml'], { cwd });
+                yield* spawn(['generate_appcast', '--ed-key-file', '-', '--download-url-prefix', new URL('.', asset.url).href, '-o', appcast, ...words, staging], { cwd, stdin: Stream.encodeText(Stream.make(key)) });
+                yield* spawn([fileURLToPath(new URL(cf.bin.cf, import.meta.resolve('cf/package.json'))), 'r2', 'objects', 'put', feed.pathname.slice(1), '--bucket-name', bucket, '--file', appcast, '--content-type', 'application/xml'], { cwd });
                 return yield* Console.log(`Published the Sparkle feed of ${named} at ${feed.href}`);
             }),
             { discard: true },

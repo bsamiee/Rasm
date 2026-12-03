@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { batched, spawned, Words } from '@rasm/nx/runtime';
+import { batchExecutor, spawn, UnparsedArguments } from '@rasm/nx/runtime';
 import { Array, Effect, Equal, FileSystem, Function, Option, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
@@ -9,7 +9,7 @@ const Outcomes = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struc
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = batched(
+const execute = batchExecutor(
     Schema.Struct({
         project: Schema.String.annotate({ description: 'Project file to build' }),
         command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'dotnet verb and its switches for the configuration, which the plugin infers' }),
@@ -17,7 +17,7 @@ const execute = batched(
         solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
             description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents, which the plugin infers where a reached project lacks the configuration',
         }),
-        __unparsed__: Words,
+        __unparsed__: UnparsedArguments,
     }).annotate({
         title: 'Build',
         description: "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log",
@@ -56,9 +56,9 @@ const execute = batched(
                             <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
                         </Project>`,
                     );
-                    const run = spawned(['dotnet', verb, file, ...switches, `-bl:${log}`, ...words], { cwd: root });
+                    const run = spawn(['dotnet', verb, file, ...switches, `-bl:${log}`, ...words], { cwd: root });
                     const output = yield* Effect.catchTag(run, 'UnknownError', (error) => Effect.mapError(Effect.as(fs.access(log), error.message), Function.constant(error)));
-                    const outcomes = yield* Effect.flatMap(spawned(['dotnet', fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll')), 'results', root, log], { cwd: root, env: { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1' } }), Schema.decodeEffect(Outcomes));
+                    const outcomes = yield* Effect.flatMap(spawn(['dotnet', fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll')), 'results', root, log], { cwd: root, env: { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1' } }), Schema.decodeEffect(Outcomes));
                     return Array.zipWith(group, projects, ({ id: task }, project) => ({ task, result: outcomes[project] ?? { success: false, terminalOutput: output } }));
                 }, Effect.scoped),
             ),

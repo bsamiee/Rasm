@@ -1,4 +1,4 @@
-import { based, globbed, inside, within } from '@rasm/nx/files';
+import { globParent, globFiles, inside, isWorkspacePath } from '@rasm/nx/files';
 import { it } from '@rasm/testing/nx';
 import { Effect } from 'effect';
 import { describe, expect } from 'vitest';
@@ -22,7 +22,7 @@ describe(inside, () => {
     });
 });
 
-describe(within, () => {
+describe(isWorkspacePath, () => {
     it.for([
         { at: 'libs/core/index.ts', held: true, partition: 'a workspace file' },
         { at: '..cache/out.txt', held: true, partition: 'a file under a two-dot folder' },
@@ -33,11 +33,11 @@ describe(within, () => {
         { at: 'libs/core/node_modules/effect/package.json', held: false, partition: 'an installed file' },
         { at: String.raw`libs\core\node_modules\effect\package.json`, held: false, partition: 'an installed file in Windows separators' },
     ])('reads $at within the workspace as $held, $partition', ({ at, held }) => {
-        expect(within(at)).toBe(held);
+        expect(isWorkspacePath(at)).toBe(held);
     });
 });
 
-describe(based, () => {
+describe(globParent, () => {
     it.for([
         { glob: 'libs/core', base: 'libs/core', partition: 'a folder' },
         { glob: 'libs/core/**/*.js', base: 'libs/core', partition: 'a glob under a folder' },
@@ -46,15 +46,15 @@ describe(based, () => {
         { glob: '**/*', base: '.', partition: 'a glob from the root' },
         { glob: '../escaped', base: '../escaped', partition: 'a folder above the root' },
     ])('reads the literal folder of $glob as $base, $partition', ({ glob, base }) => {
-        expect(based(glob)).toBe(base);
+        expect(globParent(glob)).toBe(base);
     });
 });
 
-describe(globbed, () => {
+describe(globFiles, () => {
     it('matches no file for no pattern and the files of a folder for its glob', async ({ workspace }) => {
         workspace.write({ 'libs/core/index.ts': '', 'libs/core/src/main.ts': '', 'apps/tool/main.ts': '' });
 
-        const found = await Effect.runPromise(Effect.all([globbed(workspace.root, []), globbed(workspace.root, ['libs/core/**'])]));
+        const found = await Effect.runPromise(Effect.all([globFiles(workspace.root, []), globFiles(workspace.root, ['libs/core/**'])]));
 
         expect(found.map((files) => files.toSorted())).toStrictEqual([[], ['libs/core/index.ts', 'libs/core/src/main.ts']]);
     });

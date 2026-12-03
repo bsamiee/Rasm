@@ -4,7 +4,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
-import { bounded, it } from '@rasm/testing/nx';
+import { limitToTest, it } from '@rasm/testing/nx';
 import { Option, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
@@ -45,7 +45,7 @@ const Event = Schema.fromJsonString(Schema.Struct({ kind: Schema.String, what: S
 describe('warm workspace graph', () => {
     it('starts no process or thread and writes no file from plugin code once warm', ({ scratch }) => {
         const trace = join(scratch('nx-graph-'), 'trace.jsonl');
-        const graph = () => execFileSync(...bounded(execPath, [NX, 'show', 'projects', '--json'], { cwd: workspaceRoot, env: { ...env, ...OWNERS, NX_DAEMON: 'false', NODE_OPTIONS: `--import=${TRACER}`, GRAPH_TRACE: trace }, stdio: ['ignore', 'pipe', 'pipe'] }));
+        const graph = () => execFileSync(...limitToTest(execPath, [NX, 'show', 'projects', '--json'], { cwd: workspaceRoot, env: { ...env, ...OWNERS, NX_DAEMON: 'false', NODE_OPTIONS: `--import=${TRACER}`, GRAPH_TRACE: trace }, stdio: ['ignore', 'pipe', 'pipe'] }));
         graph();
         writeFileSync(trace, '');
 

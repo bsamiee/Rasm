@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execute } from '@rasm/nx-apple/executors/release-publish';
-import { pathed, it as workspaced } from '@rasm/testing/nx';
+import { replacePath, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -56,7 +56,7 @@ describe('release-publish', () => {
             },
             TAGS,
         );
-        pathed(join(workspace.root, '.bin'), {
+        replacePath(join(workspace.root, '.bin'), {
             git: 'exec /usr/bin/git "$@"',
             plutil: 'exec /usr/bin/plutil "$@"',
             gh: `printf '%s\\n' '${JSON.stringify({ assets: [{ name: 'Relay.dmg', url: 'https://github.com/example/relay/releases/download/Relay-v1.0.0/Relay.dmg' }] })}'`,
