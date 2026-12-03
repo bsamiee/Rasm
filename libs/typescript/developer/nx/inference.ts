@@ -30,7 +30,6 @@ import {
     getNamedInputs,
     hashFile,
     hashObject,
-    hashWithWorkspaceContext,
     mergeTargetConfigurations,
     type PackageJson,
     PluginCache,
@@ -42,6 +41,7 @@ import type { RawTsconfigJsonCache } from '@nx/js/internal';
 import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 import { legible } from '#/runtime';
@@ -156,8 +156,6 @@ const extended = Effect.fnUntraced(function* ({ workspaceRoot, configs }: Anchor
     return files.map((at) => normalizePath(relative(workspaceRoot, at))).filter((at) => within(at) && at !== getRootTsConfigFileName());
 });
 
-const stamped = (workspaceRoot: string) => (sources: readonly string[]) => Array.match(sources, { onEmpty: () => Effect.succeed(hashArray([])), onNonEmpty: (globs) => Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, [...globs])) });
-
 const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     name,
     modules,
@@ -185,11 +183,20 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
         (opened) => Effect.sync(() => opened.writeToDisk()).pipe(Effect.when(Effect.sync(() => MutableRef.get(stored) && steady() === reading))),
     );
     const slot = (key: string) => hashArray([root, digest, key]);
-    const stamp = (entry: C) => Effect.zipWith(stamped(root)(entry.sources), extra(entry, root), (held, more) => hashArray([held, ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
-    const held = (key: string) => Effect.findFirst(loaded ? (cache.get(slot(key)) ?? []) : [], (entry) => Effect.map(stamp(entry), Equal.equals(entry.stamp)));
+    const listed = (key: string) => (loaded ? (cache.get(slot(key)) ?? []) : []);
+    const sourced = (entries: readonly C[]) =>
+        Array.match(
+            entries.filter(({ sources }) => Array.isReadonlyArrayNonEmpty(sources)),
+            {
+                onEmpty: () => Effect.succeed(new Map<C, string>()),
+                onNonEmpty: (globbed) => Effect.map(Effect.promise(() => hashMultiGlobWithWorkspaceContext(root, globbed.map(({ sources }) => [...sources]))), (hashes) => new Map(Array.zip(globbed, hashes))),
+            },
+        );
+    const stamp = (hashed: ReadonlyMap<C, string>) => (entry: C) => Effect.map(extra(entry, root), (more) => hashArray([hashed.get(entry) ?? hashArray([]), ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
+    const held = (hashed: ReadonlyMap<C, string>) => (key: string) => Effect.findFirst(listed(key), (entry) => Effect.map(stamp(hashed)(entry), Equal.equals(entry.stamp)));
     const store = (key: string) =>
         Effect.fnUntraced(function* (read: C) {
-            const entry = { ...read, stamp: yield* stamp(read) };
+            const entry = { ...read, stamp: yield* Effect.flatMap(sourced([read]), (hashed) => stamp(hashed)(read)) };
             yield* Effect.when(
                 Effect.sync(() => {
                     cache.set(slot(key), [entry, ...Array.take(cache.get(slot(key)) ?? [], depth - 1)]);
@@ -201,9 +208,10 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
         });
     const sorted = ([key, entry]: readonly [string, Option.Option<C & { readonly stamp: string }>]) => Option.match(entry, { onNone: () => Result.fail(key), onSome: (hit) => Result.succeed([key, Result.succeed(hit)] as const) });
     const renewed = <F>([key, result]: readonly [string, Result.Result<C, F>]): Effect.Effect<Result.Result<C & { readonly stamp: string }, F>, X> => Result.match(result, { onFailure: (failure) => Effect.succeed(Result.fail(failure)), onSuccess: flow(store(key), Effect.map(Result.succeed)) });
-    const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) => Effect.flatMap(held(key), Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(fresh, store(key)) }));
+    const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) => sourced(listed(key)).pipe(Effect.flatMap((hashed) => held(hashed)(key)), Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(fresh, store(key)) })));
     const recallAll = Effect.fnUntraced(function* <F, E, R>(keys: readonly string[], fresh: (missed: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, Result.Result<C, F>>, E, R>) {
-        const found = yield* Effect.forEach(keys, held, { concurrency: 'unbounded' });
+        const hashed = yield* sourced(keys.flatMap(listed));
+        const found = yield* Effect.forEach(keys, held(hashed), { concurrency: 'unbounded' });
         const [kept, missed] = Array.partition(Array.zip(keys, found), sorted);
         const read = yield* Array.match(missed, { onEmpty: () => Effect.succeed(new Map<string, Result.Result<C, F>>()), onNonEmpty: fresh });
         const results = yield* Effect.forEach(read, renewed, { concurrency: 'unbounded' });
