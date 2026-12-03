@@ -3,7 +3,7 @@ import { AggregateCreateNodesError, type CreateNodes, type CreateNodesResult, es
 import { getFilesInDirectoryUsingContext, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { aggregated, anchored, executors, inferring, line, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
 import { exports as resolved } from 'resolve.exports';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
@@ -92,7 +92,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
             .flat()
             .flatMap((name) => Array.fromNullishOr(packages[name]?.folder)),
     ]);
-    const tracked = new Set((yield* Effect.forEach(folders, (folder) => Effect.promise(() => getFilesInDirectoryUsingContext(context.workspaceRoot, folder)), { concurrency: 'unbounded' })).flat());
+    const tracked = new Set((yield* Effect.forEach(folders, (folder) => Effect.tryPromise({ try: () => getFilesInDirectoryUsingContext(context.workspaceRoot, folder), catch: (cause) => new Cause.UnknownError(cause, `${folder} does not list through the workspace context`) }), { concurrency: 'unbounded' })).flat());
     const exported = (name: string) =>
         Array.fromNullishOr(packages[name]).flatMap(({ folder, manifest: { exports, main } }) => {
             const entry = Option.liftThrowable((subpath: string) => resolved({ name, exports }, subpath) ?? []);
@@ -107,7 +107,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _settings, con
     const built = Record.map(imported, (names) => !names.flatMap(exported).every(present));
     const hosting = Array.getSomes(Record.values(programs).map((host) => Option.map(host.hosts, ({ config }) => [config, host] as const)));
     const patterns = hosting.map(([at]) => `**/${at}`);
-    const found = new Set(Array.isReadonlyArrayNonEmpty(patterns) ? yield* Effect.promise(() => globWithWorkspaceContext(context.workspaceRoot, patterns)) : []);
+    const found = new Set(Array.isReadonlyArrayNonEmpty(patterns) ? yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(context.workspaceRoot, patterns), catch: (cause) => new Cause.UnknownError(cause, `${context.workspaceRoot} does not list the host configuration files through the workspace glob`) }) : []);
     const selected = Array.getSomes(
         rows.map(([file, { name }]) => {
             const root = posix.dirname(file);
