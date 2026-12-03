@@ -22,4 +22,5 @@ disable_tools = [
 # --- [TOOLS] ----------------------------------------------------------------------------
 
 [tools]
-"conda:zsh" = { os = ["linux"], version = "latest" }
+"conda:zsh"                         = { os = ["linux"], version = "latest" }
+"dotnet:ClangSharpPInvokeGenerator" = { os = ["macos", "windows"], version = "latest" }
