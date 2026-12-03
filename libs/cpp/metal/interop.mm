@@ -1,6 +1,7 @@
 #import <CoreImage/CoreImage.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <MetalFX/MetalFX.h>
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 
 #include <cstddef>
@@ -59,6 +60,28 @@ extern "C" RasmMetalStatus rasm_metal_mps_convolution_create(void* device, uint3
             return RasmMetalStatusDeclined;
         }
         *kernel = (__bridge_retained void*)created;
+        return RasmMetalStatusDone;
+    }
+}
+
+extern "C" RasmMetalStatus rasm_metal_fx_spatial_descriptor_create(void* _Nullable* _Nonnull descriptor) noexcept {
+    @autoreleasepool {
+        MTLFXSpatialScalerDescriptor* const created = [MTLFXSpatialScalerDescriptor new];
+        if (created == nil) {
+            return RasmMetalStatusDeclined;
+        }
+        *descriptor = (__bridge_retained void*)created;
+        return RasmMetalStatusDone;
+    }
+}
+
+extern "C" RasmMetalStatus rasm_metal_fx_temporal_descriptor_create(void* _Nullable* _Nonnull descriptor) noexcept {
+    @autoreleasepool {
+        MTLFXTemporalScalerDescriptor* const created = [MTLFXTemporalScalerDescriptor new];
+        if (created == nil) {
+            return RasmMetalStatusDeclined;
+        }
+        *descriptor = (__bridge_retained void*)created;
         return RasmMetalStatusDone;
     }
 }

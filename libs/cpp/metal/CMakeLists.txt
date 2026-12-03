@@ -4,7 +4,14 @@ if(NOT APPLE)
     return()
 endif()
 
-project(rasm-metal VERSION 0.1.0 SPDX_LICENSE MIT DESCRIPTION "Metal, OIDN, CoreImage, and MPS native bridge through a C interface" HOMEPAGE_URL "https://github.com/bsamiee/Rasm" LANGUAGES CXX)
+project(
+    rasm-metal
+    VERSION 0.1.0
+    SPDX_LICENSE MIT
+    DESCRIPTION "Metal, MetalFX, OIDN, CoreImage, and MPS native bridge through a C interface"
+    HOMEPAGE_URL "https://github.com/bsamiee/Rasm"
+    LANGUAGES CXX
+)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -40,7 +47,7 @@ target_include_directories(rasm-metal SYSTEM PRIVATE "${oidn_include}")
 target_link_options(rasm-metal PRIVATE "$<TARGET_FILE:OpenImageDenoise>" "LINKER:-rpath,@loader_path")
 target_link_libraries(
     rasm-metal
-    PRIVATE magic_enum::magic_enum Boost::scope "-framework Metal" "-framework MetalPerformanceShaders" "-framework CoreImage" "-framework Foundation"
+    PRIVATE magic_enum::magic_enum Boost::scope "-framework Metal" "-framework MetalFX" "-framework MetalPerformanceShaders" "-framework CoreImage" "-framework Foundation"
 )
 
 # --- [INSTALL] --------------------------------------------------------------------------

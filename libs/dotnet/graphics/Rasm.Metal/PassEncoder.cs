@@ -72,6 +72,7 @@ public sealed class PassEncoder : IDisposable {
         Textures = new TexturePool(device);
         MpsKernels = new MpsKernelCache(device);
         Graphs = new GraphCache(device);
+        Scalers = new ScalerCache(device);
         Context = new Lazy<Fin<CIContext>>(() => CreateContext(device));
         Oidn = new OidnDevice(queue);
     }
@@ -82,6 +83,7 @@ public sealed class PassEncoder : IDisposable {
     internal TexturePool Textures { get; }
     internal MpsKernelCache MpsKernels { get; }
     internal GraphCache Graphs { get; }
+    internal ScalerCache Scalers { get; }
     internal Lazy<Fin<CIContext>> Context { get; }
     internal OidnDevice Oidn { get; }
 
@@ -232,6 +234,7 @@ public sealed class PassEncoder : IDisposable {
 
     public void Dispose() {
         Oidn.Dispose();
+        Scalers.Dispose();
         Graphs.Dispose();
         MpsKernels.Dispose();
         Pipelines.Dispose();
@@ -446,51 +449,40 @@ internal sealed class CommandScope {
                  from pipeline in state.Scope.Encoder.Pipelines.Kernel(kernel.Dispatch.Library, kernel.Dispatch.Function)
                  from _ in state.Scope.Dispatched(pipeline.Value, kernel.Dispatch, destination, textures + tables)
                  select destination).Bracket(),
-            filtered: static (state, filtered) =>
-                from source in state.Scope.Image(filtered.Pass.Input)
-                from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, state.Output, Filters.Extent(filtered.Pass.Filter, extent))
-                from _ in Filters.Encode(state.Scope, filtered.Pass.Filter, source, destination)
-                select destination,
-            measured: static (state, measured) =>
-                from source in state.Scope.Image(measured.Input)
-                from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, state.Output, Statistics.Extent(measured.Measurement, extent))
-                from _ in Statistics.Encode(state.Scope, measured.Measurement, source, destination)
-                select destination,
-            convolved: static (state, convolved) =>
-                from source in state.Scope.Image(convolved.Pass.Input)
-                from spread in state.Scope.Image(convolved.Pass.Spread)
-                from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, state.Output, extent)
-                from _ in Fourier.Convolved(state.Scope, source, spread, convolved.Pass, destination)
-                select destination,
+            filtered: static (state, filtered) => state.Scope.Transform(
+                state.Node, state.Output, filtered.Pass.Input, extent => Filters.Extent(filtered.Pass.Filter, extent),
+                (source, destination) => Filters.Encode(state.Scope, filtered.Pass.Filter, source, destination)),
+            measured: static (state, measured) => state.Scope.Transform(
+                state.Node, state.Output, measured.Input, extent => Statistics.Extent(measured.Measurement, extent),
+                (source, destination) => Statistics.Encode(state.Scope, measured.Measurement, source, destination)),
+            convolved: static (state, convolved) => state.Scope.Transform(
+                state.Node, state.Output, convolved.Pass.Input,
+                (source, destination) => state.Scope.Image(convolved.Pass.Spread).Bind(spread => Fourier.Convolved(state.Scope, source, spread, convolved.Pass, destination))),
             spectrum: static (state, spectrum) =>
                 from destination in state.Scope.Destination(state.Node, state.Output, Fourier.Layout(spectrum.Pass.Extent))
                 from _ in Fourier.Generated(state.Scope, spectrum.Pass, destination)
                 select destination,
-            sorted: static (state, sorted) =>
-                from source in state.Scope.Image(sorted.Pass.Input)
-                from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, state.Output, extent)
-                from _ in Sorting.Sorted(state.Scope, sorted.Pass.Order, source, destination)
-                select destination,
-            palettized: static (state, palettized) =>
-                from source in state.Scope.Image(palettized.Input)
-                from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, state.Output, extent)
-                from _ in CoreImagePasses.Palettized(state.Scope, palettized.Palette, palettized.Dither, source, destination)
-                select destination,
+            sorted: static (state, sorted) => state.Scope.Transform(
+                state.Node, state.Output, sorted.Pass.Input, (source, destination) => Sorting.Sorted(state.Scope, sorted.Pass.Order, source, destination)),
+            palettized: static (state, palettized) => state.Scope.Transform(
+                state.Node, state.Output, palettized.Input, (source, destination) => CoreImagePasses.Palettized(state.Scope, palettized.Palette, palettized.Dither, source, destination)),
             glyphs: static (state, glyphs) =>
                 from destination in state.Scope.Destination(state.Node, state.Output, glyphs.Extent)
                 from _ in CoreImagePasses.Glyphs(state.Scope, glyphs.Field, destination)
                 select destination,
-            denoised: static (state, denoised) =>
-                from source in state.Scope.Image(denoised.Pass.Input)
-                from extent in Extent(source)
-                from destination in state.Scope.Destination(state.Node, state.Output, extent)
-                from _ in Denoiser.Denoised(state.Scope, denoised.Pass, source, destination)
-                select destination);
+            denoised: static (state, denoised) => state.Scope.Transform(
+                state.Node, state.Output, denoised.Pass.Input, (source, destination) => Denoiser.Denoised(state.Scope, denoised.Pass, source, destination)),
+            upscaled: static (state, upscaled) => state.Scope.Transform(
+                state.Node, state.Output, upscaled.Pass.Input, _ => upscaled.Pass.Extent, (source, destination) => Upscaling.Encode(state.Scope, upscaled.Pass, source, destination)));
+
+    private IO<MPSImage> Transform(Node node, Option<Output> output, PixelPass input, Func<MPSImage, MPSImage, IO<Unit>> encode) => Transform(node, output, input, identity, encode);
+
+    private IO<MPSImage> Transform(Node node, Option<Output> output, PixelPass input, Func<PixelExtent, PixelExtent> sized, Func<MPSImage, MPSImage, IO<Unit>> encode) =>
+        from source in Image(input)
+        from extent in Extent(source)
+        from destination in Destination(node, output, sized(extent))
+        from _ in encode(source, destination)
+        select destination;
 
     private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
         encoded = encoded.AddOrUpdate(digest, image);
@@ -552,15 +544,8 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Placed(IMTLTexture texture, Option<Output> output) =>
         texture.Wrap().Bind(image => output.Bind(static root => root.Switch<Option<MPSImage>>(frame: static frame => frame.Target, readBack: static _ => None)).Match(
-            Some: target => image.Colored.Bind(extent => Matched(target, extent)).Bind(_ => IO.lift(() => Copied(image, target))),
+            Some: target => image.Colored.Bind(extent => Matched(target, extent).Bind(_ => this.Copy(image, target, extent))).Map(_ => target),
             None: () => IO.pure(image)));
-
-    private MPSImage Copied(MPSImage source, MPSImage target) {
-        using IMTLBlitCommandEncoder blit = Buffer.BlitCommandEncoder;
-        blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), new MTLSize((nint)source.Width, (nint)source.Height, 1), target.Texture, 0, 0, new MTLOrigin(0, 0, 0));
-        blit.EndEncoding();
-        return target;
-    }
 
     private static IO<PixelExtent> Extent(MPSImage image) => IO.lift(PixelExtent.Validated((int)image.Width, (int)image.Height));
 
@@ -592,12 +577,8 @@ internal sealed class CommandScope {
         (from pieces in IO.lift(Pieces(pipeline, dispatch, destination))
          from handles in Handles(dispatch.Parameters.Bindings)
          let length = (int.Max(dispatch.Parameters.Bytes.Length, Parameters.Span) + Parameters.Span - 1) / Parameters.Span * Parameters.Span
-         from _ in length <= 4096
-             ? IO.lift(() => IssuedInline(dispatch.Function, pipeline, pieces, destination, textures, dispatch.Parameters.Bytes, length, handles))
-             : from arguments in use(IO.lift(() => Arguments(dispatch.Parameters.Bytes, length, handles)))
-               from issued in IO.lift(() => Issued(dispatch.Function, pipeline, pieces, destination, textures, arguments, handles))
-               select issued
-         select unit).Bracket();
+         from issued in IO.lift(Issued(dispatch.Function, pipeline, pieces, destination, textures, dispatch.Parameters.Bytes, length, handles))
+         select issued).Bracket();
 
     private static Fin<Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)>> Pieces(IMTLComputePipelineState pipeline, KernelDispatch dispatch, MPSImage destination) =>
         new MTLSize((nint)pipeline.ThreadExecutionWidth, (nint)(pipeline.MaxTotalThreadsPerThreadgroup / pipeline.ThreadExecutionWidth), 1) switch {
@@ -610,34 +591,25 @@ internal sealed class CommandScope {
                     WorkUnits: region.Size.Width * region.Size.Height * dispatch.WorkUnits)))),
         };
 
-    private static void Pack(ImmutableArray<byte> parameters, Seq<(int Offset, MPSImage Image)> handles, Span<byte> target) {
-        parameters.AsSpan().CopyTo(target);
-        foreach ((int offset, MPSImage image) in handles)
-            BinaryPrimitives.WriteUInt64LittleEndian(target[offset..], image.Texture.GpuResourceId.Impl);
-    }
-
-    private Fin<IMTLBuffer> Arguments(ImmutableArray<byte> parameters, int length, Seq<(int Offset, MPSImage Image)> handles) {
-        using SpanOwner<byte> bytes = SpanOwner<byte>.Allocate(length, AllocationMode.Clear);
-        Pack(parameters, handles, bytes.Span);
-        fixed (byte* start = bytes.Span)
-            return Optional(Encoder.Device.CreateBuffer((nint)start, (nuint)length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, length));
-    }
-
-    private Unit IssuedInline(
+    private Fin<Unit> Issued(
         string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces, MPSImage destination,
         Seq<MPSImage> textures, ImmutableArray<byte> parameters, int length, Seq<(int Offset, MPSImage Image)> handles) {
         using SpanOwner<byte> bytes = SpanOwner<byte>.Allocate(length, AllocationMode.Clear);
-        Pack(parameters, handles, bytes.Span);
+        parameters.AsSpan().CopyTo(bytes.Span);
+        foreach ((int offset, MPSImage image) in handles)
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes.Span[offset..], image.Texture.GpuResourceId.Impl);
         fixed (byte* start = bytes.Span) {
             nint address = (nint)start;
-            return EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => pass.SetBytes(address, (nuint)length, 0));
+            if (length <= 4096)
+                return EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => pass.SetBytes(address, (nuint)length, 0));
+            return Optional(Encoder.Device.CreateBuffer(address, (nuint)length, MTLResourceOptions.StorageModeShared))
+                .ToFin(Fault.Of(MetalReason.Refused, length))
+                .Map(arguments => {
+                    using (arguments)
+                        return EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => pass.SetBuffer(arguments, 0, 0));
+                });
         }
     }
-
-    private Unit Issued(
-        string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces, MPSImage destination,
-        Seq<MPSImage> textures, IMTLBuffer arguments, Seq<(int Offset, MPSImage Image)> handles) =>
-        EncodePieces(name, pipeline, pieces, destination, textures, handles, pass => pass.SetBuffer(arguments, 0, 0));
 
     private Unit EncodePieces(
         string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces, MPSImage destination,

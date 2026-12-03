@@ -35,6 +35,7 @@ internal abstract partial record Work {
     public sealed record Palettized(PixelPass Input, QuantizationScheme.Palette Palette, Option<KernelDispatch> Dither) : Work;
     public sealed record Glyphs(ProceduralField.Glyphs Field, PixelExtent Extent) : Work;
     public sealed record Denoised(PixelPass.Denoised Pass) : Work;
+    public sealed record Upscaled(PixelPass.Upscaled Pass) : Work;
 }
 
 internal sealed record Node(UInt128 Digest, Work Work, Seq<UInt128> Inputs, int Readers, bool Constant);
@@ -68,21 +69,22 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     private Seq<UInt128> HashWork(XxHash128 digest, PixelPass self, Work work) =>
         work.Switch(
-            (Self: this, Digest: digest, Pass: self, Content: content),
-            frame: static (state, frame) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, frame),
-            guide: static (state, guide) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, guide),
-            data: static (state, data) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, data),
-            cached: static (state, cached) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, cached),
+            (Self: this, Digest: digest, Hash: new StructuralHash(self, Digest, content)),
+            frame: static (state, frame) => state.Hash.Appended(state.Digest, frame),
+            guide: static (state, guide) => state.Hash.Appended(state.Digest, guide),
+            data: static (state, data) => state.Hash.Appended(state.Digest, data),
+            cached: static (state, cached) => state.Hash.Appended(state.Digest, cached),
             fusedChain: static (state, chain) => state.Self.HashChain(state.Digest, chain),
             kernel: static (state, kernel) => state.Self.HashKernel(state.Digest, kernel),
-            filtered: static (state, filtered) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, filtered),
-            measured: static (state, measured) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, measured),
-            convolved: static (state, convolved) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, convolved),
-            spectrum: static (state, spectrum) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, spectrum),
-            sorted: static (state, sorted) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, sorted),
-            palettized: static (state, palettized) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, palettized),
-            glyphs: static (state, glyphs) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, glyphs),
-            denoised: static (state, denoised) => new StructuralHash(state.Pass, state.Self.Digest, state.Content).Appended(state.Digest, denoised));
+            filtered: static (state, filtered) => state.Hash.Appended(state.Digest, filtered),
+            measured: static (state, measured) => state.Hash.Appended(state.Digest, measured),
+            convolved: static (state, convolved) => state.Hash.Appended(state.Digest, convolved),
+            spectrum: static (state, spectrum) => state.Hash.Appended(state.Digest, spectrum),
+            sorted: static (state, sorted) => state.Hash.Appended(state.Digest, sorted),
+            palettized: static (state, palettized) => state.Hash.Appended(state.Digest, palettized),
+            glyphs: static (state, glyphs) => state.Hash.Appended(state.Digest, glyphs),
+            denoised: static (state, denoised) => state.Hash.Appended(state.Digest, denoised),
+            upscaled: static (state, upscaled) => state.Hash.Appended(state.Digest, upscaled));
 
     private Seq<UInt128> HashChain(XxHash128 digest, Work.FusedChain chain) {
         UInt128 source = Digest(chain.Source);
@@ -150,18 +152,15 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
             : None;
 
     private static Seq<PixelPass> Sources(KernelDispatch dispatch) =>
-        dispatch.Parameters.Bindings.Map(static binding => binding.Source.Switch<Option<PixelPass>>(
-            pass: static held => held.Source,
-            texels: static _ => None,
-            lattice: static _ => None,
-            curve: static _ => None)).Somes();
+        dispatch.Parameters.Bindings.Choose(static binding => binding.Source is TextureBinding.Pass held ? Some(held.Source) : None);
 
     private static Seq<KernelDispatch> Joined(Seq<KernelDispatch> inner, Seq<KernelDispatch> outer) =>
         inner.Last == ShaderCalls.Premultiply && outer.Head == ShaderCalls.Unpremultiply ? inner.Take(inner.Count - 1) + outer.Tail : inner + outer;
 
     // --- [LOWERING]
 
-    private static bool Constant(Work work, Seq<bool> inputs) => work is not (Work.Frame or Work.Guide) && inputs.ForAll(identity);
+    private static bool Constant(Work work, Seq<bool> inputs) =>
+        work is not (Work.Frame or Work.Guide or Work.Upscaled { Pass.Method: not UpscaleMethod.Spatial }) && inputs.ForAll(identity);
 
     private static bool IsIdentity(ColorTransform transform) =>
         transform is ColorTransform.Transfer { Function: Transfer.Linear }
@@ -194,6 +193,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
                 : quantized,
             sorted: static sorted => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? spans.Pass(sorted.Input) : sorted,
             denoised: static denoised => denoised,
+            upscaled: static upscaled => upscaled,
             kernel: static kernel => kernel);
 
     private static Seq<KernelDispatch> Straight(Seq<KernelDispatch> steps) => ShaderCalls.Unpremultiply.Cons(steps).Add(ShaderCalls.Premultiply);
@@ -232,6 +232,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
                     [owner.Input], [], None)),
             sorted: static sorted => new Work.Sorted(sorted),
             denoised: static denoised => new Work.Denoised(denoised),
+            upscaled: static upscaled => new Work.Upscaled(upscaled),
             kernel: static kernel => new Work.Kernel(ShaderCalls.Kernel(kernel.Function), kernel.Arguments, kernel.Function.Tables, Some(kernel.Extent)));
 }
 

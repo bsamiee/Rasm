@@ -1,4 +1,5 @@
 using System.Numerics;
+using MetalFX;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
@@ -9,6 +10,7 @@ using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Metal;
@@ -258,6 +260,9 @@ internal static partial class ParameterMaps {
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial LutInterpolationCode Code(this LutInterpolation value);
 
+    [MapEnum(EnumMappingStrategy.ByName)]
+    internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
+
     internal static partial SeedParameters Map(HashSeed source);
 
     internal static partial OctavesParameters Map(Octaves source);
@@ -273,7 +278,26 @@ internal static partial class ParameterMaps {
 
     internal static partial AffineParameters Map(ColorTransform.Affine source);
 
+    [MapperIgnoreTarget(nameof(PrimaryParameters.Luminance), Justification = "Supplied by working gamut in ShaderCalls")]
+    internal static partial PrimaryParameters Map(PrimaryCorrection source);
+
+    [MapperIgnoreTarget(nameof(FilmParameters.HasBlackPoint), Justification = "Derived from BlackPoint option in ShaderCalls")]
+    [MapperIgnoreTarget(nameof(FilmParameters.BlackPoint), Justification = "Derived from BlackPoint option in ShaderCalls")]
+    [MapperIgnoreTarget(nameof(FilmParameters.Extension), Justification = "Supplied by ColorTransform.Film in ShaderCalls")]
+    [MapperIgnoreTarget(nameof(FilmParameters.Back), Justification = "Supplied by ColorTransform.Film in ShaderCalls")]
+    internal static partial FilmParameters Map(FilmStock source);
+
+    [MapperIgnoreTarget(nameof(ToneCurveSegmentedParameters.ToneCurve), Justification = "Supplied by ToneCurve in ShaderCalls")]
+    internal static partial ToneCurveSegmentedParameters Map(ToneCurveShape.Segmented source);
+
     internal static partial BrightPassParameters Map(PositionalOperation.BrightPass source);
+
+    internal static partial SnowParameters Map(PositionalOperation.Snow source);
+
+    internal static partial PoseShakeParameters Map(PoseShake source);
+
+    [MapperIgnoreTarget(nameof(SurfaceRaindropsParameters.Surface), Justification = "Supplied by ProceduralField.Surface in ShaderCalls")]
+    internal static partial SurfaceRaindropsParameters Map(GlassSurface.Raindrops source);
 
     internal static partial TwirlParameters Map(Displacement.Twirl source);
 
@@ -283,6 +307,13 @@ internal static partial class ParameterMaps {
 
     internal static partial PhosphorMaskParameters Map(PhosphorMask source);
 
+    internal static partial KuwaharaSectorsParameters Map(ImageFilter.KuwaharaSectors source);
+
+    internal static partial LinesParameters Map(ImageFilter.Lines source);
+
     [UserMapping]
     private static float Narrow(double value) => (float)value;
+
+    [UserMapping]
+    private static float Radians(Angle value) => (float)value.Radians;
 }

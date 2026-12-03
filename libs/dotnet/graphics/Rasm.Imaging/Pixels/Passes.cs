@@ -214,6 +214,12 @@ public abstract partial class PixelPass {
         public DenoiseQuality Quality { get; } = quality;
     }
 
+    public sealed class Upscaled(PixelPass input, PixelExtent extent, UpscaleMethod method) : PixelPass {
+        public PixelPass Input { get; } = input;
+        public PixelExtent Extent { get; } = extent;
+        public UpscaleMethod Method { get; } = method;
+    }
+
     public sealed class Kernel(PixelKernel function, Seq<PixelPass> arguments, PixelExtent extent) : PixelPass {
         public PixelKernel Function { get; } = function;
         public Seq<PixelPass> Arguments { get; } = arguments;

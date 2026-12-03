@@ -341,9 +341,7 @@ internal static unsafe class Filters {
             from smoothed in Blur(target with { Source = tensor, Destination = structure }, sectors.Uniformity, WrapMode.Clamp)
             from side in IO.lift(Gaussian.Taps(sectors.Radius * double.Max(1d + sectors.Eccentricity, 1d / (1d + sectors.Eccentricity))))
             from filtered in target.Dispatch(
-                Parameters.Of(new KuwaharaSectorsParameters { Radius = (float)sectors.Radius, Sharpness = sectors.Sharpness, Eccentricity = sectors.Eccentricity }).Called(ShaderCalls.Named(sectors)) with {
-                    WorkUnits = (long)side * (side + 1) / 2,
-                },
+                Parameters.Of(ParameterMaps.Map(sectors)).Called(ShaderCalls.Named(sectors)) with { WorkUnits = (long)side * (side + 1) / 2 },
                 [target.Source, structure])
             select filtered).Bracket();
     }
@@ -374,7 +372,7 @@ internal static unsafe class Filters {
          from marked in target.Scope.Dispatch(new EdgeSeeds { Threshold = lines.Threshold }, seeds, [target.Source])
          from distanceKernel in use(() => new MPSImageEuclideanDistanceTransform(target.Scope.Encoder.Device) { SearchLimitRadius = lines.Width / 2f })
          from measured in target.Scope.Encode(distanceKernel, seeds, distances)
-         from drawn in target.Dispatch(Parameters.Of(new LinesParameters { Width = lines.Width, Floor = lines.Floor }).Called(ShaderCalls.Named(lines)), [distances, line, under])
+         from drawn in target.Dispatch(Parameters.Of(ParameterMaps.Map(lines)).Called(ShaderCalls.Named(lines)), [distances, line, under])
          select drawn).Bracket();
 
     // --- [OUTLINES]

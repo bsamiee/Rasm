@@ -489,3 +489,5 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     const float gain = metal::all(position == uint2(0)) ? 0.0F : metal::pow((metal::dot(frequency, frequency) + knee * knee) / reference, -parameters.Exponent / 4.0F);
     output.write(float4(gain, parameters.Coverage, 0.0F, 0.0F), position);
 }
+
+[[kernel]] void exposure_half(Write output [[texture(0)]], Read source [[texture(1)]], const uint2 position [[thread_position_in_grid]]) { output.write(float4(source.read(uint2(0, 0)).r), position); }

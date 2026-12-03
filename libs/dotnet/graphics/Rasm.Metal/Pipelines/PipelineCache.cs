@@ -182,7 +182,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private static Fin<IMTLFunction> Function(IMTLLibrary library, string name) =>
         Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name));
 
-    private static Fin<T> Refused<T>(T? made, NSError? error, object subject) where T : class =>
+    internal static Fin<T> Refused<T>(T? made, NSError? error, object subject) where T : class =>
         Optional(made).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));
 
     // --- [RELEASE]
@@ -236,11 +236,7 @@ internal static class ShaderCalls {
             gamutCompression: static (_, compression) => [Parameters.Of(new GamutCompressionParameters {
                 Threshold = compression.Compression.Threshold, Limit = compression.Compression.Limit, Power = compression.Compression.Power, Inverted = compression.Inverted.Flag,
             }).Called(Named(compression))],
-            primary: static (_, primary) => [Parameters.Of(new PrimaryParameters {
-                Offset = primary.Correction.Offset, Anchor = primary.Correction.Anchor, Scale = primary.Correction.Scale, Black = primary.Correction.Black, White = primary.Correction.White,
-                Power = primary.Correction.Power, Luminance = primary.Working.Luminance, Saturation = primary.Correction.Saturation, Vibrance = primary.Correction.Vibrance,
-                ClampBlack = primary.Correction.ClampBlack, ClampWhite = primary.Correction.ClampWhite,
-            }).Called(Named(primary))],
+            primary: static (_, primary) => [Parameters.Of(ParameterMaps.Map(primary.Correction) with { Luminance = primary.Working.Luminance }).Called(Named(primary))],
             tone: static (_, tone) => [Parameters.Of(bind => new ToneParameters { Style = tone.Style.Parameters, Zones = bind(Zones(tone.Zones)) }).Called(Named(tone))],
             rgbCurve: static (_, curve) => [Parameters.Of(bind => new RgbCurveParameters {
                 Style = curve.Style.Parameters, PreserveHue = curve.PreserveHue, Curves = bind(Knotted([Some(curve.Red), Some(curve.Green), Some(curve.Blue), Some(curve.Master)])),
@@ -279,12 +275,8 @@ internal static class ShaderCalls {
                 Luminance = receptor.Working.Luminance, LogMean = Read(receptor, FrameStatistic.LogMean, input, bind), LogMaximum = Read(receptor, FrameStatistic.LogMaximum, input, bind),
                 LogMinimum = Read(receptor, FrameStatistic.LogMinimum, input, bind), MeanColor = Read(receptor, FrameStatistic.MeanColor, input, bind),
             }).Called(Named(receptor))],
-            film: static (_, film) => [Parameters.Of(new FilmParameters {
-                PreExposure = film.Stock.PreExposure, PreFilter = film.Stock.PreFilter, Scale = film.Stock.Scale, Rotation = film.Stock.Rotation, Multiplier = film.Stock.Multiplier,
-                LogRange = film.Stock.LogRange, Toe = film.Stock.Toe, Shoulder = film.Stock.Shoulder, NegativeExposure = film.Stock.NegativeExposure,
-                NegativeDensity = film.Stock.NegativeDensity, Backlight = film.Stock.Backlight, PrintExposure = film.Stock.PrintExposure, PrintDensity = film.Stock.PrintDensity,
-                HasBlackPoint = film.Stock.BlackPoint.IsSome.Flag, BlackPoint = film.Stock.BlackPoint.IfNone(0f), PostFilter = film.Stock.PostFilter, Weights = film.Stock.Weights,
-                MidtoneSaturation = film.Stock.MidtoneSaturation, MidtoneWindow = film.Stock.MidtoneWindow, Extension = film.Extension, Back = film.Back,
+            film: static (_, film) => [Parameters.Of(ParameterMaps.Map(film.Stock) with {
+                HasBlackPoint = film.Stock.BlackPoint.IsSome.Flag, BlackPoint = film.Stock.BlackPoint.IfNone(0f), Extension = film.Extension, Back = film.Back,
             }).Called(Named(film))],
             sequence: static (input, sequence) => sequence.Steps.Bind(step => Color(step, input)));
 
@@ -326,10 +318,7 @@ internal static class ShaderCalls {
                 Lines = raster.Lines, Interlaced = raster.Interlaced.Flag, Count = raster.Count, Beam = raster.Beam,
                 Mask = ParameterMaps.Map(raster.Mask), Pitch = (float)raster.Pitch, Strength = raster.Strength, Depth = (float)raster.Depth,
             }).Called(Named(raster)),
-            snow: static snow => Parameters.Of(new SnowParameters {
-                Lines = snow.Lines, Length = (float)snow.Length, Amount = snow.Amount, Density = snow.Density, Hum = snow.Hum, HumPhase = (float)snow.HumPhase, Luma = snow.Luma,
-                Seed = snow.Seed.Parameters,
-            }).Called(Named(snow)),
+            snow: static snow => Parameters.Of(ParameterMaps.Map(snow)).Called(Named(snow)),
             crossColor: static cross => Parameters.Of(bind => new CrossColorParameters {
                 Lowpass = bind(new TextureBinding.Pass(cross.Lowpass)), Subcarrier = (float)cross.Standard.Subcarrier,
                 Phase = (float)double.Ieee754Remainder(cross.Standard.Cycles * (cross.Count * cross.Standard.Lines), 1d), Advance = (float)double.Ieee754Remainder(cross.Standard.Cycles, 1d),
@@ -443,12 +432,7 @@ internal static class ShaderCalls {
                 Parameters.Of(new DisplacementMapParameters { Map = state.Map, Center = displacement.Center, Field = displacement.Field.Code }).Record(Displaced(displacement.Field))),
             polar: static (state, polar) => state.Parameters.Record(Parameters.Of(new PolarMapParameters { Map = state.Map, Inverse = polar.Inverse.Flag, Center = polar.Center })),
             shaken: static (state, shaken) => state.Parameters.Record(Parameters.Of(new ShakenMapParameters {
-                Map = state.Map,
-                Shake = new PoseShakeParameters {
-                    Rate = shaken.Shake.Rate, Amplitude = shaken.Shake.Amplitude, Rotation = shaken.Shake.Rotation, Zoom = shaken.Shake.Zoom, Octaves = shaken.Shake.Octaves.Parameters,
-                    Seed = shaken.Shake.Seed.Parameters,
-                },
-                Time = shaken.Time, Motion = shaken.Motion, Placed = shaken.Placed,
+                Map = state.Map, Shake = ParameterMaps.Map(shaken.Shake), Time = shaken.Time, Motion = shaken.Motion, Placed = shaken.Placed,
             })));
 
     private static TableTexture Window(Projection lens, Func<TextureBinding, TableTexture> bind) =>
@@ -494,10 +478,7 @@ internal static class ShaderCalls {
                 diffraction: static (_, _) => None,
                 bokeh: static (owner, bokeh) => Parameters.Of(new SpreadBokehParameters { Iris = bokeh.Iris.Parameters, Fringe = (float)bokeh.Fringe, Radii = bokeh.Radii }).Called(Named(owner, bokeh))),
             surface: static surface => surface.Glass.Switch(new SurfaceParameters { Scale = surface.Scale, Time = surface.Time, Seed = surface.Seed.Parameters },
-                raindrops: static (parameters, drops) => Parameters.Of(new SurfaceRaindropsParameters {
-                    Surface = parameters, Density = drops.Density, Size = drops.Size, Variation = drops.Variation, Softness = drops.Softness, Lens = drops.Lens, Trails = drops.Trails,
-                    Direction = (float)drops.Direction.Radians, Fall = drops.Fall,
-                }),
+                raindrops: static (parameters, drops) => Parameters.Of(ParameterMaps.Map(drops) with { Surface = parameters }),
                 blocks: static (parameters, _) => Parameters.Of(parameters),
                 canvas: static (parameters, _) => Parameters.Of(parameters),
                 frosted: static (parameters, frosted) => Parameters.Of(new SurfaceFrostedParameters { Surface = parameters, Octaves = frosted.Octaves.Parameters }),
@@ -596,9 +577,7 @@ internal static class ShaderCalls {
             sigmoid: static (state, sigmoid) => Parameters.Of(new ToneCurveSigmoidParameters {
                 ToneCurve = state.ToneCurve, White = sigmoid.White, Offset = sigmoid.Offset, Exponent = sigmoid.Exponent, Skew = sigmoid.Skew, MiddleGray = Metering.MiddleGray,
             }),
-            segmented: static (state, segmented) => Parameters.Of(new ToneCurveSegmentedParameters {
-                ToneCurve = state.ToneCurve, Toe = segmented.Toe, Shoulder = segmented.Shoulder, End = segmented.End, Top = segmented.Top, Gamma = segmented.Gamma, White = segmented.White,
-            }),
+            segmented: static (state, segmented) => Parameters.Of(ParameterMaps.Map(segmented) with { ToneCurve = state.ToneCurve }),
             drago: static (state, drago) => Parameters.Of(bind => new ToneCurveDragoParameters {
                 ToneCurve = state.ToneCurve, Bias = drago.Bias, White = Leveled(drago.White, state.Input, bind), Scale = drago.Scale,
             }),

@@ -137,9 +137,6 @@ internal static unsafe class CoreImagePasses {
         from target in use(() => new CIRenderDestination(destination.Texture, scope.Buffer.RootCommandBuffer) {
             AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
         })
-        from task in use(IO.lift(() => Answered(context.StartTaskToRender(image, new CGRect(0, 0, extent.Width, extent.Height), target, CGPoint.Empty, out NSError? error), error, (extent.Width, extent.Height))))
+        from task in use(IO.lift(() => PipelineCache.Refused(context.StartTaskToRender(image, new CGRect(0, 0, extent.Width, extent.Height), target, CGPoint.Empty, out NSError? error), error, (extent.Width, extent.Height))))
         select unit;
-
-    private static Fin<T> Answered<T>(T? answer, NSError? error, object subject) where T : class =>
-        Optional(answer).ToFin(Fault.Of(MetalReason.Refused, subject, inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed)))));
 }

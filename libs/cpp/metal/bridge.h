@@ -90,4 +90,8 @@ __attribute__((nothrow)) RasmMetalStatus rasm_metal_ci_image_from_texture(void* 
 
 __attribute__((nothrow)) RasmMetalStatus rasm_metal_mps_convolution_create(void* device, uint32_t width, uint32_t height, const float* weights, size_t count, void* _Nullable* _Nonnull kernel);
 
+__attribute__((nothrow)) RasmMetalStatus rasm_metal_fx_spatial_descriptor_create(void* _Nullable* _Nonnull descriptor);
+
+__attribute__((nothrow)) RasmMetalStatus rasm_metal_fx_temporal_descriptor_create(void* _Nullable* _Nonnull descriptor);
+
 RASM_METAL_END
