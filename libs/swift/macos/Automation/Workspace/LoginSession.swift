@@ -1,7 +1,7 @@
 import AppKit
 import AsyncAlgorithms
 import Carbon.HIToolbox
-import SPI
+import CAutomation
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -1,3 +1,4 @@
+import AppKit
 package import AppleEvents
 import AsyncAlgorithms
 import CasePathsCore
@@ -122,5 +123,19 @@ extension ApplicationSession {
         }
         await mark(quitSent: false)
         return try outcome.get()
+    }
+
+    package nonisolated func quit(
+        _ mode: QuitMode,
+        dictionaries: ScriptingDictionaries,
+    ) async throws(ApplicationFailure) -> (state: InstanceState, released: ApplicationFailure?) {
+        let installation = try [.saving, .discarding].contains(mode) ? instance.application.bundleURL.map { url throws(ApplicationFailure) in try Installation(at: url) } : nil
+        let dictionary: ScriptingDictionary? = if let installation, try installation.scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
+        let pid = instance.process.pid
+        let hold = try await PermittedFrontList.shared.holding(
+            excluding: { application in application.processIdentifier == pid },
+            { () async throws(ApplicationFailure) in try await quit(mode, in: dictionary) },
+        )
+        return (try hold.value.get(), hold.released)
     }
 }

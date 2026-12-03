@@ -34,7 +34,7 @@ private let wire: [(AppleEventValue, String)] = [
     (.enumerator("javascript"), #"{"_tag":"enumerator","name":"javascript"}"#),
     (.file(URL(filePath: "/tmp/proof.pdf")), #"{"_tag":"file","url":"file:///tmp/proof.pdf"}"#),
     (.opaque(type: 0x0000_0001, data: Data("A4".utf8), value: nil), #"{"_tag":"opaque","data":"QTQ=","type":"0x00000001"}"#),
-    (.specifier(want: "page", form: .index, seld: .number(2), from: .null), #"{"_tag":"specifier","form":"index","from":null,"seld":2,"want":"page"}"#),
+    (.specifier(class: "page", form: .index, key: .number(2), container: .null), #"{"_tag":"specifier","class":"page","container":null,"form":"index","key":2}"#),
 ]
 
 private let ordinals: [(KeyForm, String, DescType, FourCharCode)] = [
@@ -82,8 +82,8 @@ struct AppleEventValueTests {
 
     @Test
     func decodesASpecifierWithoutAContainerAsOneOnTheApplication() throws {
-        let read = try JSONDecoder().decode(AppleEventValue.self, from: Data(#"{"_tag":"specifier","form":"index","seld":2,"want":"page"}"#.utf8))
-        expectNoDifference(try json(read), #"{"_tag":"specifier","form":"index","from":null,"seld":2,"want":"page"}"#)
+        let read = try JSONDecoder().decode(AppleEventValue.self, from: Data(#"{"_tag":"specifier","class":"page","form":"index","key":2}"#.utf8))
+        expectNoDifference(try json(read), #"{"_tag":"specifier","class":"page","container":null,"form":"index","key":2}"#)
     }
 
     @Test
@@ -98,7 +98,7 @@ struct AppleEventValueTests {
 
     @Test(arguments: ordinals)
     func sendsAnOrdinalAsTheKeyDataItsFormDeclaresAndReadsItBackAsItsName(form: KeyForm, text: String, type: DescType, code: FourCharCode) throws {
-        let value = AppleEventValue.specifier(want: "cpar", form: form, seld: .text(text), from: .null)
+        let value = AppleEventValue.specifier(class: "cpar", form: form, key: .text(text), container: .null)
         let specifier = try value.descriptor(as: [], in: dictionary.get())
         let data = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
         expectNoDifference(data.descriptorType, type)
@@ -108,7 +108,7 @@ struct AppleEventValueTests {
 
     @Test
     func sendsAPropertySpecifierWithThePropertyClassWhateverTheWantedName() throws {
-        let specifier = try AppleEventValue.specifier(want: "name", form: .property, seld: .type("pnam"), from: .null).descriptor(as: [], in: dictionary.get())
+        let specifier = try AppleEventValue.specifier(class: "name", form: .property, key: .type("pnam"), container: .null).descriptor(as: [], in: dictionary.get())
         expectNoDifference(specifier.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue, FourCharCode(cProperty))
     }
 

@@ -37,7 +37,7 @@ package actor ScriptingDictionaries {
                 case .some, .none:
                     Task { [cachedDefinition] in
                         await Result { () async throws(AppleEventFailure) in
-                            try ScriptingDictionary(definition: await installation.scriptingDefinition(running: processes.first?.pid, cachedDefinition: cachedDefinition(installation)))
+                            try await installation.scriptingDictionary(running: processes.first?.pid, cachedDefinition: cachedDefinition(installation))
                         }
                     }
             }
@@ -51,7 +51,7 @@ package actor ScriptingDictionaries {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation {
-    func scriptingDefinition(running: pid_t?, cachedDefinition: URL?) async throws(AppleEventFailure) -> Data {
+    func scriptingDictionary(running: pid_t?, cachedDefinition: URL?) async throws(AppleEventFailure) -> ScriptingDictionary {
         let (bundle, named) = (Bundle(url: url), executable?.lastPathComponent)
         let cache = Bundle.main.bundleIdentifier.flatMap { server in build.map { build in URL.cachesDirectory.appending(components: server, identifier, "\(build).sdef") } }
         let statics: [DefinitionSource?] = [
@@ -63,31 +63,38 @@ extension Installation {
         let live: [DefinitionSource?] = [running.map(DefinitionSource.running), cache.map(DefinitionSource.sdef), cachedDefinition.map(DefinitionSource.sdef)]
         var refusal: AppleEventFailure?
         for source in (scriptingDefinitionIsDynamic ? live + statics : statics + live).compactMap(\.self) {
-            let read: Result<Data?, AppleEventFailure> = await Result { () async throws(AppleEventFailure) -> Data? in
+            let read: Result<(dictionary: ScriptingDictionary, raw: Data?)?, AppleEventFailure> = await Result {
+                () async throws(AppleEventFailure) -> (dictionary: ScriptingDictionary, raw: Data?)? in
                 switch source {
-                    case .running(let process): return try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process))
+                    case .running(let process):
+                        let data = try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process))
+                        return (try ScriptingDictionary(definition: data), data)
                     case .sdef(let file):
                         let contents: Result<Data?, any Error> = Result { () throws -> Data? in try file.ifPresent { () throws -> Data in try Data(contentsOf: file) } }
-                        let refused: Result<Data?, AppleEventFailure> = contents.mapError { (error: any Error) -> AppleEventFailure in
+                        let data = try contents.mapError { (error: any Error) -> AppleEventFailure in
                             AppleEventFailure(subject: file.path(percentEncoded: false), reason: .foundation(error as NSError))
-                        }
-                        return try refused.get()
-                    case .scriptSuites(let bundle): return try ScriptingDictionary.definition(suites: bundle)
-                    case .aete(let resource): return try await ScriptingDictionary.definition(terminology: resource)
+                        }.get()
+                        return try data.map { data throws(AppleEventFailure) in (try ScriptingDictionary(definition: data), nil) }
+                    case .scriptSuites(let bundle):
+                        return (try ScriptingDictionary(suites: bundle), nil)
+                    case .aete(let resource):
+                        let data = try await ScriptingDictionary.definition(terminology: resource)
+                        return (try ScriptingDictionary(definition: data), nil)
                 }
             }
             switch (read, source, cache) {
                 case (.success(nil), _, _): continue
-                case (.success(let definition?), .running, .some(let cache)):
-                    do {
-                        try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try definition.write(to: cache, options: .atomic)
-                    } catch {
-                        let unwritten = AppleEventFailure(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError))
-                        caching.error("Scripting definition cache unwritten", error: unwritten)
+                case (.success(let loaded?), .running, .some(let cache)):
+                    if let raw = loaded.raw {
+                        do {
+                            try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+                            try raw.write(to: cache, options: .atomic)
+                        } catch {
+                            caching.error("cache write failed", error: AppleEventFailure(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError)))
+                        }
                     }
-                    return definition
-                case (.success(let definition?), _, _): return definition
+                    return loaded.dictionary
+                case (.success(let loaded?), _, _): return loaded.dictionary
                 case (.failure(let failure), _, _) where failure.reason.is(\.cancelled): throw failure
                 case (.failure(let failure), _, _) where failure.reason == .osa(AppleEventFailure.Status(OSStatus(resNotFound))): continue
                 case (.failure(let failure), _, _): refusal = refusal ?? failure

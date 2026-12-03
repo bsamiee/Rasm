@@ -5,7 +5,8 @@ import AsyncAlgorithms
 import CAutomation
 import CasePathsCore
 import Concurrency
-import Diagnostics
+package import Diagnostics
+package import Encoding
 import Files
 package import OrderedCollections
 package import Processes
@@ -24,6 +25,28 @@ package actor SessionRegistry {
     package struct TrackedState: Equatable, Sendable {
         package var state: InstanceState
         package let language: Locale.Language?
+    }
+
+    package struct DiagnosticsReport: Encodable, Sendable {
+        private enum CodingKeys: CodingKey {
+            case reports, samples, logs, unified, unreadable
+        }
+
+        let reports: [DiagnosticReport]
+        let samples: [URL]
+        let logs: [LogLine]
+        let unified: EncodedResult<[LogEntry]>
+        let unreadable: [any ModuleError]
+
+        package func encode(to encoder: any Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(reports, forKey: .reports)
+            try fields.encode(samples, forKey: .samples)
+            try fields.encode(logs, forKey: .logs)
+            try fields.encode(unified, forKey: .unified)
+            var failures = fields.nestedUnkeyedContainer(forKey: .unreadable)
+            for failure in unreadable { try failures.encode(failure) }
+        }
     }
 
     private enum Change: Sendable {
@@ -110,6 +133,45 @@ package actor SessionRegistry {
             for follower in following.values { follower.yield(started) }
         }
         return started
+    }
+
+    package func resolve(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> ApplicationSession {
+        await session(for: try await instance(process, matching: matching))
+    }
+
+    package func diagnostics(
+        application: (url: URL, instance: ProcessInstance?)?,
+        folders: [LogFolder],
+        since: Double?,
+        limit: Int,
+        find: String?,
+        matching: @escaping @Sendable () -> NSPredicate,
+    ) async throws(ApplicationFailure) -> DiagnosticsReport {
+        let predicate = matching()
+        let running: Instance? = if let process = application?.instance { try await instance(process, matching: matching) } else { nil }
+        let bundle: Bundle? =
+            try running == nil
+            ? application.map { application throws(ApplicationFailure) in Bundle(url: try Installation(at: application.url, matching: predicate).url) } ?? Bundle.main : nil
+        let (owns, source): ((DiagnosticReport) -> Bool, LogEntry.Source?) =
+            switch (running?.process, bundle) {
+                case (.some(let process), _): ({ report in report.isWritten(by: process) }, .process(process.pid))
+                case (.none, .some(let bundle)): ({ report in report.isWritten(by: bundle) }, bundle.executableURL.map(LogEntry.Source.executable))
+                case (.none, .none): ({ _ in false }, nil)
+            }
+        let earliest = [since.map { since in Date.now.addingTimeInterval(-since) }, running?.application.launchDate].compactMap(\.self).max()
+        let reports = DiagnosticReport.reports(since: earliest ?? .distantPast, limit: limit, where: owns)
+        let (samples, unsampled): ([URL], [ProcessFailure]) =
+            switch Result(catching: { () throws(ProcessFailure) -> [URL] in try running?.process.samples(since: earliest ?? .distantPast) ?? [] }) {
+                case .success(let found): (Array(found.prefix(limit)), [])
+                case .failure(let failure): ([], [failure])
+            }
+        let logs = LogLine.newest(in: folders, since: earliest, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
+        let unified = await Result { () async throws(any Error) -> [LogEntry] in
+            guard let source else { throw ApplicationFailure(subject: (application?.url ?? Bundle.main.bundleURL).path(percentEncoded: false), reason: .absent) }
+            return try await LogEntry.history(of: source, since: earliest, limit: limit, containing: find)
+        }
+        let unreadable: [[any ModuleError]] = [reports.failures, logs.failures, unsampled]
+        return DiagnosticsReport(reports: reports.reports, samples: samples, logs: logs.lines, unified: EncodedResult(unified), unreadable: unreadable.flatMap(\.self))
     }
 
     package func finish() async {

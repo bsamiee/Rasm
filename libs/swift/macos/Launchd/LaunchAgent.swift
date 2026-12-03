@@ -1,22 +1,40 @@
+import CAutomation
+import Configuration
 import Encoding
 import Files
 package import Foundation
+import Logging
 import Processes
-import Security
+import ServiceManagement
 import System
+import Telemetry
 import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+private struct AnyCodingKey: CodingKey {
+    let stringValue: String
+    let intValue: Int? = nil
+
+    init?(stringValue: String) { self.stringValue = stringValue }
+
+    init?(intValue _: Int) { nil }
+}
+
 package struct LaunchAgent: Sendable {
-    package enum KeepAlive: Decodable, Sendable {
+    enum KeepAlive: Decodable, Sendable {
         case demand
         case always
         case conditions
 
-        package init(from decoder: any Decoder) throws {
+        init(from decoder: any Decoder) throws {
             let value = try decoder.singleValueContainer()
-            self = try value.decodeIfMatching(Bool.self).map { kept in kept ? .always : .demand } ?? (value.decode([String: JSONValue].self).isEmpty ? .demand : .conditions)
+            if let kept = try value.decodeIfMatching(Bool.self) {
+                self = kept ? .always : .demand
+                return
+            }
+            let fields = try decoder.container(keyedBy: AnyCodingKey.self)
+            self = fields.allKeys.isEmpty ? .demand : .conditions
         }
     }
 
@@ -42,16 +60,18 @@ package struct LaunchAgent: Sendable {
 
     package let label: String
     let program: URL
-    package let plist: URL
-    package let contents: Data
-    package let keepAlive: KeepAlive
+    let plist: URL
+    let contents: Data
+    let keepAlive: KeepAlive
     package let exitTimeOut: Duration?
-    package let throttleInterval: Duration
+    let throttleInterval: Duration
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LaunchAgent {
+    private static let logger = Logger(label: String(reflecting: Self.self))
+
     init(_ plist: URL, in bundle: URL) throws(LaunchdFailure) {
         let path = plist.path(percentEncoded: false)
         let contents: Data
@@ -75,52 +95,6 @@ extension LaunchAgent {
         )
     }
 
-    private var installed: (executable: FilePath, identifier: String?)? {
-        get throws(LaunchdFailure) {
-            let subject: String = program.path(percentEncoded: false)
-            let executable: FilePath?
-            do throws(Errno) {
-                executable = try program.ifPresent { () throws(Errno) in FilePath(try program.canonical().path(percentEncoded: false)) }
-            } catch {
-                throw LaunchdFailure(subject: subject, reason: .system(error))
-            }
-            guard let executable else { return nil }
-            var code: SecStaticCode?
-            var information: CFDictionary?
-            let created: OSStatus = unsafe SecStaticCodeCreateWithPath(URL(filePath: executable.string) as CFURL, [], &code)
-            let read: OSStatus = code.map { (code: SecStaticCode) -> OSStatus in unsafe SecCodeCopySigningInformation(code, [], &information) } ?? created
-            guard read == errSecSuccess else { throw LaunchdFailure(subject: subject, reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(read)))) }
-            let fields: [CFString: CFTypeRef] = information as? [CFString: CFTypeRef] ?? [:]
-            return (executable, fields[kSecCodeInfoIdentifier] as? String)
-        }
-    }
-
-    func instances() throws(LaunchdFailure) -> [ProcessInstance] {
-        guard let identifier = try installed?.identifier else { return [] }
-        do throws(Errno) {
-            return try ProcessInstance.all(signedAs: identifier)
-        } catch {
-            throw LaunchdFailure(subject: identifier, reason: .system(error))
-        }
-    }
-
-    package func runsInstalledProgram() throws(LaunchdFailure) -> Bool {
-        guard let executable = try installed?.executable else { return false }
-        return try instances().map { instance throws(LaunchdFailure) -> Bool in
-            do throws(ProcessFailure) {
-                let running: FilePath
-                do throws(Errno) { running = try instance.executable() } catch { throw ProcessFailure(subject: instance.rawValue, reason: .system(error)) }
-                guard running == executable else { return false }
-                return try instance.runsInstalledCode()
-            } catch  where error.reason == .system(.noSuchProcess) {
-                return false
-            } catch {
-                throw LaunchdFailure(subject: label, reason: .process(error))
-            }
-        }
-        .contains(true)
-    }
-
     package static func declared(in bundle: URL) throws(LaunchdFailure) -> [Self] {
         let folder = bundle.appending(components: "Contents", "Library", "LaunchAgents", directoryHint: .isDirectory)
         let files: [URL]
@@ -132,15 +106,110 @@ extension LaunchAgent {
             .map { file throws(LaunchdFailure) in try Self(file, in: bundle) }
     }
 
-    package func terminate() async throws(LaunchdFailure) {
+    private var installed: (executable: FilePath, identifier: String?)? {
+        get throws(LaunchdFailure) {
+            let subject: String = program.path(percentEncoded: false)
+            let executable: FilePath?
+            do throws(Errno) {
+                executable = try program.ifPresent { () throws(Errno) in FilePath(try program.canonical().path(percentEncoded: false)) }
+            } catch {
+                throw LaunchdFailure(subject: subject, reason: .system(error))
+            }
+            guard let executable else { return nil }
+            var identifier: String?
+            let status = codeStaticIdentifier(at: URL(filePath: executable.string)) { found in identifier = found }
+            guard status == errSecSuccess else { throw LaunchdFailure(subject: subject, reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
+            return (executable, identifier)
+        }
+    }
+
+    private func instances() throws(LaunchdFailure) -> [ProcessInstance] {
+        guard let identifier = try installed?.identifier else { return [] }
+        do throws(Errno) {
+            return try ProcessInstance.all(signedAs: identifier)
+        } catch {
+            throw LaunchdFailure(subject: identifier, reason: .system(error))
+        }
+    }
+
+    private func runsInstalledProgram() throws(LaunchdFailure) -> Bool {
+        guard let executable = try installed?.executable else { return false }
+        for instance in try instances() {
+            do throws(Errno) {
+                guard try instance.executable() == executable else { continue }
+            } catch where error == .noSuchProcess {
+                continue
+            } catch {
+                throw LaunchdFailure(subject: label, reason: .system(error))
+            }
+            do throws(ProcessFailure) {
+                if try instance.runsInstalledCode() { return true }
+            } catch where error.reason == .system(.noSuchProcess) {
+                continue
+            } catch {
+                throw LaunchdFailure(subject: label, reason: .process(error))
+            }
+        }
+        return false
+    }
+
+    private func terminate() async throws(LaunchdFailure) {
         let running = try instances()
         for instance in running {
-            do throws(Errno) { try instance.signal(SIGTERM) } catch  where error == .noSuchProcess { continue } catch {
+            do throws(Errno) { try instance.signal(SIGTERM) } catch where error == .noSuchProcess { continue } catch {
                 throw LaunchdFailure(subject: label, reason: .system(error))
             }
         }
         await withDiscardingTaskGroup { group in
-            for instance in running { group.addTask { for await _ in instance.exits() {} } }
+            for instance in running { group.addTask { _ = await instance.exits().first { _ in true } } }
+        }
+    }
+
+    private static func currentUniqueSignature(for identity: ProgramIdentity) throws(LaunchdFailure) -> Data {
+        var unique: Data?
+        let status = codeSelfSignature { _, cdhash in unique = cdhash }
+        guard status == errSecSuccess, let unique else {
+            throw LaunchdFailure(subject: identity.identifier, reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status))))
+        }
+        return unique
+    }
+
+    @concurrent
+    package func register() async throws(LaunchdFailure) {
+        let identity = ProgramIdentity.current
+        let installed = try Self.currentUniqueSignature(for: identity)
+        let keys = (plist: ConfigKey("agents.registered.\(label).plist"), program: ConfigKey("agents.registered.\(label).program"))
+        let rewritten = identity.settings.bytes(forKey: keys.plist).map(Data.init) != contents
+        let replaced = identity.settings.bytes(forKey: keys.program).map(Data.init) != installed
+        let running = keepAlive == .always ? Result { () throws(LaunchdFailure) in try runsInstalledProgram() } : .success(true)
+        let stopped = running == .success(false)
+        let service = SMAppService.agent(plistName: plist.lastPathComponent)
+        let restarting = service.status == .enabled && keepAlive == .always && !rewritten && (replaced || stopped)
+        let metadata: Logger.Metadata = [
+            "label": "\(label, privacy: .public)", "rewritten": .stringConvertible(rewritten), "replaced": .stringConvertible(replaced),
+            "stopped": .stringConvertible(stopped), "terminated": .stringConvertible(restarting),
+        ]
+        if case .failure(let unchecked) = running { Self.logger.notice("launch_agent.check_failed", error: unchecked, metadata: metadata) }
+        if restarting {
+            Self.logger.info("launch_agent.restart", metadata: metadata)
+            try await terminate()
+            do { try await Task.sleep(for: throttleInterval) } catch { throw LaunchdFailure(subject: label, reason: .cancelled) }
+        }
+        let restarted = restarting && Result { () throws(LaunchdFailure) in try runsInstalledProgram() } == .success(true)
+        let again = service.status == .enabled && !restarted && (rewritten || replaced || stopped)
+        let registered = await Result { () async throws in
+            if again {
+                Self.logger.info("launch_agent.reregister", metadata: metadata)
+                try await service.unregister()
+            }
+            if again || [.notRegistered, .notFound].contains(service.status) { try service.register() }
+        }
+        switch (service.status, registered) {
+            case (.requiresApproval, _): throw LaunchdFailure(subject: label, reason: .awaitsLoginItemApproval)
+            case (_, .failure(let error)): throw LaunchdFailure(subject: label, reason: .foundation(error as NSError))
+            case (_, .success):
+                identity.store(contents, forKey: keys.plist)
+                identity.store(installed, forKey: keys.program)
         }
     }
 }

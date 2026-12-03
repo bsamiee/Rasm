@@ -1,12 +1,12 @@
 import AppKit
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
+import CAutomation
 package import CasePaths
 import CasePathsCore
 import Diagnostics
 package import Encoding
 import Processes
-import SPI
 import Subprocess
 import System
 
@@ -102,18 +102,17 @@ extension InstanceState.Window {
         var rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
         if options.contains(.spaces), !rows.isEmpty {
             let placed: [CGWindowID: Int] = Dictionary(rows.indices.map { index in (rows[index].number, index) }) { first, _ in first }
-            let iterator: WindowIterator? = queryWindows(mainConnection(), rows.map(\.number) as CFArray, .spaces).flatMap(WindowIterator.init)
-            for current in sequence(state: iterator, next: { (iterator: inout WindowIterator?) -> WindowIterator? in iterator?.advance() == true ? iterator : nil }) {
-                guard let index = placed[current.window] else { continue }
-                rows[index].parent = current.parent == kCGNullWindowID ? nil : current.parent
-                rows[index].spaces = Array(sequence(state: current.spaces) { (spaces: inout SpaceIterator?) -> UInt64? in spaces?.advance() == true ? spaces?.space : nil })
-                rows[index].hidden = !rows[index].onScreen && current.spaceAttributes.contains(.orderedIn)
+            wsQueryWindowSpaces(rows.map { row in NSNumber(value: row.number) }) { window, parent, orderedIn, spaces in
+                guard let index = placed[window] else { return }
+                rows[index].parent = parent == kCGNullWindowID ? nil : parent
+                rows[index].spaces = spaces.map(\.uint64Value)
+                rows[index].hidden = !rows[index].onScreen && orderedIn
             }
         }
         guard options.contains(.remote) else { return rows }
         let servers: [pid_t: pid_t] = Dictionary(
             uniqueKeysWithValues: Set(listing.map(\.owner)).compactMap { (server: pid_t) -> (pid_t, pid_t)? in
-                let responsible: pid_t = responsiblePID(server)
+                let responsible: pid_t = processResponsiblePID(server)
                 return responsible == server || responsible == -1 ? nil : (server, responsible)
             }
         )

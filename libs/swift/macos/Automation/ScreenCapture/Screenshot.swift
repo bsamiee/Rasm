@@ -9,7 +9,6 @@ package import Foundation
 import ImageIO
 import Privacy
 import Processes
-import SPI
 @unsafe @preconcurrency import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -57,6 +56,39 @@ package struct LongestSide: RawRepresentable, Decodable, Sendable {
 package struct Annotation: Decodable, Sendable {
     let frame: CGRect
     let label: String
+}
+
+package struct RecordingOptions: Decodable, Sendable {
+    package let source: CaptureSource
+    package let longestSide: LongestSide?
+    package let keyFrameLimit: KeyFrameLimit
+}
+
+package enum CaptureMode: TaggedDecoding, Sendable {
+    package enum Tag: String, Decodable, Sendable {
+        case still, recording
+    }
+
+    private enum CodingKeys: CodingKey {
+        case annotations, keyFrameLimit, duration, movie
+    }
+
+    case still(annotations: [Annotation])
+    case recording(keyFrameLimit: KeyFrameLimit, duration: Duration, movie: URL?)
+
+    package init(tag: Tag, from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self =
+            switch tag {
+                case .still: try .still(annotations: fields.decode([Annotation].self, forKey: .annotations))
+                case .recording:
+                    try .recording(
+                        keyFrameLimit: fields.decode(KeyFrameLimit.self, forKey: .keyFrameLimit),
+                        duration: .milliseconds(fields.decode(Double.self, forKey: .duration)),
+                        movie: fields.decodeIfPresent(URL.self, forKey: .movie),
+                    )
+            }
+    }
 }
 
 package struct Screenshot: Encodable, Sendable {
@@ -154,7 +186,7 @@ struct CapturePlan {
             case .composite(let filter, _, _): parts = [(filter, frame)]
             case .displays(let held, _): parts = held
             case .backingStore(let row):
-                let stored: CGImage? = (captureWindowList(mainConnection(), [row.number].span, [.ignoreGlobalClipShape, .bestResolution]) as? [CGImage])?.first
+                let stored: CGImage? = wsCaptureWindow(row.number)
                 let source: CIImage = stored.map(CIImage.init(cgImage:)) ?? CIImage.empty()
                 let peak = CIFilter.areaMaximumAlpha()
                 peak.inputImage = source
@@ -290,42 +322,7 @@ extension CGImage {
     }
 
     func drew(after first: CGImage, _ second: CGImage) -> Bool {
-        guard first.width == width, first.height == height, second.width == width, second.height == height else { return true }
-        if first.bytesPerRow == bytesPerRow, second.bytesPerRow == bytesPerRow,
-            first.bitsPerPixel == bitsPerPixel, second.bitsPerPixel == bitsPerPixel,
-            first.bitmapInfo == bitmapInfo, second.bitmapInfo == bitmapInfo,
-            let d0 = first.dataProvider?.data as Data?, let d1 = second.dataProvider?.data as Data?, let d2 = dataProvider?.data as Data?,
-            d0.count == d2.count, d1.count == d2.count
-        {
-            let (s0, s1, s2) = (d0.bytes, d1.bytes, d2.bytes)
-            let rowLength = width * (bitsPerPixel / 8)
-            for row in 0..<height {
-                let offset = row * bytesPerRow
-                for column in 0..<rowLength {
-                    let index = offset + column
-                    let b1 = s1.load(fromByteOffset: index, as: UInt8.self)
-                    if s0.load(fromByteOffset: index, as: UInt8.self) == b1, b1 != s2.load(fromByteOffset: index, as: UInt8.self) {
-                        return true
-                    }
-                }
-            }
-            return false
-        }
-        let bitmaps: [[UInt8]] = [first, second, self].map { image -> [UInt8] in
-            var bytes: [UInt8] = Array(repeating: 0, count: image.width * image.height * 4)
-            unsafe rendering.render(
-                CIImage(cgImage: image),
-                toBitmap: &bytes,
-                rowBytes: image.width * 4,
-                bounds: CGRect(x: 0, y: 0, width: image.width, height: image.height),
-                format: .RGBA8,
-                colorSpace: nil,
-            )
-            return bytes
-        }
-        let (earlier, later, after) = (bitmaps[0], bitmaps[1], bitmaps[2])
-        guard earlier.count == after.count, later.count == after.count else { return true }
-        return after.indices.contains { index in earlier[index] == later[index] && later[index] != after[index] }
+        imagesChanged(first: first, second: second, after: self)
     }
 }
 
@@ -353,7 +350,7 @@ extension ApplicationSession {
     }
 
     nonisolated func still(_ ref: Int) async throws(ApplicationFailure) -> CGImage {
-        do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Screenshot", reason: .privacy(error)) }
+        do throws(PrivacyFailure) { try Permission.screenCapture.check() } catch { throw ApplicationFailure(subject: "screenshot", reason: .privacy(error)) }
         guard let plan = try await capturePlan(.element(ref: ref), showing: []).first else { throw ApplicationFailure(subject: "window for ref \(ref)", reason: .absent) }
         return try await plan.get().capture(longestSide: nil)
     }
@@ -434,7 +431,7 @@ extension ApplicationSession {
         longestSide: LongestSide? = nil,
         annotations: [Annotation] = [],
     ) async throws(ApplicationFailure) -> [Result<Screenshot, ApplicationFailure>] {
-        do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Screenshot", reason: .privacy(error)) }
+        do throws(PrivacyFailure) { try Permission.screenCapture.check() } catch { throw ApplicationFailure(subject: "screenshot", reason: .privacy(error)) }
         async let documents: [CGWindowID: URL] = self.documents()
         let (taken, activation, restored) = try await presenting(source.ref) {
             (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, plan: CapturePlan), ApplicationFailure>] in

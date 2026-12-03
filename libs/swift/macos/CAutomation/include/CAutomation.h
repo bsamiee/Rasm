@@ -6,12 +6,21 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
+#if defined(__has_feature) && __has_feature(modules)
+@import SPI;
+#else
+#import <SPI.h>
+#endif
 
 #ifdef __cplusplus
+#include <stdbool.h>
 #include <cstdint>
 #else
+#include <stdbool.h>
 #include <stdint.h>
 #endif
+
+#include "AccessibilityConstants.h"
 
 #ifdef __cplusplus
 #define CAUTOMATION_EXTERN_C_BEGIN \
@@ -34,6 +43,11 @@ typedef struct CAAXPIDResult {
     pid_t pid;
 } CAAXPIDResult CF_SWIFT_NAME(AXPIDResult);
 
+typedef struct CAAXWindowResult {
+    AXError error;
+    CGWindowID window;
+} CAAXWindowResult CF_SWIFT_NAME(AXWindowResult);
+
 typedef struct CAAXBoolResult {
     AXError error;
     uint8_t value;
@@ -53,6 +67,26 @@ typedef struct CAAXDecodedValue {
     AXError error;
 } CAAXDecodedValue CF_SWIFT_NAME(AXDecodedValue);
 
+typedef struct CAAXElementMeta {
+    int64_t rowCount;
+    CGWindowID window;
+    AXError error;
+    AXError actionError;
+    AXError metaError;
+    int8_t settable;
+    uint8_t hasWindow;
+    uint8_t hasRowCount;
+} CAAXElementMeta CF_SWIFT_NAME(AXElementMeta);
+
+typedef struct CAKeystroke {
+    uint64_t eventFlags;
+    uint64_t leadEventFlags;
+    uint16_t keyCode;
+    uint16_t leadKeyCode;
+    uint8_t hasLead;
+    uint8_t found;
+} CAKeystroke CF_SWIFT_NAME(Keystroke);
+
 typedef struct CATypographicBounds {
     double advance;
     CGFloat ascent;
@@ -60,153 +94,50 @@ typedef struct CATypographicBounds {
     CGFloat leading;
 } CATypographicBounds CF_SWIFT_NAME(TypographicBounds);
 
+typedef struct CAWSPSNResult {
+    CGError error;
+    ProcessSerialNumber serial;
+    uint8_t found;
+} CAWSPSNResult CF_SWIFT_NAME(WSPSNResult);
+
+typedef struct CAWSPIDResult {
+    CGError error;
+    pid_t pid;
+} CAWSPIDResult CF_SWIFT_NAME(WSPIDResult);
+
+typedef struct CAWSPIDVersion {
+    CGError error;
+    pid_t pid;
+    uint32_t version;
+} CAWSPIDVersion CF_SWIFT_NAME(WSPIDVersion);
+
+typedef struct CAWSWindowHit {
+    CGError error;
+    CGPoint local;
+    CGWindowID window;
+    pid_t ownerPID;
+} CAWSWindowHit CF_SWIFT_NAME(WSWindowHit);
+
+typedef struct CAWSUnresponsive {
+    CGError error;
+    double seconds;
+    uint32_t flags;
+} CAWSUnresponsive CF_SWIFT_NAME(WSUnresponsive);
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-// --- [ATTRIBUTES]
+#define CA_AX_DECLARE(Type, Name, SwiftName, Sym) extern const Type ca_ax_##Name NS_SWIFT_NAME(SwiftName);
+CA_AX_CONSTANTS(CA_AX_DECLARE)
+#undef CA_AX_DECLARE
 
-extern const NSAccessibilityAttributeName ca_ax_value_increment_attribute NS_SWIFT_NAME(valueIncrement);
-extern const NSAccessibilityAttributeName ca_ax_selected_text_marker_range_attribute NS_SWIFT_NAME(selectedTextMarkerRange);
-extern const NSAccessibilityAttributeName ca_ax_aria_current_attribute NS_SWIFT_NAME(ariaCurrent);
-extern const NSAccessibilityAttributeName ca_ax_aria_row_count_attribute NS_SWIFT_NAME(ariaRowCount);
-extern const NSAccessibilityAttributeName ca_ax_dom_identifier_attribute NS_SWIFT_NAME(domIdentifier);
-extern const NSAccessibilityAttributeName ca_ax_invalid_attribute NS_SWIFT_NAME(invalid);
-extern const NSAccessibilityAttributeName ca_ax_loaded_attribute NS_SWIFT_NAME(loaded);
-extern const NSAccessibilityAttributeName ca_ax_loading_progress_attribute NS_SWIFT_NAME(loadingProgress);
-extern const NSAccessibilityAttributeName ca_ax_menu_item_cmd_char_attribute NS_SWIFT_NAME(menuItemCmdChar);
-extern const NSAccessibilityAttributeName ca_ax_menu_item_cmd_glyph_attribute NS_SWIFT_NAME(menuItemCmdGlyph);
-extern const NSAccessibilityAttributeName ca_ax_menu_item_cmd_modifiers_attribute NS_SWIFT_NAME(menuItemCmdModifiers);
-extern const NSAccessibilityAttributeName ca_ax_menu_item_cmd_virtual_key_attribute NS_SWIFT_NAME(menuItemCmdVirtualKey);
-extern const NSAccessibilityAttributeName ca_ax_menu_item_mark_char_attribute NS_SWIFT_NAME(menuItemMarkChar);
-extern const NSAccessibilityAttributeName ca_ax_menu_item_primary_ui_element_attribute NS_SWIFT_NAME(menuItemPrimaryUIElement);
-extern const NSAccessibilityAttributeName ca_ax_value_wraps_attribute NS_SWIFT_NAME(valueWraps);
-
-// --- [ROLES]
-
-extern const NSAccessibilityRole ca_ax_date_field_role NS_SWIFT_NAME(dateField);
-extern const NSAccessibilityRole ca_ax_time_field_role NS_SWIFT_NAME(timeField);
-
-// --- [SUBROLES]
-
-extern const NSAccessibilitySubrole ca_ax_application_alert_dialog_subrole NS_SWIFT_NAME(applicationAlertDialog);
-extern const NSAccessibilitySubrole ca_ax_application_dialog_subrole NS_SWIFT_NAME(applicationDialog);
-
-// --- [NOTIFICATIONS]
-
-extern const NSAccessibilityNotificationName ca_ax_menu_opened_notification NS_SWIFT_NAME(menuOpened);
-extern const NSAccessibilityNotificationName ca_ax_menu_closed_notification NS_SWIFT_NAME(menuClosed);
-extern const NSAccessibilityNotificationName ca_ax_menu_item_selected_notification NS_SWIFT_NAME(menuItemSelected);
-extern const NSAccessibilityNotificationName ca_ax_element_busy_changed_notification NS_SWIFT_NAME(elementBusyChanged);
-extern const NSAccessibilityNotificationName ca_ax_layout_complete_notification NS_SWIFT_NAME(layoutComplete);
-extern const NSAccessibilityNotificationName ca_ax_load_complete_notification NS_SWIFT_NAME(loadComplete);
-
-// --- [PARAMETERIZED_ATTRIBUTES]
-
-extern const NSAccessibilityParameterizedAttributeName ca_ax_text_marker_range_for_ui_element_parameterized_attribute NS_SWIFT_NAME(textMarkerRangeForUIElement);
-extern const NSAccessibilityParameterizedAttributeName ca_ax_index_for_text_marker_parameterized_attribute NS_SWIFT_NAME(indexForTextMarker);
-extern const NSAccessibilityParameterizedAttributeName ca_ax_text_marker_for_index_parameterized_attribute NS_SWIFT_NAME(textMarkerForIndex);
+extern const CGEventType ca_appkit_defined_event_type CF_SWIFT_NAME(appKitDefinedEventType);
+extern const AXMenuItemModifiers ca_function_modifier CF_SWIFT_NAME(functionModifier);
 
 CAUTOMATION_EXTERN_C_END
 
-NS_ASSUME_NONNULL_BEGIN
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-// --- [ACCESSIBILITY]
-
-NS_SWIFT_SENDABLE
-NS_SWIFT_NAME(AXNamesResult)
-@interface CAAXNamesResult : NSObject
-@property (nonatomic, readonly, copy) NSArray<NSString*>* names;
-@property (nonatomic, readonly) AXError error;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-NS_SWIFT_SENDABLE
-NS_SWIFT_NAME(AXTextResult)
-@interface CAAXTextResult : NSObject
-@property (nonatomic, readonly, copy, nullable) NSString* text;
-@property (nonatomic, readonly) AXError error;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-NS_SWIFT_NAME(AXObjectResult)
-@interface CAAXObjectResult : NSObject
-@property (nonatomic, readonly, nullable) id value;
-@property (nonatomic, readonly) AXError error;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-NS_SWIFT_NAME(AXValuesResult)
-@interface CAAXValuesResult : NSObject
-@property (nonatomic, readonly, copy) NSArray<id>* values;
-@property (nonatomic, readonly) AXError error;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-NS_SWIFT_NAME(AXAttributeBatch)
-@interface CAAXAttributeBatch : NSObject
-@property (nonatomic, readonly, copy) NSArray<NSAccessibilityAttributeName>* attributes;
-@property (nonatomic, readonly, copy) NSArray<id>* values;
-@property (nonatomic, readonly) AXError error;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-NS_SWIFT_NAME(AXElementResult)
-@interface CAAXElementResult : NSObject
-@property (nonatomic, readonly, nullable) AXUIElementRef element;
-@property (nonatomic, readonly) AXError error;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-// --- [KEYBOARD]
-
-NS_SWIFT_SENDABLE
-NS_SWIFT_NAME(KeystrokeMapping)
-@interface CAKeystrokeMapping : NSObject
-@property (nonatomic, readonly, copy) NSString* text;
-@property (nonatomic, readonly) uint64_t eventFlags;
-@property (nonatomic, readonly) uint64_t leadEventFlags;
-@property (nonatomic, readonly) uint16_t keyCode;
-@property (nonatomic, readonly) uint16_t leadKeyCode;
-@property (nonatomic, readonly) BOOL hasLeadStroke;
-@property (nonatomic, readonly) BOOL requiresCommand;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-NS_SWIFT_SENDABLE
-NS_SWIFT_NAME(SymbolicHotKey)
-@interface CASymbolicHotKey : NSObject
-@property (nonatomic, readonly) int32_t keyCode;
-@property (nonatomic, readonly) uint32_t modifiers;
-@property (nonatomic, readonly) BOOL enabled;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-NS_SWIFT_SENDABLE
-NS_SWIFT_NAME(SymbolicHotKeysResult)
-@interface CASymbolicHotKeysResult : NSObject
-@property (nonatomic, readonly, copy) NSArray<CASymbolicHotKey*>* hotKeys;
-@property (nonatomic, readonly) OSStatus status;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-// --- [DISPLAY]
-
-NS_SWIFT_NAME(StandardCursor)
-@interface CAStandardCursor : NSObject
-@property (nonatomic, readonly, copy) NSString* name;
-@property (nonatomic, readonly) NSCursor* cursor;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
-NS_SWIFT_NAME(AttributedRun)
-@interface CAAttributedRun : NSObject
-@property (nonatomic, readonly) NSRange range;
-@property (nonatomic, readonly, copy) NSDictionary<NSAttributedStringKey, id>* attributes;
-- (instancetype)init NS_UNAVAILABLE;
-@end
-
 // --- [SERVICES] ------------------------------------------------------------------------
+
+NS_ASSUME_NONNULL_BEGIN
 
 NS_SWIFT_SENDABLE
 NS_SWIFT_NAME(AXNotificationObserver)
@@ -222,13 +153,15 @@ NS_SWIFT_NAME(AXNotificationObserver)
 @end
 
 NS_SWIFT_SENDABLE
-NS_SWIFT_NAME(CKeyboardLayout)
-@interface CAKeyboardLayout : NSObject
-@property (nonatomic, readonly, copy, nullable) NSString* sourceID;
-@property (nonatomic, readonly, copy) NSArray<CAKeystrokeMapping*>* mappings;
-+ (nullable NSString*)currentSourceID;
-+ (instancetype)currentForKeyboardType:(uint32_t)keyboard_type;
+NS_SWIFT_NAME(WindowObserver)
+@interface CAWindowObserver : NSObject
+@property (nonatomic, readonly) CGError status;
+- (instancetype)initWithNotifications:(NSArray<NSNumber*>*)notifications
+                              handler:(void (^NS_SWIFT_SENDABLE)(SLSWindowNotification type, CGWindowID window, pid_t owner, uint64_t space, uint8_t hasWindow, uint8_t hasOwner, uint8_t hasSpace))handler
+    NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
+- (CGError)requestWindows:(NSArray<NSNumber*>*)windows;
+- (void)invalidate;
 @end
 
 NS_ASSUME_NONNULL_END
@@ -240,20 +173,35 @@ CAUTOMATION_EXTERN_C_BEGIN
 // --- [ACCESSIBILITY]
 
 __attribute__((nothrow)) CAAXPIDResult ca_ax_pid(AXUIElementRef element) CF_SWIFT_NAME(axPID(of:));
+__attribute__((nothrow)) CAAXPIDResult ca_ax_actual_pid(AXUIElementRef element) CF_SWIFT_NAME(axActualPID(of:));
+__attribute__((nothrow)) CAAXWindowResult ca_ax_window_number(AXUIElementRef element) CF_SWIFT_NAME(axWindowNumber(of:));
 __attribute__((nothrow)) CAAXBoolResult ca_ax_is_attribute_settable(AXUIElementRef element, NSAccessibilityAttributeName attribute) NS_SWIFT_NAME(axIsAttributeSettable(_:attribute:));
 __attribute__((nothrow)) CAAXCountResult ca_ax_attribute_value_count(AXUIElementRef element, NSAccessibilityAttributeName attribute) NS_SWIFT_NAME(axAttributeValueCount(_:attribute:));
-__attribute__((nothrow)) CAAXAttributeBatch* ca_ax_copy_all_attributes(AXUIElementRef element, NSArray<NSAccessibilityAttributeName>* excluded) NS_SWIFT_NAME(axAllAttributes(of:excluding:));
-__attribute__((nothrow)) CAAXValuesResult* ca_ax_copy_multiple_attribute_values(AXUIElementRef element, NSArray<NSAccessibilityAttributeName>* attributes, AXCopyMultipleAttributeOptions options)
-    NS_SWIFT_NAME(axAttributeValues(of:attributes:options:));
-__attribute__((nothrow)) CAAXObjectResult* ca_ax_copy_attribute_value(AXUIElementRef element, NSAccessibilityAttributeName attribute) NS_SWIFT_NAME(axAttributeValue(of:attribute:));
-__attribute__((nothrow)) CAAXValuesResult* ca_ax_copy_attribute_values(AXUIElementRef element, NSAccessibilityAttributeName attribute, int64_t index, int64_t max_values)
-    NS_SWIFT_NAME(axAttributeValues(of:attribute:index:maxValues:));
-__attribute__((nothrow)) CAAXNamesResult* ca_ax_copy_action_names(AXUIElementRef element) NS_SWIFT_NAME(axActionNames(of:));
-__attribute__((nothrow)) CAAXTextResult* ca_ax_copy_action_description(AXUIElementRef element, NSAccessibilityActionName action) NS_SWIFT_NAME(axActionDescription(of:action:));
-__attribute__((nothrow)) CAAXNamesResult* ca_ax_copy_parameterized_attribute_names(AXUIElementRef element) NS_SWIFT_NAME(axParameterizedAttributeNames(of:));
-__attribute__((nothrow)) CAAXObjectResult* ca_ax_copy_parameterized_attribute_value(AXUIElementRef element, NSAccessibilityParameterizedAttributeName attribute, id parameter)
-    NS_SWIFT_NAME(axParameterizedAttributeValue(of:attribute:parameter:));
-__attribute__((nothrow)) CAAXElementResult* ca_ax_copy_element_at_position(AXUIElementRef element, float pos_x, float pos_y) NS_SWIFT_NAME(axElementAtPosition(of:x:y:));
+__attribute__((nothrow)) CAAXElementMeta ca_ax_read_element(AXUIElementRef element,
+                                                            void (CF_NOESCAPE ^on_attribute)(NSAccessibilityAttributeName name, id value),
+                                                            void (CF_NOESCAPE ^on_action)(NSAccessibilityActionName action, NSString* _Nullable description),
+                                                            bool (CF_NOESCAPE ^needs_description)(NSAccessibilityActionName action))
+    NS_SWIFT_NAME(axReadElement(_:onAttribute:onAction:needsDescription:));
+__attribute__((nothrow)) AXError ca_ax_copy_attribute_value(AXUIElementRef element, NSAccessibilityAttributeName attribute, void (CF_NOESCAPE ^handler)(id _Nullable value))
+    NS_SWIFT_NAME(axCopyAttribute(_:attribute:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_multiple_attribute_values(AXUIElementRef element,
+                                                                      NSArray<NSAccessibilityAttributeName>* attributes,
+                                                                      AXCopyMultipleAttributeOptions options,
+                                                                      void (CF_NOESCAPE ^handler)(NSArray<id>* values)) NS_SWIFT_NAME(axCopyAttributes(_:attributes:options:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_attribute_values(AXUIElementRef element,
+                                                             NSAccessibilityAttributeName attribute,
+                                                             int64_t index,
+                                                             int64_t max_values,
+                                                             void (CF_NOESCAPE ^handler)(NSArray<id>* values)) NS_SWIFT_NAME(axCopyAttributeValues(_:attribute:index:maxValues:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_action_names(AXUIElementRef element, void (CF_NOESCAPE ^handler)(NSArray<NSString*>* names)) NS_SWIFT_NAME(axCopyActionNames(_:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_parameterized_attribute_names(AXUIElementRef element, void (CF_NOESCAPE ^handler)(NSArray<NSString*>* names))
+    NS_SWIFT_NAME(axCopyParameterizedAttributeNames(_:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_parameterized_attribute_value(AXUIElementRef element,
+                                                                          NSAccessibilityParameterizedAttributeName attribute,
+                                                                          id parameter,
+                                                                          void (CF_NOESCAPE ^handler)(id _Nullable value)) NS_SWIFT_NAME(axCopyParameterizedAttribute(_:attribute:parameter:handler:));
+__attribute__((nothrow)) AXError ca_ax_copy_element_at_position(AXUIElementRef element, float pos_x, float pos_y, void (CF_NOESCAPE ^handler)(AXUIElementRef _Nullable found))
+    NS_SWIFT_NAME(axElementAtPosition(_:x:y:handler:));
 
 // --- [VALUES]
 
@@ -268,12 +216,52 @@ __attribute__((nothrow)) CGColorRef _Nullable ca_cast_cg_color(id value) CF_RETU
 __attribute__((nothrow)) AXTextMarkerRangeRef _Nullable ca_cast_ax_text_marker_range(id value) CF_RETURNS_RETAINED CF_SWIFT_NAME(castAXTextMarkerRange(_:));
 __attribute__((nothrow)) AXTextMarkerRef _Nullable ca_cast_ax_text_marker(id value) CF_RETURNS_RETAINED CF_SWIFT_NAME(castAXTextMarker(_:));
 
-// --- [INPUT_AND_DISPLAY]
+// --- [KEYBOARD]
 
-__attribute__((nothrow)) CASymbolicHotKeysResult* ca_copy_symbolic_hot_keys(void) NS_SWIFT_NAME(copySymbolicHotKeys());
-__attribute__((nothrow)) NSArray<CAStandardCursor*>* ca_standard_cursors(void) NS_SWIFT_NAME(standardCursors());
+__attribute__((nothrow)) void ca_keyboard_refresh(uint32_t keyboard_type) CF_SWIFT_NAME(keyboardRefresh(type:));
+__attribute__((nothrow)) CAKeystroke ca_keyboard_lookup(uint32_t keyboard_type, NSString* text, bool command_held) NS_SWIFT_NAME(keyboardLookup(type:text:command:));
+__attribute__((nothrow)) void ca_keyboard_set_unicode(CGEventRef event, NSString* text) NS_SWIFT_NAME(keyboardSetUnicode(_:text:));
+__attribute__((nothrow)) OSStatus ca_enumerate_symbolic_hot_keys(void (CF_NOESCAPE ^visitor)(int32_t key_code, uint32_t modifiers)) NS_SWIFT_NAME(enumerateSymbolicHotKeys(_:));
+
+// --- [WINDOW_SERVER]
+
+__attribute__((nothrow)) CAWSPSNResult ca_ws_find_psn(pid_t pid) CF_SWIFT_NAME(wsFindPSN(pid:));
+__attribute__((nothrow)) CAWSPSNResult ca_ws_front_psn(void) CF_SWIFT_NAME(wsFrontPSN());
+__attribute__((nothrow)) CAWSPSNResult ca_ws_key_focus_psn(void) CF_SWIFT_NAME(wsKeyFocusPSN());
+__attribute__((nothrow)) CAWSPIDResult ca_ws_psn_pid(ProcessSerialNumber serial) CF_SWIFT_NAME(wsPID(of:));
+__attribute__((nothrow)) CAWSPIDVersion ca_ws_psn_pid_version(ProcessSerialNumber serial) CF_SWIFT_NAME(wsPIDAndVersion(of:));
+__attribute__((nothrow)) CAWSWindowHit ca_ws_find_window(CGPoint screen) CF_SWIFT_NAME(wsFindWindow(at:));
+__attribute__((nothrow)) CGError ca_ws_post_event_to_psn(CGEventRef event, ProcessSerialNumber serial) CF_SWIFT_NAME(wsPostEvent(_:to:));
+__attribute__((nothrow)) bool ca_ws_authenticate_event(CGEventRef event, pid_t pid, uint32_t version) CF_SWIFT_NAME(wsAuthenticateEvent(_:pid:version:));
+__attribute__((nothrow)) CAWSUnresponsive ca_ws_unresponsive_status(ProcessSerialNumber serial) CF_SWIFT_NAME(wsUnresponsiveStatus(of:));
+__attribute__((nothrow)) void ca_ws_set_window_location(CGEventRef event, CGPoint location) CF_SWIFT_NAME(wsSetWindowLocation(_:_:));
+__attribute__((nothrow)) CGImageRef _Nullable ca_ws_capture_window(CGWindowID window) CF_RETURNS_RETAINED CF_SWIFT_NAME(wsCaptureWindow(_:));
+__attribute__((nothrow)) void ca_ws_query_window_spaces(NSArray<NSNumber*>* windows, void (CF_NOESCAPE ^visitor)(CGWindowID window, CGWindowID parent, bool ordered_in, NSArray<NSNumber*>* spaces))
+    NS_SWIFT_NAME(wsQueryWindowSpaces(_:visitor:));
+__attribute__((nothrow)) int64_t ca_ws_permitted_front_count(void) CF_SWIFT_NAME(wsPermittedFrontCount());
+__attribute__((nothrow)) CGError ca_ws_permitted_front_add(ProcessSerialNumber serial) CF_SWIFT_NAME(wsPermittedFrontAdd(_:));
+__attribute__((nothrow)) CGError ca_ws_permitted_front_remove(ProcessSerialNumber serial) CF_SWIFT_NAME(wsPermittedFrontRemove(_:));
+
+// --- [DISPLAY]
+
+__attribute__((nothrow)) bool ca_resolve_cursor(NSArray<NSNumber*>* windows,
+                                                void (CF_NOESCAPE ^on_system)(NSString* name),
+                                                void (CF_NOESCAPE ^on_custom)(NSString* digest_base64, CGPoint hot_spot, CGSize size))
+    NS_SWIFT_NAME(resolveCursor(windows:onSystem:onCustom:));
+__attribute__((nothrow)) bool ca_images_changed(CGImageRef first, CGImageRef second, CGImageRef after) CF_SWIFT_NAME(imagesChanged(first:second:after:));
 __attribute__((nothrow)) CGDirectDisplayID ca_display_for_rect(CGRect rect) CF_SWIFT_NAME(displayForRect(_:));
 __attribute__((nothrow)) CATypographicBounds ca_line_typographic_bounds(CTLineRef line) CF_SWIFT_NAME(typographicBounds(of:));
-__attribute__((nothrow)) NSArray<CAAttributedRun*>* ca_attributed_runs(NSAttributedString* string) NS_SWIFT_NAME(attributedRuns(of:));
+__attribute__((nothrow)) void ca_enumerate_attributed_runs(NSAttributedString* string, void (CF_NOESCAPE ^visitor)(NSRange range, NSDictionary<NSAttributedStringKey, id>* attributes))
+    NS_SWIFT_NAME(enumerateAttributedRuns(of:visitor:));
+
+// --- [SECURITY]
+
+__attribute__((nothrow)) OSStatus ca_code_self_signature(void (CF_NOESCAPE ^visitor)(NSData* requirement, NSData* unique)) NS_SWIFT_NAME(codeSelfSignature(_:));
+__attribute__((nothrow)) OSStatus ca_code_static_identifier(NSURL* url, void (CF_NOESCAPE ^visitor)(NSString* _Nullable identifier)) NS_SWIFT_NAME(codeStaticIdentifier(at:visitor:));
+__attribute__((nothrow)) int32_t ca_process_disclaim_and_exec(NSString* executable, NSArray<NSString*>* arguments) NS_SWIFT_NAME(processDisclaimAndExec(executable:arguments:));
+__attribute__((nothrow)) pid_t ca_process_responsible_pid(pid_t pid) CF_SWIFT_NAME(processResponsiblePID(_:));
+__attribute__((nothrow)) NSString* _Nullable ca_process_name(pid_t pid) NS_SWIFT_NAME(processName(of:));
+__attribute__((nothrow)) bool ca_privacy_accessibility_trusted(bool prompt) CF_SWIFT_NAME(privacyAccessibilityTrusted(prompt:));
+__attribute__((nothrow)) OSStatus ca_osa_copy_scripting_definition(NSURL* url, void (CF_NOESCAPE ^visitor)(NSData* _Nullable data)) NS_SWIFT_NAME(osaCopyScriptingDefinition(at:visitor:));
 
 CAUTOMATION_EXTERN_C_END

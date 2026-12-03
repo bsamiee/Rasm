@@ -1,4 +1,4 @@
-import AppKit
+import CAutomation
 import Carbon.OpenScripting
 import CoreServices
 import Encoding
@@ -11,23 +11,38 @@ let appleEventQueue: DispatchQueue = .init(label: "AppleEvents", attributes: .co
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+private func isUnconsented(_ code: OSStatus) -> Bool {
+    code == OSStatus(errAEEventNotPermitted) || code == OSStatus(errAEEventWouldRequireUserConsent)
+}
+
+private func isUndelivered(_ code: OSStatus) -> Bool {
+    code == OSStatus(procNotFound) || code == OSStatus(errAETargetAddressNotPermitted)
+}
+
+private func isUnanswered(_ code: OSStatus) -> Bool {
+    code == OSStatus(errAEWaitCanceled) || code == OSStatus(errAETimeout) || code == OSStatus(connectionInvalid)
+}
+
 extension NSAppleEventDescriptor {
     package static let replyDeadline: Duration = .seconds(120)
+
+    private func failureSubject() -> String {
+        let code = (UInt64(eventClass) << 32 | UInt64(eventID)).codeString
+        let address = attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
+        let pid: pid_t? = address.flatMap { address in
+            address.descriptorType == DescType(typeKernelProcessID) && address.data.count == MemoryLayout<pid_t>.size ? address.data.bytes.load(fromByteOffset: 0, as: pid_t.self) : nil
+        }
+        let target = pid.flatMap(processName(of:))
+        return target.map { name in "\(code) (\(name))" } ?? code
+    }
 
     package static func send<Value: Sendable>(
         _ event: sending NSAppleEventDescriptor,
         within deadline: Duration?,
+        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil,
         reading: @escaping @Sendable (NSAppleEventDescriptor) -> Value,
     ) async throws(AppleEventFailure) -> Value {
-        let undelivered: Set<OSStatus> = [OSStatus(procNotFound), OSStatus(errAETargetAddressNotPermitted)]
-        let unconsented: Set<OSStatus> = [OSStatus(errAEEventNotPermitted), OSStatus(errAEEventWouldRequireUserConsent)]
-        let unanswered: Set<OSStatus> = [OSStatus(errAEWaitCanceled), OSStatus(errAETimeout), OSStatus(connectionInvalid)]
-        let address = event.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
-        let process: pid_t? = address.flatMap { address in
-            address.descriptorType == DescType(typeKernelProcessID) && address.data.count == MemoryLayout<pid_t>.size ? address.data.bytes.load(fromByteOffset: 0, as: pid_t.self) : nil
-        }
-        let application = process.flatMap { process in NSRunningApplication(processIdentifier: process)?.localizedName } ?? "its target application"
-        let subject = "Apple event \((UInt64(event.eventClass) << 32 | UInt64(event.eventID)).sdef) to \(application)"
+        let eventCode = (UInt64(event.eventClass) << 32 | UInt64(event.eventID)).codeString
         let (replies, answer) = AsyncStream<Result<Value, AppleEventFailure>>.makeStream()
         Task(executorPreference: appleEventQueue) { [event] in
             let options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))]
@@ -41,35 +56,29 @@ extension NSAppleEventDescriptor {
                 thrown = OSStatus(truncatingIfNeeded: (error as NSError).code)
             }
             let status = thrown ?? reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr
-            let decided: OSStatus =
-                if unconsented.contains(status) {
-                    await event.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))?.consent(to: event.eventClass, event.eventID, asking: false) ?? status
+            if status == noErr {
+                answer.yield(.success(reading(reply?.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())))
+            } else {
+                let subject = event.failureSubject()
+                let reason: AppleEventFailure.Reason
+                if isUnconsented(status) {
+                    let decided = await event.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))?.consent(to: event.eventClass, event.eventID, asking: false) ?? status
+                    let consent = AppleEventFailure.Status(decided == OSStatus(errAEEventWouldRequireUserConsent) ? decided : status)
+                    reason = .unconsented(consent, settings: Permission.automationSettingsURI)
+                } else if isUndelivered(status) {
+                    reason = .undelivered(AppleEventFailure.Status(status))
+                } else if thrown != nil, isUnanswered(status) {
+                    reason = .unanswered(AppleEventFailure.Status(status))
                 } else {
-                    status
+                    let message = (reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue
+                    let offending = formatOffending.flatMap { format in reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap(format) }
+                    reason = .replied(AppleEventFailure.Status(status), message: message, offending: offending)
                 }
-            let message = (reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue
-            let offending: String? = reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap { object in reading(object) as? AppleEventValue }.map { value in
-                switch Result(catching: { try JSONEncoder.jsonLines.encode(value) }) {
-                    case .success(let data): String(decoding: data, as: UTF8.self)
-                    case .failure(let error): "unreadable, \(error.localizedDescription)"
-                }
+                answer.yield(.failure(AppleEventFailure(subject: subject, reason: reason)))
             }
-            answer.yield(
-                Result { () throws(AppleEventFailure) in
-                    switch (thrown, status) {
-                        case (_, let code) where unconsented.contains(code):
-                            let consent = AppleEventFailure.Status(decided == OSStatus(errAEEventWouldRequireUserConsent) ? decided : code)
-                            throw AppleEventFailure(subject: subject, reason: .unconsented(consent, settings: PrivacyPane.automation.settings))
-                        case (_, let code) where undelivered.contains(code): throw AppleEventFailure(subject: subject, reason: .undelivered(AppleEventFailure.Status(code)))
-                        case (.some, let code) where unanswered.contains(code): throw AppleEventFailure(subject: subject, reason: .unanswered(AppleEventFailure.Status(code)))
-                        case (_, let code) where code != noErr: throw AppleEventFailure(subject: subject, reason: .replied(AppleEventFailure.Status(code), message: message, offending: offending))
-                        default: return reading(reply?.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
-                    }
-                }
-            )
             answer.finish()
         }
-        return try (await replies.first { _ in true } ?? .failure(AppleEventFailure(subject: subject, reason: .cancelled))).get()
+        return try (await replies.first { _ in true } ?? .failure(AppleEventFailure(subject: eventCode, reason: .cancelled))).get()
     }
 
     @concurrent

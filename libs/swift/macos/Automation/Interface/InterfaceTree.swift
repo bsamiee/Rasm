@@ -7,7 +7,6 @@ import Encoding
 import Foundation
 import OrderedCollections
 import RegexBuilder
-import SPI
 import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------

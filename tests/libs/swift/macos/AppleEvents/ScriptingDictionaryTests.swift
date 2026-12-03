@@ -84,7 +84,7 @@ private struct Row: Decodable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func desiredClass(_ value: AppleEventValue, in dictionary: ScriptingDictionary) throws -> String? {
-    try value.descriptor(as: [], in: dictionary).forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue.sdef
+    try value.descriptor(as: [], in: dictionary).forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue.codeString
 }
 
 private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictionary) -> [String] {
@@ -117,32 +117,32 @@ struct ScriptingDictionaryTests {
 
     @Test
     func resolvesClassesByPluralAndSynonym() throws {
-        let document = AppleEventValue.specifier(want: "documents", form: .index, seld: .number(1), from: .null)
+        let document = AppleEventValue.specifier(class: "documents", form: .index, key: .number(1), container: .null)
         expectNoDifference(try desiredClass(document, in: dictionary), "docu")
-        expectNoDifference(try desiredClass(.specifier(want: "page list", form: .index, seld: .number(1), from: document), in: dictionary), "Fpag")
-        expectNoDifference(try desiredClass(.specifier(want: "spread", form: .index, seld: .number(1), from: document), in: dictionary), "Fspr")
-        expectNoDifference(try AppleEventValue.type("file document").descriptor(as: [], in: dictionary).typeCodeValue.sdef, "docu")
-        expectNoDifference(try desiredClass(.specifier(want: "file documents", form: .index, seld: .number(1), from: .null), in: dictionary), "docu")
+        expectNoDifference(try desiredClass(.specifier(class: "page list", form: .index, key: .number(1), container: document), in: dictionary), "Fpag")
+        expectNoDifference(try desiredClass(.specifier(class: "spread", form: .index, key: .number(1), container: document), in: dictionary), "Fspr")
+        expectNoDifference(try AppleEventValue.type("file document").descriptor(as: [], in: dictionary).typeCodeValue.codeString, "docu")
+        expectNoDifference(try desiredClass(.specifier(class: "file documents", form: .index, key: .number(1), container: .null), in: dictionary), "docu")
     }
 
     @Test
     func listsContainerElementsFirstAmongCandidates() {
-        let document = AppleEventValue.specifier(want: "documents", form: .index, seld: .number(1), from: .null)
-        let listed = candidates(.specifier(want: "pages", form: .index, seld: .number(1), from: document), in: dictionary)
+        let document = AppleEventValue.specifier(class: "documents", form: .index, key: .number(1), container: .null)
+        let listed = candidates(.specifier(class: "pages", form: .index, key: .number(1), container: document), in: dictionary)
         expectNoDifference(listed.first, "page")
         expectNoDifference(listed.contains("spread"), false)
     }
 
     @Test
     func readsPropertiesBySynonym() throws {
-        expectNoDifference(try AppleEventValue.type("pages total").descriptor(as: [], in: dictionary).typeCodeValue.sdef, "Fpgc")
-        let decoded = AppleEventValue(NSAppleEventDescriptor(typeCode: try #require(FourCharCode(sdef: "Fmod"))), in: dictionary)
+        expectNoDifference(try AppleEventValue.type("pages total").descriptor(as: [], in: dictionary).typeCodeValue.codeString, "Fpgc")
+        let decoded = AppleEventValue(NSAppleEventDescriptor(typeCode: try #require(FourCharCode(codeString: "Fmod"))), in: dictionary)
         expectNoDifference(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(decoded)), .object(["_tag": .string("type"), "name": .string("modified")]))
     }
 
     @Test
     func readsAContentsElementAsTheContentsPropertyWhereItStatesNoNameOrCode() throws {
-        expectNoDifference(try AppleEventValue.type("contents").descriptor(as: [], in: dictionary).typeCodeValue.sdef, "pcnt")
+        expectNoDifference(try AppleEventValue.type("contents").descriptor(as: [], in: dictionary).typeCodeValue.codeString, "pcnt")
     }
 
     @Test
@@ -155,15 +155,15 @@ struct ScriptingDictionaryTests {
 
     @Test(arguments: spellings)
     func readsEachCodeSpellingTheScriptingDefinitionAllows(text: String, code: FourCharCode?) {
-        expectNoDifference(FourCharCode(sdef: text), code)
-        expectNoDifference(code.map(\.sdef).flatMap(FourCharCode.init(sdef:)), code)
+        expectNoDifference(FourCharCode(codeString: text), code)
+        expectNoDifference(code.map(\.codeString).flatMap(FourCharCode.init(codeString:)), code)
     }
 
     @Test
     func resolvesTextAgainstEveryEnumerationTypingTheParameter() throws {
         let types: Set<String> = ["script language", "save options"]
         expectNoDifference(try AppleEventValue.text("yes").descriptor(as: types, in: dictionary).enumCodeValue, FourCharCode(kAEYes))
-        expectNoDifference(try AppleEventValue.text("uxpscript").descriptor(as: types, in: dictionary).enumCodeValue, try #require(FourCharCode(sdef: "USLg")))
+        expectNoDifference(try AppleEventValue.text("uxpscript").descriptor(as: types, in: dictionary).enumCodeValue, try #require(FourCharCode(codeString: "USLg")))
         expectNoDifference(try AppleEventValue.text("yes").descriptor(as: ["script language"], in: dictionary).descriptorType, DescType(typeUnicodeText))
     }
 }

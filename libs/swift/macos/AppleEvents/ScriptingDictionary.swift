@@ -1,11 +1,46 @@
 import AppKit
+import CAutomation
 import Carbon.OpenScripting
 import CasePathsCore
 package import CoreServices
 package import Encoding
 package import Foundation
 import OrderedCollections
-import SPI
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let getScriptingDefinitionEvent = AEEventID(0x6773_6466)
+
+private let cocoaNumberCodes: [String: DescType] = [
+    "NSNumber": DescType(typeSInt32), "NSNumber<Bool>": DescType(typeBoolean), "NSNumber<Short>": DescType(typeSInt16), "NSNumber<Int>": DescType(typeSInt32),
+    "NSNumber<Long>": DescType(typeSInt32), "NSNumber<UnsignedInt>": DescType(typeUInt32), "NSNumber<UnsignedLong>": DescType(typeUInt32),
+    "NSNumber<LongLong>": DescType(typeSInt64), "NSNumber<Float>": DescType(typeIEEE32BitFloatingPoint), "NSNumber<Double>": DescType(typeIEEE64BitFloatingPoint),
+    "NSNumber<TypeCode>": DescType(typeType), "NSString<FilePath>": DescType(typeAlias),
+]
+
+private let cachedSystemTypes: (byCode: [FourCharCode: String], cocoa: [String: String]) = {
+    let compatibility: [FourCharCode: String] =
+        Bundle(identifier: "com.apple.openscripting")?.url(forResource: "Compatibility", withExtension: "sdef")
+        .flatMap { url in try? Data(contentsOf: url) }
+        .flatMap { data in try? ScriptingDictionary(definition: data) }
+        .map { dictionary in dictionary.types.byCode.compactMapValues { terms in terms.first?.name } } ?? [:]
+    let intrinsics: [String: String] =
+        Bundle(for: NSScriptSuiteRegistry.self).url(forResource: "Intrinsics", withExtension: "sdef")
+        .flatMap { url in try? Data(contentsOf: url) }
+        .flatMap { data in try? XMLDocument(data: data) }
+        .map { document in
+            let rows: [(cocoa: String, name: String)] = (document.rootElement()?.elements(forName: "suite") ?? []).flatMap { suite in
+                suite.elements(forName: "value-type").compactMap { type in
+                    switch (type.elements(forName: "cocoa").first?.attribute(forName: "class")?.stringValue, type.attribute(forName: "name")?.stringValue) {
+                        case (.some(let cocoa), .some(let name)): (cocoa: cocoa, name: name)
+                        default: nil
+                    }
+                }
+            }
+            return Dictionary(grouping: rows, by: \.cocoa).compactMapValues { matches in matches.count == 1 ? matches.first?.name : nil }
+        } ?? [:]
+    return (compatibility, intrinsics)
+}()
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,33 +62,16 @@ package final class ScriptingDictionary: Encodable, Sendable {
         case directParameter = "direct-parameter"
         case synonym
         case type
-        case cocoa
     }
 
     enum Attribute: String {
-        case name
-        case code
-        case type
-        case list
-        case hidden
-        case plural
-        case inherits
-        case extends
-        case `class`
-
+        case name, code, type, list, hidden, plural, inherits, extends
         static let yes = "yes"
     }
 
     enum Primitive: String {
-        case any
-        case alias
-        case date
-        case file
+        case any, alias, date, file, integer, specifier, text, type
         case fileSpecification = "file specification"
-        case integer
-        case specifier
-        case text
-        case type
     }
 
     package struct Term: Encodable, Hashable, Sendable {
@@ -75,14 +93,12 @@ package final class ScriptingDictionary: Encodable, Sendable {
 
         var acceptsText: Bool { !primitives.isDisjoint(with: [.text, .any]) }
 
-        private enum Key: CodingKey {
-            case name, code
-        }
+        private enum Key: CodingKey { case name, code }
 
         package func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: Key.self)
             try fields.encode(name, forKey: .name)
-            try fields.encode(code.sdef, forKey: .code)
+            try fields.encode(code.codeString, forKey: .code)
         }
     }
 
@@ -94,7 +110,7 @@ package final class ScriptingDictionary: Encodable, Sendable {
             package var description: String {
                 switch self {
                     case .name(let name): name
-                    case .code(let code): code.sdef
+                    case .code(let code): code.codeString
                 }
             }
         }
@@ -116,21 +132,19 @@ package final class ScriptingDictionary: Encodable, Sendable {
         var synonyms: [String] = []
         var hidden = false
 
-        private enum Key: CodingKey {
-            case name, code, parameters, types, list, enumerators
-        }
+        private enum Key: CodingKey { case name, code, parameters, types, list, enumerators }
 
         var code: UInt64 { UInt64(eventClass) << 32 | UInt64(eventID) }
 
         package func encode(to encoder: any Encoder) throws {
             var row = encoder.container(keyedBy: Key.self)
             try row.encode(name, forKey: .name)
-            try row.encode(code.sdef, forKey: .code)
+            try row.encode(code.codeString, forKey: .code)
             var listed = row.nestedUnkeyedContainer(forKey: .parameters)
             for parameter in parameters {
                 var fields = listed.nestedContainer(keyedBy: Key.self)
                 try fields.encode(parameter.name, forKey: .name)
-                try fields.encode(parameter.code.sdef, forKey: .code)
+                try fields.encode(parameter.code.codeString, forKey: .code)
                 try fields.encode(parameter.types.sorted(), forKey: .types)
                 try fields.encode(parameter.list, forKey: .list)
                 try fields.encode(parameter.members, forKey: .enumerators)
@@ -145,10 +159,10 @@ package final class ScriptingDictionary: Encodable, Sendable {
         let visibleNames: [String]
 
         init(_ terms: [Term]) {
-            let aliased: [(name: String, term: Term)] = terms.flatMap { term in term.synonyms.map { name in (name: name, term: term) } }
-            let recoded: [(code: FourCharCode, term: Term)] = terms.flatMap { term in term.codes.map { code in (code: code, term: term) } }
-            let synonyms: OrderedDictionary<String, [Term]> = OrderedDictionary(grouping: aliased, by: \.name).mapValues { pairs in pairs.map(\.term) }
-            let codes: [FourCharCode: [Term]] = Dictionary(grouping: recoded, by: \.code).mapValues { pairs in pairs.map(\.term) }
+            let aliased: [(String, Term)] = terms.flatMap { term in term.synonyms.map { name in (name, term) } }
+            let recoded: [(FourCharCode, Term)] = terms.flatMap { term in term.codes.map { code in (code, term) } }
+            let synonyms = OrderedDictionary(grouping: aliased, by: \.0).mapValues { pairs in pairs.map(\.1) }
+            let codes = Dictionary(grouping: recoded, by: \.0).mapValues { pairs in pairs.map(\.1) }
             self.terms = terms
             byName = OrderedDictionary(grouping: terms, by: \.name).merging(synonyms) { primary, _ in primary }
             byCode = Dictionary(grouping: terms, by: \.code).merging(codes) { primary, _ in primary }
@@ -156,9 +170,31 @@ package final class ScriptingDictionary: Encodable, Sendable {
         }
     }
 
-    private enum Key: CodingKey {
-        case script, open
+    fileprivate struct DeclaredClass {
+        let name: String
+        let code: FourCharCode
+        let inherits: String?
+        let plural: String?
+        let synonyms: [(name: String, plural: String?)]
+        let codes: [FourCharCode]
+        let hidden: Bool
+        let properties: [Term]
+        let elements: [String]
     }
+
+    fileprivate struct Declarations {
+        var suites: [Term] = []
+        var commands: [Command] = []
+        var classes: [DeclaredClass] = []
+        var extensions: [String: (properties: [Term], elements: [String])] = [:]
+        var recordTypes: [Term] = []
+        var valueTypes: [Term] = []
+        var enumerations: [Term] = []
+        var enumerated: [String: [Term]] = [:]
+        var allProperties: [Term] = []
+    }
+
+    private enum Key: CodingKey { case script, open }
 
     package let commands: [Command]
     let script: Command?
@@ -170,125 +206,72 @@ package final class ScriptingDictionary: Encodable, Sendable {
     let enumerators: Scope
     let enumerations: [String: Scope]
 
-    package init(definition data: Data) throws(AppleEventFailure) {
-        let document = try Result { try XMLDocument(data: data, options: .documentXInclude) }
-            .mapError { error in AppleEventFailure(subject: "scripting definition XML", reason: .foundation(error as NSError)) }.get()
-        let elements: [XMLElement] = (document.rootElement()?.elements(forName: Kind.suite.rawValue) ?? []).flatMap { (suite: XMLElement) -> [XMLElement] in
-            [suite] + (suite.children ?? []).compactMap { child in child as? XMLElement }
-        }
-        let kinds: [Kind?: [XMLElement]] = Dictionary(grouping: elements) { element in element.name.flatMap(Kind.init(rawValue:)) }
-        let classes: [String?: [XMLElement]] = Dictionary(grouping: kinds[.class, default: []]) { element in element[.name] }
-        let extensions: [String?: [XMLElement]] = Dictionary(grouping: kinds[.classExtension, default: []]) { element in element[.extends] }
-        func lineage(of element: XMLElement) -> [XMLElement] {
-            let ancestors = sequence(state: (found: OrderedDictionary(uniqueKeysWithValues: [(ObjectIdentifier(element), element)]), next: 0)) {
-                (walk: inout (found: OrderedDictionary<ObjectIdentifier, XMLElement>, next: Int)) -> XMLElement? in
-                guard walk.next < walk.found.count else { return nil }
-                let ancestor = walk.found.values[walk.next]
-                walk.found.merge((ancestor[.inherits].flatMap { name in classes[name] } ?? []).map { parent in (ObjectIdentifier(parent), parent) }) { kept, _ in kept }
-                walk.next += 1
-                return ancestor
+    private init(_ parsed: Declarations) {
+        let commands = OrderedSet(parsed.commands).elements
+        let scripting = commands.filter { command in command.parameters.contains { term in term.isDirect && term.acceptsText } }
+        let classesByName = Dictionary(grouping: parsed.classes, by: \.name)
+        func lineage(of cls: DeclaredClass) -> [DeclaredClass] {
+            var visited: Set<String> = [cls.name]
+            var queue: [DeclaredClass] = [cls]
+            var index = 0
+            while index < queue.count {
+                if let parentName = queue[index].inherits, let parents = classesByName[parentName] {
+                    for parent in parents where visited.insert(parent.name).inserted { queue.append(parent) }
+                }
+                index += 1
             }
-            return ancestors.flatMap { (ancestor: XMLElement) -> [XMLElement] in [ancestor] + (ancestor[.name].flatMap { name in extensions[name] } ?? []) }
+            return queue
         }
-        func declaredType(_ element: XMLElement) -> (types: Set<String>, list: Bool) {
-            let declared = [element] + element.elements(forName: Kind.type.rawValue)
-            return (Set(declared.compactMap { type in type[.type] }), declared.contains { type in type[.list] == Attribute.yes })
-        }
-        func term(_ element: XMLElement, _ type: (types: Set<String>, list: Bool), members: [Term], elements contained: [String] = []) -> Term? {
-            let kind = element.name.flatMap(Kind.init(rawValue:))
-            let identity: (name: String, code: FourCharCode)? =
-                switch (element[.name], element[.code].flatMap(FourCharCode.init(sdef:)), kind) {
-                    case (.some(let name), .some(let code), _): (name, code)
-                    case (let name, let code, .contents): (name ?? Kind.contents.rawValue, code ?? FourCharCode(pContents))
-                    default: nil
-                }
-            let pluralizes: Bool =
-                switch kind {
-                    case .class, .recordType, .valueType: true
-                    default: false
-                }
-            let synonyms = element.elements(forName: Kind.synonym.rawValue)
-            let named: [(name: String, plural: String?)] = synonyms.compactMap { synonym in synonym[.name].map { name in (name: name, plural: synonym[.plural]) } }
-            return identity.map { identity in
-                let plurals: [String] = ([(name: identity.name, plural: element[.plural])] + named).compactMap { (term: (name: String, plural: String?)) -> String? in
-                    pluralizes ? term.plural ?? term.name + "s" : term.plural
-                }
+        let classTerms: [Term] = OrderedSet(
+            parsed.classes.map { cls in
+                let ancestors = lineage(of: cls)
+                let props = OrderedSet(ancestors.flatMap { ancestor in ancestor.properties + (parsed.extensions[ancestor.name]?.properties ?? []) }).elements
+                let elems = ancestors.flatMap { ancestor in ancestor.elements + (parsed.extensions[ancestor.name]?.elements ?? []) }
+                let plurals: [String] = ([(name: cls.name, plural: cls.plural)] + cls.synonyms).map { entry in entry.plural ?? entry.name + "s" }
                 return Term(
-                    name: identity.name,
-                    code: identity.code,
-                    types: type.types,
-                    list: type.list,
-                    members: members,
-                    synonyms: named.map(\.name) + plurals,
-                    codes: synonyms.compactMap { synonym in synonym[.code].flatMap(FourCharCode.init(sdef:)) },
-                    hidden: element[.hidden] == Attribute.yes,
-                    elements: contained,
+                    name: cls.name,
+                    code: cls.code,
+                    types: [],
+                    list: false,
+                    members: props,
+                    synonyms: cls.synonyms.map(\.name) + plurals,
+                    codes: cls.codes,
+                    hidden: cls.hidden,
+                    elements: elems,
                 )
             }
-        }
-        let enumerations = kinds[.enumeration, default: []]
-        let enumerators: [ObjectIdentifier: [Term]] = Dictionary(
-            uniqueKeysWithValues: enumerations.map { enumeration in
-                (ObjectIdentifier(enumeration), enumeration.elements(forName: Kind.enumerator.rawValue).compactMap { enumerator in term(enumerator, ([], false), members: []) })
-            }
-        )
-        let enumerated: [String: [Term]] = Dictionary(
-            enumerations.compactMap { enumeration in enumeration[.name].map { name in (name, enumerators[ObjectIdentifier(enumeration)] ?? []) } }
-        ) { first, next in OrderedSet(first + next).elements }
-        func typed(_ element: XMLElement) -> Term? {
-            let type = declaredType(element)
-            return term(element, type, members: OrderedSet(type.types.sorted().flatMap { type in enumerated[type] ?? [] }).elements)
-        }
-        let properties: [(ObjectIdentifier, [Term])] = elements.map { element in
-            (ObjectIdentifier(element), (element.elements(forName: Kind.property.rawValue) + element.elements(forName: Kind.contents.rawValue)).compactMap(typed))
-        }
-        let owned: [ObjectIdentifier: [Term]] = enumerators.merging(properties) { enumerators, _ in enumerators }
-        let commands = OrderedSet(
-            kinds[.command, default: []].compactMap { element in
-                switch (element[.name], element[.code].flatMap(UInt64.init(sdef:))) {
-                    case (.some(let name), .some(let code)):
-                        Command(
-                            name: name,
-                            eventClass: AEEventClass(truncatingIfNeeded: code >> 32),
-                            eventID: AEEventID(truncatingIfNeeded: code),
-                            parameters: OrderedSet(element.elements(forName: Kind.parameter.rawValue).compactMap(typed)).elements
-                                + element.elements(forName: Kind.directParameter.rawValue).map { parameter in Term.direct(declaredType(parameter)) },
-                            synonyms: element.elements(forName: Kind.synonym.rawValue).compactMap { synonym in synonym[.name] },
-                            hidden: element[.hidden] == Attribute.yes,
-                        )
-                    default: nil
-                }
-            }
         ).elements
-        let scripting = commands.filter { command in command.parameters.contains { term in term.isDirect && term.acceptsText } }
-        script =
-            scripting.first { command in command.parameters.contains { term in !term.isDirect && term.list && term.acceptsText } }
-            ?? scripting.first { command in command.eventID == AEEventID(kAEDoScript) }
-        let declared: OrderedDictionary<Kind, [Term]> = OrderedDictionary(
-            uniqueKeysWithValues: [Kind.suite, .class, .recordType, .valueType, .enumeration].map { kind in
-                let terms = kinds[kind, default: []].compactMap { element in
-                    let declaring = kind == .class ? lineage(of: element) : [element]
-                    return term(
-                        element,
-                        declaredType(element),
-                        members: OrderedSet(declaring.flatMap { declared in owned[ObjectIdentifier(declared)] ?? [] }).elements,
-                        elements: declaring.flatMap { declared in declared.elements(forName: Kind.element.rawValue) }.compactMap { contained in contained[.type] },
-                    )
-                }
-                return (kind, OrderedSet(terms).elements)
-            }
-        )
+        let declared: OrderedDictionary<Kind, [Term]> = [
+            .suite: OrderedSet(parsed.suites).elements,
+            .class: classTerms,
+            .recordType: OrderedSet(parsed.recordTypes).elements,
+            .valueType: OrderedSet(parsed.valueTypes).elements,
+            .enumeration: OrderedSet(parsed.enumerations).elements,
+        ]
         let declaredTypes = [Kind.class, .recordType, .valueType].flatMap { kind in declared[kind, default: []] }
-        let coded: [FourCharCode: [Term]] = Dictionary(grouping: declaredTypes, by: \.code)
+        let coded = Dictionary(grouping: declaredTypes, by: \.code)
         let types = Scope(declaredTypes)
         self.commands = commands
+        self.script =
+            scripting.first { command in command.parameters.contains { term in !term.isDirect && term.list && term.acceptsText } }
+            ?? scripting.first { command in command.eventID == AEEventID(kAEDoScript) }
         declarations = declared
         self.types = types
         members = coded.mapValues { terms in Scope(terms.flatMap(\.members)) }
         contained = coded.mapValues { terms in Scope(terms.flatMap(\.elements).flatMap { name in types.byName[name] ?? [] }) }
-        self.properties = Scope(OrderedSet(properties.flatMap(\.1)).elements)
+        self.properties = Scope(OrderedSet(parsed.allProperties).elements)
         self.enumerators = Scope(declared[.enumeration, default: []].flatMap(\.members))
-        self.enumerations = enumerated.mapValues(Scope.init)
+        self.enumerations = parsed.enumerated.mapValues(Scope.init)
+    }
+
+    package convenience init(definition data: Data) throws(AppleEventFailure) {
+        let document = try Result { try XMLDocument(data: data, options: .documentXInclude) }
+            .mapError { error in AppleEventFailure(subject: "scripting definition XML", reason: .foundation(error as NSError)) }.get()
+        self.init(Self.parseSdef(document))
+    }
+
+    package convenience init(suites bundle: Bundle) throws(AppleEventFailure) {
+        self.init(try Self.parseSuites(bundle))
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -368,6 +351,258 @@ private struct ScriptTerminology: Decodable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ScriptingDictionary {
+    // --- [PARSING]
+
+    private static func parseSdef(_ document: XMLDocument) -> Declarations {
+        let suiteElements: [XMLElement] = document.rootElement()?.elements(forName: Kind.suite.rawValue) ?? []
+        var elements: [XMLElement] = []
+        for suite in suiteElements {
+            elements.append(suite)
+            for child in suite.children ?? [] {
+                if let element = child as? XMLElement { elements.append(element) }
+            }
+        }
+        let kinds = Dictionary(grouping: elements) { element in element.name.flatMap(Kind.init(rawValue:)) }
+        func declaredType(_ element: XMLElement) -> (types: Set<String>, list: Bool) {
+            let declared = [element] + element.elements(forName: Kind.type.rawValue)
+            return (Set(declared.compactMap { type in type[.type] }), declared.contains { type in type[.list] == Attribute.yes })
+        }
+        func makeTerm(_ element: XMLElement, _ type: (types: Set<String>, list: Bool), members: [Term]) -> Term? {
+            let kind = element.name.flatMap(Kind.init(rawValue:))
+            let identity: (name: String, code: FourCharCode)? =
+                switch (element[.name], element[.code].flatMap(FourCharCode.init(codeString:)), kind) {
+                    case (.some(let name), .some(let code), _): (name, code)
+                    case (let name, let code, .contents): (name ?? Kind.contents.rawValue, code ?? FourCharCode(pContents))
+                    default: nil
+                }
+            let pluralizes = kind == .recordType || kind == .valueType
+            let synonyms = element.elements(forName: Kind.synonym.rawValue)
+            let named = synonyms.compactMap { synonym in synonym[.name].map { name in (name: name, plural: synonym[.plural]) } }
+            return identity.map { identity in
+                let plurals = ([(name: identity.name, plural: element[.plural])] + named).compactMap { entry in pluralizes ? entry.plural ?? entry.name + "s" : entry.plural }
+                return Term(
+                    name: identity.name,
+                    code: identity.code,
+                    types: type.types,
+                    list: type.list,
+                    members: members,
+                    synonyms: named.map(\.name) + plurals,
+                    codes: synonyms.compactMap { synonym in synonym[.code].flatMap(FourCharCode.init(codeString:)) },
+                    hidden: element[.hidden] == Attribute.yes,
+                )
+            }
+        }
+        var parsed = Declarations()
+        for enumeration in kinds[.enumeration, default: []] {
+            let items = enumeration.elements(forName: Kind.enumerator.rawValue).compactMap { item in makeTerm(item, ([], false), members: []) }
+            if let name = enumeration[.name] { parsed.enumerated[name] = OrderedSet((parsed.enumerated[name] ?? []) + items).elements }
+            if let term = makeTerm(enumeration, declaredType(enumeration), members: items) { parsed.enumerations.append(term) }
+        }
+        func typed(_ element: XMLElement) -> Term? {
+            let type = declaredType(element)
+            return makeTerm(element, type, members: OrderedSet(type.types.sorted().flatMap { type in parsed.enumerated[type] ?? [] }).elements)
+        }
+        func properties(of element: XMLElement) -> [Term] {
+            let props = (element.elements(forName: Kind.property.rawValue) + element.elements(forName: Kind.contents.rawValue)).compactMap(typed)
+            parsed.allProperties.append(contentsOf: props)
+            return props
+        }
+        parsed.suites = kinds[.suite, default: []].compactMap { suite in makeTerm(suite, ([], false), members: []) }
+        parsed.recordTypes = kinds[.recordType, default: []].compactMap { record in makeTerm(record, declaredType(record), members: properties(of: record)) }
+        parsed.valueTypes = kinds[.valueType, default: []].compactMap { value in makeTerm(value, declaredType(value), members: properties(of: value)) }
+        for ext in kinds[.classExtension, default: []] {
+            guard let target = ext[.extends] else { continue }
+            var existing = parsed.extensions[target] ?? ([], [])
+            existing.properties.append(contentsOf: properties(of: ext))
+            existing.elements.append(contentsOf: ext.elements(forName: Kind.element.rawValue).compactMap { elem in elem[.type] })
+            parsed.extensions[target] = existing
+        }
+        parsed.classes = kinds[.class, default: []].compactMap { element in
+            guard let name = element[.name], let code = element[.code].flatMap(FourCharCode.init(codeString:)) else { return nil }
+            let synonyms = element.elements(forName: Kind.synonym.rawValue)
+            return DeclaredClass(
+                name: name,
+                code: code,
+                inherits: element[.inherits],
+                plural: element[.plural],
+                synonyms: synonyms.compactMap { synonym in synonym[.name].map { name in (name, synonym[.plural]) } },
+                codes: synonyms.compactMap { synonym in synonym[.code].flatMap(FourCharCode.init(codeString:)) },
+                hidden: element[.hidden] == Attribute.yes,
+                properties: properties(of: element),
+                elements: element.elements(forName: Kind.element.rawValue).compactMap { elem in elem[.type] },
+            )
+        }
+        parsed.commands = kinds[.command, default: []].compactMap { element in
+            guard let name = element[.name], let code = element[.code].flatMap(UInt64.init(codeString:)) else { return nil }
+            return Command(
+                name: name,
+                eventClass: AEEventClass(truncatingIfNeeded: code >> 32),
+                eventID: AEEventID(truncatingIfNeeded: code),
+                parameters: OrderedSet(element.elements(forName: Kind.parameter.rawValue).compactMap(typed)).elements
+                    + element.elements(forName: Kind.directParameter.rawValue).map { parameter in Term.direct(declaredType(parameter)) },
+                synonyms: element.elements(forName: Kind.synonym.rawValue).compactMap { synonym in synonym[.name] },
+                hidden: element[.hidden] == Attribute.yes,
+            )
+        }
+        return parsed
+    }
+
+    private static func parseSuites(_ bundle: Bundle) throws(AppleEventFailure) -> Declarations {
+        let foundation = Bundle(for: NSScriptSuiteRegistry.self)
+        func decodePlist<Value: Decodable>(_ file: URL, as type: Value.Type) throws(AppleEventFailure) -> Value {
+            do { return try PropertyListDecoder().decode(type, from: Data(contentsOf: file)) } catch {
+                throw AppleEventFailure(subject: file.path(percentEncoded: false), reason: .foundation(error as NSError))
+            }
+        }
+        func entries<Value>(_ table: [String: Value]?) -> [(key: String, value: Value)] { (table ?? [:]).sorted { left, right in left.key < right.key } }
+        var suites: [(name: String, declared: ScriptSuite, terms: ScriptTerminology?)] = []
+        for owner in [foundation, Bundle(for: NSApplication.self), bundle] {
+            let files = (owner.urls(forResourcesWithExtension: "scriptSuite", subdirectory: nil) ?? []).sorted { left, right in left.lastPathComponent < right.lastPathComponent }
+            for file in files {
+                let stem = file.deletingPathExtension().lastPathComponent
+                let declared = try decodePlist(file, as: ScriptSuite.self)
+                let terms: ScriptTerminology? =
+                    if let url = owner.url(forResource: stem, withExtension: "scriptTerminology") {
+                        try decodePlist(url, as: ScriptTerminology.self)
+                    } else {
+                        nil
+                    }
+                suites.append((declared.name ?? stem, declared, terms))
+            }
+        }
+        var classNames: [String: String] = [:]
+        var classCodes: [String: String] = [:]
+        var codeNames: [String: String] = [:]
+        var enumCodes: [String: String] = [:]
+        var valueTypes: [String: FourCharCode] = [:]
+        for suite in suites {
+            for (key, cocoa) in entries(suite.declared.classes) {
+                let name = suite.terms?.classes?[key]?.name ?? key
+                for lookup in [suite.name + "." + key, key] {
+                    if classNames[lookup] == nil { classNames[lookup] = name }
+                    if let code = cocoa.appleEventCode, classCodes[lookup] == nil { classCodes[lookup] = code }
+                }
+                if let code = cocoa.appleEventCode, codeNames[code] == nil { codeNames[code] = name }
+            }
+            for (code, _) in entries(suite.declared.synonyms) {
+                if codeNames[code] == nil { codeNames[code] = suite.terms?.synonyms?[code]?.name ?? code }
+            }
+            for (key, cocoa) in entries(suite.declared.enumerations) {
+                let code = cocoa.appleEventCode ?? key
+                for lookup in [suite.name + "." + key, key] where enumCodes[lookup] == nil { enumCodes[lookup] = code }
+            }
+            for (cocoa, rawCode) in entries(suite.declared.valueTypes) {
+                if let code = FourCharCode(codeString: rawCode), valueTypes[cocoa] == nil { valueTypes[cocoa] = code }
+            }
+        }
+        let spelling = /(?<base>[\w.]+)(?:<(?<tag>[\w.]+)>)?/
+        func resolved(_ cocoa: String?) -> (type: String, list: Bool) {
+            let parts = cocoa.flatMap { text in text.wholeMatch(of: spelling) }
+            let base = parts.map { match in String(match.output.base) }
+            let tag = parts?.output.tag.map(String.init)
+            let numbered = cocoa.flatMap { text in cocoaNumberCodes[text] }.flatMap { code in cachedSystemTypes.byCode[code] }
+            let tagged = tag.flatMap { tag in enumCodes[tag] ?? valueTypes[tag].flatMap { code in cachedSystemTypes.byCode[code] } }
+            let classed = base.flatMap { base in classNames[base] ?? cachedSystemTypes.cocoa[base] }
+            return (numbered ?? tagged ?? classed ?? Primitive.any.rawValue, base == "NSArray")
+        }
+        var parsed = Declarations()
+        for (_, declared, terms) in suites {
+            for (key, cocoa) in entries(declared.enumerations) {
+                let items: [Term] = entries(cocoa.enumerators).compactMap { item, code in
+                    FourCharCode(codeString: code).map { code in Term(name: terms?.enumerations?[key]?[item]?.name ?? item, code: code, types: [], list: false, members: []) }
+                }
+                let enumName = cocoa.appleEventCode ?? key
+                parsed.enumerated[enumName] = OrderedSet((parsed.enumerated[enumName] ?? []) + items).elements
+                if let code = cocoa.appleEventCode.flatMap(FourCharCode.init(codeString:)) {
+                    parsed.enumerations.append(Term(name: enumName, code: code, types: [], list: false, members: items))
+                }
+            }
+        }
+        func makeTyped(name: String, code: FourCharCode, cocoa: String?, hidden: Bool = false) -> Term {
+            let (type, list) = resolved(cocoa)
+            return Term(name: name, code: code, types: [type], list: list, members: parsed.enumerated[type] ?? [], hidden: hidden)
+        }
+        for (suiteName, declared, terms) in suites {
+            if let code = declared.appleEventCode.flatMap(FourCharCode.init(codeString:)) {
+                parsed.suites.append(Term(name: terms?.name ?? suiteName, code: code, types: [], list: false, members: [], hidden: terms == nil))
+            }
+            for (key, cocoa) in entries(declared.classes) {
+                let named = terms?.classes?[key]
+                var props: [Term] = []
+                for (keys, termMap) in [(cocoa.attributes, named?.attributes), (cocoa.toOneRelationships, named?.toOneRelationships)] {
+                    for (propKey, propDecl) in entries(keys) {
+                        guard let code = propDecl.appleEventCode.flatMap(FourCharCode.init(codeString:)) else { continue }
+                        let term = termMap?[propKey]
+                        props.append(makeTyped(name: term?.name ?? propKey, code: code, cocoa: propDecl.type, hidden: term == nil))
+                    }
+                }
+                parsed.allProperties.append(contentsOf: props)
+                let elems = entries(cocoa.toManyRelationships).map { _, rel in rel.appleEventCode.flatMap { code in codeNames[code] } ?? resolved(rel.type).type }
+                let inheritedCode = cocoa.superclass.flatMap { superclass in classCodes[superclass] }
+                let inherited = cocoa.superclass.flatMap { superclass in classNames[superclass] }
+                if (cocoa.appleEventCode == nil || cocoa.appleEventCode == inheritedCode), let extended = inherited {
+                    var existing = parsed.extensions[extended] ?? ([], [])
+                    existing.properties.append(contentsOf: props)
+                    existing.elements.append(contentsOf: elems)
+                    parsed.extensions[extended] = existing
+                } else if let code = cocoa.appleEventCode.flatMap(FourCharCode.init(codeString:)) {
+                    parsed.classes.append(
+                        DeclaredClass(
+                            name: named?.name ?? key,
+                            code: code,
+                            inherits: inherited,
+                            plural: named?.pluralName,
+                            synonyms: [],
+                            codes: [],
+                            hidden: named == nil,
+                            properties: props,
+                            elements: elems,
+                        )
+                    )
+                }
+            }
+            for (codeString, synonym) in entries(declared.synonyms) {
+                guard let code = FourCharCode(codeString: codeString) else { continue }
+                let named = terms?.synonyms?[codeString]
+                parsed.classes.append(
+                    DeclaredClass(
+                        name: named?.name ?? codeString,
+                        code: code,
+                        inherits: classNames[synonym],
+                        plural: named?.pluralName,
+                        synonyms: [],
+                        codes: [],
+                        hidden: named == nil,
+                        properties: [],
+                        elements: [],
+                    )
+                )
+            }
+            for (key, cocoa) in entries(declared.commands) {
+                let codeString = [cocoa.appleEventClassCode, cocoa.appleEventCode].compactMap(\.self).joined()
+                guard let code = UInt64(codeString: codeString) else { continue }
+                let named = terms?.commands?[key]
+                let direct: [Term] = cocoa.unnamedArgument.map { arg in
+                    let (type, list) = resolved(arg.type)
+                    return [Term.direct(([type], list))]
+                } ?? []
+                let params: [Term] = entries(cocoa.arguments).compactMap { argKey, argDecl in
+                    argDecl.appleEventCode.flatMap(FourCharCode.init(codeString:)).map { code in makeTyped(name: named?.arguments?[argKey]?.name ?? argKey, code: code, cocoa: argDecl.type) }
+                }
+                parsed.commands.append(
+                    Command(
+                        name: named?.name ?? key,
+                        eventClass: AEEventClass(truncatingIfNeeded: code >> 32),
+                        eventID: AEEventID(truncatingIfNeeded: code),
+                        parameters: OrderedSet(params).elements + direct,
+                        hidden: named == nil,
+                    )
+                )
+            }
+        }
+        return parsed
+    }
+
     // --- [DEFINITIONS]
 
     package static func definition(of target: sending NSAppleEventDescriptor) async throws(AppleEventFailure) -> Data {
@@ -388,159 +623,29 @@ extension ScriptingDictionary {
         do {
             folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: files.temporaryDirectory, create: true)
         } catch {
-            throw AppleEventFailure(subject: "scratch folder for \(subject)", reason: .foundation(error as NSError))
+            throw AppleEventFailure(subject: subject, reason: .foundation(error as NSError))
         }
         let bundle = folder.appending(component: resource.deletingPathExtension().lastPathComponent)
         let staged = Result { () throws(any Error) in
             try files.createDirectory(at: bundle.appending(component: "Resources"), withIntermediateDirectories: true)
             try files.copyItem(at: resource, to: bundle.appending(components: "Resources", resource.lastPathComponent))
         }
-        let (status, definition): (OSStatus, CFData?) =
+        let (status, definition): (OSStatus, Data?) =
             switch staged {
                 case .success:
                     await withTaskExecutorPreference(appleEventQueue) {
-                        var definition: Unmanaged<CFData>?
-                        return (unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, 0, &definition), unsafe definition?.takeRetainedValue())
+                        var copied: Data?
+                        let code = osaCopyScriptingDefinition(at: bundle) { data in copied = data }
+                        return (code, copied)
                     }
                 case .failure: (noErr, nil)
             }
         switch (staged, Result { () throws(any Error) in try files.removeItem(at: folder) }) {
-            case (.failure(let error), _), (.success, .failure(let error)): throw AppleEventFailure(subject: "staged copy of \(subject)", reason: .foundation(error as NSError))
+            case (.failure(let error), _), (.success, .failure(let error)): throw AppleEventFailure(subject: subject, reason: .foundation(error as NSError))
             case (.success, .success): break
         }
         guard status == noErr, let definition else { throw AppleEventFailure(subject: subject, reason: .osa(AppleEventFailure.Status(status))) }
-        return definition as Data
-    }
-
-    package static func definition(suites bundle: Bundle) throws(AppleEventFailure) -> Data {
-        let foundation = Bundle(for: NSScriptSuiteRegistry.self)
-        func read<Value>(_ file: URL?, named name: String, _ decode: (Data) throws -> Value) throws(AppleEventFailure) -> Value {
-            do {
-                guard let file else { throw CocoaError(.fileReadNoSuchFile) }
-                return try decode(Data(contentsOf: file))
-            } catch {
-                throw AppleEventFailure(subject: file?.path(percentEncoded: false) ?? name, reason: .foundation(error as NSError))
-            }
-        }
-        func entries<Value>(_ table: [String: Value]?) -> [(key: String, value: Value)] { (table ?? [:]).sorted { left, right in left.key < right.key } }
-        func node(_ kind: Kind, _ attributes: KeyValuePairs<Attribute, String?>, _ children: [XMLElement] = []) -> XMLElement {
-            let element = XMLElement(name: kind.rawValue)
-            element.attributes = attributes.compactMap { attribute, value in value.flatMap { value in XMLNode.attribute(withName: attribute.rawValue, stringValue: value) as? XMLNode } }
-            element.setChildren(children)
-            return element
-        }
-        let suites: [(name: String, declared: ScriptSuite, terms: ScriptTerminology?)] = try [foundation, Bundle(for: NSApplication.self), bundle].map { bundle throws(AppleEventFailure) in
-            try (bundle.urls(forResourcesWithExtension: "scriptSuite", subdirectory: nil) ?? []).sorted { left, right in left.lastPathComponent < right.lastPathComponent }.map {
-                file throws(AppleEventFailure) in
-                let stem = file.deletingPathExtension().lastPathComponent
-                let declared = try read(file, named: stem) { data in try PropertyListDecoder().decode(ScriptSuite.self, from: data) }
-                let terms = try bundle.url(forResource: stem, withExtension: "scriptTerminology").map { terminology throws(AppleEventFailure) in
-                    try read(terminology, named: stem) { data in try PropertyListDecoder().decode(ScriptTerminology.self, from: data) }
-                }
-                return (name: declared.name ?? stem, declared: declared, terms: terms)
-            }
-        }.flatMap(\.self)
-        let declaredClasses: [(keys: [String], code: String?, name: String)] = suites.flatMap { suite -> [(keys: [String], code: String?, name: String)] in
-            entries(suite.declared.classes).map { key, cocoa in (keys: [suite.name + "." + key, key], code: cocoa.appleEventCode, name: suite.terms?.classes?[key]?.name ?? key) }
-        }
-        let synonymClasses: [(keys: [String], code: String?, name: String)] = suites.flatMap { suite -> [(keys: [String], code: String?, name: String)] in
-            entries(suite.declared.synonyms).map { code, _ in (keys: [], code: code, name: suite.terms?.synonyms?[code]?.name ?? code) }
-        }
-        let classes = declaredClasses + synonymClasses
-        let classNames: [String: String] = Dictionary(classes.flatMap { row -> [(String, String)] in row.keys.map { key in (key, row.name) } }) { first, _ in first }
-        let classCodes: [String: String] = Dictionary(classes.flatMap { row -> [(String, String)] in row.code.map { code in row.keys.map { key in (key, code) } } ?? [] }) { first, _ in first }
-        let codeNames: [String: String] = Dictionary(classes.compactMap { row -> (String, String)? in row.code.map { code in (code, row.name) } }) { first, _ in first }
-        let enumerationCodes: [String: String] = Dictionary(
-            suites.flatMap { suite -> [(String, String)] in
-                entries(suite.declared.enumerations).flatMap { key, cocoa -> [(String, String)] in [(suite.name + "." + key, cocoa.appleEventCode ?? key), (key, cocoa.appleEventCode ?? key)] }
-            }
-        ) { first, _ in first }
-        let valueTypes: [String: FourCharCode] = Dictionary(
-            suites.flatMap { suite -> [(String, FourCharCode)] in entries(suite.declared.valueTypes).compactMap { cocoa, code in FourCharCode(sdef: code).map { code in (cocoa, code) } } }
-        ) { first, _ in first }
-        let compatibility = try ScriptingDictionary(
-            definition: read(Bundle(identifier: "com.apple.openscripting")?.url(forResource: "Compatibility", withExtension: "sdef"), named: "Compatibility.sdef") { data in data }
-        )
-        let intrinsics = try read(foundation.url(forResource: "Intrinsics", withExtension: "sdef"), named: "Intrinsics.sdef") { data in try XMLDocument(data: data) }
-        let intrinsicTypes: [(cocoa: String, name: String)] = (intrinsics.rootElement()?.elements(forName: Kind.suite.rawValue) ?? []).flatMap { suite in
-            suite.elements(forName: Kind.valueType.rawValue).compactMap { type in
-                switch (type.elements(forName: Kind.cocoa.rawValue).first?[.class], type[.name]) {
-                    case (.some(let cocoa), .some(let name)): (cocoa: cocoa, name: name)
-                    default: nil
-                }
-            }
-        }
-        let cocoaTypes: [String: String] = Dictionary(grouping: intrinsicTypes, by: \.cocoa).compactMapValues { rows in rows.count == 1 ? rows.first?.name : nil }
-        let numberCodes: [String: DescType] = [
-            "NSNumber": DescType(typeSInt32), "NSNumber<Bool>": DescType(typeBoolean), "NSNumber<Short>": DescType(typeSInt16), "NSNumber<Int>": DescType(typeSInt32),
-            "NSNumber<Long>": DescType(typeSInt32), "NSNumber<UnsignedInt>": DescType(typeUInt32), "NSNumber<UnsignedLong>": DescType(typeUInt32),
-            "NSNumber<LongLong>": DescType(typeSInt64), "NSNumber<Float>": DescType(typeIEEE32BitFloatingPoint), "NSNumber<Double>": DescType(typeIEEE64BitFloatingPoint),
-            "NSNumber<TypeCode>": DescType(typeType), "NSString<FilePath>": DescType(typeAlias),
-        ]
-        func typeName(_ code: FourCharCode) -> String? { compatibility.types.byCode[code]?.first?.name }
-        let spelling = /(?<base>[\w.]+)(?:<(?<tag>[\w.]+)>)?/
-        func resolved(_ cocoa: String?) -> (type: String, list: Bool) {
-            let parts = cocoa.flatMap { spelled in spelled.wholeMatch(of: spelling) }
-            let (base, tag): (String?, String?) = (parts.map { parts in String(parts.output.base) }, parts?.output.tag.map(String.init))
-            let numbered: String? = cocoa.flatMap { spelled in numberCodes[spelled] }.flatMap(typeName)
-            let tagged: String? = tag.flatMap { tag in enumerationCodes[tag] ?? valueTypes[tag].flatMap(typeName) }
-            let classed: String? = base.flatMap { base in classNames[base] ?? cocoaTypes[base] }
-            return (type: numbered ?? tagged ?? classed ?? Primitive.any.rawValue, list: base == "NSArray")
-        }
-        func typed(_ kind: Kind, _ cocoa: String?, _ attributes: KeyValuePairs<Attribute, String?>) -> XMLElement {
-            let (type, list) = resolved(cocoa)
-            return node(kind, attributes, [node(.type, [.type: type, .list: list ? Attribute.yes : nil])])
-        }
-        let relationships: [(owner: String, many: Bool, key: String, declared: ScriptSuite, term: ScriptTerminology?)] = suites.flatMap { suite in
-            entries(suite.declared.classes).flatMap { owner, cocoa -> [(owner: String, many: Bool, key: String, declared: ScriptSuite, term: ScriptTerminology?)] in
-                let terms = suite.terms?.classes?[owner]
-                let groups: [(many: Bool, keys: [String: ScriptSuite]?, terms: [String: ScriptTerminology]?)] = [
-                    (false, cocoa.attributes, terms?.attributes), (false, cocoa.toOneRelationships, terms?.toOneRelationships), (true, cocoa.toManyRelationships, terms?.toManyRelationships),
-                ]
-                return groups.flatMap { many, keys, terms in entries(keys).map { key, declared in (owner: suite.name + "." + owner, many: many, key: key, declared: declared, term: terms?[key]) } }
-            }
-        }
-        let owned: [String: [XMLElement]] = Dictionary(grouping: relationships, by: \.owner).mapValues { rows in
-            rows.map { row in
-                row.many
-                    ? node(.element, [.type: row.declared.appleEventCode.flatMap { code in codeNames[code] } ?? resolved(row.declared.type).type])
-                    : typed(.property, row.declared.type, [.name: row.term?.name ?? row.key, .code: row.declared.appleEventCode, .hidden: row.term == nil ? Attribute.yes : nil])
-            }
-        }
-        let definitions: [XMLElement] = suites.map { name, declared, terms in
-            let classes: [XMLElement] = entries(declared.classes).map { key, cocoa in
-                let (named, children) = (terms?.classes?[key], owned[name + "." + key, default: []])
-                let (inheritedCode, inherited) = (cocoa.superclass.flatMap { superclass in classCodes[superclass] }, cocoa.superclass.flatMap { superclass in classNames[superclass] })
-                return switch (cocoa.appleEventCode == nil || cocoa.appleEventCode == inheritedCode, inherited) {
-                    case (true, .some(let extended)): node(.classExtension, [.extends: extended], children)
-                    case (_, let inherited):
-                        node(
-                            .class,
-                            [.name: named?.name ?? key, .code: cocoa.appleEventCode, .plural: named?.pluralName, .inherits: inherited, .hidden: named == nil ? Attribute.yes : nil],
-                            children,
-                        )
-                }
-            }
-            let synonyms: [XMLElement] = entries(declared.synonyms).map { code, synonym in
-                let named = terms?.synonyms?[code]
-                return node(.class, [.name: named?.name ?? code, .code: code, .plural: named?.pluralName, .inherits: classNames[synonym], .hidden: named == nil ? Attribute.yes : nil])
-            }
-            let commands: [XMLElement] = entries(declared.commands).map { key, cocoa in
-                let named = terms?.commands?[key]
-                let direct: [XMLElement] = cocoa.unnamedArgument.map { argument in [typed(.directParameter, argument.type, [:])] } ?? []
-                let parameters: [XMLElement] = entries(cocoa.arguments).map { argument, declared in
-                    typed(.parameter, declared.type, [.name: named?.arguments?[argument]?.name ?? argument, .code: declared.appleEventCode])
-                }
-                let code: String = [cocoa.appleEventClassCode, cocoa.appleEventCode].compactMap(\.self).joined()
-                return node(.command, [.name: named?.name ?? key, .code: code, .hidden: named == nil ? Attribute.yes : nil], direct + parameters)
-            }
-            let enumerations: [XMLElement] = entries(declared.enumerations).map { key, cocoa in
-                let enumerators: [XMLElement] = entries(cocoa.enumerators).map { item, code in node(.enumerator, [.name: terms?.enumerations?[key]?[item]?.name ?? item, .code: code]) }
-                return node(.enumeration, [.name: cocoa.appleEventCode ?? key, .code: cocoa.appleEventCode], enumerators)
-            }
-            return node(.suite, [.name: terms?.name ?? name, .code: declared.appleEventCode, .hidden: terms == nil ? Attribute.yes : nil], classes + synonyms + commands + enumerations)
-        }
-        return XMLDocument(rootElement: node(.dictionary, [:], definitions)).xmlData
+        return definition
     }
 
     // --- [COMMANDS]
@@ -552,7 +657,7 @@ extension ScriptingDictionary {
                 case .some(.code(let code)): { command in command.code == code }
                 case .none: { command in command == self.script }
             }
-        let codes: [(argument: String, code: FourCharCode?)] = arguments.map { argument in (argument, FourCharCode(sdef: argument)) }
+        let codes: [(argument: String, code: FourCharCode?)] = arguments.map { argument in (argument, FourCharCode(codeString: argument)) }
         let takes: (Command) -> Bool = { command in
             codes.allSatisfy { argument, code in command.parameters.contains { term in term.name == argument || term.synonyms.contains(argument) || term.code == code } }
         }
@@ -561,12 +666,12 @@ extension ScriptingDictionary {
         let kind = query == nil ? "script command" : "command"
         return try Unmatched.single(
             found,
-            subject: arguments.isEmpty ? kind : "\(kind) taking \(arguments.sorted().joined(separator: ", "))",
+            subject: arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))",
             query: query?.description,
             candidates: named.joined().isEmpty
                 ? OrderedSet<String>([Command.language, commands].joined().filter { command in takes(command) && !command.hidden }.map(\.name)).elements
                 : Scope(named.joined().flatMap(\.parameters)).visibleNames,
-            named: \.code.sdef,
+            named: \.code.codeString,
         )
         .get()
     }
@@ -600,7 +705,7 @@ extension ScriptingDictionary {
                 default: false
             }
         guard !activates else {
-            throw AggregateError(first: AppleEventFailure(subject: "\(command.name) (\(command.code.sdef))", reason: .activating))
+            throw AggregateError(first: AppleEventFailure(subject: "\(command.name) (\(command.code.codeString))", reason: .activating))
         }
         return event
     }
@@ -614,7 +719,15 @@ extension ScriptingDictionary {
         let command = try Result { () throws(Unmatched) in try command(query, taking: Set(arguments.keys)) }
             .aggregated { miss in AppleEventFailure(subject: query?.description ?? miss.subject, reason: .unmatched(miss)) }.get()
         let event = try event(command, arguments: arguments, target: target)
-        do { return try await NSAppleEventDescriptor.send(event, within: deadline) { reply in AppleEventValue(reply, in: self) } } catch { throw AggregateError(first: error) }
+        do {
+            return try await NSAppleEventDescriptor.send(
+                event,
+                within: deadline,
+                formatOffending: { object in (try? JSONEncoder.jsonLines.encode(AppleEventValue(object, in: self))).map { data in String(decoding: data, as: UTF8.self) } },
+            ) { reply in AppleEventValue(reply, in: self) }
+        } catch {
+            throw AggregateError(first: error)
+        }
     }
 
     func record(_ fields: [String: AppleEventValue], in scopes: [Scope], into descriptor: NSAppleEventDescriptor) throws(AggregateError<AppleEventFailure>) -> NSAppleEventDescriptor {
@@ -632,15 +745,19 @@ extension ScriptingDictionary {
 
     static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<AppleEventFailure>> {
         let named = scopes.lazy.compactMap { scope in scope.byName[name] }.first ?? []
-        let codes = named.isEmpty ? [FourCharCode(sdef: name)].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
-        return Unmatched.single(codes, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.sdef)
+        let codes = named.isEmpty ? [FourCharCode(codeString: name)].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
+        return Unmatched.single(codes, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString)
             .map { code in Term(name: name, code: code, types: Set(named.flatMap(\.types)), list: named.contains(where: \.list), members: []) }
             .aggregated { miss in AppleEventFailure(subject: name, reason: .unmatched(miss)) }
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
         let found: [Term] = scopes.lazy.compactMap { scope in scope.byCode[code] }.first ?? []
-        return found.first { term in resolve(term.name, in: scopes)[case: \.success]?.code == term.code }?.name ?? code.sdef
+        for term in found {
+            let matched = scopes.lazy.compactMap { scope in scope.byName[term.name] }.first ?? []
+            if !matched.isEmpty, matched.allSatisfy({ candidate in candidate.code == term.code }) { return term.name }
+        }
+        return code.codeString
     }
 
     func scope(_ code: FourCharCode?) -> [Scope] {
@@ -653,7 +770,7 @@ extension ScriptingDictionary {
 
     func classCode(of value: AppleEventValue) -> FourCharCode? {
         switch value {
-            case .text(let name), .type(let name), .specifier(want: let name, form: _, seld: _, from: _):
+            case .text(let name), .type(let name), .specifier(class: let name, form: _, key: _, container: _):
                 Self.resolve(name, in: [types])[case: \.success]?.code
             case .null: FourCharCode(cApplication)
             case .bool, .number, .list, .record, .enumerator, .date, .file, .opaque: nil
@@ -675,7 +792,7 @@ extension XMLElement {
 extension FixedWidthInteger where Self: UnsignedInteger {
     // --- [CODES]
 
-    init?(sdef text: String) {
+    init?(codeString text: String) {
         let width = Self.bitWidth / 8
         let hex: [UInt8]? = text.utf8.count == 2 + 2 * width && text.hasPrefix("0x") ? [UInt8](hexEncoded: text.dropFirst(2)) : nil
         switch hex ?? (text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in [UInt8](data) } : nil) {
@@ -684,7 +801,7 @@ extension FixedWidthInteger where Self: UnsignedInteger {
         }
     }
 
-    var sdef: String {
+    var codeString: String {
         let bytes = stride(from: Self.bitWidth - 8, through: 0, by: -8).map { shift in UInt8(truncatingIfNeeded: self >> shift) }
         return (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + bytes.hexEncoded(uppercase: true)
     }

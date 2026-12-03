@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -19,81 +20,6 @@
 #include "CAutomation.h"
 #include "cf.hpp"
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-@interface CAKeystrokeMapping ()
-- (instancetype)initWithText:(NSString*)text
-                  eventFlags:(uint64_t)event_flags
-              leadEventFlags:(uint64_t)lead_event_flags
-                     keyCode:(uint16_t)key_code
-                 leadKeyCode:(uint16_t)lead_key_code
-               hasLeadStroke:(BOOL)has_lead_stroke
-             requiresCommand:(BOOL)requires_command NS_DESIGNATED_INITIALIZER;
-@end
-
-@implementation CAKeystrokeMapping
-
-- (instancetype)initWithText:(NSString*)text
-                  eventFlags:(uint64_t)event_flags
-              leadEventFlags:(uint64_t)lead_event_flags
-                     keyCode:(uint16_t)key_code
-                 leadKeyCode:(uint16_t)lead_key_code
-               hasLeadStroke:(BOOL)has_lead_stroke
-             requiresCommand:(BOOL)requires_command {
-    self = [super init];
-    if (self != nil) {
-        _text = [text copy];
-        _eventFlags = event_flags;
-        _leadEventFlags = lead_event_flags;
-        _keyCode = key_code;
-        _leadKeyCode = lead_key_code;
-        _hasLeadStroke = has_lead_stroke;
-        _requiresCommand = requires_command;
-    }
-    return self;
-}
-
-@end
-
-@interface CASymbolicHotKey ()
-- (instancetype)initWithKeyCode:(int32_t)key_code modifiers:(uint32_t)modifiers enabled:(BOOL)enabled NS_DESIGNATED_INITIALIZER;
-@end
-
-@implementation CASymbolicHotKey
-
-- (instancetype)initWithKeyCode:(int32_t)key_code modifiers:(uint32_t)modifiers enabled:(BOOL)enabled {
-    self = [super init];
-    if (self != nil) {
-        _keyCode = key_code;
-        _modifiers = modifiers;
-        _enabled = enabled;
-    }
-    return self;
-}
-
-@end
-
-@interface CASymbolicHotKeysResult ()
-- (instancetype)initWithStatus:(OSStatus)status hotKeys:(NSArray<CASymbolicHotKey*>*)hot_keys NS_DESIGNATED_INITIALIZER;
-@end
-
-@implementation CASymbolicHotKeysResult
-
-- (instancetype)initWithStatus:(OSStatus)status hotKeys:(NSArray<CASymbolicHotKey*>*)hot_keys {
-    self = [super init];
-    if (self != nil) {
-        _status = status;
-        _hotKeys = [hot_keys copy];
-    }
-    return self;
-}
-
-@end
-
-@interface CAKeyboardLayout ()
-- (instancetype)initWithSourceID:(nullable NSString*)source_id mappings:(NSArray<CAKeystrokeMapping*>*)mappings NS_DESIGNATED_INITIALIZER;
-@end
-
 namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -104,17 +30,13 @@ constexpr std::uint32_t command_carbon_state = static_cast<std::uint32_t>(cmdKey
 constexpr std::uint32_t shift_carbon_state = static_cast<std::uint32_t>(shiftKey) >> 8U;
 constexpr std::uint32_t option_carbon_state = static_cast<std::uint32_t>(optionKey) >> 8U;
 constexpr std::size_t max_unicode_output = 255U;
+constexpr std::size_t max_cg_unicode_length = 20U;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct ModifierCombo {
     std::uint64_t event_flags;
     std::uint32_t carbon_state;
-};
-
-struct HeldGroup {
-    std::uint32_t carbon_state;
-    bool requires_command;
 };
 
 struct KeyPress {
@@ -128,46 +50,18 @@ struct TranslationOutput {
     std::uint32_t dead_state;
 };
 
-struct TranslatedPress {
-    KeyPress press;
-    TranslationOutput output;
-};
-
 struct DeadKeyLead {
     std::uint64_t event_flags;
     std::uint32_t dead_state;
     std::uint16_t key_code;
 };
 
-struct StrokeEntry {
-    std::u16string text;
-    std::uint64_t event_flags;
-    std::uint64_t lead_event_flags;
-    std::uint16_t key_code;
-    std::uint16_t lead_key_code;
-    bool has_lead_stroke;
-    bool requires_command;
-};
-
-struct ParsedHotKey {
-    std::int32_t key_code;
-    std::uint32_t modifiers;
-    bool enabled;
-};
-
-class StrokeTable {
-public:
-    auto record(StrokeEntry entry) -> void {
-        if (seen_.try_emplace(entry.text, entries_.size()).second) {
-            entries_.push_back(std::move(entry));
-        }
-    }
-
-    auto take() && noexcept -> std::vector<StrokeEntry> { return std::move(entries_); }
-
-private:
-    std::vector<StrokeEntry> entries_;
-    std::unordered_map<std::u16string, std::size_t> seen_;
+struct LayoutTables {
+    std::string source_id;
+    std::unordered_map<std::u16string, CAKeystroke> plain;
+    std::unordered_map<std::u16string, CAKeystroke> command;
+    std::uint32_t keyboard_type = 0U;
+    bool loaded = false;
 };
 
 constexpr auto typing_combos = std::to_array<ModifierCombo>({
@@ -175,11 +69,6 @@ constexpr auto typing_combos = std::to_array<ModifierCombo>({
     ModifierCombo{.event_flags = shift_event_flag, .carbon_state = shift_carbon_state},
     ModifierCombo{.event_flags = option_event_flag, .carbon_state = option_carbon_state},
     ModifierCombo{.event_flags = shift_event_flag | option_event_flag, .carbon_state = shift_carbon_state | option_carbon_state},
-});
-
-constexpr auto held_groups = std::to_array<HeldGroup>({
-    HeldGroup{.carbon_state = 0U, .requires_command = false},
-    HeldGroup{.carbon_state = command_carbon_state, .requires_command = true},
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -191,8 +80,7 @@ auto key_table_size(std::span<const std::byte> bytes, std::uint32_t keyboard_typ
     }
     constexpr std::size_t list_offset = offsetof(UCKeyboardLayout, keyboardTypeList);
     constexpr std::size_t entry_stride = sizeof(UCKeyboardTypeHeader);
-    std::optional<UCKeyboardTypeHeader> matched;
-    std::optional<UCKeyboardTypeHeader> fallback;
+    std::optional<UCKeyboardTypeHeader> selected;
     for (const UInt32 index : std::views::iota(UInt32{0U}, *header_count)) {
         const auto stride_index = static_cast<std::size_t>(index);
         if (stride_index > (std::numeric_limits<std::size_t>::max() - list_offset) / entry_stride) {
@@ -202,15 +90,14 @@ auto key_table_size(std::span<const std::byte> bytes, std::uint32_t keyboard_typ
         if (!entry) {
             break;
         }
-        if (!fallback) {
-            fallback = *entry;
+        if (!selected) {
+            selected = *entry;
         }
         if (entry->keyboardTypeFirst <= keyboard_type && keyboard_type <= entry->keyboardTypeLast) {
-            matched = *entry;
+            selected = *entry;
             break;
         }
     }
-    const auto selected = matched ? matched : fallback;
     if (!selected) {
         return 0U;
     }
@@ -228,49 +115,44 @@ auto translate_key(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, 
         return std::nullopt;
     }
     const auto count = std::min(static_cast<std::size_t>(length), buffer.size());
-    return TranslationOutput{
-        .text = std::span{buffer}.first(count) | std::views::transform([](UniChar unit) noexcept { return static_cast<char16_t>(unit); }) | std::ranges::to<std::u16string>(),
-        .dead_state = next_dead,
-    };
+    std::u16string text;
+    text.reserve(count);
+    for (const std::size_t index : std::views::iota(std::size_t{0U}, count)) {
+        text.push_back(static_cast<char16_t>(buffer[index]));
+    }
+    return TranslationOutput{.text = std::move(text), .dead_state = next_dead};
 }
 
-auto presses_for_group(std::uint16_t table_size, HeldGroup group) -> std::vector<KeyPress> {
-    return typing_combos | std::views::transform([group, table_size](ModifierCombo combo) {
-               return std::views::iota(std::uint16_t{0U}, table_size) | std::views::transform([group, combo](std::uint16_t key_code) noexcept {
-                          return KeyPress{.event_flags = combo.event_flags, .carbon_state = group.carbon_state | combo.carbon_state, .key_code = key_code};
-                      });
-           })
-           | std::views::join | std::ranges::to<std::vector>();
-}
-
-auto build_group_entries(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, std::uint16_t table_size, HeldGroup group) -> std::vector<StrokeEntry> {
-    const auto presses = presses_for_group(table_size, group);
-    const auto translated = presses | std::views::transform([&layout, keyboard_type](KeyPress press) {
-                                return translate_key(layout, keyboard_type, press.key_code, press.carbon_state, 0U).transform([press](TranslationOutput output) {
-                                    return TranslatedPress{.press = press, .output = std::move(output)};
-                                });
-                            })
-                            | std::views::filter([](const auto& item) noexcept { return item.has_value(); }) | std::views::transform([](auto&& item) { return std::move(*item); })
-                            | std::ranges::to<std::vector>();
-    const auto dead_leads = translated | std::views::filter([](const TranslatedPress& row) noexcept { return row.output.text.empty() && row.output.dead_state != 0U; })
-                            | std::views::transform([](const TranslatedPress& row) noexcept {
-                                  return DeadKeyLead{.event_flags = row.press.event_flags, .dead_state = row.output.dead_state, .key_code = row.press.key_code};
-                              })
-                            | std::ranges::to<std::vector>();
-    StrokeTable table;
-    for (const TranslatedPress& row : translated) {
-        if (row.output.text.empty()) {
+auto build_table(const UCKeyboardLayout& layout, std::uint32_t keyboard_type, std::uint16_t table_size, std::uint32_t held_carbon) -> std::unordered_map<std::u16string, CAKeystroke> {
+    std::vector<KeyPress> presses;
+    presses.reserve(typing_combos.size() * table_size);
+    for (const ModifierCombo combo : typing_combos) {
+        for (const std::uint16_t key_code : std::views::iota(std::uint16_t{0U}, table_size)) {
+            presses.push_back(KeyPress{.event_flags = combo.event_flags, .carbon_state = held_carbon | combo.carbon_state, .key_code = key_code});
+        }
+    }
+    std::unordered_map<std::u16string, CAKeystroke> table;
+    std::vector<DeadKeyLead> dead_leads;
+    for (const KeyPress press : presses) {
+        const auto output = translate_key(layout, keyboard_type, press.key_code, press.carbon_state, 0U);
+        if (!output) {
             continue;
         }
-        table.record(StrokeEntry{
-            .text = row.output.text,
-            .event_flags = row.press.event_flags,
-            .lead_event_flags = 0U,
-            .key_code = row.press.key_code,
-            .lead_key_code = 0U,
-            .has_lead_stroke = false,
-            .requires_command = group.requires_command,
-        });
+        if (output->text.empty()) {
+            if (output->dead_state != 0U) {
+                dead_leads.push_back(DeadKeyLead{.event_flags = press.event_flags, .dead_state = output->dead_state, .key_code = press.key_code});
+            }
+            continue;
+        }
+        table.try_emplace(output->text,
+                          CAKeystroke{
+                              .eventFlags = press.event_flags,
+                              .leadEventFlags = 0U,
+                              .keyCode = press.key_code,
+                              .leadKeyCode = 0U,
+                              .hasLead = 0U,
+                              .found = 1U,
+                          });
     }
     for (const DeadKeyLead lead : dead_leads) {
         for (const KeyPress press : presses) {
@@ -278,142 +160,167 @@ auto build_group_entries(const UCKeyboardLayout& layout, std::uint32_t keyboard_
             if (!output || output->text.empty()) {
                 continue;
             }
-            table.record(StrokeEntry{
-                .text = output->text,
-                .event_flags = press.event_flags,
-                .lead_event_flags = lead.event_flags,
-                .key_code = press.key_code,
-                .lead_key_code = lead.key_code,
-                .has_lead_stroke = true,
-                .requires_command = group.requires_command,
-            });
+            table.try_emplace(output->text,
+                              CAKeystroke{
+                                  .eventFlags = press.event_flags,
+                                  .leadEventFlags = lead.event_flags,
+                                  .keyCode = press.key_code,
+                                  .leadKeyCode = lead.key_code,
+                                  .hasLead = 1U,
+                                  .found = 1U,
+                              });
         }
     }
-    return std::move(table).take();
+    return table;
 }
 
-auto build_mappings(NSData* layout_data, std::uint32_t keyboard_type) -> NSArray<CAKeystrokeMapping*>* {
-    const auto bytes = ca::bytes_of(layout_data.bytes, layout_data.length);
+auto read_current_layout(std::uint32_t keyboard_type, LayoutTables& cache) -> void {
+    const ca::CfRef<TISInputSourceRef> source{TISCopyCurrentKeyboardLayoutInputSource()};
+    if (!source) {
+        cache = LayoutTables{.source_id = {}, .plain = {}, .command = {}, .keyboard_type = keyboard_type, .loaded = true};
+        return;
+    }
+    const auto raw_id = static_cast<CFStringRef>(TISGetInputSourceProperty(source.get(), kTISPropertyInputSourceID));
+    const char* const _Nullable utf8_id = raw_id != nullptr ? ((__bridge NSString*)raw_id).UTF8String : nullptr;
+    std::string source_id;
+    if (utf8_id != nullptr) {
+        const char* const nonnull_id = utf8_id;
+        source_id = nonnull_id;
+    }
+    if (cache.loaded && cache.keyboard_type == keyboard_type && cache.source_id == source_id) {
+        return;
+    }
+    cache = LayoutTables{.source_id = source_id, .plain = {}, .command = {}, .keyboard_type = keyboard_type, .loaded = true};
+    const auto raw_data = static_cast<CFDataRef>(TISGetInputSourceProperty(source.get(), kTISPropertyUnicodeKeyLayoutData));
+    if (raw_data == nullptr) {
+        return;
+    }
+    const auto bytes = ca::bytes_of(CFDataGetBytePtr(raw_data), static_cast<std::size_t>(std::max<CFIndex>(CFDataGetLength(raw_data), 0)));
     if (bytes.size() < sizeof(UCKeyboardLayout)) {
-        return @[];
+        return;
     }
     const std::uint16_t table_size = key_table_size(bytes, keyboard_type);
     if (table_size == 0U) {
-        return @[];
+        return;
     }
-    const auto& layout = *static_cast<const UCKeyboardLayout*>(layout_data.bytes);
-    NSMutableArray<CAKeystrokeMapping*>* const mappings = [[NSMutableArray alloc] init];
-    for (const HeldGroup group : held_groups) {
-        const auto entries = build_group_entries(layout, keyboard_type, table_size, group);
-        for (const StrokeEntry& entry : entries) {
-            NSString* const text = [[NSString alloc] initWithBytes:entry.text.data() length:entry.text.size() * sizeof(char16_t) encoding:NSUTF16LittleEndianStringEncoding];
-            if (text == nil || text.length == 0U) {
-                continue;
-            }
-            CAKeystrokeMapping* const mapping = [[CAKeystrokeMapping alloc] initWithText:text
-                                                                              eventFlags:entry.event_flags
-                                                                          leadEventFlags:entry.lead_event_flags
-                                                                                 keyCode:entry.key_code
-                                                                             leadKeyCode:entry.lead_key_code
-                                                                           hasLeadStroke:entry.has_lead_stroke ? YES : NO
-                                                                         requiresCommand:entry.requires_command ? YES : NO];
-            [mappings addObject:mapping];
-        }
-    }
-    return [mappings copy];
+    const auto& layout = *reinterpret_cast<const UCKeyboardLayout*>(bytes.data());
+    cache.plain = build_table(layout, keyboard_type, table_size, 0U);
+    cache.command = build_table(layout, keyboard_type, table_size, command_carbon_state);
 }
 
-auto parse_symbolic_hot_key(CFDictionaryRef entry) noexcept -> std::optional<ParsedHotKey> {
-    const CFTypeRef enabled_ref = CFDictionaryGetValue(entry, kHISymbolicHotKeyEnabled);
-    const CFTypeRef code_ref = CFDictionaryGetValue(entry, kHISymbolicHotKeyCode);
-    const CFTypeRef modifiers_ref = CFDictionaryGetValue(entry, kHISymbolicHotKeyModifiers);
-    if (enabled_ref == nullptr || code_ref == nullptr || modifiers_ref == nullptr) {
-        return std::nullopt;
+auto to_u16string(NSString* text) -> std::u16string {
+    const NSUInteger length = text.length;
+    std::u16string result(length, u'\0');
+    if (length > 0U) {
+        [text getCharacters:reinterpret_cast<unichar*>(result.data()) range:NSMakeRange(0U, length)];
     }
-    if (CFGetTypeID(enabled_ref) != CFBooleanGetTypeID() || CFGetTypeID(code_ref) != CFNumberGetTypeID() || CFGetTypeID(modifiers_ref) != CFNumberGetTypeID()) {
-        return std::nullopt;
-    }
-    std::int32_t key_code = 0;
-    std::int64_t raw_modifiers = 0;
-    if (CFNumberGetValue(static_cast<CFNumberRef>(code_ref), kCFNumberSInt32Type, &key_code) == 0U
-        || CFNumberGetValue(static_cast<CFNumberRef>(modifiers_ref), kCFNumberSInt64Type, &raw_modifiers) == 0U) {
-        return std::nullopt;
-    }
-    if (raw_modifiers < 0 || !std::in_range<std::uint32_t>(raw_modifiers)) {
-        return std::nullopt;
-    }
-    return ParsedHotKey{
-        .key_code = key_code,
-        .modifiers = static_cast<std::uint32_t>(raw_modifiers),
-        .enabled = CFBooleanGetValue(static_cast<CFBooleanRef>(enabled_ref)) != 0U,
-    };
+    return result;
 }
 
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@implementation CAKeyboardLayout
-
-+ (nullable NSString*)currentSourceID {
-    @autoreleasepool {
-        const ca::CfRef<TISInputSourceRef> source{TISCopyCurrentKeyboardLayoutInputSource()};
-        if (!source) {
-            return nil;
-        }
-        const auto raw_id = static_cast<CFStringRef>(TISGetInputSourceProperty(source.get(), kTISPropertyInputSourceID));
-        return raw_id != nullptr ? [(__bridge NSString*)raw_id copy] : nil;
-    }
-}
-
-+ (instancetype)currentForKeyboardType:(uint32_t)keyboard_type {
-    @autoreleasepool {
-        const ca::CfRef<TISInputSourceRef> source{TISCopyCurrentKeyboardLayoutInputSource()};
-        if (!source) {
-            return [[self alloc] initWithSourceID:nil mappings:@[]];
-        }
-        const auto raw_id = static_cast<CFStringRef>(TISGetInputSourceProperty(source.get(), kTISPropertyInputSourceID));
-        NSString* const _Nullable source_id = raw_id != nullptr ? [(__bridge NSString*)raw_id copy] : nil;
-        const auto raw_data = static_cast<CFDataRef>(TISGetInputSourceProperty(source.get(), kTISPropertyUnicodeKeyLayoutData));
-        NSData* const _Nullable layout_data = raw_data != nullptr ? [(__bridge NSData*)raw_data copy] : nil;
-        NSArray<CAKeystrokeMapping*>* const mappings = layout_data != nil ? build_mappings(layout_data, keyboard_type) : @[];
-        return [[self alloc] initWithSourceID:source_id mappings:mappings];
-    }
-}
-
-- (instancetype)initWithSourceID:(nullable NSString*)source_id mappings:(NSArray<CAKeystrokeMapping*>*)mappings {
-    self = [super init];
-    if (self != nil) {
-        _sourceID = [source_id copy];
-        _mappings = [mappings copy];
-    }
-    return self;
-}
-
-@end
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" CASymbolicHotKeysResult* ca_copy_symbolic_hot_keys(void) noexcept {
+namespace {
+
+struct LayoutStore {
+    std::mutex mutex;
+    LayoutTables tables;
+};
+
+auto layout_store() noexcept -> LayoutStore& {
+    static LayoutStore& store = *new LayoutStore();
+    return store;
+}
+
+}
+
+extern "C" void ca_keyboard_refresh(uint32_t keyboard_type) noexcept {
+    try {
+        auto& store = layout_store();
+        const std::scoped_lock lock{store.mutex};
+        read_current_layout(keyboard_type, store.tables);
+    } catch (...) {
+    }
+}
+
+extern "C" CAKeystroke ca_keyboard_lookup(uint32_t keyboard_type, NSString* text, bool command_held) noexcept {
+    if (text.length == 0U) {
+        return CAKeystroke{.eventFlags = 0U, .leadEventFlags = 0U, .keyCode = 0U, .leadKeyCode = 0U, .hasLead = 0U, .found = 0U};
+    }
+    try {
+        const std::u16string query = to_u16string(text);
+        auto& store = layout_store();
+        const std::scoped_lock lock{store.mutex};
+        if (!store.tables.loaded || store.tables.keyboard_type != keyboard_type) {
+            if (NSThread.isMainThread) {
+                read_current_layout(keyboard_type, store.tables);
+            } else {
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    read_current_layout(keyboard_type, store.tables);
+                });
+            }
+        }
+        if (command_held) {
+            if (const auto hit = store.tables.command.find(query); hit != store.tables.command.end()) {
+                return hit->second;
+            }
+        }
+        if (const auto hit = store.tables.plain.find(query); hit != store.tables.plain.end()) {
+            return hit->second;
+        }
+        return CAKeystroke{.eventFlags = 0U, .leadEventFlags = 0U, .keyCode = 0U, .leadKeyCode = 0U, .hasLead = 0U, .found = 0U};
+    } catch (...) {
+        return CAKeystroke{.eventFlags = 0U, .leadEventFlags = 0U, .keyCode = 0U, .leadKeyCode = 0U, .hasLead = 0U, .found = 0U};
+    }
+}
+
+extern "C" void ca_keyboard_set_unicode(CGEventRef event, NSString* text) noexcept {
+    std::array<UniChar, max_cg_unicode_length> units{};
+    const NSUInteger count = std::min<NSUInteger>(text.length, max_cg_unicode_length);
+    if (count > 0U) {
+        [text getCharacters:units.data() range:NSMakeRange(0U, count)];
+    }
+    CGEventKeyboardSetUnicodeString(event, static_cast<UniCharCount>(count), units.data());
+}
+
+extern "C" OSStatus ca_enumerate_symbolic_hot_keys(void (CF_NOESCAPE ^visitor)(int32_t key_code, uint32_t modifiers)) noexcept {
     @autoreleasepool {
         ca::CfRef<CFArrayRef> listed;
         const OSStatus status = CopySymbolicHotKeys(std::out_ptr(listed));
         if (status != noErr || !listed) {
-            return [[CASymbolicHotKeysResult alloc] initWithStatus:status hotKeys:@[]];
+            return status;
         }
         const CFIndex count = CFArrayGetCount(listed.get());
-        NSMutableArray<CASymbolicHotKey*>* const hot_keys = [NSMutableArray arrayWithCapacity:static_cast<NSUInteger>(count)];
         for (const CFIndex index : std::views::iota(CFIndex{0}, count)) {
             const CFTypeRef item = CFArrayGetValueAtIndex(listed.get(), index);
             if (item == nullptr || CFGetTypeID(item) != CFDictionaryGetTypeID()) {
                 continue;
             }
-            const auto parsed = parse_symbolic_hot_key(static_cast<CFDictionaryRef>(item));
-            if (!parsed) {
+            const auto entry = static_cast<CFDictionaryRef>(item);
+            const CFTypeRef enabled_ref = CFDictionaryGetValue(entry, kHISymbolicHotKeyEnabled);
+            const CFTypeRef code_ref = CFDictionaryGetValue(entry, kHISymbolicHotKeyCode);
+            const CFTypeRef modifiers_ref = CFDictionaryGetValue(entry, kHISymbolicHotKeyModifiers);
+            if (enabled_ref == nullptr || code_ref == nullptr || modifiers_ref == nullptr) {
                 continue;
             }
-            [hot_keys addObject:[[CASymbolicHotKey alloc] initWithKeyCode:parsed->key_code modifiers:parsed->modifiers enabled:parsed->enabled ? YES : NO]];
+            if (CFGetTypeID(enabled_ref) != CFBooleanGetTypeID() || CFGetTypeID(code_ref) != CFNumberGetTypeID() || CFGetTypeID(modifiers_ref) != CFNumberGetTypeID()) {
+                continue;
+            }
+            if (CFBooleanGetValue(static_cast<CFBooleanRef>(enabled_ref)) == 0U) {
+                continue;
+            }
+            std::int32_t key_code = 0;
+            std::int64_t raw_modifiers = 0;
+            if (CFNumberGetValue(static_cast<CFNumberRef>(code_ref), kCFNumberSInt32Type, &key_code) == 0U
+                || CFNumberGetValue(static_cast<CFNumberRef>(modifiers_ref), kCFNumberSInt64Type, &raw_modifiers) == 0U) {
+                continue;
+            }
+            if (raw_modifiers < 0 || !std::in_range<std::uint32_t>(raw_modifiers)) {
+                continue;
+            }
+            visitor(key_code, static_cast<std::uint32_t>(raw_modifiers));
         }
-        return [[CASymbolicHotKeysResult alloc] initWithStatus:status hotKeys:hot_keys];
+        return status;
     }
 }

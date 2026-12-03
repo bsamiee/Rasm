@@ -1,7 +1,6 @@
 package import CasePaths
 package import Encoding
 package import Foundation
-package import Privacy
 package import Processes
 package import System
 
@@ -10,7 +9,6 @@ package import System
 package struct LaunchdFailure: ModuleError, Equatable {
     @CasePathable
     package enum Reason: Equatable, Sendable {
-        case privacy(PrivacyFailure)
         case noExecutable
         case awaitsLoginItemApproval
         case process(ProcessFailure)
@@ -29,7 +27,6 @@ package struct LaunchdFailure: ModuleError, Equatable {
 
     package var errorUserInfo: [String: Any] {
         switch reason {
-            case .privacy(let failure): [NSUnderlyingErrorKey: failure]
             case .process(let failure): [NSUnderlyingErrorKey: failure]
             case .system(let error): [NSUnderlyingErrorKey: error]
             case .foundation(let error): [NSUnderlyingErrorKey: error]

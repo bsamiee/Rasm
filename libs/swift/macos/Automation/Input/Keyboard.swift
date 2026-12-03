@@ -25,12 +25,21 @@ enum Modifier: String, CaseIterable, Codable, Sendable {
     }
 }
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let maxUnicodeChunkUTF16Units = 20
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Stroke: Equatable, Sendable {
     let code: CGKeyCode
     let flags: CGEventFlags
     let text: String?
+}
+
+enum TextSegment: Equatable, Sendable {
+    case special(Key.Special)
+    case unicode(String)
 }
 
 enum Key: Codable, Hashable, Sendable {
@@ -108,10 +117,7 @@ enum Key: Codable, Hashable, Sendable {
                 case (.some(let special), _): self = .special(special)
                 case (.none, 1): self = .character(Character(text))
                 case (.none, _):
-                    throw DecodingError.dataCorruptedError(
-                        in: value,
-                        debugDescription: "\(text.debugDescription) is not one character, a key code number, or one of \(Special.allCases.map(\.rawValue).formatted(.list(type: .or)))",
-                    )
+                    throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text.debugDescription)")
             }
         }
     }
@@ -128,16 +134,12 @@ enum Key: Codable, Hashable, Sendable {
     // --- [STROKES]
 
     func strokes(holding modifiers: Set<Modifier>, on layout: KeyboardLayout) -> [Stroke] {
-        let typed: [Stroke]
-        switch self {
-            case .code(let code): typed = [Stroke(code: code, flags: [], text: nil)]
-            case .special(let special): typed = [Stroke(code: special.codes.key, flags: [], text: nil)]
-            case .character(let character):
-                let shown: [Character] = (modifiers.isDisjoint(with: [.command, .control]) ? [] : Array(character.lowercased())) + [character]
-                let tables: [[Character: [Stroke]]] = layout.strokes.filter { held, _ in held.isSubset(of: modifiers) }.sorted { first, second in first.key.count > second.key.count }.map(\.value)
-                let found: [Stroke]? = shown.lazy.compactMap { name in tables.lazy.compactMap { table in table[name] }.first }.first
-                typed = found ?? [Stroke(code: 0, flags: [], text: String(character))]
-        }
+        let typed: [Stroke] =
+            switch self {
+                case .code(let code): [Stroke(code: code, flags: [], text: nil)]
+                case .special(let special): [Stroke(code: special.codes.key, flags: [], text: nil)]
+                case .character(let character): layout.lookup(character, holding: modifiers) ?? [Stroke(code: 0, flags: [], text: String(character))]
+            }
         let held = CGEventFlags(modifiers.map(\.key.flag))
         return typed.map { stroke in Stroke(code: stroke.code, flags: stroke.flags.union(held), text: stroke.text) }
     }
@@ -148,28 +150,46 @@ enum Key: Codable, Hashable, Sendable {
 struct KeyboardLayout: Sendable {
     // --- [LAYOUT]
 
-    @MainActor
-    private static var kept: (source: String?, keyboardType: CGEventSourceKeyboardType, layout: Self)?
+    private enum Backing: Sendable {
+        case native(CGEventSourceKeyboardType)
+        case table([Set<Modifier>: [Character: [Stroke]]])
+    }
 
-    let strokes: [Set<Modifier>: [Character: [Stroke]]]
+    private let backing: Backing
+
+    init(strokes: [Set<Modifier>: [Character: [Stroke]]]) {
+        backing = .table(strokes)
+    }
+
+    private init(keyboardType: CGEventSourceKeyboardType) {
+        backing = .native(keyboardType)
+    }
 
     @MainActor
     static func current(keyboardType: CGEventSourceKeyboardType) -> Self {
-        let source: String? = CKeyboardLayout.currentSourceID()
-        if let kept, kept.source == source, kept.keyboardType == keyboardType { return kept.layout }
-        let native = CKeyboardLayout.current(forKeyboardType: keyboardType)
-        let tables: [Set<Modifier>: [Character: [Stroke]]] = native.mappings.reduce(into: [:]) { built, mapping in
-            guard mapping.text.count == 1 else { return }
-            let held: Set<Modifier> = mapping.requiresCommand ? [.command] : []
-            let character = Character(mapping.text)
-            let lead: [Stroke] = mapping.hasLeadStroke ? [Stroke(code: mapping.leadKeyCode, flags: CGEventFlags(rawValue: mapping.leadEventFlags), text: "")] : []
-            let strokes: [Stroke] = lead + [Stroke(code: mapping.keyCode, flags: CGEventFlags(rawValue: mapping.eventFlags), text: mapping.text)]
-            let shortest: [Stroke] = built[held]?[character] ?? strokes
-            built[held, default: [:]][character] = strokes.count < shortest.count ? strokes : shortest
+        keyboardRefresh(type: keyboardType)
+        return Self(keyboardType: keyboardType)
+    }
+
+    func lookup(_ character: Character, holding modifiers: Set<Modifier>) -> [Stroke]? {
+        let commandOrControl = !modifiers.isDisjoint(with: [.command, .control])
+        let candidates: [Character] = (commandOrControl ? Array(character.lowercased()) : []) + [character]
+        switch backing {
+            case .table(let strokes):
+                let tables: [[Character: [Stroke]]] = strokes.filter { held, _ in held.isSubset(of: modifiers) }
+                    .sorted { first, second in first.key.count > second.key.count }.map(\.value)
+                return candidates.lazy.compactMap { name in tables.lazy.compactMap { table in table[name] }.first }.first
+            case .native(let keyboardType):
+                let commandHeld = modifiers.contains(.command)
+                for candidate in candidates {
+                    let text = String(candidate)
+                    let hit = keyboardLookup(type: keyboardType, text: text, command: commandHeld)
+                    guard hit.found != 0 else { continue }
+                    let lead: [Stroke] = hit.hasLead != 0 ? [Stroke(code: hit.leadKeyCode, flags: CGEventFlags(rawValue: hit.leadEventFlags), text: "")] : []
+                    return lead + [Stroke(code: hit.keyCode, flags: CGEventFlags(rawValue: hit.eventFlags), text: text)]
+                }
+                return nil
         }
-        let layout = Self(strokes: tables)
-        kept = (native.sourceID, keyboardType, layout)
-        return layout
     }
 
     // --- [HOT_KEYS]
@@ -177,10 +197,56 @@ struct KeyboardLayout: Sendable {
     @MainActor
     static var symbolicHotKeys: Set<SIMD2<Int>> {
         get throws(ApplicationFailure) {
-            let result = copySymbolicHotKeys()
-            guard result.status == noErr else { throw ApplicationFailure(subject: "Symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(result.status)))) }
             let carbon: Int = Modifier.allCases.reduce(kEventKeyModifierFnMask) { mask, modifier in mask | Int(modifier.key.state) << 8 }
-            return Set(result.hotKeys.compactMap { key in key.enabled ? SIMD2(Int(key.keyCode), Int(key.modifiers) & carbon) : nil })
+            var found: Set<SIMD2<Int>> = []
+            let status = enumerateSymbolicHotKeys { keyCode, modifiers in
+                found.insert(SIMD2(Int(keyCode), Int(modifiers) & carbon))
+            }
+            guard status == noErr else { throw ApplicationFailure(subject: "symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
+            return found
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension String {
+    func unicodeInputSegments() -> [TextSegment] {
+        var segments: [TextSegment] = []
+        var buffer = ""
+        var bufferUnits = 0
+        func flush() {
+            guard !buffer.isEmpty else { return }
+            segments.append(.unicode(buffer))
+            buffer.removeAll(keepingCapacity: true)
+            bufferUnits = 0
+        }
+        for character in self {
+            switch character {
+                case "\r\n", "\n", "\r":
+                    flush()
+                    segments.append(.special(.return))
+                case "\t":
+                    flush()
+                    segments.append(.special(.tab))
+                default:
+                    let units = character.utf16.count
+                    if units > maxUnicodeChunkUTF16Units {
+                        flush()
+                        for scalar in character.unicodeScalars {
+                            let scalarUnits = scalar.utf16.count
+                            if bufferUnits + scalarUnits > maxUnicodeChunkUTF16Units { flush() }
+                            buffer.unicodeScalars.append(scalar)
+                            bufferUnits += scalarUnits
+                        }
+                    } else {
+                        if bufferUnits + units > maxUnicodeChunkUTF16Units { flush() }
+                        buffer.append(character)
+                        bufferUnits += units
+                    }
+            }
+        }
+        flush()
+        return segments
     }
 }

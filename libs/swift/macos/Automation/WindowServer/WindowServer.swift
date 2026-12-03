@@ -1,10 +1,9 @@
 package import AppKit
+import CAutomation
 package import Darwin
-import Dispatch
 import Files
 import Foundation
 import OrderedCollections
-import SPI
 import Synchronization
 import System
 
@@ -27,27 +26,25 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
     case secureInputEnabled
     case secureInputDisabled
 
-    fileprivate static let posted: [UInt32: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { notification in notification.post.map { post in (post.type.rawValue, notification) } })
-    fileprivate static let windowed: Set<WindowNotification> = Set(allCases.filter { notification in notification.post?.window != nil })
+    fileprivate static let byWire: [SLSWindowNotification: Self] = Dictionary(uniqueKeysWithValues: allCases.compactMap { notification in notification.wire.map { wire in (wire, notification) } })
+    fileprivate static let windowed: Set<WindowNotification> = [.created, .destroyed, .moved, .resized, .reordered, .shown, .hidden, .addedToSpace, .removedFromSpace]
 
-    fileprivate var post: (type: SLSWindowNotification, window: Int?, process: Int?, space: Int?)? {
-        let spaced: Int = MemoryLayout<UInt64>.size
-        let addressed: Int = MemoryLayout<(minorVersion: UInt16, majorVersion: UInt16, length: UInt32, connection: Int32)>.size
-        return switch self {
-            case .created: (.windowCreated, 0, nil, nil)
-            case .destroyed: (.windowDestroyed, 0, nil, nil)
-            case .moved: (.windowMoved, 0, nil, nil)
-            case .resized: (.windowResized, 0, nil, nil)
-            case .reordered: (.windowReordered, 0, nil, nil)
-            case .shown: (.windowShown, 0, nil, nil)
-            case .hidden: (.windowHidden, 0, nil, nil)
-            case .addedToSpace: (.windowAddedToSpace, spaced, nil, 0)
-            case .removedFromSpace: (.windowRemovedFromSpace, spaced, nil, 0)
-            case .activeSpaceChanged: (.activeSpaceChanged, nil, nil, nil)
-            case .appUnresponsive: (.applicationUnresponsive, nil, addressed, nil)
-            case .appResponsive: (.applicationResponsive, nil, addressed, nil)
-            case .secureInputEnabled: (.secureInputEnabled, nil, nil, nil)
-            case .secureInputDisabled: (.secureInputDisabled, nil, nil, nil)
+    fileprivate var wire: SLSWindowNotification? {
+        switch self {
+            case .created: .windowCreated
+            case .destroyed: .windowDestroyed
+            case .moved: .windowMoved
+            case .resized: .windowResized
+            case .reordered: .windowReordered
+            case .shown: .windowShown
+            case .hidden: .windowHidden
+            case .addedToSpace: .windowAddedToSpace
+            case .removedFromSpace: .windowRemovedFromSpace
+            case .activeSpaceChanged: .activeSpaceChanged
+            case .appUnresponsive: .applicationUnresponsive
+            case .appResponsive: .applicationResponsive
+            case .secureInputEnabled: .secureInputEnabled
+            case .secureInputDisabled: .secureInputDisabled
             case .levelChanged: nil
         }
     }
@@ -59,15 +56,7 @@ extension ProcessSerialNumber {
     fileprivate var number: UInt64 { UInt64(highLongOfPSN) << 32 | UInt64(lowLongOfPSN) }
 
     fileprivate var applicationName: String {
-        processOfSerial(self).flatMap(NSRunningApplication.init(processIdentifier:)).flatMap { application in application.localizedName ?? application.bundleURL?.lastPathComponent }
-            ?? "an application without a window server connection"
-    }
-}
-
-extension RawSpan {
-    fileprivate func load<T: ConvertibleFromBytes>(at offset: Int?, as type: T.Type) -> T? {
-        guard let offset, byteCount >= offset + MemoryLayout<T>.size else { return nil }
-        return load(fromByteOffset: offset, as: type)
+        processOfSerial(self).flatMap { pid in processName(of: pid) } ?? "process"
     }
 }
 
@@ -75,7 +64,7 @@ extension RawSpan {
 
 extension ApplicationFailure {
     fileprivate init(_ answer: CGError, subject: String) {
-        self.init(subject: answer == .invalidContext ? "\(subject) before NSApplication loads this process's window server connection" : subject, reason: .windowServer(answer))
+        self.init(subject: subject, reason: .windowServer(answer))
     }
 }
 
@@ -109,13 +98,13 @@ package final class PermittedFrontList: Sendable {
             !holds.values.contains { hold in hold.excludes(application) && !hold.permitted.contains(application.processIdentifier) }
         }
 
-        mutating func reconcile() throws(ApplicationFailure) {
+        mutating func sync() throws(ApplicationFailure) {
             let focused = focusedSerials()
             let holders: [ProcessSerialNumber] = [try focused.front.get(), try focused.keyFocus.get()].compactMap(\.self)
             let running: [ProcessSerialNumber] = NSWorkspace.shared.runningApplications.filter { application in application.activationPolicy != .prohibited && permits(application) }
                 .compactMap { application in
-                    let found = findProcessSerial(pid: application.processIdentifier)
-                    return found.found ? found.serial : nil
+                    let found = wsFindPSN(pid: application.processIdentifier)
+                    return found.found != 0 ? found.serial : nil
                 }
             let wanted: OrderedDictionary<UInt64, ProcessSerialNumber> = OrderedDictionary((holders + running).map { serial in (serial.number, serial) }) { first, _ in first }
             let removed: OrderedDictionary<UInt64, ProcessSerialNumber> = listed.filter { number, _ in wanted[number] == nil }
@@ -129,12 +118,11 @@ package final class PermittedFrontList: Sendable {
 
     package static let shared = PermittedFrontList()
     private static let path: String = URL.temporaryDirectory.appending(component: String(reflecting: PermittedFrontList.self)).path(percentEncoded: false)
-    private static let subject: String = "Permitted front list journal at \(path)"
     private let held: Mutex<Held?> = Mutex(nil)
 
     private init() {}
 
-    package static var entries: Int { (metaInformation(defaultSession, permittedFrontKey) as? [AnyObject])?.count ?? 0 }
+    package static var entries: Int { Int(wsPermittedFrontCount()) }
 
     package static func recover() throws(ApplicationFailure) {
         do throws(ApplicationFailure) { try clear(try open([.exclusiveLock, .nonBlocking])) } catch  where error.reason == .system(.wouldBlock) {}
@@ -158,7 +146,7 @@ package final class PermittedFrontList: Sendable {
                 guard held != nil else { return false }
                 held?.holds[id] = (target, [])
                 do throws(ApplicationFailure) {
-                    try held?.reconcile()
+                    try held?.sync()
                 } catch {
                     _ = release(id, from: &held)
                     throw error
@@ -167,7 +155,7 @@ package final class PermittedFrontList: Sendable {
             }
             if registered { break }
         }
-        guard registered else { throw ApplicationFailure(subject: "holding the permitted front list", reason: .cancelled) }
+        guard registered else { throw ApplicationFailure(subject: "permitted front list", reason: .cancelled) }
         let value: Result<Value, Failure> = await Result { () async throws(Failure) -> Value in try await body() }
         let released: ApplicationFailure? =
             switch held.withLock({ (held: inout Held?) -> Result<Void, ApplicationFailure> in release(id, from: &held) }) {
@@ -181,18 +169,18 @@ package final class PermittedFrontList: Sendable {
         held.withLock { (held: inout Held?) -> Result<Void, ApplicationFailure> in
             guard var permitting = held else { return .success(()) }
             permitting.holds = permitting.holds.mapValues { hold in (hold.excludes, hold.permitted.union([process])) }
-            let reconciled: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try permitting.reconcile() }
+            let synced: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try permitting.sync() }
             held = permitting
-            return reconciled
+            return synced
         }
     }
 
     private func release(_ hold: UUID, from held: inout Held?) -> Result<Void, ApplicationFailure> {
         guard var releasing = held, releasing.holds.removeValue(forKey: hold) != nil else { return .success(()) }
         guard releasing.holds.isEmpty else {
-            let reconciled: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try releasing.reconcile() }
+            let synced: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try releasing.sync() }
             held = releasing
-            return reconciled
+            return synced
         }
         held = nil
         NSWorkspace.shared.notificationCenter.removeObserver(releasing.launches)
@@ -205,7 +193,7 @@ package final class PermittedFrontList: Sendable {
         do throws(ApplicationFailure) { journal = try open([.exclusiveLock, .nonBlocking]) } catch  where error.reason == .system(.wouldBlock) { return nil }
         try clear(journal)
         let listed: Int = entries
-        guard listed == 0 else { throw ApplicationFailure(subject: "Holding the permitted front list", reason: .frontListHeld(entries: listed)) }
+        guard listed == 0 else { throw ApplicationFailure(subject: "permitted front list", reason: .frontListHeld(entries: listed)) }
         return journal
     }
 
@@ -215,26 +203,26 @@ package final class PermittedFrontList: Sendable {
             let descriptor = try FileDescriptor.open(FilePath(path), access, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite)
             return FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true)
         } catch {
-            throw ApplicationFailure(subject: subject, cause: error)
+            throw ApplicationFailure(subject: path, cause: error)
         }
     }
 
     private static func add(_ serials: [ProcessSerialNumber], to journal: FileHandle) throws(ApplicationFailure) {
         try append(serials, to: journal)
         for serial in serials {
-            let answer: CGError = addPermittedFront(serial)
-            guard answer == .success else { throw ApplicationFailure(answer, subject: "Adding \(serial.applicationName) to the permitted front list") }
+            let answer: CGError = wsPermittedFrontAdd(serial)
+            guard answer == .success else { throw ApplicationFailure(answer, subject: "permitted front add \(serial.applicationName)") }
         }
     }
 
     private static func remove(_ serials: [ProcessSerialNumber]) -> (kept: [ProcessSerialNumber], removed: Result<Void, ApplicationFailure>) {
         let refusals: [(serial: ProcessSerialNumber, answer: CGError)] = serials.compactMap { serial in
-            let answer: CGError = removePermittedFront(serial)
+            let answer: CGError = wsPermittedFrontRemove(serial)
             return answer == .success ? nil : (serial, answer)
         }
         let removed: Result<Void, ApplicationFailure> =
             refusals.first.map { refusal -> Result<Void, ApplicationFailure> in
-                .failure(ApplicationFailure(refusal.answer, subject: "Removing \(refusal.serial.applicationName) from the permitted front list"))
+                .failure(ApplicationFailure(refusal.answer, subject: "permitted front remove \(refusal.serial.applicationName)"))
             } ?? .success(())
         return (refusals.map(\.serial), removed)
     }
@@ -248,7 +236,7 @@ package final class PermittedFrontList: Sendable {
             bytes.storeBytes(of: serial.highLongOfPSN, toByteOffset: index * stride, as: UInt32.self)
             bytes.storeBytes(of: serial.lowLongOfPSN, toByteOffset: index * stride + word, as: UInt32.self)
         }
-        do { try journal.write(contentsOf: journaled) } catch { throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError)) }
+        do { try journal.write(contentsOf: journaled) } catch { throw ApplicationFailure(subject: path, reason: .foundation(error as NSError)) }
     }
 
     private static func clear(_ journal: FileHandle) throws(ApplicationFailure) {
@@ -257,9 +245,9 @@ package final class PermittedFrontList: Sendable {
             try journal.seek(toOffset: 0)
             journaled = try journal.readToEnd() ?? Data()
         } catch {
-            throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+            throw ApplicationFailure(subject: path, reason: .foundation(error as NSError))
         }
-        let front = frontProcessSerial()
+        let front = wsFrontPSN()
         let stride: Int = MemoryLayout<ProcessSerialNumber>.stride
         let word: Int = MemoryLayout<UInt32>.size
         let recorded: [ProcessSerialNumber] = (0..<journaled.count / stride).map { index in
@@ -272,7 +260,7 @@ package final class PermittedFrontList: Sendable {
         let last: UInt64? = front.error == .success ? front.serial.number : nil
         let ordered: [ProcessSerialNumber] = serials.filter { number, _ in number != last }.values.elements + serials.filter { number, _ in number == last }.values.elements
         let removal: (kept: [ProcessSerialNumber], removed: Result<Void, ApplicationFailure>) = remove(ordered)
-        do { try journal.truncate(atOffset: 0) } catch { throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError)) }
+        do { try journal.truncate(atOffset: 0) } catch { throw ApplicationFailure(subject: path, reason: .foundation(error as NSError)) }
         try append(removal.kept, to: journal)
         try removal.removed.get()
     }
@@ -291,37 +279,42 @@ final class WindowServerConnection: Sendable {
         var requested: Result<Void, ApplicationFailure> = .success(())
         var subscribers: [UUID: (notifications: Set<WindowNotification>, owner: pid_t?, continuation: AsyncStream<Result<Notice, ApplicationFailure>>.Continuation)] = [:]
 
-        mutating func request(on connection: Int32) {
+        mutating func request(on observer: WindowObserver) {
             let rows: [InstanceState.Window] = (CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap(InstanceState.Window.init(row:))
             owners = Dictionary(rows.map { row in (row.number, row.owner) }) { first, _ in first }
-            let windows: [CGWindowID] = Array(owners.keys)
-            let answer: CGError = requestNotifications(connection, windows.span)
+            let windows: [NSNumber] = owners.keys.map { number in NSNumber(value: number) }
+            let answer: CGError = observer.requestWindows(windows)
             let answered: Result<Void, ApplicationFailure> =
-                answer == .success
-                ? .success(())
-                : .failure(ApplicationFailure(subject: "Requesting move, resize, order, visibility, and close notices of \(windows.count.formatted()) windows", reason: .windowServer(answer)))
+                answer == .success ? .success(()) : .failure(ApplicationFailure(subject: "window notifications", reason: .windowServer(answer)))
             guard case .success = exchange(&requested, with: answered), case .failure(let failure) = answered else { return }
             for subscriber in subscribers.values where !subscriber.notifications.isDisjoint(with: WindowNotification.windowed) { subscriber.continuation.yield(.failure(failure)) }
         }
     }
 
-    private final class Subscriptions: Sendable {
-        let connection: Int32
+    private final class State: Sendable {
         let held: Mutex<Held> = Mutex(Held())
+        let observer: Mutex<WeakObserver> = Mutex(WeakObserver(value: nil))
+    }
 
-        init(connection: Int32) {
-            self.connection = connection
-        }
+    private struct WeakObserver: Sendable {
+        weak var value: WindowObserver?
+    }
 
-        func deliver(_ notification: WindowNotification, _ payload: borrowing RawSpan) {
-            let post = notification.post
-            let window: CGWindowID? = payload.load(at: post?.window, as: CGWindowID.self)
-            let addressed: pid_t? = payload.load(at: post?.process, as: pid_t.self)
-            let space: UInt64? = payload.load(at: post?.space, as: UInt64.self)
-            held.withLock { held in
-                if notification == .created, let window, held.owners[window] == nil { held.request(on: connection) }
+    private let state = State()
+    private let observer: WindowObserver
+
+    init() throws(ApplicationFailure) {
+        let state = self.state
+        let types: [NSNumber] = WindowNotification.byWire.keys.map { wire in NSNumber(value: wire.rawValue) }
+        let created = WindowObserver(notifications: types) { type, windowID, ownerPID, spaceID, hasWindow, hasOwner, hasSpace in
+            guard let notification = WindowNotification.byWire[type] else { return }
+            let window: CGWindowID? = hasWindow != 0 ? windowID : nil
+            let addressed: pid_t? = hasOwner != 0 ? ownerPID : nil
+            let space: UInt64? = hasSpace != 0 ? spaceID : nil
+            state.held.withLock { held in
+                if notification == .created, let window, held.owners[window] == nil, let observer = state.observer.withLock({ $0.value }) { held.request(on: observer) }
                 let owner: pid_t? = addressed ?? window.flatMap { window in held.owners[window] }
-                let responsible: pid_t? = owner.map(responsiblePID)
+                let responsible: pid_t? = owner.map(processResponsiblePID)
                 let broadcast: Bool = window == nil && addressed == nil
                 let reached = held.subscribers.values.filter { subscriber in
                     subscriber.notifications.contains(notification) && (broadcast || subscriber.owner.map { process in process == owner || process == responsible } != false)
@@ -329,70 +322,29 @@ final class WindowServerConnection: Sendable {
                 for subscriber in reached { subscriber.continuation.yield(.success(Notice(notification: notification, window: window, owner: owner, space: space))) }
             }
         }
-    }
-
-    private let subscriptions: Subscriptions
-    private let source: Mutex<RunLoopSource?>
-
-    init() throws(ApplicationFailure) {
-        let opened = createConnection()
-        guard opened.error == .success else { throw ApplicationFailure(subject: "Opening a window server connection", reason: .windowServer(opened.error)) }
-        let connection = opened.connection
-        let port = eventPort(of: connection)
-        guard port.error == .success else {
-            _ = releaseConnection(connection)
-            throw ApplicationFailure(subject: "Registering for window server notices", reason: .windowServer(port.error))
-        }
-        var described = unsafe CFMachPortContext(version: 0, info: UnsafeMutableRawPointer(bitPattern: Int(connection)), retain: nil, release: nil, copyDescription: nil)
-        let drain: CFMachPortCallBack = { _, _, _, info in
-            let connection = Int32(Int(bitPattern: info))
-            while nextEvent(connection) != nil {}
-        }
-        guard let machPort = unsafe CFMachPortCreateWithPort(nil, port.port, drain, &described, nil), let runLoopSource = CFMachPortCreateRunLoopSource(nil, machPort, 0) else {
-            _ = releaseConnection(connection)
-            throw ApplicationFailure(subject: "Run loop source of window server notices", reason: .refused)
-        }
-        let created = Subscriptions(connection: connection)
-        let context = unsafe Unmanaged.passRetained(created).toOpaque()
-        let callback: @convention(c) (UInt32, UnsafeMutableRawPointer?, Int, UnsafeMutableRawPointer?) -> Void = { type, data, length, context in
-            guard let notification = WindowNotification.posted[type], let context = unsafe context else { return }
-            let buffer = unsafe UnsafeRawBufferPointer(start: data, count: length)
-            let payload = unsafe RawSpan(_unsafeBytes: buffer)
-            unsafe Unmanaged<Subscriptions>.fromOpaque(context).takeUnretainedValue().deliver(notification, payload)
-        }
-        let refused: CGError? = WindowNotification.posted.keys.map { type in unsafe registerNotifyProc(connection, callback, type, context) }.first { answer in answer != .success }
-        if let refused {
-            _ = releaseConnection(connection)
-            unsafe Unmanaged.passUnretained(created).release()
-            throw ApplicationFailure(subject: "Registering for window server notices", reason: .windowServer(refused))
-        }
-        subscriptions = created
-        source = Mutex(RunLoopSource(runLoopSource))
+        guard created.status == .success else { throw ApplicationFailure(subject: "window server notices", reason: .windowServer(created.status)) }
+        state.observer.withLock { $0.value = created }
+        observer = created
     }
 
     deinit {
-        let ending: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation] = subscriptions.held.withLock { held in held.subscribers.values.map(\.continuation) }
+        let ending: [AsyncStream<Result<Notice, ApplicationFailure>>.Continuation] = state.held.withLock { held in held.subscribers.values.map(\.continuation) }
         for subscriber in ending { subscriber.finish() }
-        source.withLock { source in source = nil }
-        DispatchQueue.main.async { [subscriptions] in
-            _ = releaseConnection(subscriptions.connection)
-            unsafe Unmanaged.passUnretained(subscriptions).release()
-        }
+        observer.invalidate()
     }
 
     static func focusedProcesses() -> (front: Result<pid_t?, ApplicationFailure>, keyFocus: Result<pid_t?, ApplicationFailure>) {
         let focused = focusedSerials()
-        let process = { (serial: ProcessSerialNumber?) -> pid_t? in serial.flatMap(processOfSerial) }
-        return (focused.front.map(process), focused.keyFocus.map(process))
+        return (focused.front.map { serial in serial.flatMap(processOfSerial) }, focused.keyFocus.map { serial in serial.flatMap(processOfSerial) })
     }
 
     func notices(of notifications: Set<WindowNotification>, from owner: pid_t? = nil) -> AsyncStream<Result<Notice, ApplicationFailure>> {
         let (stream, continuation) = AsyncStream<Result<Notice, ApplicationFailure>>.makeStream()
         let id = UUID()
-        continuation.onTermination = { [subscriptions] _ in subscriptions.held.withLock { held in held.subscribers[id] = nil } }
+        continuation.onTermination = { [state] _ in state.held.withLock { held in held.subscribers[id] = nil } }
         let windowed: Bool = !notifications.isDisjoint(with: WindowNotification.windowed)
-        subscriptions.held.withLock { held in
-            if windowed { held.request(on: subscriptions.connection) }
+        state.held.withLock { held in
+            if windowed { held.request(on: observer) }
             held.subscribers[id] = (notifications, owner, continuation)
             if windowed, case .failure(let failure) = held.requested { continuation.yield(.failure(failure)) }
         }
@@ -403,25 +355,25 @@ final class WindowServerConnection: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func pendingEventAge(of serial: ProcessSerialNumber) throws(ApplicationFailure) -> Duration? {
-    let status = unresponsiveStatus(on: mainConnection(), for: serial)
-    guard status.error == .success else { throw ApplicationFailure(subject: "Unresponsive status of \(serial.applicationName)", reason: .windowServer(status.error)) }
+    let status = wsUnresponsiveStatus(of: serial)
+    guard status.error == .success else { throw ApplicationFailure(subject: "unresponsive status", reason: .windowServer(status.error)) }
     return status.flags == 0 ? nil : .seconds(status.seconds)
 }
 
 private func focusedSerials() -> (front: Result<ProcessSerialNumber?, ApplicationFailure>, keyFocus: Result<ProcessSerialNumber?, ApplicationFailure>) {
-    let focus = { (result: FocusSerialResult, subject: String) -> Result<ProcessSerialNumber?, ApplicationFailure> in
-        switch (result.error, result.error.rawValue) {
-            case (.success, _): .success(result.serial)
+    func focus(error: CGError, serial: ProcessSerialNumber, subject: String) -> Result<ProcessSerialNumber?, ApplicationFailure> {
+        switch (error, error.rawValue) {
+            case (.success, _): .success(serial)
             case (_, Int32(procNotFound)): .success(nil)
-            case (_, _): .failure(ApplicationFailure(result.error, subject: subject))
+            case (_, _): .failure(ApplicationFailure(error, subject: subject))
         }
     }
-    return (focus(frontProcessSerial(), "Reading the front process"), focus(keyFocusProcessSerial(), "Reading the key-focus process"))
+    let front = wsFrontPSN()
+    let keyFocus = wsKeyFocusPSN()
+    return (focus(error: front.error, serial: front.serial, subject: "front process"), focus(error: keyFocus.error, serial: keyFocus.serial, subject: "key-focus process"))
 }
 
 private func processOfSerial(_ serial: ProcessSerialNumber) -> pid_t? {
-    let connected = connection(on: mainConnection(), for: serial)
-    guard connected.error == .success else { return nil }
-    let resolved = pid(of: connected.connection)
+    let resolved = wsPID(of: serial)
     return resolved.error == .success ? resolved.pid : nil
 }

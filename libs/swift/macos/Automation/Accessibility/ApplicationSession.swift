@@ -1,5 +1,5 @@
 package import AppKit
-import AppleEvents
+package import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
 import CAutomation
@@ -8,10 +8,9 @@ import CasePathsCore
 import Concurrency
 import Diagnostics
 import Encoding
-import Files
+package import Files
 import OrderedCollections
 import Processes
-import SPI
 import Synchronization
 import System
 
@@ -38,21 +37,6 @@ private let budget: (nodes: Int, time: Duration) = (4000, .seconds(3))
 let pressOpened: Set<NSAccessibility.Role> = [.menuBarItem, .popUpButton, .menuButton]
 
 // --- [SERVICES] ------------------------------------------------------------------------
-
-struct RunLoopSource: ~Copyable {
-    private let source: CFRunLoopSource
-
-    init(_ source: CFRunLoopSource) {
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        self.source = source
-    }
-
-    deinit {
-        let invalidated: CFRunLoopSource = source
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { CFRunLoopSourceInvalidate(invalidated) }
-        CFRunLoopWakeUp(CFRunLoopGetMain())
-    }
-}
 
 package actor ApplicationSession {
     // --- [STATE]
@@ -138,8 +122,8 @@ package actor ApplicationSession {
         applicationElement = AXUIElementCreateApplication(instance.process.pid)
         activation = (instance.application.isActive, instance.application.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.application.isActive, windows: [], usage: nil, statusItems: nil))
-        let serialRead = findProcessSerial(pid: instance.process.pid)
-        serial = serialRead.found ? serialRead.serial : nil
+        let serialRead = wsFindPSN(pid: instance.process.pid)
+        serial = serialRead.found != 0 ? serialRead.serial : nil
         queue = DispatchSerialQueue(label: "\(String(reflecting: ApplicationSession.self)) \(instance.process)")
         let file: URL = ApplicationSession.tables.appending(component: instance.process.rawValue)
         var seed: OrderedSet<Locator> = []
@@ -190,7 +174,7 @@ package actor ApplicationSession {
             if created.status == .success { .success(created) } else {
                 .failure(ApplicationFailure(created.status, subject: "AX notifications of \(instance.application.name)", process: process))
             }
-        let spoken: String? = axAttributeValue(of: applicationElement, attribute: .preferredLanguage).value as? String
+        let spoken: String? = applicationElement.rawAttribute(.preferredLanguage).value as? String
         language = spoken.map { spoken in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
         observer?[case: \.success]?.startOnMainRunLoop()
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
@@ -852,9 +836,9 @@ package actor ApplicationSession {
         }
     }
 
-    // --- [MODEL]
+    // --- [INTERFACE]
 
-    package func model(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.KnownContainers? = nil) async throws(ApplicationFailure) -> InterfaceTree {
+    package func interface(_ scope: InterfaceTree.ReadScope, known: InterfaceTree.KnownContainers? = nil) async throws(ApplicationFailure) -> InterfaceTree {
         while !ApplicationSession.stepping, steps.running > 0 { await withCheckedContinuation { waiter in steps.waiting.append(waiter) } }
         setActive()
         update()
@@ -895,9 +879,10 @@ package actor ApplicationSession {
                 let positions: [(bar: AXUIElement, value: AttributeValue.Scalar?)] = try bars.map { (bar: AXUIElement) throws(ApplicationFailure) in
                     (bar, try bar.value(.value)?.scalar)
                 }
-                let listed = axAttributeValues(of: element, attribute: .rows, index: Int64(from), maxValues: Int64(count))
-                guard listed.error == .success else { throw element.failure(listed.error, reading: NSAccessibility.Attribute.rows.rawValue) }
-                let rows: [Int] = AttributeValue(listed.values, interning: intern)?.elements ?? []
+                var rowValues: [Any] = []
+                let listedError = axCopyAttributeValues(element, attribute: .rows, index: Int64(from), maxValues: Int64(count)) { values in rowValues = values }
+                guard listedError == .success else { throw element.failure(listedError, reading: NSAccessibility.Attribute.rows.rawValue) }
+                let rows: [Int] = AttributeValue(rowValues, interning: intern)?.elements ?? []
                 let tree = InterfaceTree(try snapshot(of: try application(), full: [root], page: AccessibilitySnapshot.Page(collection: collection, rows: rows)), sequence: sequence, ref: intern)
                 locate(tree)
                 for (bar, value) in positions {
@@ -1352,7 +1337,7 @@ package actor ApplicationSession {
         let steps: [Locator.Step] = locators[ref].steps
         let within: InterfaceTree.ReadScope? = open.values.last { container in steps.starts(with: container.locator.steps) }.map { container in .container(ref: container.ref) }
         let scope: InterfaceTree.ReadScope? = within ?? (open.isEmpty && bars.isEmpty ? .application : nil)
-        if live() == nil, let scope { _ = try await model(scope) }
+        if live() == nil, let scope { _ = try await interface(scope) }
         for (opener, _) in openers(along: locators[ref].steps, by: nil)
         where live() == nil && opener.ref != ref && opener.opens != nil && located[opener.ref].flatMap({ id in handles[id] }) != nil {
             _ = try level(of: opener.ref)
@@ -1365,13 +1350,14 @@ package actor ApplicationSession {
         }
         let list: AXUIElement? = row.flatMap { row in self.lists[row.control.ref] }.flatMap { list in self.located[list] }.flatMap { id in self.handles[id] }
         if live() == nil, let row, let index = row.control.index, let list {
-            let read = axAttributeValues(of: list, attribute: .rows, index: Int64(index), maxValues: 1)
-            guard read.error == .success else { throw list.failure(read.error, reading: NSAccessibility.Attribute.rows.rawValue) }
-            let fetched: AXUIElement? = AttributeValue(read.values, interning: intern)?.elements.first.flatMap { id in self.handles[id] }
+            var rowValues: [Any] = []
+            let readError = axCopyAttributeValues(list, attribute: .rows, index: Int64(index), maxValues: 1) { values in rowValues = values }
+            guard readError == .success else { throw list.failure(readError, reading: NSAccessibility.Attribute.rows.rawValue) }
+            let fetched: AXUIElement? = AttributeValue(rowValues, interning: intern)?.elements.first.flatMap { id in self.handles[id] }
             let scrolling: NSAccessibility.Action = .scrollToVisibleAction
             let shown: AXError? = fetched.map { row in AXUIElementPerformAction(row, scrolling.rawValue as CFString) }
             if let fetched, let shown, shown != .success { throw ApplicationFailure(shown, subject: "\(scrolling.rawValue) on \(fetched.name)", process: fetched.process, call: .action) }
-            if shown == .success { _ = try await model(.container(ref: row.container)) }
+            if shown == .success { _ = try await interface(.container(ref: row.container)) }
         }
         guard let element = live() else { throw stale(ref) }
         return element
@@ -1404,6 +1390,23 @@ package actor ApplicationSession {
     func addOpenCommandDocuments(_ documents: [URL]) { openCommandDocuments.append(contentsOf: documents) }
 
     package var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
+
+    package nonisolated func execute(
+        arguments: [String: AppleEventValue],
+        dictionaries: ScriptingDictionaries,
+    ) async throws -> (reply: AppleEventValue, written: Result<[URL], FileFailure>, released: ApplicationFailure?) {
+        guard let url = instance.application.bundleURL else { throw ApplicationFailure(subject: "pid \(instance.process.pid)", reason: .absent) }
+        await consent()
+        let dictionary = try await dictionaries.dictionary(of: Installation(at: url))
+        let pid = instance.process.pid
+        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(ApplicationFailure) in
+            try await PermittedFrontList.shared.holding(
+                excluding: { application in application.processIdentifier == pid },
+                { () async throws(AggregateError<AppleEventFailure>) in try await dictionary.send(nil, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid)) },
+            )
+        }
+        return (try hold.value.get(), written, hold.released)
+    }
 
     private func stale(_ ref: Int) -> ApplicationFailure {
         let steps: [Locator.Step] = locators.indices.contains(ref) ? locators[ref].steps : []

@@ -21,7 +21,7 @@ package struct AppleEventFailure: ModuleError, Equatable {
         case unmatched(Unmatched)
         case unencodable
         case activating
-        case unconsented(Status, settings: URL?)
+        case unconsented(Status, settings: String)
         case undelivered(Status)
         case unanswered(Status)
         case replied(Status, message: String?, offending: String?)

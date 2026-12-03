@@ -211,7 +211,7 @@ extension ApplicationSession {
         movie: URL? = nil,
         while body: (_ output: CaptureStreamDelegate, _ start: CaptureStreamDelegate.Frame, _ shown: (frame: CGRect, windows: [CGWindowID])) async throws(ApplicationFailure) -> Value,
     ) async throws(ApplicationFailure) -> (value: Value, activation: ActivationState?, restored: ApplicationFailure?) {
-        do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Recording", reason: .privacy(error)) }
+        do throws(PrivacyFailure) { try Permission.screenCapture.check() } catch { throw ApplicationFailure(subject: "recording", reason: .privacy(error)) }
         return try await presenting(source.ref) { (menus: [Container]) async throws(ApplicationFailure) -> Value in
             let planned: [CapturePlan] = try await capturePlan(source, showing: menus).map { plan throws(ApplicationFailure) in try plan.get() }
             let area: CGRect = planned.map(\.frame).reduce(CGRect.null) { area, next in area.union(next) }

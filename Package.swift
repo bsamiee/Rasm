@@ -92,9 +92,14 @@ let modules: [Target] = [
     .systemLibrary(name: "SPI", path: "libs/swift/macos/SPI"),
     .target(
         name: "CAutomation",
+        dependencies: ["SPI"],
         path: "libs/swift/macos/CAutomation",
         publicHeadersPath: "include",
+        cSettings: [
+            .headerSearchPath("../SPI"),
+        ],
         cxxSettings: [
+            .headerSearchPath("../SPI"),
             .define("_LIBCPP_ENABLE_THREAD_SAFETY_ANNOTATIONS"),
             .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_DEBUG", .when(configuration: .debug)),
             .define("_LIBCPP_HARDENING_MODE", to: "_LIBCPP_HARDENING_MODE_EXTENSIVE", .when(configuration: .release)),
@@ -113,23 +118,29 @@ let modules: [Target] = [
             ]),
         ],
         linkerSettings: [
-            .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("Carbon"), .linkedFramework("CoreGraphics"), .linkedFramework("CoreText"),
-            .linkedFramework("Foundation"),
+            .linkedFramework("Accelerate"), .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("Carbon"), .linkedFramework("CoreGraphics"),
+            .linkedFramework("CoreText"), .linkedFramework("Foundation"), .linkedFramework("Security"), .linkedFramework("SkyLight"), .unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"]),
         ],
     ),
-    .target(name: "Privacy", dependencies: ["Encoding", "SPI", .product(name: "CasePaths", package: "swift-case-paths")], path: "libs/swift/macos/Privacy"),
+    .target(
+        name: "Privacy",
+        dependencies: [
+            "CAutomation", "Encoding", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"),
+        ],
+        path: "libs/swift/macos/Privacy",
+    ),
     .target(
         name: "Launchd",
         dependencies: [
-            "Encoding", "Files", "Privacy", "Processes", "SPI", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
+            "CAutomation", "Encoding", "Files", "Processes", "Telemetry", .product(name: "CasePaths", package: "swift-case-paths"),
+            .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
         ],
         path: "libs/swift/macos/Launchd",
     ),
     .target(
         name: "AppleEvents",
         dependencies: [
-            "Encoding", "Privacy", "SPI", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            "CAutomation", "Encoding", "Privacy", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/macos/AppleEvents",
@@ -137,7 +148,7 @@ let modules: [Target] = [
     .target(
         name: "Automation",
         dependencies: [
-            "AppleEvents", "CAutomation", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
+            "AppleEvents", "CAutomation", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "Telemetry",
             .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "DequeModule", package: "swift-collections"), .product(name: "Logging", package: "swift-log"),
@@ -149,7 +160,7 @@ let modules: [Target] = [
     .target(
         name: "AutomationServer",
         dependencies: [
-            "AppleEvents", "Automation", "Diagnostics", "Encoding", "Files", "Host", "Launchd", "Processes", "RPC", "Telemetry", "Updater",
+            "AppleEvents", "Automation", "CAutomation", "Diagnostics", "Encoding", "Host", "Launchd", "Privacy", "Processes", "RPC", "Telemetry", "Updater",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Tracing", package: "swift-distributed-tracing"),
             .product(name: "UnixSignals", package: "swift-service-lifecycle"),
@@ -167,7 +178,7 @@ let applications: [Target] = [
     .target(
         name: "Relay",
         dependencies: [
-            "Concurrency", "Encoding", "Files", "Launchd", "Processes", "RPC", "Telemetry", "Updater", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            "Concurrency", "Encoding", "Files", "Processes", "RPC", "Telemetry", "Updater", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
             .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Sparkle", package: "Sparkle"),
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),

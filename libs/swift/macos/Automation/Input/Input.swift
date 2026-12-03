@@ -1,4 +1,5 @@
 import AppleEvents
+import CAutomation
 import CasePaths
 import CasePathsCore
 import CoreGraphics
@@ -13,6 +14,7 @@ struct Input: Hashable, Sendable {
         case hover
         case wheel(by: SIMD2<Double>, unit: CGScrollEventUnit)
         case key(Key)
+        case text(String)
         case modifiers
 
         var description: String {
@@ -22,10 +24,11 @@ struct Input: Hashable, Sendable {
                 case .button(.center): "middle button"
                 case .button(let button): "button \(button.rawValue + 1)"
                 case .hover: "hover"
-                case .wheel(let by, let unit): "scroll by \(by.coordinates) \(unit == .line ? "lines" : "pixels")"
+                case .wheel(let by, let unit): "scroll \(by.coordinates) \(unit == .line ? "lines" : "pixels")"
                 case .key(.special(let special)): "key \(special.rawValue)"
                 case .key(.character(let character)): "key \(String(character).debugDescription)"
                 case .key(.code(let code)): "key code \(code)"
+                case .text(let text): "text \(text.debugDescription)"
                 case .modifiers: "modifier hold"
             }
         }
@@ -78,16 +81,23 @@ extension Input {
             walked.append((walked.last ?? 0) + (step * step).sum().squareRoot())
         }
         let travel: Double = contact[case: \.wheel].map { wheel in max(wheel.by.x.magnitude, wheel.by.y.magnitude) } ?? walked.last ?? 0
-        let paced: Int = max(contact.is(\.wheel) ? 1 : walked.count, Int(min(hold / frame, travel.rounded())))
-        let span: Duration = max(hold, frame * paced)
+        let isDrag: Bool = contact.is(\.button) && !walked.isEmpty
+        let dragMinimum: Int = isDrag && hold == .zero && travel > 0 ? min(12, max(3, Int((travel / 24).rounded(.up)))) : 0
+        let paced: Int = max(contact.is(\.wheel) ? 1 : max(walked.count, dragMinimum), Int(min(hold / frame, travel.rounded())))
+        let segments: [TextSegment] = contact[case: \.text]?.unicodeInputSegments() ?? []
+        let chunkStep: Duration = min(frame, .milliseconds(8))
+        let textSpan: Duration = segments.count > 1 ? chunkStep * (segments.count - 1) : .zero
+        let span: Duration = max(hold, max(frame * paced, textSpan))
+        let dragSettle: Duration = isDrag ? frame : .zero
         let step: Duration = span / max(paced, 1)
-        let every: Duration = schedule.every ?? (contact.is(\.key) ? max(span, keyRepeat.interval) : max(span, (span + interval) / 2))
-        let least: Duration = max(every - schedule.jitter, span) * (schedule.count - 1) + span
+        let every: Duration =
+            schedule.every
+            ?? (contact.is(\.key) || contact.is(\.text)
+                ? max(span, keyRepeat.interval)
+                : max(span, min(interval / 4, .milliseconds(80))))
+        let least: Duration = max(every - schedule.jitter, span) * (schedule.count - 1) + span + dragSettle
         guard least <= NSAppleEventDescriptor.replyDeadline else {
-            throw ApplicationFailure(
-                subject: "A run of \(schedule.count) presses of \(contact) every \(every.formatted(.units(allowed: [.seconds, .milliseconds], width: .abbreviated)))",
-                reason: .pastReplyDeadline(NSAppleEventDescriptor.replyDeadline),
-            )
+            throw ApplicationFailure(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(NSAppleEventDescriptor.replyDeadline))
         }
         let initial: (start: Duration, clickState: Int64, edges: Set<Edge>) = (.zero, first, edges.union(schedule.count > 1 ? [Edge.up] : []))
         let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] = (1..<schedule.count).reduce(into: [initial]) { presses, index in
@@ -127,7 +137,7 @@ extension Input {
                     (index: Int) -> [(offset: Duration, type: CGEventType, point: Int, press: Int)] in
                     let press = presses[index]
                     let lifted: [(offset: Duration, type: CGEventType, point: Int, press: Int)] =
-                        (press.edges.contains(.up) ? types.up : nil).map { up in [(press.start + span, up, points.count - 1, index)] } ?? []
+                        (press.edges.contains(.up) ? types.up : nil).map { up in [(press.start + span + dragSettle, up, points.count - 1, index)] } ?? []
                     let moved: [(offset: Duration, type: CGEventType, point: Int, press: Int)] = points.indices.dropFirst().map { point in (press.start + step * point, types.drag, point, index) }
                     return [(press.start, press.edges.contains(.down) ? types.down : types.drag, 0, index)] + moved + lifted
                 }
@@ -190,6 +200,26 @@ extension Input {
                     return try bracket(added, holding: held, around: typed, edges: posted)
                 }
                 .flatMap(\.self)
+            case .text:
+                var typed: [(offset: Duration, event: CGEvent)] = []
+                typed.reserveCapacity(presses.count * segments.count * 2)
+                for press in presses {
+                    for (index, segment) in segments.enumerated() {
+                        let offset = press.start + chunkStep * index
+                        let (code, text): (CGKeyCode, String?) =
+                            switch segment {
+                                case .special(let special): (special.codes.key, nil)
+                                case .unicode(let chunk): (0, chunk)
+                            }
+                        if press.edges.contains(.down) {
+                            typed.append((offset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true), at: path.first?.at, flags: held, text: text)))
+                        }
+                        if press.edges.contains(.up) {
+                            typed.append((offset, try event(from: CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false), at: path.first?.at, flags: held, text: text)))
+                        }
+                    }
+                }
+                course = typed
             case .modifiers: course = []
         }
         let proximity: [[(offset: Duration, event: CGEvent)]] = try Edge.allCases.map { edge throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] in
@@ -226,14 +256,11 @@ extension Input {
     }
 
     private func event(from made: CGEvent?, at point: SIMD2<Double>?, flags: CGEventFlags, text: String? = nil) throws(ApplicationFailure) -> CGEvent {
-        guard let made else { throw ApplicationFailure(subject: "event for \(contact)", reason: .refused) }
+        guard let made else { throw ApplicationFailure(subject: "\(contact)", reason: .refused) }
         let own: CGEventFlags = [.keyDown, .keyUp].contains(made.type) ? made.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []
         made.flags = own.union(flags)
         if let point { made.location = CGPoint(x: point.x, y: point.y) }
-        if let text {
-            let units: [UniChar] = Array(text.utf16)
-            unsafe made.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-        }
+        if let text { keyboardSetUnicode(made, text: text) }
         return made
     }
 }

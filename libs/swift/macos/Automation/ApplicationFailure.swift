@@ -96,7 +96,7 @@ extension ApplicationFailure {
         let refused: () -> Self = otherwise ?? { Self(subject: subject, reason: .accessibility(error)) }
         self =
             switch (error, exited, call) {
-                case (.apiDisabled, _, _): Grant.accessibility.missing.map { (missing: PrivacyFailure) -> Self in Self(subject: subject, reason: .privacy(missing)) } ?? refused()
+                case (.apiDisabled, _, _): Permission.accessibility.missing.map { (missing: PrivacyFailure) -> Self in Self(subject: subject, reason: .privacy(missing)) } ?? refused()
                 case (.cannotComplete, true, _), (.invalidUIElement, true, _): Self(subject: subject, reason: .system(.noSuchProcess))
                 case (.cannotComplete, false, .action): Self(subject: subject, reason: .unansweredMayHaveRun)
                 case (.cannotComplete, false, .read): Self(subject: subject, reason: .unanswered)
