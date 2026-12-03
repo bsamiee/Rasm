@@ -9,8 +9,7 @@
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}/prefix",
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-            "warnings": { "author": true, "deprecated": true, "experimental": true, "installAbsoluteDestination": true, "nonTargetDirective": true, "policy": true, "strict": true },
-            "errors": { "author": true, "deprecated": true, "experimental": true, "installAbsoluteDestination": true, "nonTargetDirective": true, "policy": true, "strict": true },
+            "errors": { "author": true, "unusedCli": true },
             "cacheVariables": {
                 "CMAKE_C_STANDARD": "17",
                 "CMAKE_CXX_STANDARD": "26",
@@ -76,19 +75,20 @@
         { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ],
     "buildPresets": [
-        { "name": "default", "configurePreset": "default" },
-        { "name": "release", "configurePreset": "release" },
-        { "name": "asan", "configurePreset": "asan" },
-        { "name": "tsan", "configurePreset": "tsan" },
-        { "name": "fuzz", "configurePreset": "fuzz" },
-        { "name": "lint", "configurePreset": "lint" },
-        { "name": "unreal", "configurePreset": "unreal" },
-        { "name": "xcode", "configurePreset": "xcode" },
-        { "name": "xcode-asan", "configurePreset": "xcode-asan" },
-        { "name": "xcode-lint", "configurePreset": "xcode-lint" }
+        { "name": "report", "hidden": true, "nativeToolOptions": ["-k", "0"] },
+        { "name": "default", "inherits": "report", "configurePreset": "default" },
+        { "name": "release", "inherits": "report", "configurePreset": "release" },
+        { "name": "asan", "inherits": "report", "configurePreset": "asan" },
+        { "name": "tsan", "inherits": "report", "configurePreset": "tsan" },
+        { "name": "fuzz", "inherits": "report", "configurePreset": "fuzz" },
+        { "name": "lint", "inherits": "report", "configurePreset": "lint" },
+        { "name": "unreal", "inherits": "report", "configurePreset": "unreal" },
+        { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
+        { "name": "xcode-asan", "inherits": "report", "configurePreset": "xcode-asan" },
+        { "name": "xcode-lint", "inherits": "report", "configurePreset": "xcode-lint" }
     ],
     "testPresets": [
-        { "name": "report", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } },
+        { "name": "report", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "jobs": "", "noTestsAction": "error" } },
         { "name": "default", "inherits": "report", "configurePreset": "default" },
         { "name": "release", "inherits": "report", "configurePreset": "release" },
         {
@@ -151,13 +151,6 @@
             ]
         },
         {
-            "name": "lint",
-            "steps": [
-                { "type": "configure", "name": "lint" },
-                { "type": "build", "name": "lint" }
-            ]
-        },
-        {
             "name": "unreal",
             "steps": [
                 { "type": "configure", "name": "unreal" },
@@ -184,6 +177,13 @@
             "steps": [
                 { "type": "configure", "name": "xcode-lint" },
                 { "type": "build", "name": "xcode-lint" }
+            ]
+        },
+        {
+            "name": "lint",
+            "steps": [
+                { "type": "configure", "name": "lint" },
+                { "type": "build", "name": "lint" }
             ]
         }
     ]
