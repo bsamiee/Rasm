@@ -151,6 +151,12 @@
         </ItemGroup>
     </Target>
 
+    <Target Name="PublishDifferingFiles" AfterTargets="ComputeResolvedFilesToPublishList">
+        <ItemGroup>
+            <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.CopyToPublishDirectory)' == 'PreserveNewest'" CopyToPublishDirectory="IfDifferent" /> <!-- Nx cache restores keep each file's build time, which PreserveNewest reads as older than a stale copy -->
+        </ItemGroup>
+    </Target>
+
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
