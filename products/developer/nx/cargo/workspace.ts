@@ -197,43 +197,29 @@ const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }
 });
 
 const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[], workspace: Workspace) {
-    const { workspaceRoot, failures } = workspace;
+    const { workspaceRoot } = workspace;
     const fs = yield* FileSystem.FileSystem;
     const configured = Record.values(CONFIGS).flatMap((names) => names.map((file) => `**/${file}`));
     const environment = yield* Environment;
-    const cache = yield* workspace.caching<{ readonly sources: readonly string[]; readonly workspaces: readonly CargoWorkspace[] }>({
-        modules: [import.meta.filename],
-        extra: () =>
-            Effect.map(globFiles(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join)), (laid) => [
-                ...manifests,
-                ...laid,
-                hashObject(Record.getSomes(environment)),
-                platform,
-                arch,
-            ]),
-        keep: () => failures.length === 0,
-    });
-    const { workspaces } = yield* cache.recall(
+    const layout = Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join);
+    const { workspaces } = yield* workspace.recall(
         MANIFEST,
         Effect.gen(function* () {
             const files = new Set([...manifests, ...(yield* globFiles(workspaceRoot, configured))]);
             const sorted = manifests.toSorted((left, right) => left.split('/').length - right.split('/').length || left.localeCompare(right));
-            const read = yield* Effect.reduce(
+            return yield* Effect.reduce(
                 sorted,
-                (): readonly CargoWorkspace[] => [],
+                () => ({ sources: [...manifests, ...configured], workspaces: Array.empty<CargoWorkspace>(), failures: Array.empty<[string, Error]>() }),
                 (held, manifest) =>
-                    held.flatMap(Struct.get('members')).map(Struct.get('manifest_path')).includes(manifest)
+                    held.workspaces.flatMap(Struct.get('members')).map(Struct.get('manifest_path')).includes(manifest)
                         ? Effect.succeed(held)
                         : Effect.match(readWorkspace(workspace, manifest, files), {
-                              onFailure: (error) => {
-                                  failures.push([manifest, error]);
-                                  return held;
-                              },
-                              onSuccess: (cargo) => [...held, cargo],
+                              onFailure: (error): typeof held => ({ ...held, failures: [...held.failures, [manifest, error]] }),
+                              onSuccess: (cargo) => ({ ...held, workspaces: [...held.workspaces, cargo] }),
                           }),
             );
-            return { sources: [...manifests, ...configured], workspaces: read };
         }),
+        () => Effect.map(globFiles(workspaceRoot, layout), (laid) => [...manifests, ...laid, hashObject(Record.getSomes(environment)), platform, arch]),
     );
     const roots = new Map(workspaces.flatMap(({ members }) => members.map(({ root }) => [root, root] as const)));
     const tested = yield* Effect.flatMap(

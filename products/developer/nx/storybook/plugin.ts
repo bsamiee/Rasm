@@ -10,12 +10,11 @@ import { read } from '#/config';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedExtensions.join(',')}}`, Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
-    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: ['#/config', '#/worker'] });
     return yield* workspace.forEach(
         files.filter((file) => workspace.isProject(dirname(dirname(file)))),
         Effect.fnUntraced(function* (file) {
             const root = dirname(dirname(file));
-            const { packages, projects, globs, loaded } = yield* pass.recall(file, read(workspace, file));
+            const { packages, projects, globs, loaded } = yield* workspace.recall(file, read(workspace, file));
             const inputs = [
                 ...(workspace.input(root) === 'production' ? ['production', '{workspaceRoot}/{projectRoot}/.storybook/**/*', '^production'] : ['default', '^default']),
                 ...globs.map((at) => posix.join('{workspaceRoot}', at)),

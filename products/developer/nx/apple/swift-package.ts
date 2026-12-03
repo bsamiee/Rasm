@@ -160,7 +160,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
     });
 };
 
-const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, caching }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[], outputPath: string | undefined) {
+const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, recall }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[], outputPath: string | undefined) {
     const driver = yield* Effect.promise(() => which('swift', { nothrow: true }));
     const toolchain = Option.all([developer, Option.fromNullOr(driver)]);
     const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), globFiles(workspaceRoot, ['**/{Info.plist,*.entitlements}'])]);
@@ -169,7 +169,6 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, cac
         Effect.succeed(Option.isNone(toolchain) && manifests.length > 0),
     );
     const installed = Option.match(toolchain, { onNone: () => [], onSome: ([path, swift]) => [join(path, '..', 'version.plist'), swift] });
-    const { recall } = yield* caching<typeof SwiftPackage.Encoded & { readonly sources: readonly string[]; readonly installed: readonly string[] }>({ name: 'packages', modules: ['#/swift-package'], extra: () => Effect.succeed([...installed, ...Option.toArray(toolchains)]) });
     const read = Effect.fnUntraced(function* (file: string) {
         const folder = dirname(file);
         const swift = (command: string, ...argv: readonly string[]) => spawn(['swift', command, '--package-path', folder, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot });
@@ -179,7 +178,10 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, cac
             Effect.flatMap(spawns, (results) => Effect.fromResult(Result.all(results))),
             (printed) => ({ ...printed, sources: [file, join(folder, 'Package@swift-*.swift')], installed }),
         );
-        const printed = yield* Effect.flatMap(recall(file, fresh), Schema.decodeEffect(SwiftPackage));
+        const printed = yield* Effect.flatMap(
+            recall(file, fresh, () => Effect.succeed([...installed, ...Option.toArray(toolchains)])),
+            Schema.decodeEffect(SwiftPackage),
+        );
         const published = fs.readFileString(join(workspaceRoot, folder, 'package.json')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')));
         const { files } = yield* Effect.flatMap(published, Schema.decodeEffect(PackageFiles));
         const builder = containers.findLast(({ packages: built }) => built.includes(resolve(workspaceRoot, folder)));

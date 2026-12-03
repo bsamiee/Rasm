@@ -11,16 +11,14 @@ import { read } from '#/config';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
-    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({
-        modules: ['#/config', '#/worker'],
-        extra: ({ environment, scanned }) => globFiles(workspace.workspaceRoot, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
-    });
     const configs = files.filter((file) => workspace.isProject(posix.dirname(file)));
     return yield* workspace.forEach(
         configs,
         Effect.fnUntraced(function* (file) {
             const home = posix.dirname(file);
-            const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* pass.recall(file, read(workspace, file, outputPath));
+            const { loaded, scanned, packages, environment, servers, reported, routes, suites } = yield* workspace.recall(file, read(workspace, file, outputPath), ({ environment, scanned }) =>
+                globFiles(workspace.workspaceRoot, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
+            );
             const to = posix.relative(home, outputPath ?? home);
             const folders = outputPath === undefined ? [] : ['test-results', ...routes].map((leaf) => posix.join(outputPath, leaf));
             const apart = (under: string) => (at: string) => matchOutputPaths(Array.map([under, ...folders.map((folder) => `!${folder}`)], String.replaceAll('{projectName}', '{*,*/*}')), [at]).includes(true);

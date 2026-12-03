@@ -1,4 +1,4 @@
-import { findPackageJSON } from 'node:module';
+import { createRequire, findPackageJSON } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inside, isWorkspacePath } from '@rasm/nx/files';
@@ -21,10 +21,12 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const require = createRequire(import.meta.url);
+
 const read = Effect.fnUntraced(function* ({ workspaceRoot, load, relativize, findPackages }: Workspace, file: string, outDir: string | undefined) {
-    const build = yield* load(import.meta.resolve('#/worker'), file, Config, { outDir, command: 'build' });
+    const build = yield* load(require.resolve('#/worker'), file, Config, { outDir, command: 'build' });
     const { page, cache, library, buildable, signals, served, written, env } = build;
-    const serve = yield* load(import.meta.resolve('#/worker'), file, Config, { outDir, command: 'serve' }).pipe(Effect.when(Effect.succeed(buildable && !served)), Effect.orElseSucceed(Option.none));
+    const serve = yield* load(require.resolve('#/worker'), file, Config, { outDir, command: 'serve' }).pipe(Effect.when(Effect.succeed(buildable && !served)), Effect.orElseSucceed(Option.none));
     const loads = [build, ...Option.toArray(serve)];
     const loaded = Array.dedupe(loads.flatMap(Struct.get('loaded')));
     const { packages, installed } = findPackages(file, ['vite'], loaded);

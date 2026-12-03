@@ -8,11 +8,10 @@ import { read } from '#/config';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
-    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: ['#/config', '#/worker'], extra: () => Effect.sync(() => Array.fromNullishOr(env['NODE_ENV'])) });
     return yield* workspace.forEach(
         files.filter((file) => parse(file).name === 'vitest.config' || !files.some((other) => dirname(other) === dirname(file) && parse(other).name === 'vitest.config')),
         Effect.fnUntraced(function* (file) {
-            const { suites } = yield* pass.recall(file, read(workspace, file, outputPath));
+            const { suites } = yield* workspace.recall(file, read(workspace, file, outputPath), () => Effect.sync(() => Array.fromNullishOr(env['NODE_ENV'])));
             const tested = yield* Effect.forEach(
                 suites,
                 Effect.fnUntraced(function* ({ root, projects, providers, folders, loaded, globs, packages, outputs }) {

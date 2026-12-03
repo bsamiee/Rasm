@@ -17,7 +17,7 @@ const Docker = Schema.Struct({ images: Schema.Record(Schema.String, Schema.Strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/package.json', Options, function* (files, { clients, ...sizes }, { workspaceRoot, isProject, relativize, caching }) {
+const { createNodes } = infer(import.meta.url, '**/package.json', Options, function* (files, { clients, ...sizes }, { workspaceRoot, isProject, relativize, recall }) {
     const flags = Object.entries(sizes)
         .map(([flag, size]) => `--${flag} ${size} `)
         .join('');
@@ -69,7 +69,6 @@ const { createNodes } = infer(import.meta.url, '**/package.json', Options, funct
     const engines = [...Option.toArray(home).map((at) => [at, colima] as const), ...Option.toArray(cache).map((at) => [join(at, 'docker'), service] as const)];
     const engine = engines.map(([at, targets]) => [relativize(resolve(workspaceRoot, at)), targets] as const).find(([root]) => isWorkspacePath(root));
     const sources = files.filter((file) => isProject(posix.dirname(file)));
-    const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: readonly { readonly file: string; readonly tagged: boolean; readonly images: Readonly<Record<string, string>> }[] }>({ modules: [import.meta.filename], extra: () => Effect.succeed(sources) });
     const reading = Effect.forEach(
         sources,
         Effect.fnUntraced(function* (file) {
@@ -80,7 +79,8 @@ const { createNodes } = infer(import.meta.url, '**/package.json', Options, funct
             return { file, tagged: Array.intersection(clients, [...names, ...required]).length > 0, images };
         }),
     );
-    const { read } = yield* pass.recall('package.json', reading.pipe(Effect.map((manifests) => ({ sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources], read: manifests }))));
+    const listed = Effect.map(reading, (read) => ({ read, sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources] }));
+    const { read } = yield* recall('package.json', listed, () => Effect.succeed(sources));
     return [
         ...Array.fromNullishOr(engine).map(([root, targets]): CreateNodesResultArray[number] => ['package.json', { projects: { [root]: { name: 'docker', metadata: { technologies: ['docker'] }, targets } } }]),
         ...read.flatMap(({ file, tagged, images }) =>

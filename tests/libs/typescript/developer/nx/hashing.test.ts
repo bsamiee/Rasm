@@ -5,7 +5,7 @@ import { DependencyType, type TargetConfiguration } from '@nx/devkit';
 import { infer } from '@rasm/nx/inference';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { it } from '@rasm/testing/nx';
-import { Cause, Effect, Schema } from 'effect';
+import { Cause, Effect, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -38,10 +38,9 @@ const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
 
 const executing = (executor: string) => stating({ 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } });
 
-const reading = (sources: readonly string[], modules: readonly string[]) =>
-    infer(import.meta.url, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot, caching }) {
-        const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly read: string }>({ modules: modules.map((at) => join(workspaceRoot, at)) });
-        const { read } = yield* pass.recall(
+const reading = (sources: readonly string[], module = import.meta.url) =>
+    infer(module, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot, recall }) {
+        const { read } = yield* recall(
             'tool.lock',
             Effect.sync(() => ({ sources, installed: [join(workspaceRoot, 'installed.json')], read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
         );
@@ -112,7 +111,7 @@ describe('cache passes', () => {
         onTestFinished(() => {
             vi.unstubAllEnvs();
         });
-        const [, read] = reading(['tool.lock'], []).createNodes;
+        const [, read] = reading(['tool.lock']).createNodes;
         const inWorkspace = (workspaceRoot: string) => read(['tool.lock'], {}, { workspaceRoot, nxJsonConfiguration: {} });
 
         const initial = await inWorkspace(first);
@@ -130,18 +129,24 @@ describe('cache passes', () => {
     });
 
     it.for([
-        { modules: [], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, rereads: false },
-        { modules: [], edited: { 'pnpm-lock.yaml': 'lockfileVersion: 9.1\n' }, rereads: false },
-        { modules: [], edited: { 'tools/shared/index.ts': 'export const shared = 2;\n' }, rereads: true },
-        { modules: ['plugin/index.ts'], edited: { 'plugin/nested/index.ts': 'export const nested = 1;\n' }, rereads: false },
-        { modules: ['plugin/index.ts'], edited: { 'plugin/index.ts': 'export const plugin = 2;\n' }, rereads: true },
-    ])('reads an entry holding tools/shared/index.ts and keyed by $modules anew ($rereads) after writing $edited', async ({ modules, edited, rereads }, { workspace }) => {
-        workspace.write({ ...provider, 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n', 'tool.lock': 'first\n', 'read.txt': 'first', 'lib/index.ts': '', 'plugin/index.ts': 'export const plugin = 1;\n' });
-        utimesSync(join(workspace.root, 'plugin/index.ts'), 0, 0);
-        await workspace.graph(reading(['tools/shared/index.ts'], modules));
-        const kept = await workspace.write({ 'read.txt': 'second' }).graph(reading(['tools/shared/index.ts'], modules));
+        { edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, rereads: false },
+        { edited: { 'pnpm-lock.yaml': 'lockfileVersion: 9.1\n' }, rereads: false },
+        { edited: { 'tools/shared/index.ts': 'export const shared = 2;\n' }, rereads: true },
+        { edited: { 'plugin/unread.ts': 'export const unread = 2;\n' }, rereads: false },
+        { edited: { 'plugin/index.ts': "export { nested } from './nested/index.ts';\nexport const plugin = 2;\n" }, rereads: true },
+        { edited: { 'plugin/nested/index.ts': 'export const nested = 2;\n' }, rereads: true },
+        { edited: { 'plugin/worker.ts': 'export const worker = 2;\n' }, rereads: true },
+    ])('reads an entry holding tools/shared/index.ts and keyed by the modules plugin/index.ts reaches anew ($rereads) after writing $edited', async ({ edited, rereads }, { workspace }) => {
+        const modules = { 'plugin/index.ts': "export { nested } from './nested/index.ts';\n", 'plugin/nested/index.ts': "export const nested = require.resolve('../worker.ts');\n", 'plugin/worker.ts': 'export const worker = 1;\n' };
+        workspace.write({ ...provider, ...modules, 'plugin/unread.ts': 'export const unread = 1;\n', 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n', 'tool.lock': 'first\n', 'read.txt': 'first', 'lib/index.ts': '' });
+        Record.keys(modules).forEach((file) => {
+            utimesSync(join(workspace.root, file), 0, 0);
+        });
+        const plugin = reading(['tools/shared/index.ts'], pathToFileURL(join(workspace.root, 'plugin/index.ts')).href);
+        await workspace.graph(plugin);
+        const kept = await workspace.write({ 'read.txt': 'second' }).graph(plugin);
 
-        const graph = await workspace.write(edited).graph(reading(['tools/shared/index.ts'], modules));
+        const graph = await workspace.write(edited).graph(plugin);
 
         expect([kept.nodes['lib']?.data.metadata?.description, graph.nodes['lib']?.data.metadata?.description]).toStrictEqual(['first', rereads ? 'second' : 'first']);
     });

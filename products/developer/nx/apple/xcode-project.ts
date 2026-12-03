@@ -29,7 +29,7 @@ const BUILDER = 'mise deps install nx-apple';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String), files: Schema.Record(Schema.String, Schema.String) }));
-class Report extends Schema.Struct({
+const Report = Schema.Struct({
     containers: Schema.Array(
         Schema.Struct({
             path: Schema.String,
@@ -51,7 +51,7 @@ class Report extends Schema.Struct({
         }),
     ),
     failures: Schema.Record(Schema.String, Schema.String),
-}).pipe(Schema.fromJsonString, Schema.Opaque<Report>()) {}
+}).pipe(Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,11 +62,11 @@ const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CO
 
 const isPackage = (at: string) => extname(at) !== '.xcodeproj';
 
-const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, failures, forEach, caching }: Workspace, files: readonly string[], manifests: readonly string[], developer: Option.Option<string>) {
+const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, failures, forEach, recall }: Workspace, files: readonly string[], manifests: readonly string[], developer: Option.Option<string>) {
     const [fs, xcconfig] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('XCODE_XCCONFIG_FILE'))]);
     const legacy = files.filter((file) => basename(file) === 'project.pbxproj' && !files.includes(join(dirname(file), 'project.xcproj')));
     const containers = files.filter((file) => basename(file) === 'project.xcproj' || (basename(file) !== 'project.pbxproj' && isPackage(dirname(dirname(file))))).toSorted();
-    const { recall } = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly report: Report }>({ name: 'containers', modules: ['#/xcode-project'], extra: () => Effect.succeed(manifests), keep: ({ report }) => Record.isEmptyRecord(report.failures) });
+    const marker = (path: string) => containers.find((file) => dirname(file) === path) ?? path;
     const analyze = Effect.gen(function* () {
         const xcodebuild = Effect.flatMap(Effect.fromOption(developer), (path) => fs.access(join(path, 'usr', 'bin', 'xcodebuild')));
         yield* Effect.mapError(xcodebuild, () => new Cause.NoSuchElementError('xcodebuild is absent on this host'));
@@ -82,20 +82,18 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, failures, 
         const analysis = spawn([binary, 'analyze', ...containers], { cwd: workspaceRoot }).pipe(
             Effect.flatMap(Schema.decodeEffect(Report)),
             Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
-            Effect.map((report) => ({ report, sources: [FILES, '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}'], installed: [binary] })),
+            Effect.map((report) => ({ found: report.containers, sources: [FILES, '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}'], installed: [binary], failures: Record.collect(report.failures, (path, reason): [string, Error] => [marker(path), new Cause.UnknownError(path, reason)]) })),
         );
-        return (yield* recall(FILES, analysis)).report;
+        return (yield* recall(FILES, analysis, () => Effect.succeed(manifests))).found;
     });
-    const report = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) =>
+    const analyzed = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) =>
         Effect.sync(() => {
             emitPluginWorkerLog('warn', `No Xcode target is inferred from ${containers.join(', ')}: ${message}`);
-            return Report.make({ containers: [], failures: {} });
+            return [];
         }),
     );
-    const reports = (yield* forEach(Array.take(containers, 1), () => report)).map(([, each]) => each);
-    const marker = (path: string) => containers.find((file) => dirname(file) === path) ?? path;
-    failures.push(...reports.flatMap((each) => Record.collect(each.failures, (path, reason): [string, Error] => [marker(path), new Cause.UnknownError(path, reason)])), ...legacy.map((file): [string, Error] => [file, new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)]));
-    const found = reports.flatMap((each) => each.containers);
+    failures.push(...legacy.map((file): [string, Error] => [file, new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)]));
+    const found = (yield* forEach(Array.take(containers, 1), () => analyzed)).flatMap(([, each]) => each);
     const building = (path: string) => {
         const workspaces = found.filter((container) => extname(container.path) === '.xcworkspace' && container.projects.includes(path));
         return Predicate.isTupleOf(workspaces, 1) ? workspaces[0].path : path;

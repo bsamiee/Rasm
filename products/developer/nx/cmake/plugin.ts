@@ -11,15 +11,12 @@ import { type Entry, evaluate, MANIFEST } from '#/workspace';
 
 const { createNodes, createDependencies } = infer(import.meta.url, '**/CMakePresets.json', Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
     const fs = yield* FileSystem.FileSystem;
-    const pass = yield* workspace.caching<Entry>({
-        modules: ['#/workspace', '#/file-api'],
-        extra: Effect.fnUntraced(function* ({ tree, configures, variables }) {
-            const replies = yield* Effect.forEach(configures, (preset) => Effect.catchNoSuchElement(findReply(workspace.workspaceRoot, tree, preset)));
-            return [hashObject({ platform, replies, values: variables.map((variable) => env[variable]) })];
-        }),
+    const readReplies = Effect.fnUntraced(function* ({ tree, configures, variables }: Entry) {
+        const replies = yield* Effect.forEach(configures, (preset) => Effect.catchNoSuchElement(findReply(workspace.workspaceRoot, tree, preset)));
+        return [hashObject({ platform, replies, values: variables.map((variable) => env[variable]) })];
     });
     const trees = yield* Effect.filter(files, (file) => fs.exists(join(workspace.workspaceRoot, posix.dirname(file), MANIFEST)), { concurrency: 'unbounded' });
-    const entries = yield* workspace.forEach(trees, (file) => pass.recall(file, evaluate(workspace.workspaceRoot, file)));
+    const entries = yield* workspace.forEach(trees, (file) => workspace.recall(file, evaluate(workspace.workspaceRoot, file), readReplies));
     yield* Effect.forEach(
         entries.flatMap(([, { warnings }]) => warnings),
         (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)),

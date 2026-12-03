@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, posix } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
@@ -21,8 +22,10 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const require = createRequire(import.meta.url);
+
 const read = Effect.fnUntraced(function* ({ workspaceRoot, isProject, load, relativize, findPackages }: Workspace, file: string, outputPath: string | undefined) {
-    const { suite, loaded } = yield* load(import.meta.resolve('#/worker'), file, Config);
+    const { suite, loaded } = yield* load(require.resolve('#/worker'), file, Config);
     if (suite === undefined) {
         return { suites: [], installed: findPackages(file, ['vite']).installed, sources: loaded };
     }

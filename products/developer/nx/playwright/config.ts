@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { posix } from 'node:path';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { isWorkspacePath } from '@rasm/nx/files';
@@ -25,8 +26,10 @@ const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const require = createRequire(import.meta.url);
+
 const read = Effect.fnUntraced(function* ({ load, relativize, findPackages }: Workspace, file: string, outputPath: string | undefined) {
-    const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load(import.meta.resolve('#/worker'), file, Config, { outputPath });
+    const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load(require.resolve('#/worker'), file, Config, { outputPath });
     const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
     const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
     const unread = unparsed.filter((command) => NX_COMMAND.test(command));

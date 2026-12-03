@@ -91,7 +91,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
     }));
     const sources = Array.dedupe([...matched, SETTINGS, ...report.evaluated, ...nodes.flatMap(({ locks }) => locks), ...Object.values(solutions).flatMap(({ members, inputs, upgrade }) => [...members, ...inputs, ...upgrade])]);
     const installed = Array.dedupe([ANALYZER, ...nodes.flatMap((node) => [...node.restored, ...node.external].map((at) => resolve(workspaceRoot, at)))]);
-    return { ...report, nodes, solutions, sources, installed };
+    return { ...report, nodes, solutions, sources, installed, failures: report.failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)]) };
 });
 
 const findDependencies = (nodes: readonly Node[], projects: Readonly<Record<string, ProjectConfiguration>>): readonly RawProjectGraphDependency[] =>
@@ -146,17 +146,12 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
         Effect.flatMap((real) => Effect.map(fs.readDirectory(join(dirname(real), 'sdk')), (versions) => [real, ...versions.toSorted()])),
         Effect.orElseSucceed(Array.empty<string>),
     );
-    const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof analyze>>>({
-        modules: [import.meta.filename, '#/targets'],
-        keep: ({ failures }) => failures.length === 0,
-        extra: Effect.fnUntraced(function* ({ probed, variables }) {
-            const [hosts, exist] = yield* Effect.all([sdks, Effect.forEach(probed, fs.exists, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
-            const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
-            return [...files, ...hosts, ...Array.zipWith(probed, exist, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
-        }),
+    const readHost = Effect.fnUntraced(function* ({ probed, variables }: Effect.Success<ReturnType<typeof analyze>>) {
+        const [hosts, exist] = yield* Effect.all([sdks, Effect.forEach(probed, fs.exists, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
+        const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
+        return [...files, ...hosts, ...Array.zipWith(probed, exist, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
     });
-    const { nodes, failures, solutions } = yield* pass.recall('msbuild', analyze(workspaceRoot, files));
-    workspace.failures.push(...failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)]));
+    const { nodes, solutions } = yield* workspace.recall('msbuild', analyze(workspaceRoot, files), readHost);
     yield* workspace.link(({ projects }) => findDependencies(nodes, projects));
     yield* Effect.forEach(
         nodes.filter((node) => node.external.length > 0),
