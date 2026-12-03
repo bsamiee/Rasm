@@ -220,14 +220,15 @@ const createNodes: CreateNodes = [
         const native = Option.map(xcode, (held) => ({ ...held, developer }));
         const compiled = xcode.pipe(Option.map(Struct.get('compiled')), Option.flatMap(Result.getSuccess));
         yield* Effect.forEach(Option.toArray(Option.filter(compiled, (binary) => within(relative(workspaceRoot, binary)))), (binary) => current(workspaceRoot, binary), { discard: true });
+        const tools = [...Option.toArray(driver), ...Option.toArray(compiled)];
         const stamps = [
             ...Option.toArray(Option.flatMap(xcode, Struct.get('xcconfig'))),
-            ...Option.toArray(developer).flatMap((path) => [path, ...Array.fromNullishOr(hashFile(join(path, '..', 'version.plist')))]),
-            ...[...Option.toArray(driver), ...Option.toArray(compiled)].flatMap((file) => [file, ...Array.fromNullishOr(hashFile(file))]),
+            ...Option.toArray(developer),
+            ...tools,
             ...Option.toArray(yield* Config.option(Config.String('TOOLCHAINS'))),
             ...manifests.flatMap((file) => Array.fromNullishOr(hashFile(join(workspaceRoot, dirname(file), PACKAGED)))),
         ];
-        const pass = yield* caching<{ readonly sources: readonly string[]; readonly graph: Graph; readonly failures: readonly [string, Error][]; readonly partial: boolean }>({
+        const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly graph: Graph; readonly failures: readonly [string, Error][]; readonly partial: boolean }>({
             name: 'apple.hash',
             modules: [import.meta.url, import.meta.resolve('#/swift-package'), import.meta.resolve('#/targets'), import.meta.resolve('#/xcode-project')],
             options: settings,
@@ -236,7 +237,7 @@ const createNodes: CreateNodes = [
         });
         const read = yield* pass.recall(
             FILES,
-            Effect.map(analyze(workspaceRoot, settings, { files, manifests, containers }, native), (analysis) => ({ ...analysis, sources: READ })),
+            Effect.map(analyze(workspaceRoot, settings, { files, manifests, containers }, native), (analysis) => ({ ...analysis, sources: READ, installed: [...Option.toArray(developer).map((path) => join(path, '..', 'version.plist')), ...tools] })),
         );
         const built = Record.collect(read.graph.buildFiles, (root, held) => held.map((at) => ({ source: root, at }))).flat();
         yield* link(workspaceRoot, ({ projects }) => Array.match(built, { onEmpty: () => read.graph.edges, onNonEmpty: (held) => [...read.graph.edges, ...produced(projects, held)] }));
