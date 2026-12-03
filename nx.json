@@ -146,7 +146,7 @@
                 "rule": "./tools/conformance/boundaries/rule.ts",
                 "options": {
                     "layers": {
-                        "libs": { "dependsOn": ["libs", "tests/support"] },
+                        "libs": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"] },
                         "tools": { "dependsOn": ["libs"] },
                         "products": { "dependsOn": ["libs", "tests/support"], "scoped": true },
                         "plugins": { "dependsOn": ["libs", "tests/support"], "scoped": true }
