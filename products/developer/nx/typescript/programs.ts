@@ -87,7 +87,6 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
         const holding = [entry, ...members].filter(({ parsed }) => parsed.fileNames.length > 0);
         const declared = new Set(external.flatMap(({ parsed }) => parsed.fileNames).filter((at) => !/\.(?:d\.[cm]?ts|json)$/u.test(at)));
         const checked = entry.parsed.fileNames.length > 0 || (Array.isReadonlyArrayEmpty(holding) && Array.isReadonlyArrayEmpty(entry.parsed.projectReferences ?? [])) ? [entry] : holding;
-        const configs = checked.map(({ file }) => relative(folder, file));
         const placed = holding.map(({ file, loaded, parsed: { options, projectReferences = [] } }) => {
             const offset = options.outDir === undefined || options.rootDir === undefined ? '.' : relative(options.rootDir, dirname(file));
             const base = join(options.outDir ?? dirname(file), inside('.')(offset) ? offset : '.');
@@ -100,7 +99,11 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
         return {
             absent: absent.map(local),
             included: [entry, ...members].flatMap(({ file, parsed: { raw } }) => included(local(dirname(file)), raw)),
-            commands: Array.zipWith(checked, configs, ({ parsed: { projectReferences = [] } }, at) => line(['tsc', ...(projectReferences.length > 0 ? ['--build'] : []), ...[at].filter((named) => named !== CONFIG).flatMap((named) => (projectReferences.length > 0 ? [named] : ['-p', named]))])),
+            commands: checked.map(({ file, parsed: { projectReferences = [] } }) => {
+                const named = relative(folder, file);
+                const built = projectReferences.length > 0;
+                return line(['tsc', ...(built ? ['--build'] : []), ...(named === CONFIG ? [] : [...(built ? [] : ['-p']), named])]);
+            }),
             outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
             informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
             cleared: Array.dedupe(placed.flatMap(({ cleared }) => cleared)),
