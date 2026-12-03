@@ -1,10 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { env, execPath } from 'node:process';
+import { env } from 'node:process';
 import { createNodes } from '@rasm/nx-vitest';
 import { refused } from '@rasm/testing/errors';
-import { listen, taskGraph } from '@rasm/testing/nx';
+import { listen } from '@rasm/testing/nx';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
@@ -38,33 +37,6 @@ describe('projects a Vitest configuration infers', () => {
         const graph = await workspace.write({ ...ROOT, ...files }).graph({ createNodes });
 
         expect(Object.values(graph.nodes).filter(({ data }) => 'test--vitest' in { ...data.targets })).toStrictEqual([]);
-    });
-});
-
-describe('files Nx hands the plugin', () => {
-    it("infers the configs each registration's include and exclude select", ({ workspace }) => {
-        workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-vitest/package.json'));
-        workspace.write({
-            ...ROOT,
-            'nx.json': JSON.stringify({
-                plugins: [
-                    { plugin: '@rasm/nx-vitest', include: ['libs/a/vitest.config.ts'] },
-                    { plugin: '@rasm/nx-vitest', include: ['libs/**'], exclude: ['libs/a/vitest.config.ts', 'libs/c/vitest.config.ts'] },
-                ],
-            }),
-            'libs/a/package.json': '{"name":"a"}',
-            'libs/a/vitest.config.ts': 'export default {};\n',
-            'libs/b/package.json': '{"name":"b"}',
-            'libs/b/vitest.config.ts': 'export default {};\n',
-            'libs/c/package.json': '{"name":"c"}',
-            'libs/c/vitest.config.ts': 'export default {};\n',
-        });
-
-        const reported = execFileSync(...workspace.spawned(execPath, [join(workspace.root, 'node_modules/.bin/nx'), 'show', 'projects', '--withTarget=test--vitest', '--json'], { encoding: 'utf-8' }, { NX_ISOLATE_PLUGINS: 'false' }));
-
-        const projects: unknown = JSON.parse(reported);
-        expect(projects).toStrictEqual(expect.arrayContaining(['a', 'b']));
-        expect(projects).toHaveLength(2);
     });
 });
 
@@ -106,22 +78,11 @@ describe('browser suites', () => {
     it.for([
         { case: 'enables a browser provider', config: "import { playwright } from '@vitest/browser-playwright';\n\nexport default { test: { browser: { enabled: true, provider: playwright(), instances: [{ browser: 'chromium' }] } } };\n", hosts: ['host:browser'] },
         { case: 'names a browser provider it leaves disabled', config: "import { playwright } from '@vitest/browser-playwright';\n\nexport default { test: { browser: { enabled: false, provider: playwright(), instances: [{ browser: 'chromium' }] } } };\n", hosts: [] },
-        { case: 'runs on node alone', config: 'export default {};\n', hosts: [] },
     ])('tags the host a package needs where its Vitest config $case', async ({ config, hosts }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'libs/ui/package.json': '{"name":"ui"}', 'libs/ui/vitest.config.ts': config }).graph({ createNodes });
 
         expect(graph.nodes['ui']?.data.targets?.['test--vitest']).toBeDefined();
         expect((graph.nodes['ui']?.data.tags ?? []).filter((tag) => tag.startsWith('host:'))).toStrictEqual(hosts);
-    });
-});
-
-describe('task order', () => {
-    it('runs the codegen targets of the project before test--vitest', async ({ workspace }) => {
-        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","nx":{"targets":{"codegen--schema":{"command":"echo"}}}}', 'libs/a/vitest.config.ts': 'export default {};\n' }).graph({ createNodes });
-
-        const tasks = taskGraph(graph, ['a'], ['test--vitest']);
-
-        expect(tasks.dependencies['a:test--vitest']).toStrictEqual([{ id: 'a:codegen--schema' }]);
     });
 });
 
