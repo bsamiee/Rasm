@@ -1,6 +1,6 @@
 import { executor } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Schema } from 'effect';
-import { located } from '#/host-packages';
+import { built } from '#/host-packages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const Serve = Schema.Struct({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Serve, function* (options, context) {
-    const { project, outputs, folders } = yield* located(context, []);
+    const { project, outputs, folders } = yield* built(context, []);
     const served = folders.flatMap((found) => Array.fromNullishOr(found.host.serve).map((serve) => ({ found, serve })));
     const stopped = Effect.callback<void>((resume) => {
         const stop = () => resume(Effect.void);

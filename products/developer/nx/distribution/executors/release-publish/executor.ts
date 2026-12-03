@@ -2,7 +2,7 @@ import { credentialed, Dry, forwarded, released } from '@rasm/nx/release';
 import { dried, executor, Folder, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Option, Schema, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
-import { located } from '#/host-packages';
+import { built } from '#/host-packages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const Publish = Dry.mapFields(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Publish, function* ({ credential, dryRun, nativeSdks = [], __unparsed__: words = [] }, context) {
-    const [dry, token, { project, target, outputs, packages }] = yield* Effect.all([dried(dryRun), credentialed(credential), located(context, nativeSdks)]);
+    const [dry, token, { project, target, outputs, packages }] = yield* Effect.all([dried(dryRun), credentialed(credential), built(context, nativeSdks)]);
     const stored = packages.flatMap((found) => Array.fromNullishOr(found.host.publish).map((store) => ({ found, ...store })));
     const pushed = Effect.fnUntraced(function* ({ found, store, command, held: listed, push }: (typeof stored)[number]) {
         const kept = Option.isSome(token) && (yield* listed(found, store, token.value));

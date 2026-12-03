@@ -7,7 +7,7 @@ import type { ExecutorContext } from '@nx/devkit';
 import { createProjectRootMappings, findProjectForPath, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { below, line, PLATFORM } from '@rasm/nx/inference';
 import { installed, packaged } from '@rasm/nx/release';
-import { type Folder, located as resolved, spawned, toml } from '@rasm/nx/runtime';
+import { type Folder, located, spawned, toml } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
@@ -250,11 +250,11 @@ const stated = (host: Host, at: string, text: string, file: string, names: reado
         }),
     );
 
-const located = Effect.fnUntraced(function* (context: ExecutorContext, sdks: readonly (typeof Folder.Type)[]) {
+const built = Effect.fnUntraced(function* (context: ExecutorContext, sdks: readonly (typeof Folder.Type)[]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { project, target, outputs, files: listed } = yield* packaged(context);
     const node = yield* Effect.fromNullishOr(context.projectGraph.nodes[project]);
-    const placed = { sdks: Array.getSomes(yield* Effect.forEach(sdks, resolved)), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
+    const placed = { sdks: Array.getSomes(yield* Effect.forEach(sdks, located)), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
     const files = listed.map((file) => path.join(context.root, file));
     const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);
     const owners = createProjectRootMappings(context.projectGraph.nodes);
@@ -290,7 +290,7 @@ const HOSTS: readonly Host[] = [
                 Effect.flatMap(Schema.decodeUnknownEffect(Extension)),
                 Effect.mapBoth({
                     onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
-                    onSuccess: ({ id, version, platforms, build }) => Option.some({ name: id, version, ...UndefinedOr.match(build?.generated?.platforms ?? platforms, { onUndefined: () => ({}), onDefined: (built) => ({ platforms: built, foreign: !built.includes(`${BLENDER[platform]}-${arch}`) }) }) }),
+                    onSuccess: ({ id, version, platforms, build }) => Option.some({ name: id, version, ...UndefinedOr.match(build?.generated?.platforms ?? platforms, { onUndefined: () => ({}), onDefined: (listed) => ({ platforms: listed, foreign: !listed.includes(`${BLENDER[platform]}-${arch}`) }) }) }),
                 }),
             ),
         write: (text, version, file) => Effect.map(toml(text, file), (document) => patch(text, { ...document, version })),
@@ -493,4 +493,4 @@ const HOSTS: readonly Host[] = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYSIS, BUILDER, EXTENSION, type Fields, FOLDERS, HOSTS, type Host, Linked, located, Project, routed, zipped };
+export { ANALYSIS, BUILDER, built, EXTENSION, type Fields, FOLDERS, HOSTS, type Host, Linked, Project, routed, zipped };
