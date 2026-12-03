@@ -414,7 +414,7 @@ const HOSTS: readonly Host[] = [
             }, Effect.scoped),
         },
         serve: {
-            command: 'a UXP developer-tools broker on 127.0.0.1:14001 that loads the build into each running host its manifest names, reloads it on each rebuild, and lists each session at /json/list',
+            command: 'a client of the UXP Developer Tools service that loads the build into each running host its manifest names, prints the debugger address of each session, reloads it on each rebuild, and unloads it at exit',
             run: ({ at }, options) => Effect.flatMap(Effect.tryPromise({ try: () => import('@rasm/uxp/serve'), catch: (cause) => new Cause.UnknownError(cause, '@rasm/uxp/serve does not load') }), ({ serve }) => serve(at, options)),
         },
     },

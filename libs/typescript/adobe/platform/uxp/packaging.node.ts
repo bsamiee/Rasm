@@ -17,10 +17,11 @@ const UNLISTED = '{"plugins":[]}';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const adobeFolder = Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder`)));
 const placement = Effect.fnUntraced(function* ({ id, name, version, host }: typeof UxpManifest.Package.Type) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder`)));
+    const root = yield* adobeFolder;
     const [registry, external, folder] = [path.join(root, ...PluginsInfo.file(host.app)), path.join(root, 'UXP', 'Plugins', 'External'), `${id}_${SemVer.format(version)}`];
     const before = yield* fs.readFileString(registry).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(UNLISTED)));
     const folders = yield* fs.readDirectory(external).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
@@ -39,7 +40,7 @@ const placement = Effect.fnUntraced(function* ({ id, name, version, host }: type
 const installed = Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const user = yield* Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder`)));
+    const user = yield* adobeFolder;
     const registries = [...Array.fromNullishOr(MACHINE[platform]), user].map((root) => path.join(root, ...PluginsInfo.file(app)));
     const listed = yield* Effect.forEach(
         registries,
@@ -55,7 +56,7 @@ const installed = Effect.fnUntraced(function* (app: UxpManifest['host']['app']) 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const UxpPackage = { archive: '.ccx', platforms: Struct.keys(ADOBE), placement, installed } as const;
+const UxpPackage = { archive: '.ccx', platforms: Struct.keys(ADOBE), adobeFolder, placement, installed } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

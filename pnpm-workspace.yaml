@@ -427,7 +427,6 @@ catalog:
 
     # --- [ADOBE_HOSTS]
 
-    '@adobe-fixed-uxp/uxp-devtools-helper': 1.6.3 # Vulcan bus natives a UXP broker announces itself to running hosts through
     '@adobe-uxp-types/uxp': 0.1.4
     '@adobe/cc-ext-uxp-types': 7.3.1 # UXP module and globals the InDesign, Photoshop, and Premiere Pro declarations read
     '@adobe/eslint-plugin-premierepro': 27.1.0-beta.23
@@ -673,7 +672,6 @@ peerDependencyRules:
 # --- [BUILDS] ---------------------------------------------------------------------------
 
 allowBuilds:
-    '@adobe-fixed-uxp/uxp-devtools-helper': true
     '@pulumi/command': false
     '@pulumi/docker': false
     '@pulumi/docker-build': false
