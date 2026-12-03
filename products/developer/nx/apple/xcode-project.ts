@@ -19,10 +19,10 @@ const Container = Schema.Struct({
         Schema.Struct({
             name: Schema.String,
             containers: Schema.Array(Schema.String),
-            plans: Schema.Array(Schema.Struct({ name: Schema.String, default: Schema.Boolean.annotate({ description: 'Whether the scheme marks the plan default="YES", the plan xcodebuild test runs with no -testPlan' }) })),
+            plans: Schema.Array(Schema.Struct({ name: Schema.String, default: Schema.Boolean })),
             tests: Schema.Boolean,
             launch: Schema.optionalKey(Schema.String),
-            archive: Schema.optionalKey(Schema.Struct({ configuration: Schema.String, bundles: Schema.NonEmptyArray(Schema.String), feed: Schema.Boolean.annotate({ description: 'Whether an archived application states SUFeedURL in its Info.plist, the feed Sparkle checks for updates' }) })),
+            archive: Schema.optionalKey(Schema.Struct({ configuration: Schema.String, bundles: Schema.NonEmptyArray(Schema.String), feed: Schema.Boolean })),
         }),
     ),
     configurations: Schema.Array(Schema.String),

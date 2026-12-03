@@ -37,12 +37,7 @@ const ATTACH: TargetConfiguration = { dependsOn: ['pack--ditto'], inputs: [{ dep
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }).annotate({
-        description:
-            "outputPath: workspace folder holding each scheme archive under <outputPath>/<scheme>, each product zip under <outputPath>/<product>, and each Xcode test run's result bundle at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, {projectName} naming the project, absent zips products in the SwiftPM release bin folder and gives no Xcode pack target, since xcodebuild archives outside the workspace, and writes no result bundle",
-    }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

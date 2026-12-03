@@ -27,9 +27,7 @@ const HOST: NodeJS.Platform = 'darwin';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String), files: Schema.Record(Schema.String, Schema.String) })).annotate({
-    description: 'The stamp the mise row nx-apple writes beside the core it builds: the workspace globs of the sources the core compiles, and the Nx hash of each file they matched',
-});
+const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String), files: Schema.Record(Schema.String, Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -30,13 +30,13 @@ const BREAK: Xml.Text = { _tag: 'Text', text: '\n' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Located = Schema.TemplateLiteralParser(['container:', Schema.String]).annotate({ description: 'A container: reference of a scheme or test plan, the path after it relative to the folder holding the scheme container' });
+const Located = Schema.TemplateLiteralParser(['container:', Schema.String]);
 const Buildable = Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: Schema.String });
 const Planned = Schema.Struct({ reference: Schema.String });
-const Primary = Schema.Struct({ default: Schema.Literal('YES') }).annotate({ description: 'The attributes of the TestPlanReference xcodebuild test runs with no -testPlan' });
+const Primary = Schema.Struct({ default: Schema.Literal('YES') });
 const Plan = Schema.Struct({ testTargets: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 const Tested = Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, name: Schema.String }) });
-const Module = Schema.Literals(['regular', 'executable']).annotate({ description: 'The dump-package types of the targets a package builds as modules of its own, macro and plugin targets building as host tools of the modules using them' });
+const Module = Schema.Literals(['regular', 'executable']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

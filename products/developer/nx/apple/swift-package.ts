@@ -39,15 +39,10 @@ class Described extends Schema.Struct({
 class Declared extends Schema.Struct({
     dependencies: Schema.Array(Schema.Struct({ fileSystem: Schema.optionalKey(Schema.Tuple([Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) })])) })),
     targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, exclude: Listed, dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })) })),
-})
-    .annotate({
-        description:
-            'Rows swift package describe omits or reorders, as swift package dump-package reports them: each target in manifest order with its type, its exclude rows of files and folders inside its folder SwiftPM never compiles, and the package each product dependency names, and each local package dependency with its identity, its path, and the name a product reference matches in place of the identity',
-    })
-    .pipe(Schema.fromJsonString, Schema.Opaque<Declared>()) {
+}).pipe(Schema.fromJsonString, Schema.Opaque<Declared>()) {
     static readonly read = (workspaceRoot: string, root: string) => Effect.flatMap(swift(workspaceRoot, root)('package', 'dump-package'), Schema.decodeEffect(Declared));
 }
-const Shipped = Schema.fromJsonString(Schema.Struct({ files: Listed })).annotate({ description: 'The files row of the package.json beside a Package.swift, the paths npm publishes, a release product among them making release the default configuration of its build' });
+const Shipped = Schema.fromJsonString(Schema.Struct({ files: Listed }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
