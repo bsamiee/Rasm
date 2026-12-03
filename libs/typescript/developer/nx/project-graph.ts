@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { ProjectConfiguration, ProjectGraph, ProjectGraphProjectNode, TargetConfiguration, TargetDependencyConfig } from '@nx/devkit';
-import { Array, Cache, Config, Duration, Effect, Exit, FileSystem, Match, Option, Path, Predicate, Record, Schema, Trie } from 'effect';
+import { Array, Cache, Cause, Config, Duration, Effect, Exit, FileSystem, Match, Option, Path, Predicate, Record, Schema, Trie } from 'effect';
 import type { createTaskId, getOutputs, normalizeDependencyConfigDefinition } from 'nx/src/tasks-runner/utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -66,10 +66,11 @@ const graphs = Effect.runSync(
         Effect.fnUntraced(function* ([root, file]: readonly [root: string, file: string, modified: number, size: bigint]) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const graph = yield* Effect.flatMap(fs.readFileString(file), Schema.decodeEffect(Cached));
-            const runner = yield* Effect.promise(
-                (): Promise<{ readonly createTaskId: typeof createTaskId; readonly getOutputs: typeof getOutputs; readonly normalizeDependencyConfigDefinition: typeof normalizeDependencyConfigDefinition }> =>
+            const runner = yield* Effect.tryPromise({
+                try: (): Promise<{ readonly createTaskId: typeof createTaskId; readonly getOutputs: typeof getOutputs; readonly normalizeDependencyConfigDefinition: typeof normalizeDependencyConfigDefinition }> =>
                     import(pathToFileURL(createRequire(path.join(root, 'package.json')).resolve('nx/src/tasks-runner/utils')).href),
-            );
+                catch: (cause) => new Cause.UnknownError(cause, `${root} resolves no nx`),
+            });
             const { nodes } = graph;
             const targets = Record.values(nodes).flatMap((node) => Record.collect(node.data.targets ?? {}, (target, stated) => ({ node, target, stated })));
             const names = Array.dedupe(targets.map(({ target }) => target));
