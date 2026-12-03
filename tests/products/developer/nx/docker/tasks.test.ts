@@ -2,9 +2,12 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stderr } from 'node:process';
+import { readTargetOptions } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-docker';
-import { it, shimmed, taskGraph } from '@rasm/testing/nx';
+import { Clean, execute } from '@rasm/nx/executors/clean';
+import { it, shimmed, targetOptions, taskGraph } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
+import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { workspaceRoot } from 'nx/src/utils/workspace-root';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 
@@ -50,19 +53,19 @@ describe('root project', () => {
 });
 
 describe('engine project', () => {
-    it('holds Colima at a COLIMA_HOME inside the workspace, reclaiming the VM disk only once the VM runs', async ({ workspace }) => {
+    it('holds Colima at a COLIMA_HOME inside the workspace, with clean--docker depending on no task', async ({ workspace }) => {
         homed(join(workspace.root, '.cache/colima'));
         const graph = await workspace.write(HOSTED).graph({ createNodes });
 
         const { dependencies } = taskGraph(graph, ['docker'], ['install--docker', 'clean--docker']);
 
-        expect([graph.nodes['docker']?.data.root, dependencies]).toStrictEqual(['.cache/colima', { 'docker:install--docker': [], 'docker:clean--docker': [{ id: 'docker:install--docker' }] }]);
+        expect([graph.nodes['docker']?.data.root, dependencies]).toStrictEqual(['.cache/colima', { 'docker:install--docker': [], 'docker:clean--docker': [] }]);
     });
 
     it.for([
-        { status: 'running', code: 0, steps: ['status', 'ssh'] },
+        { status: 'running', code: 0, steps: ['status'] },
         { status: 'stopped', code: 1, steps: ['status', 'start', 'update', 'ssh'] },
-    ])('starts and updates Colima only when the VM is stopped, with status $status', async ({ code, steps }, { workspace }) => {
+    ])('starts, updates, and sets the discard default on Colima only when the VM is stopped, with status $status', async ({ code, steps }, { workspace }) => {
         const home = join(workspace.root, '.cache/colima');
         homed(home);
         shimmed(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$1" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit ${code}; fi` });
@@ -71,6 +74,38 @@ describe('engine project', () => {
         const { success } = await workspace.run(graph, 'docker', 'install--docker');
 
         expect({ success, steps: readFileSync(join(home, 'commands'), 'utf-8').trimEnd().split('\n') }).toStrictEqual({ success: true, steps });
+    });
+
+    it('forwards the arguments a run states to colima start alone, on a stopped VM', async ({ workspace }) => {
+        const home = join(workspace.root, '.cache/colima');
+        homed(home);
+        shimmed(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$*" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit 1; fi` });
+        const graph = await workspace.write(HOSTED).graph({ createNodes });
+        const context = workspace.context(graph, 'docker', 'install--docker');
+
+        const { code } = await (await runCommands({ ...readTargetOptions({ project: 'docker', target: 'install--docker' }, context), args: ['--verbose'] }, context)).getResults();
+
+        const carrying = readFileSync(join(home, 'commands'), 'utf-8')
+            .trimEnd()
+            .split('\n')
+            .map((line) => line.split(' '))
+            .filter((words) => words.includes('--verbose'))
+            .map(([command]) => command);
+        expect({ code, carrying }).toStrictEqual({ code: 0, carrying: ['start'] });
+    });
+
+    it.for([
+        { case: 'the default configuration', configuration: undefined, steps: ['colima status', 'colima start', 'colima update', 'colima ssh', 'docker image', 'docker builder'] },
+        { case: 'configuration cache', configuration: 'cache', steps: ['colima delete', 'colima prune'] },
+    ])('runs $steps for clean--docker under $case on a stopped VM', async ({ configuration, steps }, { workspace }) => {
+        const recorded = join(workspace.root, 'commands');
+        homed(join(workspace.root, '.cache/colima'));
+        shimmed(join(workspace.root, '.cache/bin'), { colima: `printf 'colima %s\\n' "$1" >> '${recorded}'\nif [ "$1" = status ]; then exit 1; fi`, docker: `printf 'docker %s\\n' "$1" >> '${recorded}'` });
+        const graph = await workspace.write(HOSTED).graph({ createNodes });
+
+        await execute(await targetOptions(Clean, graph, 'docker', 'clean--docker', configuration), workspace.context(graph, 'docker', 'clean--docker', configuration));
+
+        expect(readFileSync(recorded, 'utf-8').trimEnd().split('\n')).toStrictEqual(steps);
     });
 
     it.for([
