@@ -60,7 +60,7 @@ pub enum Action {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROW: &str = "debugger";
+const ROW: &str = "derang";
 const PRINTED: Duration = Duration::from_secs(30);
 const STOPPED: u64 = 60;
 
