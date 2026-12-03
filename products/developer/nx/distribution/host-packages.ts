@@ -15,7 +15,6 @@ import { Toml, Yaml, Zip } from 'effect/encoding';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 import { parseDocument, Scalar } from 'yaml';
-import { Association, UNREAL } from '#/engine';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +26,7 @@ interface Fields {
     readonly folders?: readonly string[];
     readonly references?: readonly { readonly name: string; readonly enabled: boolean }[];
     readonly installed?: boolean;
-    readonly packages?: NonNullable<Plugin['nx']>['packages'];
+    readonly packages?: typeof Linked.Type;
 }
 
 interface Found extends Fields {
@@ -48,26 +47,26 @@ interface Host {
     readonly manifest: string;
     readonly technology: string;
     readonly archive?: string;
-    readonly platforms?: readonly string[];
     readonly standalone?: true;
-    readonly hosted?: true;
     readonly configurations?: readonly string[];
-    readonly engine?: { readonly fields: readonly string[] };
-    readonly operations?: Partial<Record<'typegen' | 'check' | 'test' | 'pack' | 'install', string>>;
+    readonly lock?: string;
+    readonly runtime?: readonly string[];
+    readonly outputs?: (fields: Fields) => readonly string[];
+    readonly operations?: Partial<
+        Record<
+            'build' | 'typegen' | 'check' | 'test' | 'pack' | 'install',
+            {
+                readonly executor?: 'extension-build' | 'package' | 'unreal-build';
+                readonly command: string;
+                readonly help?: string;
+                readonly options?: (target: Fields & Readonly<Record<'root' | 'descriptor' | 'outputPath', string> & Record<'hosts' | 'dependencies' | 'users', readonly string[]>>) => Readonly<Record<string, unknown>>;
+            }
+        >
+    >;
     readonly output: string;
     readonly read: (text: string, file: string) => Effect.Effect<Option.Option<Fields>, Cause.UnknownError>;
     readonly write?: (text: string, version: string, file: string) => Effect.Effect<string, Error>;
-    readonly build?: {
-        readonly executor: 'extension-build' | 'package' | 'unreal-build';
-        readonly command: string;
-        readonly help?: string;
-        readonly options?: (manifest: string) => Readonly<Record<string, unknown>>;
-        readonly lock?: string;
-        readonly runtime?: readonly string[];
-        readonly outputs?: (fields: Fields) => readonly string[];
-        readonly pack?: (folder: Found & { readonly tags: readonly string[] }, file: string, stated: Stated) => Effect.Effect<void, Error, NodeServices>;
-    };
-    readonly check?: { readonly command: string; readonly run: (root: string) => string };
+    readonly pack?: (folder: Found & { readonly tags: readonly string[] }, file: string, stated: Stated) => Effect.Effect<void, Error, NodeServices>;
     readonly install?: { readonly command: string; readonly help?: string; readonly platforms?: readonly string[]; readonly unpacked?: true; readonly run: (found: Found, words: readonly string[]) => Effect.Effect<void, Error, NodeServices> };
     readonly serve?: string;
     readonly publish?: {
@@ -86,8 +85,6 @@ const LOCATED = "shutil.which('blender_ext.py', os.F_OK)";
 const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${LOCATED}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
 const BLENDER: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', linux: 'linux', win32: 'windows' };
 const YAK: Readonly<Record<string, string>> = { darwin: 'mac', win32: 'win' };
-const ANALYSIS = ['-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] as const;
-const FOLDERS = { build: 'package', test: 'report', pack: 'archive' } as const;
 const WEBSTORE = { api: 'https://chromewebstore.googleapis.com', publisher: 'CHROME_WEB_STORE_PUBLISHER' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -107,7 +104,7 @@ const Uploaded = Schema.Struct({ uploadState: Upload });
 const References = Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }).pipe(Schema.encodeKeys({ name: 'Name', enabled: 'Enabled' }))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const Project = Schema.fromJsonString(Schema.Struct({ Plugins: References, AdditionalPluginDirectories: Schema.String.pipe(Schema.Array, Schema.optionalKey) }));
 const Linked = Schema.Record(Schema.String, Schema.Struct({ project: Schema.String, target: Schema.String, configuration: Schema.optionalKey(Schema.String) }));
-class Plugin extends Schema.Struct({ Version: Schema.optionalKey(Schema.Int), VersionName: Schema.optionalKey(Schema.String), Installed: Schema.optionalKey(Schema.Boolean), Plugins: References, nx: Schema.optionalKey(Schema.Struct({ packages: Linked })) }).pipe(Schema.fromJsonString, Schema.Opaque<Plugin>()) {}
+const Plugin = Schema.fromJsonString(Schema.Struct({ Version: Schema.optionalKey(Schema.Int), VersionName: Schema.optionalKey(Schema.String), Installed: Schema.optionalKey(Schema.Boolean), Plugins: References, nx: Schema.optionalKey(Schema.Struct({ packages: Linked })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -245,15 +242,12 @@ const HOSTS: readonly Host[] = [
                 }),
             ),
         write: (text, version) => Effect.map(Effect.fromResult(Toml.parse(text)), (document) => patch(text, { ...document, version })),
-        build: {
-            executor: 'extension-build',
-            command: 'blender_ext.py build',
-            options: (manifest) => ({ manifest, builder: BUILDER }),
-            help: line(['uv', ...BUILDER, 'build', '--help']),
-            lock: 'uv.lock',
-            runtime: [line(['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${LOCATED}, 'rb'), 'sha256').hexdigest())`])],
+        lock: 'uv.lock',
+        runtime: [line(['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${LOCATED}, 'rb'), 'sha256').hexdigest())`])],
+        operations: {
+            build: { executor: 'extension-build', command: 'blender_ext.py build', help: line(['uv', ...BUILDER, 'build', '--help']), options: ({ outputPath, descriptor }) => ({ outputPath, manifest: descriptor, builder: BUILDER }) },
+            check: { command: 'blender_ext.py validate', options: ({ root }) => ({ command: line(['uv', ...BUILDER, 'validate', root]) }) },
         },
-        check: { command: 'blender_ext.py validate', run: (root) => line(['uv', ...BUILDER, 'validate', root]) },
         install: {
             command: 'blender --command extension install-file',
             help: 'blender --command extension install-file --help',
@@ -296,30 +290,26 @@ const HOSTS: readonly Host[] = [
                 Effect.fromOption,
                 Effect.mapBoth({ onFailure: (cause) => new Cause.UnknownError(cause, `${file} states no version`), onSuccess: ([start, end]) => `${text.slice(0, start)}${version}${text.slice(end)}` }),
             ),
-        build: {
-            executor: 'package',
-            command: 'yak build',
-            help: 'yak build --help',
-            pack: Effect.fnUntraced(function* (found, file, stated) {
-                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-                const stage = yield* fs.makeTempDirectoryScoped();
-                const platforms = Object.entries(YAK).flatMap(([os, name]) => (found.tags.includes(`os:${os}`) ? [name] : []));
-                const rename = yield* retag(stated, yield* copy(found, stage));
-                yield* spawned(['yak', 'build', ...(platforms.length === 1 ? ['--platform', ...platforms] : []), ...stated.__unparsed__], { cwd: stage });
-                yield* Effect.forEach(
-                    yield* fs.glob('*.yak', { root: stage }),
-                    (name) =>
-                        fs.copyFile(
-                            path.join(stage, name),
-                            path.join(
-                                path.dirname(file),
-                                Option.getOrElse(rename(name), () => name),
-                            ),
+        operations: { build: { executor: 'package', command: 'yak build', help: 'yak build --help' } },
+        pack: Effect.fnUntraced(function* (found, file, stated) {
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const stage = yield* fs.makeTempDirectoryScoped();
+            const platforms = Object.entries(YAK).flatMap(([os, name]) => (found.tags.includes(`os:${os}`) ? [name] : []));
+            const rename = yield* retag(stated, yield* copy(found, stage));
+            yield* spawned(['yak', 'build', ...(platforms.length === 1 ? ['--platform', ...platforms] : []), ...stated.__unparsed__], { cwd: stage });
+            yield* Effect.forEach(
+                yield* fs.glob('*.yak', { root: stage }),
+                (name) =>
+                    fs.copyFile(
+                        path.join(stage, name),
+                        path.join(
+                            path.dirname(file),
+                            Option.getOrElse(rename(name), () => name),
                         ),
-                    { discard: true },
-                );
-            }, Effect.scoped),
-        },
+                    ),
+                { discard: true },
+            );
+        }, Effect.scoped),
         install: { command: 'yak install', help: 'yak install --help', platforms: ['darwin', 'win32'], run: ({ at, name }, words) => Effect.asVoid(Effect.andThen(spawned(['yak', 'uninstall', name]), spawned(['yak', 'install', at, ...words]))) },
         publish: {
             store: 'https://yak.rhino3d.com',
@@ -360,7 +350,8 @@ const HOSTS: readonly Host[] = [
         output: '.',
         read: (text) => Effect.succeed(Option.map(Schema.decodeOption(UxpManifest.Package)(text), ({ id, version }) => ({ name: id, version: SemVer.format(version) }))),
         write: exact,
-        build: { executor: 'package', command: 'a zip archive named .ccx', pack: zip },
+        operations: { build: { executor: 'package', command: 'a .ccx zip' } },
+        pack: zip,
         install: {
             command: "a copy swapped into the per-user UXP plug-in folder, with the plug-in's row swapped into the PluginsInfo registry of a host that reads one, then the removal of its earlier folders and CEP extension",
             platforms: UxpPackage.platforms,
@@ -389,7 +380,8 @@ const HOSTS: readonly Host[] = [
         output: '.',
         read: (text, file) => Effect.succeed(Option.map(Schema.decodeOption(Chrome)(text), ({ version }) => ({ name: basename(dirname(file), posix.extname(dirname(file))), version }))),
         write: exact,
-        build: { executor: 'package', command: 'a zip archive of the extension folder', pack: zip },
+        operations: { build: { executor: 'package', command: 'a zip of the extension folder' } },
+        pack: zip,
         publish: {
             store: 'https://chrome.google.com/webstore/devconsole',
             command: 'the Chrome Web Store API upload, then publish',
@@ -409,32 +401,32 @@ const HOSTS: readonly Host[] = [
         output: '.',
         read: (text) => Effect.succeed(Schema.decodeOption(Claude)(text)),
         write: exact,
-        build: { executor: 'package', command: 'a zip archive of the plugin folder', pack: zip },
+        operations: { build: { executor: 'package', command: 'a zip of the plugin folder' } },
+        pack: zip,
     },
     {
         manifest: '*.uproject',
         technology: 'unreal',
         output: 'Saved',
-        platforms: Object.keys(UNREAL),
         standalone: true,
-        hosted: true,
         read: (text, file) =>
             Effect.mapBoth(Schema.decodeEffect(Project)(text), {
                 onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
                 onSuccess: ({ Plugins, AdditionalPluginDirectories = [] }) => Option.some({ name: basename(file, '.uproject'), folders: ['Plugins', ...AdditionalPluginDirectories], references: Plugins }),
             }),
-        engine: { fields: Struct.keys(Association.fields) },
-        build: { executor: 'unreal-build', command: 'UnrealBuildTool', outputs: ({ folders = [] }) => ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))] },
-        operations: { typegen: 'UnrealBuildTool -Mode=GenerateClangDatabase, which writes compile_commands.json beside it and into each AdditionalPluginDirectories folder outside its own', check: ['UnrealBuildTool', ...ANALYSIS].join(' ') },
+        outputs: ({ folders = [] }) => ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))],
+        operations: {
+            build: { executor: 'unreal-build', command: 'UnrealBuildTool', options: ({ descriptor, hosts }) => ({ descriptor, hosts, arguments: ['Development'] }) },
+            typegen: { executor: 'unreal-build', command: 'UnrealBuildTool -Mode=GenerateClangDatabase', options: ({ descriptor, hosts, folders }) => ({ descriptor, hosts, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders }) },
+            check: { executor: 'unreal-build', command: "UnrealBuildTool's Clang static analyzer", options: ({ descriptor, hosts }) => ({ descriptor, hosts, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] }) },
+        },
     },
     {
         manifest: '*.uplugin',
         technology: 'unreal',
         archive: '.zip',
         output: 'Saved',
-        platforms: Object.keys(UNREAL),
         standalone: true,
-        hosted: true,
         read: (text, file) =>
             Effect.mapBoth(Schema.decodeEffect(Plugin)(text), {
                 onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
@@ -445,15 +437,20 @@ const HOSTS: readonly Host[] = [
                 onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
                 onSuccess: ({ Version }) => applyEdits(text, [...modify(text, ['VersionName'], version, {}), ...modify(text, ['Version'], (Version ?? 0) + 1, {})]),
             }),
-        build: { executor: 'unreal-build', command: 'AutomationTool BuildPlugin -StrictIncludes', runtime: ['node -p process.platform+process.arch'] },
+        runtime: ['node -p process.platform+process.arch'],
         operations: {
-            test: 'UnrealEditor-Cmd -ExecCmds="Automation RunTests ^<plug-in name>.;Quit" -nullrhi -unattended in each project loading the plug-in, then a read of each test state from the exported report',
-            pack: "the Fab store checks, then one zip per engine of the tracked sources with each installed package and that engine's EngineVersion",
-            install: 'a copy of the BuildPlugin package into the Plugins folder of each project enabling the plug-in outside its folders',
+            build: { executor: 'unreal-build', command: 'AutomationTool BuildPlugin -StrictIncludes', options: ({ outputPath, descriptor, hosts, dependencies, packages = {} }) => ({ descriptor, hosts, dependencies, packages, package: posix.join(outputPath, 'package') }) },
+            test: { executor: 'unreal-build', command: 'UnrealEditor-Cmd -ExecCmds="Automation RunTests ^<plug-in name>.;Quit" in each project loading it', options: ({ outputPath, descriptor, hosts }) => ({ descriptor, hosts, arguments: ['Development'], report: posix.join(outputPath, 'report') }) },
+            pack: {
+                executor: 'unreal-build',
+                command: 'the Fab store checks, then one zip per engine of its tracked sources, installed packages, and EngineVersion',
+                options: ({ outputPath, descriptor, hosts, dependencies, packages = {} }) => ({ descriptor, hosts, dependencies, packages, builds: posix.join(outputPath, 'package'), archive: posix.join(outputPath, 'archive') }),
+            },
+            install: { executor: 'unreal-build', command: 'a copy of its BuildPlugin package in the Plugins folder of each project enabling it outside its folders', options: ({ outputPath, descriptor, users }) => ({ descriptor, users, builds: posix.join(outputPath, 'package') }) },
         },
     },
 ];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYSIS, type Fields, find, FOLDERS, HOSTS, type Host, Linked, Project, route, zip };
+export { copy, find, HOSTS, type Host, Linked, route, zip };

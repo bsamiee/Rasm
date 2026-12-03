@@ -78,4 +78,18 @@ describe('platforms a host runs on', () => {
 
         expect(dependencies['com.example.panel:install--uxp']?.map(({ id }) => id)).toStrictEqual(['com.example.panel:build--vite']);
     });
+
+    it('installs each Unreal plug-in a chain of plug-ins enables into the project loading the first', async ({ workspace }) => {
+        host.platform = 'darwin';
+        const graph = await workspace
+            .write({
+                ...files,
+                'Game/Plugins/Lights/Lights.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3", "Plugins": [{ "Name": "Shared", "Enabled": true }] }\n',
+                'Shared/Shared.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0", "Plugins": [{ "Name": "Core", "Enabled": true }] }\n',
+                'Core/Core.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0" }\n',
+            })
+            .graph({ createNodes });
+
+        expect(['Shared', 'Core'].map((name) => graph.nodes[name]?.data.targets?.['install--unreal'])).toMatchObject([{ options: { users: ['Game/Game.uproject'] } }, { options: { users: ['Game/Game.uproject'] } }]);
+    });
 });

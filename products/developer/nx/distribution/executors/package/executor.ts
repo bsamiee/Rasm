@@ -14,7 +14,7 @@ const execute = executor(
         description: "Packs each host package the project's other builds wrote, else its tracked source folder: a .ccx zip for an Adobe UXP manifest.json, a .zip for a Chrome Manifest V3 manifest.json, a .zip for a Claude Code .claude-plugin/plugin.json, a .yak through yak build for a manifest.yml",
     }),
     function* (stated, context) {
-        const [fs, path, folders] = yield* Effect.all([FileSystem.FileSystem, Path.Path, find(context, ({ host, packed }) => (packed ? undefined : host.build?.pack))]);
+        const [fs, path, folders] = yield* Effect.all([FileSystem.FileSystem, Path.Path, find(context, ({ host, packed }) => (packed ? undefined : host.pack))]);
         const destination = path.join(context.root, stated.outputPath);
         yield* fs.makeDirectory(destination, { recursive: true });
         const held = (yield* fs.readDirectory(destination)).map((name) => path.join(destination, name));

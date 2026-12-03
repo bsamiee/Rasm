@@ -1,6 +1,6 @@
 import { createNodes } from '@rasm/nx-distribution';
 import { it, taskGraph, unportable } from '@rasm/testing/nx';
-import { Option, Record, Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -29,7 +29,7 @@ const files = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Built = Schema.Struct({ descriptor: Schema.String, dependencies: Schema.Array(Schema.String) });
+const Built = Schema.Struct({ descriptor: Schema.String, hosts: Schema.Array(Schema.String) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,13 +43,17 @@ describe('@rasm/nx-distribution under Windows path separators', () => {
 
     it('builds a nested project under its parent-relative engine, naming each plug-in manifest it loads by workspace path, after installing the one outside its folders, linking only the plug-ins it enables', async ({ workspace }) => {
         const graph = await workspace.write({ ...files, ...ENGINE }).graph({ createNodes });
-        const stated = Option.map(Schema.decodeUnknownOption(Built)(graph.nodes['Game']?.data.targets?.['build--unreal']?.options), ({ descriptor, dependencies }) => ({ descriptor, dependencies: dependencies.toSorted() }));
+        const stated = Record.filterMap(graph.nodes, ({ data }) => Schema.decodeUnknownResult(Built)(data.targets?.['build--unreal']?.options));
 
         const { dependencies } = taskGraph(graph, ['Game'], ['build--unreal']);
 
         expect([graph.dependencies['Game']?.map(({ target }) => target).toSorted(), stated, dependencies['Game:build--unreal']?.map(({ id }) => id)]).toStrictEqual([
             ['Marker', 'Tools'],
-            Option.some({ descriptor: 'products/games/Game/Game.uproject', dependencies: ['products/games/Game/Plugins/Marker/Marker.uplugin', 'products/plugins/Tools/Tools.uplugin'] }),
+            {
+                Game: { descriptor: 'products/games/Game/Game.uproject', hosts: ['products/games/Game/Game.uproject'] },
+                Marker: { descriptor: 'products/games/Game/Plugins/Marker/Marker.uplugin', hosts: ['products/games/Game/Game.uproject'] },
+                Tools: { descriptor: 'products/plugins/Tools/Tools.uplugin', hosts: ['products/games/Game/Game.uproject'] },
+            },
             ['Tools:install'],
         ]);
     });
