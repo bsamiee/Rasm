@@ -1,10 +1,11 @@
+import { existsSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
 import { type Anchor, caching, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/runtime';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
-import { Array, Cause, Effect, FileSystem, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { MANIFEST } from '#/workspace';
 
@@ -59,7 +60,7 @@ const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
     const parsedConfigs = new Map<string, ParsedCommandLine>();
     const parsedConfig = (file: string) => parsedConfigs.getOrInsertComputed(file, (at) => api.parseConfigFile(at));
     const informed = (parsed: ParsedCommandLine) => Array.fromNullishOr(api.getTsBuildInfoEmitOutputFilePath({ ...parsed.options, build: Array.isReadonlyArrayNonEmpty(parsed.projectReferences ?? []) }));
-    const linked = (at: string) => UndefinedOr.liftThrowable((file: string) => referenced(parsedConfig(file)))(at) ?? [];
+    const linked = (at: string) => (existsSync(at) ? referenced(parsedConfig(at)) : []);
     const reached = (pending: readonly string[], following: (at: string) => readonly string[], seen: ReadonlySet<string>): ReadonlySet<string> =>
         Array.match(Array.dedupe(pending.filter((at) => !seen.has(at))), { onEmpty: () => seen, onNonEmpty: (fresh) => reached(fresh.flatMap(following), following, new Set([...seen, ...fresh])) });
     const parsed = (config: string) => {
