@@ -23,7 +23,7 @@ dev  = [
 
     # --- [DEBUGGING]
 
-    "debugpy",               # Debug adapter derang runs under the program's own interpreter, so its compiled tracer matches that Python, and the server `debugpy.listen` starts
+    "debugpy",               # Debug server `debugpy.listen` starts in a running program
 
     # --- [STUBS]
 
