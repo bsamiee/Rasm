@@ -9,7 +9,7 @@ using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Simplification;
 using Microsoft.CodeAnalysis.Text;
 using QuikGraph;
-using QuikGraph.Algorithms.TopologicalSort;
+using QuikGraph.Algorithms;
 
 namespace Rasm.Analyzers.CodeFixes;
 
@@ -62,18 +62,10 @@ public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (sit
                     .ToImmutableDictionary(static binding => binding.Use, static binding => binding.Value);
             });
         ImmutableDictionary<SyntaxNode, SyntaxNode> declarations = moves.ToImmutableDictionary(static move => move.Declaration, static move => move.Site);
-        AdjacencyGraph<SyntaxNode, SEdge<SyntaxNode>> dependencies = moves.Select(static move => move.Declaration).ToAdjacencyGraph<SyntaxNode, SEdge<SyntaxNode>>(
-            declaration => {
-                cancellation.ThrowIfCancellationRequested();
-                return declarations[declaration].AncestorsAndSelf().FirstOrDefault(declarations.ContainsKey) is { } reader ? [new SEdge<SyntaxNode>(declaration, reader)] : [];
-            },
-            allowParallelEdges: false);
-        SourceFirstTopologicalSortAlgorithm<SyntaxNode, SEdge<SyntaxNode>> order = new(dependencies, dependencies.VertexCount);
-        order.VertexAdded += _ => cancellation.ThrowIfCancellationRequested();
-        order.Compute();
-        cancellation.ThrowIfCancellationRequested();
         SyntaxGenerator generator = SyntaxGenerator.GetGenerator(document);
-        SyntaxNode inlined = order.SortedVertices.Aggregate(
+        SyntaxNode inlined = moves.Select(static move => move.Declaration).ToAdjacencyGraph<SyntaxNode, SEdge<SyntaxNode>>(
+            declaration => declarations[declaration].AncestorsAndSelf().FirstOrDefault(declarations.ContainsKey) is { } reader ? [new SEdge<SyntaxNode>(declaration, reader)] : [],
+            allowParallelEdges: false).SourceFirstTopologicalSort().Aggregate(
             root.TrackNodes(moves.SelectMany(static move => new[] { move.Declaration, move.Site }).Concat(bindings.Values.SelectMany(static bound => bound.Keys.Concat(bound.Values)))),
             (current, declaration) => {
                 cancellation.ThrowIfCancellationRequested();

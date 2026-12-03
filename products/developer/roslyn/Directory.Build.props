@@ -10,10 +10,14 @@
         <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
     </PropertyGroup>
 
+    <PropertyGroup Label="Central Package Management">
+        <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled> <!-- Pinned transitive versions exceed the ones Roslyn hosts load -->
+    </PropertyGroup>
+
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Roslyn Components">
-        <PackageReference ExcludeAssets="runtime" PrivateAssets="all" GeneratePathProperty="true" />
+        <PackageReference PrivateAssets="all" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

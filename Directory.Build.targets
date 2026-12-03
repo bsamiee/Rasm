@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Central Package Management">
-        <CentralPackageTransitivePinningEnabled Condition="'$(IsRoslynComponent)' != 'true' and '$(IsPackable)' != 'true'">true</CentralPackageTransitivePinningEnabled>
+        <CentralPackageTransitivePinningEnabled Condition="'$(CentralPackageTransitivePinningEnabled)' == '' and '$(IsPackable)' != 'true'">true</CentralPackageTransitivePinningEnabled>
     </PropertyGroup>
 
     <PropertyGroup Label="Package Output">
@@ -31,7 +31,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Implicit Usings" Condition="'$(IsRoslynComponent)' != 'true'">
+    <ItemGroup Label="Implicit Usings" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
         <Using Remove="System.Collections.Generic" />
         <Using Include="System.Collections.Frozen;System.Collections.Immutable" />
     </ItemGroup>
@@ -97,15 +97,9 @@
 
     <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
 
-    <Target Name="GetAnalyzerDependencyPaths" BeforeTargets="GetTargetPath" Condition="'$(IsRoslynComponent)' == 'true'">
-        <ItemGroup>
-            <TargetPathWithTargetPlatformMoniker Include="@(ReferenceCopyLocalPaths->'$(OutDir)%(DestinationSubDirectory)%(Filename)%(Extension)')" IncludeRuntimeDependency="false" />
-        </ItemGroup>
-    </Target>
-
     <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration">
         <ItemGroup>
-            <_BuildOnlyReference Include="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithoutMetadataValue('OutputItemType', 'Analyzer'))" />
+            <_BuildOnlyReference Include="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" />
         </ItemGroup>
         <MSBuild Projects="@(_BuildOnlyReference)" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework" SkipNonexistentTargets="true">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedPlatform" />

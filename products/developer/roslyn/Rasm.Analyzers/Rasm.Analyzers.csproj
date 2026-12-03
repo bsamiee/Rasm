@@ -23,11 +23,11 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Analyzer Authoring">
-        <PackageReference Include="Microsoft.CodeAnalysis.AnalyzerUtilities" />
-        <ReferenceCopyLocalPaths Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/netstandard2.0/Microsoft.CodeAnalysis.AnalyzerUtilities.dll" />
+        <PackageReference Include="Microsoft.CodeAnalysis.AnalyzerUtilities" GeneratePathProperty="true" />
     </ItemGroup>
 
-    <ItemGroup Label="Code Fixes">
+    <ItemGroup Label="Workspace Projects">
+        <GlobalPackageReference Remove="$(PackageId)" />
         <ProjectReference Include="CodeFixes/Rasm.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" />
     </ItemGroup>
 
@@ -37,6 +37,7 @@
 
     <ItemGroup Label="Package Files">
         <None Include="README.md" Pack="true" PackagePath="/" />
+        <None Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/$(TargetFramework)/*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
 
     <ItemGroup Label="Release Tracking">
@@ -49,10 +50,9 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="PackAnalyzers" DependsOnTargets="GetTargetPath;ResolveProjectReferences">
+    <Target Name="PackAnalyzers" DependsOnTargets="ResolveProjectReferences">
         <ItemGroup>
-            <_PackedAnalyzer Include="@(TargetPathWithTargetPlatformMoniker);@(CodeFix)" />
-            <TfmSpecificPackageFile Include="@(_PackedAnalyzer->Distinct())" PackagePath="analyzers/dotnet/cs" />
+            <TfmSpecificPackageFile Include="$(TargetPath);@(CodeFix)" PackagePath="analyzers/dotnet/cs" />
         </ItemGroup>
     </Target>
 </Project>

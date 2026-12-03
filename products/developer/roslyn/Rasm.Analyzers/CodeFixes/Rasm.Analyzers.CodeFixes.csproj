@@ -5,6 +5,10 @@
         <Description>Code fixes that rewrite each analyzer finding into the form its rule requires</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Package Files">
+        <GetTargetPathDependsOn>$(GetTargetPathDependsOn);GetDependencyTargetPaths</GetTargetPathDependsOn>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Analyzer Authoring">
@@ -12,7 +16,18 @@
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="QuikGraph" />
-        <ReferenceCopyLocalPaths Include="$(PkgQuikGraph)/lib/netstandard2.0/QuikGraph.dll" />
+        <PackageReference Include="QuikGraph" GeneratePathProperty="true" />
     </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <GlobalPackageReference Remove="Rasm.Analyzers" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="GetDependencyTargetPaths">
+        <ItemGroup>
+            <TargetPathWithTargetPlatformMoniker Include="$(PkgQuikGraph)/lib/$(TargetFramework)/QuikGraph.dll" IncludeRuntimeDependency="false" />
+        </ItemGroup>
+    </Target>
 </Project>
