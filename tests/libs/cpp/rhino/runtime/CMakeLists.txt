@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.5)
 
-if(CMAKE_DISABLE_FIND_PACKAGE_Catch2 OR WIN32)
+if(CMAKE_DISABLE_FIND_PACKAGE_Catch2 OR NOT TARGET rasm-rhino-runtime)
     return()
 endif()
 
@@ -14,8 +14,7 @@ find_package(magic_enum CONFIG REQUIRED)
 # --- [TESTS] ----------------------------------------------------------------------------
 
 add_executable(rasm-rhino-runtime-tests pool.test.cpp)
-target_include_directories(rasm-rhino-runtime-tests PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp")
-target_link_libraries(rasm-rhino-runtime-tests PRIVATE Catch2::Catch2WithMain magic_enum::magic_enum)
+target_link_libraries(rasm-rhino-runtime-tests PRIVATE rasm-rhino-runtime Catch2::Catch2WithMain magic_enum::magic_enum)
 add_test(NAME rasm-rhino-runtime-tests COMMAND rasm-rhino-runtime-tests --warn NoAssertions)
 
 if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
@@ -30,5 +29,4 @@ if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
 else()
     add_library(rasm-rhino-runtime-fuzz OBJECT pool.fuzz.cpp)
 endif()
-target_include_directories(rasm-rhino-runtime-fuzz PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp")
-target_link_libraries(rasm-rhino-runtime-fuzz PRIVATE magic_enum::magic_enum)
+target_link_libraries(rasm-rhino-runtime-fuzz PRIVATE rasm-rhino-runtime magic_enum::magic_enum)
