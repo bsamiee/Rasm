@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { layer } from '@effect/platform-node/NodeServices';
 import { HostError } from '@rasm/object-model/host-object';
-import { Breakpoint, DebugSession, Scope as DebugScope, ExitedEvent, Handles, InitializedEvent, OutputEvent, Response, Source, StackFrame, StoppedEvent, TerminatedEvent, Thread } from '@vscode/debugadapter';
+import { DebugSession, Scope as DebugScope, ExitedEvent, Handles, InitializedEvent, OutputEvent, Response, Source, StackFrame, StoppedEvent, TerminatedEvent, Thread } from '@vscode/debugadapter';
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import { parse } from 'acorn-loose';
 import { base, simple } from 'acorn-walk';
@@ -33,7 +33,8 @@ interface Lines {
 interface State {
     readonly host: Option.Option<{ readonly specifier: string; readonly engine: string }>;
     readonly start: number;
-    readonly breakpoints: Record.ReadonlyRecord<string, readonly (typeof Requested.Type)[]>;
+    readonly breakpoints: Record.ReadonlyRecord<string, readonly (typeof Requested.Type & { readonly id: number })[]>;
+    readonly issued: number;
     readonly maps: Record.ReadonlyRecord<string, Lines>;
     readonly caught: boolean;
     readonly frames: number;
@@ -124,7 +125,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             return Effect.try({ try: (): unknown => required(path.join(folder, 'extension', 'dist', 'core', file)), catch: refused }).pipe(Effect.filterOrFail((module) => declares(file, module), refused));
         };
         const [core, protocol, messages] = yield* Effect.all([load('ESDCore.js'), load('ESTK3DebuggingProtocol.js'), Queue.unbounded<HostMessage>()]);
-        const [state, scope] = [Ref.makeUnsafe<State>({ host: Option.none(), start: 1, breakpoints: Record.empty(), maps: Record.empty(), caught: false, frames: 0, bound: Record.empty(), stop: 'breakpoint', error: Option.none() }), Scope.makeUnsafe()];
+        const [state, scope] = [Ref.makeUnsafe<State>({ host: Option.none(), start: 1, breakpoints: Record.empty(), issued: 0, maps: Record.empty(), caught: false, frames: 0, bound: Record.empty(), stop: 'breakpoint', error: Option.none() }), Scope.makeUnsafe()];
         const listener: Listener = {
             OnESTKBreak: (body) => {
                 Queue.offerUnsafe(messages, HostMessage.Break({ body }));
@@ -287,7 +288,7 @@ const finish = Effect.fnUntraced(function* (program: string, result: typeof Eval
     const said = Option.match(failed, {
         onNone: () =>
             Option.match(
-                Option.filterMap(outcome, (each) => ('value' in each ? Result.succeed(each.value) : Result.failVoid)),
+                Option.filterMap(outcome, (each) => ('value' in each && each.value['@type'] !== 'undefined' ? Result.succeed(each.value) : Result.failVoid)),
                 { onNone: () => '', onSome: (value) => `${text(value['#value'])}\n` },
             ),
         onSome: (error) => `${[program, ...Option.toArray(Option.map(Option.fromUndefinedOr(error['@line']), (at) => String(clientLine(held, program, at)))), text(error['#value'])].join(':')}\n`,
@@ -301,8 +302,23 @@ const finish = Effect.fnUntraced(function* (program: string, result: typeof Eval
 const stopped = Effect.fnUntraced(function* (body: unknown) {
     const [{ state }, { emit }, decoded] = yield* Effect.all([Engine, Client, Schema.decodeUnknownEffect(Stopped)(body)]);
     const error = Option.map(Option.fromUndefinedOr(decoded.error), (thrown) => ({ id: text(thrown['@id']), text: text(thrown['#value']) }));
-    const { stop } = yield* Ref.updateAndGet(state, Struct.evolve({ frames: () => Array.ensure(decoded.stack.frameinfo ?? []).length, error: () => error }));
-    yield* Effect.sync(() => emit(new StoppedEvent(Option.isSome(error) ? 'exception' : stop, THREAD, Option.getOrUndefined(Option.map(error, Struct.get('text'))))));
+    const held = yield* Ref.updateAndGet(state, Struct.evolve({ frames: () => Array.ensure(decoded.stack.frameinfo ?? []).length, error: () => error }));
+    const event: DebugProtocol.StoppedEvent = new StoppedEvent(Option.isSome(error) ? 'exception' : held.stop, THREAD, Option.getOrUndefined(Option.map(error, Struct.get('text'))));
+    const top = yield* Effect.transposeOption(
+        Option.map(
+            Option.liftPredicate(event.body.reason, (reason) => reason === 'breakpoint'),
+            () => select(0),
+        ),
+    );
+    const hits = Option.map(top, (located) => {
+        const file = text(located['@file']);
+        return Array.filter(held.breakpoints[file] ?? [], ({ line }) => Option.contains(hostLine(held, file, line), located['@line']));
+    });
+    event.body.hitBreakpointIds = Array.map(
+        Option.getOrElse(hits, () => []),
+        Struct.get('id'),
+    );
+    yield* Effect.sync(() => emit(event));
 });
 const printed = Effect.fnUntraced(function* (body: unknown) {
     const [{ emit }, decoded] = yield* Effect.all([Client, Schema.decodeUnknownEffect(Printed)(body)]);
@@ -356,17 +372,25 @@ const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<u
     }),
     setBreakpoints: Effect.fn('setBreakpoints')(function* (args: unknown) {
         const [{ protocol, state }, { source, breakpoints }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.setBreakpoints)(args)]);
-        const held = yield* Ref.updateAndGet(state, Struct.evolve({ breakpoints: (each) => Record.set(each, source.path, breakpoints) }));
+        const held = yield* Ref.updateAndGet(state, (all) => ({
+            ...all,
+            breakpoints: Record.set(
+                all.breakpoints,
+                source.path,
+                Array.map(breakpoints, (each, index) => ({ ...each, id: all.issued + index })),
+            ),
+            issued: all.issued + breakpoints.length,
+        }));
         const { specifier, engine } = yield* attached;
         yield* submit;
         const read = yield* call(`breakpoints of ${specifier}`, () => protocol.GetBreakpoints(specifier, engine)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Held)));
         const placed = new Set(Array.map(Array.ensure(read.breakpoints.breakpoint ?? []), (each) => `${text(each['@file'])}:${each['@line']}`));
-        const reported = (each: typeof Requested.Type) =>
-            Option.match(hostLine(held, source.path, each.line), {
-                onNone: () => new Breakpoint(false, each.line),
-                onSome: (line) => new Breakpoint(placed.has(`${source.path}:${line}`), clientLine(held, source.path, line)),
+        const reported = ({ id, line }: State['breakpoints'][string][number]): DebugProtocol.Breakpoint =>
+            Option.match(hostLine(held, source.path, line), {
+                onNone: () => ({ id, verified: false, line }),
+                onSome: (host) => ({ id, verified: placed.has(`${source.path}:${host}`), line: clientLine(held, source.path, host) }),
             });
-        return { breakpoints: Array.map(breakpoints, reported) };
+        return { breakpoints: Array.map(held.breakpoints[source.path] ?? [], reported) };
     }),
     setExceptionBreakpoints: Effect.fn('setExceptionBreakpoints')(function* (args: unknown) {
         const [{ state }, { filters }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.setExceptionBreakpoints)(args)]);
