@@ -24,11 +24,8 @@ const Loaded = Schema.Struct({
     written: Schema.Array(Schema.String),
     env: Schema.Struct({ directory: Schema.OptionFromNullOr(Schema.String), files: Schema.Array(Schema.String), prefixes: Schema.Array(Schema.String) }),
     dependencies: Schema.Array(Schema.String),
-}).annotate({
-    description:
-        'What the worker read from a Vite config through resolveConfig: the Vite root, the cacheDir its dependency pre-bundling writes, whether it builds a library, whether vite build builds anything, whether it loads the Nx ready signal, whether vite serves it, the outDir of each environment vite build builds, the envDir with the dotenv files Vite reads there in the resolved mode and the envPrefix of the variables it exposes, and every file the build load read',
 });
-const Inspected = Schema.Struct({ stated: Schema.Boolean, ...Struct.pick(Loaded.fields, ['env', 'dependencies']) }).annotate({ description: 'What the worker read from a Vite config resolved for vite serve: whether it declares a server or preview block, its env, and every file its load read' });
+const Inspected = Schema.Struct({ stated: Schema.Boolean, ...Struct.pick(Loaded.fields, ['env', 'dependencies']) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

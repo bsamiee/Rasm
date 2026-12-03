@@ -11,7 +11,7 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Task = Schema.Struct({ at: Schema.String, outDir: Schema.optional(Schema.String), command: Schema.Literals(['build', 'serve']) }).annotate({ description: 'The absolute path of a Vite config, the outDir vite build takes on its command line, and the command whose default mode the config resolves in' });
+const Task = Schema.Struct({ at: Schema.String, outDir: Schema.optional(Schema.String), command: Schema.Literals(['build', 'serve']) });
 const Emitted = Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
