@@ -1880,6 +1880,9 @@ importers:
 
   plugins/claude/function-hooks:
     devDependencies:
+      '@nx/devkit':
+        specifier: 'catalog:'
+        version: 24.1.0(nx@24.1.0(@typescript/typescript6@6.0.2))
       '@rasm/agent-policy':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/harness/policy
@@ -1889,9 +1892,6 @@ importers:
       '@rasm/claude-code':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/harness/claude-code
-      '@rasm/nx':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/developer/nx
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/process

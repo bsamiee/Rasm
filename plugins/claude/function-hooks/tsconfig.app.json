@@ -16,9 +16,6 @@
             "path": "../../../libs/typescript/ai/harness/policy"
         },
         {
-            "path": "../../../libs/typescript/developer/nx"
-        },
-        {
             "path": "../../../libs/typescript/ai/harness/claude-code"
         }
     ],

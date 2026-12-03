@@ -1,16 +1,16 @@
 import type { Table, Verdict } from '@rasm/agent-policy/policy';
 import { Call } from '@rasm/agent-report';
-import { tasks as projectGraph } from '@rasm/nx/project-graph';
 import { Shell } from '@rasm/shell';
 import { posix } from '@rasm/shell/dialect';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Cache, Config, Effect, FileSystem, Filter, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
 import type { CallExpr, Word } from 'sh-syntax';
+import { readProjectGraph } from '#/rules/project-graph';
 import { covers, execute } from '#/rules/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Graph = Effect.Success<ReturnType<typeof projectGraph>> & { readonly root: string };
+type Graph = Effect.Success<ReturnType<typeof readProjectGraph>>;
 type Row = NonNullable<ReturnType<Graph['tasks']['get']>>;
 type Steps = (typeof Hooks.Type)['steps'];
 
@@ -59,10 +59,14 @@ const findUp = Effect.fnUntraced(function* (cwd: string, marker: string) {
 const readGraph = Effect.fnUntraced(function* (cwd: string) {
     const path = yield* Path.Path;
     const root = yield* Effect.fromOption(yield* findUp(cwd, 'nx.json'));
-    const data = yield* Config.option(Config.String('NX_WORKSPACE_DATA_DIRECTORY'));
-    const holder = yield* Option.match(data, { onNone: () => Effect.succeedNone, onSome: (folder) => findUp(path.resolve(root, folder), 'nx.json') });
-    const own = yield* Effect.fromOption(Option.filter(Option.some(root), (at) => Option.match(holder, { onNone: () => true, onSome: (holding) => holding === at })));
-    return { ...(yield* projectGraph(own)), root: own };
+    const folder = yield* Config.String('NX_WORKSPACE_DATA_DIRECTORY').pipe(
+        Config.orElse(() => Config.String('NX_PROJECT_GRAPH_CACHE_DIRECTORY')),
+        Config.withDefault('.nx/workspace-data'),
+    );
+    const file = path.resolve(root, folder, 'project-graph.json');
+    const holder = yield* findUp(path.dirname(file), 'nx.json');
+    const own = Option.liftPredicate(file, () => Option.getOrElse(holder, () => root) === root);
+    return yield* Effect.flatMap(Effect.fromOption(own), (at) => readProjectGraph(root, at));
 }, Effect.option);
 const readGraphOf = (invocation: Invocation, isWanted: boolean) =>
     Option.match(
@@ -80,8 +84,7 @@ const resolveRows = (nx: Invocation, { tasks: rows }: Graph): readonly Row[] => 
     );
     return keys.flatMap((key) => Array.fromNullishOr(rows.get(key)));
 };
-const expandRow = (graph: Graph, row: Row): readonly Row[] => [row, ...(row.runs._tag === 'Aggregate' ? row.runs.members.flatMap((member) => Array.fromNullishOr(graph.tasks.get(`${row.project}:${member}`))).flatMap((member) => expandRow(graph, member)) : [])];
-const folderOf = (graph: Graph, path: Path.Path, row: Row): string => path.join(graph.root, row.runs._tag === 'Commands' ? row.runs.cwd : Option.getOrElse(Option.liftPredicate(row.options['cwd'], Predicate.isString), () => '.'));
+const expandRow = (graph: Graph, row: Row): readonly Row[] => [row, ...row.members.flatMap((member) => Array.fromNullishOr(graph.tasks.get(`${row.project}:${member}`))).flatMap((member) => expandRow(graph, member))];
 const collectLines = (options: unknown): readonly (readonly string[])[] =>
     Match.value(options).pipe(
         Match.when(Predicate.isString, (text) => [text.split(/\s+/u)]),
@@ -92,7 +95,7 @@ const collectLines = (options: unknown): readonly (readonly string[])[] =>
 const helpsOf = (row: Row) => {
     const help = Option.filter(
         Option.map(row.help, (command) => command.split(' ')),
-        (words) => Option.isNone(row.configuration) && words.every((word) => PLAIN_WORD.test(word)),
+        Array.every((word) => PLAIN_WORD.test(word)),
     );
     return Option.getOrElse(help, Array.empty<string>).flatMap((program, at, words) => {
         const [asking, named] = Array.partition(
@@ -119,14 +122,14 @@ const readWords = Effect.runSync(
 const readHelp = Effect.fnUntraced(function* (graph: Graph, help: ReturnType<typeof helpsOf>[number]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { row, program, named } = help;
-    const commands = row.runs._tag === 'Commands' ? (yield* Effect.forEach(row.runs.lines, (line) => Cache.get(readWords, line))).flat() : collectLines(row.options).map(Array.map(Option.some));
+    const commands = Array.isReadonlyArrayNonEmpty(row.lines) ? (yield* Effect.forEach(row.lines, (line) => Cache.get(readWords, line))).flat() : collectLines(row.options).map(Array.map(Option.some));
     const isNamed = (word: Option.Option<string>) => Option.contains(word, program) || Option.exists(Array.head(named), (first) => Option.contains(word, first));
     const found = commands.flatMap((line) => Option.toArray(Option.map(Array.findFirstIndex(line, isNamed), (index) => line.slice(Option.contains(line[index] ?? Option.none(), program) ? index + 1 : index))));
     const lines = Array.isReadonlyArrayEmpty(found) ? [new Set<string>()] : found.flatMap((line) => Option.toArray(Option.map(Option.all(line), (words) => new Set(words))));
     const configured = lines.reduce((all, line) => all.union(line), new Set<string>());
     const resolved = configured
         .values()
-        .map((word) => path.resolve(folderOf(graph, path, row), word))
+        .map((word) => path.resolve(row.cwd, word))
         .filter((file) => covers(path, graph.root, file));
     return { ...help, lines, configured, paths: yield* Effect.filter(Array.dedupe(resolved.toArray()), (file) => Effect.orElseSucceed(fs.exists(file), () => false)) };
 });
@@ -146,7 +149,7 @@ const locate = Effect.fnUntraced(function* (words: Invocation['words'], cwd: str
 });
 const restate = (graph: Graph, picks: Array.NonEmptyReadonlyArray<Row>, forwarded: readonly string[], everywhere: boolean): Array.NonEmptyReadonlyArray<string> => {
     const [first] = picks;
-    const aggregate = Array.findFirst(graph.tasks.values(), ({ project, target, configuration, runs }) => (project === first.project && Option.isNone(configuration) && runs._tag === 'Aggregate' && runs.members.includes(first.target) ? Option.some({ target, members: runs.members }) : Option.none()));
+    const aggregate = Array.findFirst(graph.tasks.values(), ({ project, members }) => project === first.project && members.includes(first.target));
     const projects = everywhere ? [] : ['-p', picks.map(({ project }) => project).join(',')];
     const forward = Array.isReadonlyArrayEmpty(forwarded) ? [] : ['--', ...forwarded];
     return picks.length > 1
@@ -178,7 +181,7 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
         (help) => readHelp(graph, help),
     );
     const direct = Array.dedupe((Array.isReadonlyArrayEmpty(paths) ? [cwd] : paths).flatMap((at) => Option.toArray(graph.owner(at))));
-    const below = Array.isReadonlyArrayEmpty(paths) && !helps.some(({ row }) => row.cached && direct.includes(row.project)) ? Array.dedupe(helps.filter(({ row }) => row.cached && covers(path, cwd, path.join(graph.root, row.root))).map(({ row }) => row.project)) : [];
+    const below = Array.isReadonlyArrayEmpty(paths) && !helps.some(({ row }) => row.cached && direct.includes(row.project)) ? Array.dedupe(helps.filter(({ row }) => row.cached && covers(path, cwd, row.folder)).map(({ row }) => row.project)) : [];
     const widened = Array.isReadonlyArrayNonEmpty(below);
     const owners = widened ? below : direct;
     const peers = helps.filter(({ row }) => owners.includes(row.project));
@@ -188,9 +191,8 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
     const namedIn = (folder: string) => new Set([...written, ...said, ...files.map((file) => path.relative(folder, file) || '.')]);
     const fits = (help: (typeof peers)[number]) => {
         const others = peers.filter(({ row }) => row.project === help.row.project && row.target !== help.row.target);
-        const folder = folderOf(graph, path, help.row);
-        const named = namedIn(folder);
-        const consumed = flags.filter(({ words }) => !words.every((word) => help.configured.has(word))).every(({ paths: given }) => given.every((file) => file === folder || file === path.join(graph.root, help.row.root) || help.configured.has(path.relative(folder, file))));
+        const named = namedIn(help.row.cwd);
+        const consumed = flags.filter(({ words }) => !words.every((word) => help.configured.has(word))).every(({ paths: given }) => given.every((file) => file === help.row.cwd || file === help.row.folder || help.configured.has(path.relative(help.row.cwd, file))));
         const excluded = [...asked].some((word) => !help.configured.has(word) && others.some(({ configured }) => configured.has(word)));
         const same = help.lines.some((line) => line.isSubsetOf(named));
         const differs = flags.some(({ words, paths: given }) => Array.isReadonlyArrayEmpty(given) && Array.take(words, 1).some((word) => help.configured.has(word)) && !words.every((word) => help.configured.has(word)));
@@ -201,8 +203,8 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
     const absorbed = Array.match(fit, { onEmpty: () => new Set<string>(), onNonEmpty: ([first, ...others]) => others.reduce((common, { configured }) => common.intersection(configured), first.configured) });
     const owned = owners.map((owner) => [owner, rows.filter(({ project }) => project === owner)] as const);
     const picks = owned.flatMap(([, own]) => (own.length === 1 ? own : []));
-    const inner = files.filter((file) => !picks.some((pick) => file === path.join(graph.root, pick.root) || absorbed.has(path.relative(folderOf(graph, path, pick), file) || '.')));
-    const forwarded = [...flags.flatMap(({ words, paths: given }) => (Array.isReadonlyArrayNonEmpty(given) ? [] : words)).filter((word) => !absorbed.has(word)), ...Array.take(picks, 1).flatMap((pick) => inner.map((file) => path.relative(folderOf(graph, path, pick), file) || '.'))];
+    const inner = files.filter((file) => !picks.some((pick) => file === pick.folder || absorbed.has(path.relative(pick.cwd, file) || '.')));
+    const forwarded = [...flags.flatMap(({ words, paths: given }) => (Array.isReadonlyArrayNonEmpty(given) ? [] : words)).filter((word) => !absorbed.has(word)), ...Array.take(picks, 1).flatMap((pick) => inner.map((file) => path.relative(pick.cwd, file) || '.'))];
     const narrowed = Array.isReadonlyArrayNonEmpty(inner) && (picks.length !== 1 || widened);
     const last = !Option.exists(invocation.stage, ({ index, count }) => index < count - 1);
     const ready = Option.filter(
@@ -385,10 +387,10 @@ const tasks: Table = {
         program: 'nx',
         decide: Effect.fnUntraced(function* (nx) {
             const graph = yield* readGraphOf(nx, nx.rest.length > 0);
-            const aggregates = Option.toArray(graph).flatMap((found) => resolveRows(nx, found).flatMap(({ project, target, runs }) => (runs._tag === 'Aggregate' ? [{ project, target, tools: runs.members }] : [])));
-            const tools = Array.dedupe(aggregates.flatMap(({ tools: members }) => members));
+            const aggregates = Option.toArray(graph).flatMap((found) => resolveRows(nx, found).filter(({ members }) => Array.isReadonlyArrayNonEmpty(members)));
+            const tools = Array.dedupe(aggregates.flatMap(({ members }) => members));
             const many = Option.exists(nx.operand(), (verb) => verb === 'run-many' || verb === 'affected');
-            const sole = Option.filter(Array.head(tools), () => aggregates.every(({ tools: members }) => members.length === 1));
+            const sole = Option.filter(Array.head(tools), () => aggregates.every(({ members }) => members.length === 1));
             const target = Option.flatMap(many ? Array.head(nx.values('-t')) : Option.none(), ({ node }) => node);
             const address = Option.all([Option.flatMap(Array.get(nx.operands, 0), ({ word }) => word.node), Option.flatMap(Array.get(nx.operands, 1), ({ word }) => word.node)]);
             return Option.match(Array.head(aggregates), {
