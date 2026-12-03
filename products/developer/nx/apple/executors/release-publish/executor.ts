@@ -3,6 +3,7 @@ import { credentialed, Dry, packaged, released } from '@rasm/nx/release';
 import { dried, executor, spawned, Words } from '@rasm/nx/runtime';
 import cf from 'cf/package.json' with { type: 'json' };
 import { Array, Cause, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Application } from '#/executors/package/executor';
 import { APPCAST, NOTARY } from '#/targets';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -21,7 +22,6 @@ const Publish = Dry.mapFields(
     hidden: true,
     description: `Signs a Sparkle feed for the disk images beside each archive among the files the target's dependentTasksOutputFiles input matches in the outputs of the tasks it depends on with generate_appcast under the key ${APPCAST.key} holds, pointing at the image's asset on the GitHub release of the project's tag at the checked-out commit, the tag nx release made from the release tag pattern of the project's release group, and uploads it to the R2 bucket ${APPCAST.bucket} names at the path of the app's SUFeedURL with cf r2 objects put, fails naming those outputs where they hold no matching file, and where an archive has no disk image beside it, either variable is unset, or nx release released no version of the project at that commit names what is missing and publishes nothing; runs through nx release publish, a dry run previewing every project`,
 });
-const Application = Schema.fromJsonString(Schema.Struct({ ApplicationPath: Schema.String }));
 const Assets = Schema.fromJsonString(Schema.Struct({ assets: Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.URLFromString })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -38,7 +38,7 @@ const fed = Effect.fnUntraced(function* (root: string, archive: string, files: r
         if (dry) {
             return yield* Effect.logInfo(`Would publish the Sparkle feed of ${names.join(', ')} for ${tag} through generate_appcast and cf r2 objects put`);
         }
-        const { ApplicationPath } = yield* Effect.flatMap(spawned(['plutil', '-extract', 'ApplicationProperties', 'json', '-o', '-', path.join(archive, 'Info.plist')], { cwd: root }), Schema.decodeEffect(Application));
+        const { ApplicationPath } = yield* Application.read(root, archive);
         const feed = yield* Effect.flatMap(spawned(['plutil', '-extract', 'SUFeedURL', 'raw', '-o', '-', path.join(archive, 'Products', ApplicationPath, 'Contents', 'Info.plist')], { cwd: root }), (stated) => Schema.decodeEffect(Schema.URLFromString)(stated.trim()));
         const { assets } = yield* Effect.flatMap(spawned(['gh', 'release', 'view', tag, '--json', 'assets'], { cwd: root }), Schema.decodeEffect(Assets));
         const asset = yield* Effect.mapError(Effect.fromOption(Array.findFirst(assets, ({ name }) => name === Array.headNonEmpty(names))), (cause) => new Cause.UnknownError(cause, `${tag} holds no ${Array.headNonEmpty(names)}`));

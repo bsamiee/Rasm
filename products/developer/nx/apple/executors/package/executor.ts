@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { credentialed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Path, Schema, Stream, Struct } from 'effect';
@@ -22,14 +23,16 @@ const Package = Schema.Struct({
     title: 'Package',
     description: `Archives each app with its xcodebuild invocation and builds each SwiftPM executable product in release, signing each product under the ${SIGNED.development} identity with the hardened runtime, then zips each under its bundle or product name with ditto; where ${NOTARY.key}, ${NOTARY.keyId}, and ${NOTARY.issuer} are set, exports each archive under the ${SIGNED.distribution} identity into a disk image in place of the zip, signs it, notarizes it with that App Store Connect key, and staples the ticket, and signs each product under that identity with a secure timestamp and notarizes its zip`,
 });
-const Application = Schema.fromJsonString(Schema.Struct({ ApplicationPath: Schema.String }));
+class Application extends Schema.Struct({ ApplicationPath: Schema.String }).pipe(Schema.fromJsonString, Schema.Opaque<Application>()) {
+    static readonly read = (root: string, archive: string) => Effect.flatMap(spawned(['plutil', '-extract', 'ApplicationProperties', 'json', '-o', '-', join(archive, 'Info.plist')], { cwd: root }), Schema.decodeEffect(Application));
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Package, function* ({ exports, products, __unparsed__: words = [] }, context) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     yield* Effect.filterOrFail(commands({ runs: exports.map((exported) => exported.run) }, context.root), Struct.get('success'), () => new Cause.UnknownError(exports, 'xcodebuild archive does not exit 0'));
-    const applications = yield* Effect.forEach(exports, ({ archive }) => Effect.flatMap(spawned(['plutil', '-extract', 'ApplicationProperties', 'json', '-o', '-', path.join(archive, 'Info.plist')], { cwd: context.root }), Schema.decodeEffect(Application)));
+    const applications = yield* Effect.forEach(exports, ({ archive }) => Application.read(context.root, archive));
     const staging = yield* fs.makeTempDirectoryScoped();
     const [settings, key] = [path.join(staging, 'ExportOptions.plist'), path.join(staging, 'AuthKey.p8')];
     const notary = Option.all(yield* Effect.all([credentialed(NOTARY.key), credentialed(NOTARY.keyId), credentialed(NOTARY.issuer)]));
@@ -70,4 +73,4 @@ const execute = executor(Package, function* ({ exports, products, __unparsed__: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Package };
+export { Application, execute, Package };
