@@ -133,7 +133,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     const inherited = Option.map(environment.clippy, (at) => resolve(cwd, at));
     const clippy = Array.getSomes(merged('force') ? [layered, inherited] : [inherited, layered]).map(local);
     const uplifts = ({ kind, crate_types }: (typeof packages)[number]['targets'][number]) => Equal.equals(kind, crate_types);
-    const crates = packages.map((crate) => ({ ...crate, root: posix.dirname(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null, registry: crate.publish !== null && Predicate.isTupleOf(crate.publish, 1) ? { registry: crate.publish[0] } : {} }));
+    const crates = packages.map((crate) => ({ ...crate, root: posix.dirname(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null, registry: crate.publish !== null && Predicate.isTupleOf(crate.publish, 1) && crate.publish[0] !== 'crates-io' ? { registry: crate.publish[0] } : {} }));
     const roots = crates.map(Struct.get('root'));
     const edges = crates.flatMap(({ dependencies }, source) => dependencies.flatMap(({ path = [] }) => path).map((path) => ({ source, target: roots.indexOf(path), data: undefined }))).filter(({ target }) => target >= 0);
     const graph = Graph.fromSnapshot({ type: 'directed', nodes: crates.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, index })) });

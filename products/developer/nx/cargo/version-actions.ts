@@ -7,7 +7,7 @@ import { Array, Cause, Effect, Option, Predicate, Record, Schema, SemVer, Struct
 import { Toml } from 'effect/encoding';
 import { VersionActions } from 'nx/release';
 import plugin from '#/package.json' with { type: 'json' };
-import { CRATES_IO, indexed } from '#/registry';
+import { indexed } from '#/registry';
 import { MANIFEST, Manifest } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -48,7 +48,7 @@ class CargoVersionActions extends VersionActions {
 
     #read(tree: Tree, manifestPath = joinPathFragments(this.projectGraphNode.data.root, MANIFEST)) {
         return Effect.gen({ self: this }, function* () {
-            const { workspace, registry = CRATES_IO.name } = yield* Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions);
+            const { workspace, registry } = yield* Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions);
             const [own, shared] = yield* Effect.all([read(tree, manifestPath, this.projectGraphNode.data.root), read(tree, workspace, posix.dirname(workspace))]);
             const version = own.crate?.version ?? '0.0.0';
             return {
@@ -87,7 +87,7 @@ class CargoVersionActions extends VersionActions {
                 return Option.getOrNull(
                     Option.map(
                         Array.findFirst(releases, ({ yanked }) => !yanked),
-                        ({ version }) => ({ currentVersion: SemVer.format(version), logText: `the ${registry} index` }),
+                        ({ version }) => ({ currentVersion: SemVer.format(version), logText: `the sparse index of ${registry ?? 'crates.io'}` }),
                     ),
                 );
             }),

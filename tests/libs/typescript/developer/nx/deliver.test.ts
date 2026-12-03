@@ -41,6 +41,19 @@ describe('attach executor', () => {
         { case: 'its own tag', tags: ['other@2.0.0', 'marker@1.2.4'], release: undefined, uploaded: ['release', 'upload', 'marker@1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak'] },
         { case: 'only the tag of another project', tags: ['other@2.0.0'], release: undefined, uploaded: [] },
         { case: 'the tag a fixed releaseTag.pattern makes', tags: ['v1.2.4'], release: { projects: ['marker'], releaseTag: { pattern: 'v{version}' } }, uploaded: ['release', 'upload', 'v1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak'] },
+        {
+            case: 'the tag a group pattern naming its group makes',
+            tags: ['tools/marker@1.2.4'],
+            release: { groups: { tools: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { pattern: '{releaseGroupName}/{projectName}@{version}' } } } },
+            uploaded: ['release', 'upload', 'tools/marker@1.2.4', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak'],
+        },
+        {
+            case: 'a prerelease alone under a release tag stating strictPreid false',
+            tags: ['marker@1.2.4-beta.1'],
+            release: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { strictPreid: false } },
+            uploaded: ['release', 'upload', 'marker@1.2.4-beta.1', '--clobber', 'rhino/marker-1.2.4-rh8-any.yak'],
+        },
+        { case: 'a prerelease alone under the strict preid Nx defaults to, which reads stable tags alone', tags: ['marker@1.2.4-beta.1'], release: undefined, uploaded: [] },
     ])('uploads the packed files where HEAD holds $case: $uploaded', async ({ tags, release, uploaded }, { workspace, released }) => {
         const { graph, recorded } = await released(rhino, tags, release, `echo ${tags.at(-1)}`);
 

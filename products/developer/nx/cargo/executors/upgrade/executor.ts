@@ -3,7 +3,7 @@ import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
-import { CRATES_IO, indexed } from '#/registry';
+import { indexed } from '#/registry';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,9 +28,9 @@ const execute = executor(
         const { packages } = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }), Schema.decodeEffect(Metadata));
         const { workspace } = yield* Effect.flatMap(Effect.fromResult(Toml.parse(yield* fs.readFileString(join(cwd, 'Cargo.toml')))), Schema.decodeUnknownEffect(Catalog));
         const shared = Record.collect(Record.filter(workspace?.dependencies ?? {}, Schema.is(Row)), (name, row) => (Predicate.isString(row) ? { name, req: row } : { name: row.package ?? name, req: row.version }));
-        const required = Array.groupBy([...packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === CRATES_IO.source)), ...shared], Struct.get('name'));
+        const required = Array.groupBy([...packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === 'registry+https://github.com/rust-lang/crates.io-index')), ...shared], Struct.get('name'));
         const names = Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('='))));
-        const releases = yield* Effect.forEach(names, (name) => indexed(name, { registry: CRATES_IO.name, cwd }), { concurrency: 'unbounded' });
+        const releases = yield* Effect.forEach(names, (name) => indexed(name, { cwd }), { concurrency: 'unbounded' });
         const selected = Array.zip(names, releases).flatMap(([name, held]) => {
             const offered = held.filter(({ yanked }) => !yanked);
             const stable = Array.findFirst(offered, ({ version }) => !SemVer.isPrerelease(version));

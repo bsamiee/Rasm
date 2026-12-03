@@ -31,13 +31,12 @@ const CLOSURES = [
     ['nx_fixture_adder', ['--package', 'nx-fixture-adder', '--package', 'nx-fixture-sealed']],
     ['nx_fixture_sealed', ['--package', 'nx-fixture-sealed']],
 ] as const;
-const INDEPENDENT = { projects: ['*'], projectsRelationship: 'independent' };
 const PUBLISHED = 'publish --package=file://<root>/rust/crates/app#app --locked';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('tagged', ({ workspace }) => async (release: object, tags: readonly string[], status: number, written: Readonly<Record<string, string>> = {}) => {
-    workspace.write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release }) }).committed(...tags);
+const it = workspaced.extend('tagged', ({ workspace }) => async (tags: readonly string[], status: number, written: Readonly<Record<string, string>> = {}) => {
+    workspace.write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release: { projects: ['*'], projectsRelationship: 'independent' } }) }).committed(...tags);
     const graph = await workspace.graph(cargo);
     shimmed(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
     vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
@@ -87,22 +86,18 @@ describe('nx-release-publish', () => {
     });
 
     it.for([
-        { case: 'its own tag and the registry lacks its version', release: INDEPENDENT, tags: ['kit@0.1.0', 'app@0.2.0'], status: 404, ran: [PUBLISHED] },
-        { case: 'its own tag and the registry holds its version', release: INDEPENDENT, tags: ['app@0.2.0'], status: 200, ran: [] },
-        { case: 'its own tag and the index answering 410 Gone for the crate', release: INDEPENDENT, tags: ['app@0.2.0'], status: 410, ran: [PUBLISHED] },
-        { case: 'its own tag and the index answering 451 Unavailable For Legal Reasons for the crate', release: INDEPENDENT, tags: ['app@0.2.0'], status: 451, ran: [PUBLISHED] },
-        { case: 'only the tag of another project', release: INDEPENDENT, tags: ['kit@0.1.0'], status: 404, ran: [] },
-        { case: 'the tag a group pattern naming its group makes', release: { groups: { crates: { ...INDEPENDENT, releaseTag: { pattern: '{releaseGroupName}/{projectName}@{version}' } } } }, tags: ['crates/app@0.2.0'], status: 404, ran: [PUBLISHED] },
-        { case: 'a prerelease alone under a release tag stating strictPreid false', release: { ...INDEPENDENT, releaseTag: { strictPreid: false } }, tags: ['app@0.3.0-beta.1'], status: 404, ran: [PUBLISHED] },
-        { case: 'a prerelease alone under the strict preid Nx defaults to, which reads stable tags alone', release: INDEPENDENT, tags: ['app@0.3.0-beta.1'], status: 404, ran: [] },
-    ])('runs cargo with $ran where HEAD holds $case', async ({ release, tags, status, ran }, { tagged }) => {
-        await expect(tagged(release, tags, status)).resolves.toStrictEqual(ran);
+        { case: 'its own tag and the registry lacks its version', tags: ['kit@0.1.0', 'app@0.2.0'], status: 404, ran: [PUBLISHED] },
+        { case: 'its own tag and the registry holds its version', tags: ['app@0.2.0'], status: 200, ran: [] },
+        { case: 'its own tag and the index answering 410 Gone for the crate', tags: ['app@0.2.0'], status: 410, ran: [PUBLISHED] },
+        { case: 'its own tag and the index answering 451 Unavailable For Legal Reasons for the crate', tags: ['app@0.2.0'], status: 451, ran: [PUBLISHED] },
+    ])('runs cargo with $ran where HEAD holds $case', async ({ tags, status, ran }, { tagged }) => {
+        await expect(tagged(tags, status)).resolves.toStrictEqual(ran);
     });
 
     it('publishes a crate naming crates-io alone in its publish list under the CARGO_REGISTRY_TOKEN Cargo reads for crates.io', async ({ tagged }) => {
         const named = '[package]\nname = "app"\nversion = "0.2.0"\nedition = "2024"\ndescription = "Prints"\nlicense = "MIT"\nrepository = "https://example.com/fixture"\npublish = ["crates-io"]\n\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n';
 
-        const ran = await tagged(INDEPENDENT, ['app@0.2.0'], 404, { 'rust/crates/app/Cargo.toml': named });
+        const ran = await tagged(['app@0.2.0'], 404, { 'rust/crates/app/Cargo.toml': named });
 
         expect(ran).toStrictEqual([PUBLISHED]);
     });
