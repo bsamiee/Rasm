@@ -2,13 +2,13 @@ import { hash } from 'node:crypto';
 import { posix } from 'node:path';
 import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
+import { createTaskId, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { installed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Equivalence, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
-import { engine } from '#/engine';
+import { engine, identity } from '#/engine';
 import { ANALYSIS, FOLDERS, Linked, Project, zipped } from '#/host-packages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -34,7 +34,7 @@ const Unreal = Schema.Struct({
     hosts: Schema.Array(Schema.String).annotate({ description: '.uproject files loading a plug-in, whose engine associations name each engine it builds, tests, and packs on' }),
     dependencies: Schema.Array(Schema.String).annotate({ description: 'Workspace plug-ins a .uplugin names, passed to BuildPlugin as -Dependencies' }),
     packages: Schema.optionalKey(Linked).annotate({
-        description: `Packages installed into folders of a .uplugin before each BuildPlugin run, each target run through nx run after ${INSTALL.configure} records the tree of its configuration, with ${INSTALL.variable} naming the engine, ${INSTALL.identity} extended by its Build.version, and its install folder under ${INSTALL.argument}, absent installing none`,
+        description: `Packages installed into folders of a .uplugin before each BuildPlugin run, each target run through nx run after ${INSTALL.configure} records the tree of its configuration, with ${INSTALL.variable} naming the engine, ${INSTALL.identity} extended by its Build.version and the first --version line of its compiler, and its install folder under ${INSTALL.argument}, absent installing none`,
     }),
     users: Schema.Array(Schema.String).annotate({ description: '.uproject files enabling a plug-in that sits outside their plug-in folders, each receiving the package on install', default: [] }),
     operation: Schema.Literals(['build', 'typegen', 'check', 'test', 'pack', 'install']).annotate({
@@ -79,25 +79,22 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         yield* Effect.forEach(beside, (at) => fs.copyFile(database, path.join(at, path.basename(database))), { discard: true });
     });
     const packaged = ({ scripts, version }: Loading) => tool(path.join(scripts, 'RunUAT.sh'), ['BuildPlugin', `-Plugin=${absolute(descriptor)}`, `-Package=${placed('build', version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${absolute(at)}`)], ['build']);
-    const linked = ({ platform, root, stamp }: Loading) =>
-        Effect.forEach(
+    const linked = Effect.fnUntraced(function* (each: Loading) {
+        const extended = yield* Effect.cached(Effect.map(identity(each), (known) => hash('sha256', [env[INSTALL.identity] ?? '', known].join('\n'))));
+        yield* Effect.forEach(
             Record.toEntries(packages ?? {}),
             Effect.fnUntraced(function* ([folder, { project, target, configuration }]) {
-                const prefix = path.join(absolute(path.dirname(descriptor)), folder, platform);
+                const prefix = path.join(absolute(path.dirname(descriptor)), folder, each.platform);
                 yield* fs.remove(prefix, { recursive: true, force: true });
-                const nx = (command: Array.NonEmptyReadonlyArray<string>) =>
-                    spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...command], {
-                        cwd: workspaceRoot,
-                        env: { [INSTALL.variable]: root, [INSTALL.identity]: hash('sha256', [env[INSTALL.identity] ?? '', stamp, env['LINUX_MULTIARCH_ROOT'] ?? ''].join('\n')) },
-                        stdout: 'inherit',
-                        stderr: 'inherit',
-                    });
+                const variables = { [INSTALL.variable]: each.root, [INSTALL.identity]: yield* extended };
+                const nx = (command: Array.NonEmptyReadonlyArray<string>) => spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...command], { cwd: workspaceRoot, env: variables, stdout: 'inherit', stderr: 'inherit' });
                 yield* nx(['run-many', `--targets=${INSTALL.configure}`, ...Array.fromNullishOr(configuration).map((named) => `--configuration=${named}`)]);
-                yield* nx(['run', [project, target, ...Array.fromNullishOr(configuration)].join(':'), `--args=${INSTALL.argument} ${quoteShellArg(prefix)}`]);
+                yield* nx(['run', createTaskId(project, target, configuration), `--args=${INSTALL.argument} ${quoteShellArg(prefix)}`]);
                 yield* fs.writeFileString(path.join(prefix, '.gitignore'), '*\n');
             }),
             { discard: true },
         );
+    });
     const tested = Effect.fnUntraced(function* (each: Loading) {
         const host = path.basename(each.project, path.extname(each.project));
         const report = placed('test', host);
