@@ -96,14 +96,15 @@
             "hidden": true,
             "environment": {
                 "ASAN_OPTIONS": "strict_string_checks=1:check_initialization_order=1:strict_init_order=1:detect_stack_use_after_return=1:$penv{ASAN_OPTIONS}",
-                "LSAN_OPTIONS": "detect_leaks=1:$penv{LSAN_OPTIONS}",
                 "UBSAN_OPTIONS": "print_stacktrace=1:print_summary=1:halt_on_error=1:$penv{UBSAN_OPTIONS}"
             }
         },
-        { "name": "asan", "inherits": ["report", "sanitizers"], "configurePreset": "asan" },
+        { "name": "leaks", "hidden": true, "environment": { "LSAN_OPTIONS": "detect_leaks=1:$penv{LSAN_OPTIONS}" } },
+        { "name": "asan", "inherits": ["report", "sanitizers", "leaks"], "configurePreset": "asan" },
         { "name": "tsan", "inherits": "report", "configurePreset": "tsan", "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:$penv{TSAN_OPTIONS}" } },
-        { "name": "fuzz", "inherits": ["report", "sanitizers"], "configurePreset": "fuzz" },
-        { "name": "xcode", "inherits": "report", "configurePreset": "xcode" }
+        { "name": "fuzz", "inherits": ["report", "sanitizers", "leaks"], "configurePreset": "fuzz" },
+        { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
+        { "name": "xcode-asan", "inherits": ["report", "sanitizers"], "configurePreset": "xcode-asan" }
     ],
     "packagePresets": [
         { "name": "release", "configurePreset": "release", "generators": ["TXZ"] },
@@ -169,7 +170,8 @@
             "name": "xcode-asan",
             "steps": [
                 { "type": "configure", "name": "xcode-asan" },
-                { "type": "build", "name": "xcode-asan" }
+                { "type": "build", "name": "xcode-asan" },
+                { "type": "test", "name": "xcode-asan" }
             ]
         },
         {

@@ -74,7 +74,6 @@ jobs:
                       targets: check,test,build
                       checks: true
                       cmake: true
-                      sanitizers: asan tsan fuzz
                       exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:browser,tag:host:unreal,tag:host:claude-code
                     - name: Rust check
                       runner: ubuntu-26.04
@@ -224,15 +223,20 @@ jobs:
               env:
                   NX_SKIP_NX_CACHE: ${{ inputs.uncached == true || github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
                   RHINO_TOKEN: ${{ case(matrix.host == 'tag:host:rhino', secrets.RHINO_TOKEN, '') }}
-            - if: ${{ !cancelled() && matrix.sanitizers }}
+            - if: ${{ !cancelled() && matrix.cmake }}
               run: |-
-                  failed=0
-                  for configuration in ${SANITIZERS}; do
-                      nx "${NX_RUN}" --targets=test--ctest --configuration="${configuration}" --exclude="${EXCLUDE}" || failed=1
-                  done
-                  exit "${failed}"
-              env:
-                  SANITIZERS: ${{ matrix.sanitizers }}
+                  nx graph --print | jq --raw-output --binary '
+                      [.graph.nodes[] | .name as $project | .data.targets | .["build--cmake", "test--ctest"] // empty
+                          | .defaultConfiguration as $default | .configurations | keys[] | select(. != $default) | {configuration: ., $project}]
+                      | group_by(.configuration)[]
+                      | "\(.[0].configuration) \(["*"] + (map("!\(.project)") | unique) | join(","))"
+                  ' | {
+                      failed=0
+                      while read -r configuration exclude; do
+                          nx "${NX_RUN}" --targets=build--cmake,test--ctest --configuration="${configuration}" --exclude="${exclude}" < /dev/null || failed=1
+                      done
+                      exit "${failed}"
+                  }
             - wait-all: true
             - if: ${{ github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
               run: |-
