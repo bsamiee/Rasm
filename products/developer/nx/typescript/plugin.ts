@@ -8,7 +8,7 @@ import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import npa from 'npm-package-arg';
 import { compiled, CONFIG, Declared, programmed } from '#/programs';
-import { CLOUDFLARE, installed, MANIFEST, Supported, tarball, worker, workspace } from '#/workspace';
+import { CLOUDFLARE, installed, MANIFEST, tarball, worker, workspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ const Options = Schema.Struct({
     compiler: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
     patches: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     knipConfig: Schema.optionalKey(Schema.String),
-    supported: Supported.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    supported: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

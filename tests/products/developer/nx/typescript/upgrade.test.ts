@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-typescript';
 import { execute } from '@rasm/nx-typescript/executors/upgrade';
@@ -18,10 +17,7 @@ const ANNOUNCER = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const answering = (root: string, store: string, ...managers: readonly string[]) =>
-    Object.fromEntries(
-        managers.map((manager) => [manager, `case "$1" in\n    view) cat "${join(root, 'registry')}/$2.json" ;;\n    -*) ;;\n    store) echo "${manager} $*" >> "${join(root, 'ran.txt')}"; if [ "$2" = path ]; then echo "${store}"; fi ;;\n    *) echo "${manager} $*" >> "${join(root, 'ran.txt')}" ;;\nesac`]),
-    );
+const answering = (root: string, ...managers: readonly string[]) => Object.fromEntries(managers.map((manager) => [manager, `case "$1" in\n    view) cat "${join(root, 'registry')}/$2.json" ;;\n    -*) ;;\n    *) echo "${manager} $*" >> "${join(root, 'ran.txt')}" ;;\nesac`]));
 
 const published = (name: string, { tags, time }: { readonly tags: Readonly<Record<string, string>>; readonly time: Readonly<Record<string, string>> }) => ({
     [`registry/${name}.json`]: JSON.stringify({ 'dist-tags': tags, time }),
@@ -49,7 +45,7 @@ describe('upgrade pins', () => {
             time: { '10.6.8': '2026-11-20T08:21:41.941Z', '11.0.0-beta.3': '2026-11-13T15:44:40.887Z' },
         },
     ])('holds $case, touching neither the catalog nor the lockfile: $name $pin', async ({ name, pin, tags, time }, { workspace }) => {
-        shimmed(join(workspace.root, '.bin'), answering(workspace.root, tmpdir(), 'pnpm'));
+        shimmed(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
         const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph({ createNodes });
 
@@ -59,15 +55,14 @@ describe('upgrade pins', () => {
     });
 });
 
-describe('upgrade lock and store steps', () => {
+describe('upgrade lock steps', () => {
     it.for([
-        { case: 'pnpm keeping its store outside the workspace', manager: 'pnpm', files: { ...PNPM, 'pnpm-workspace.yaml': CATALOG.pinned }, file: 'pnpm-workspace.yaml', text: CATALOG.moved, store: tmpdir(), ran: ['pnpm dedupe', 'pnpm store path', 'pnpm store prune'] },
-        { case: 'pnpm keeping its store inside the workspace', manager: 'pnpm', files: { ...PNPM, 'pnpm-workspace.yaml': CATALOG.pinned }, file: 'pnpm-workspace.yaml', text: CATALOG.moved, store: '<root>/.cache/pnpm/store/v11', ran: ['pnpm dedupe', 'pnpm store path'] },
-        { case: 'npm', manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, store: '', ran: ['npm install', 'npm dedupe'] },
-        { case: 'yarn', manager: 'yarn', files: { 'package.json': MANIFEST.pinned, 'yarn.lock': '' }, file: 'package.json', text: MANIFEST.moved, store: '', ran: ['yarn install', 'yarn dedupe'] },
-        { case: 'bun', manager: 'bun', files: { 'package.json': MANIFEST.pinned, 'bun.lock': '' }, file: 'package.json', text: MANIFEST.moved, store: '', ran: ['bun install', 'bun dedupe'] },
-    ])('moves a stable pin to the newer stable head and relocks, pruning only packages no registered workspace uses, with $case', async ({ manager, files, file, text, store, ran: commands }, { workspace }) => {
-        shimmed(join(workspace.root, '.bin'), answering(workspace.root, store.replace('<root>', workspace.root), manager, 'npm'));
+        { manager: 'pnpm', files: { ...PNPM, 'pnpm-workspace.yaml': CATALOG.pinned }, file: 'pnpm-workspace.yaml', text: CATALOG.moved, ran: ['pnpm dedupe'] },
+        { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe'] },
+        { manager: 'yarn', files: { 'package.json': MANIFEST.pinned, 'yarn.lock': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['yarn install', 'yarn dedupe'] },
+        { manager: 'bun', files: { 'package.json': MANIFEST.pinned, 'bun.lock': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['bun install', 'bun dedupe'] },
+    ])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
+        shimmed(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
         const graph = await workspace.write({ ...files, ...published('@react-aria/live-announcer', ANNOUNCER) }).graph({ createNodes });
 
         const { success } = await workspace.execute(execute, graph, 'root', `upgrade--${manager}`);

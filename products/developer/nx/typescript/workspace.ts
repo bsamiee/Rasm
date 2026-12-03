@@ -17,10 +17,10 @@ const EXECUTORS = executors(plugin.name, collection.executors);
 const MANIFEST = 'package.json';
 const CLOUDFLARE = 'cloudflare.config.ts';
 const MANAGERS = {
-    npm: { argv: ['npm', 'pack'], to: (at: string) => ['--pack-destination', at], lock: ['install', 'dedupe'], prune: ['cache', 'verify'], stored: [] },
-    pnpm: { argv: ['pnpm', 'pack'], to: (at: string) => ['--out', posix.join(at, '%s.tgz')], lock: ['dedupe'], prune: ['store', 'prune'], stored: ['store', 'path'] },
-    yarn: { argv: ['yarn', 'pack'], to: (at: string) => ['--out', posix.join(at, '%s.tgz')], lock: ['install', 'dedupe'], prune: ['cache', 'clean'], stored: [] },
-    bun: { argv: ['bun', 'pm', 'pack'], to: (at: string) => ['--destination', at], lock: ['install', 'dedupe'], prune: ['pm', 'cache', 'rm'], stored: [] },
+    npm: { argv: ['npm', 'pack'], to: (at: string) => ['--pack-destination', at], lock: ['install', 'dedupe'], prune: ['cache', 'verify'] },
+    pnpm: { argv: ['pnpm', 'pack'], to: (at: string) => ['--out', posix.join(at, '%s.tgz')], lock: ['dedupe'], prune: ['store', 'prune'] },
+    yarn: { argv: ['yarn', 'pack'], to: (at: string) => ['--out', posix.join(at, '%s.tgz')], lock: ['install', 'dedupe'], prune: ['cache', 'clean'] },
+    bun: { argv: ['bun', 'pm', 'pack'], to: (at: string) => ['--destination', at], lock: ['install', 'dedupe'], prune: ['pm', 'cache', 'rm'] },
 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,14 +29,6 @@ const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.optionalK
 const Exported = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) }));
 const Plugged = Schema.Struct({ Plugins: Schema.Record(Schema.String, Schema.Struct({ config: Schema.optionalKey(Schema.Unknown), isRootOnly: Schema.optionalKey(Schema.Boolean) })) });
 const Globs = Schema.Array(Schema.String);
-const Supported = Schema.Record(
-    Schema.String,
-    Schema.Struct({
-        package: Schema.String.annotate({ description: 'Installed package listing the versions it supports, resolved from the workspace root' }),
-        file: Schema.String.annotate({ description: 'JSON file inside that package, or inside its optional dependency installed for this platform' }),
-        path: Schema.Array(Schema.String).annotate({ description: 'Keys from the file root to the object holding one key per supported version' }),
-    }),
-).annotate({ description: 'Pinned names, as a catalog or manifest spells them, whose moves stay among the versions an installed package lists in place of the dist-tag heads', default: {} });
 const Scanned = Schema.fromJsonString(Schema.Struct({ pattern: Schema.NullOr(Schema.String), ignore: Schema.Array(Schema.String) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -109,13 +101,12 @@ const plugins = Effect.fnUntraced(function* (options: unknown, manifest: string)
     return (yield* pass.recall(manifest, read)).configs;
 });
 
-const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, options: { readonly knipConfig?: string; readonly supported: typeof Supported.Type }) {
+const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, options: { readonly knipConfig?: string; readonly supported: Readonly<Record<string, unknown>> }) {
     const { knipConfig, supported } = options;
     const { workspaceRoot } = anchor;
     const base = join(workspaceRoot, MANIFEST);
     const { jscpd } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(base)).pipe(Effect.flatMap(Schema.decodeEffect(Manifest)));
-    const { prune } = MANAGERS[manager];
-    const lock = getLockFileName(manager);
+    const { lock, prune } = MANAGERS[manager];
     const knip = line(['knip', ...(UndefinedOr.map(knipConfig, (at) => ['--config', at]) ?? [])]);
     const configured = Option.orElse(yield* Effect.findFirst(['.jscpd.json', '.config/jscpd.json', '.config/.jscpd.json'], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at)))), () => Option.liftPredicate(MANIFEST, () => jscpd !== undefined));
     const current = yield* Effect.gen(function* () {
@@ -137,7 +128,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
         })),
         knip: Option.map(plugged, (configs) => ({
             command: knip,
-            inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...configs, posix.join('{workspaceRoot}', lock), { externalDependencies: ['knip'] }],
+            inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...configs, posix.join('{workspaceRoot}', getLockFileName(manager)), { externalDependencies: ['knip'] }],
             metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}`, help: { command: `${anchor.exec} knip --help`, example: { args: ['--production'] } } },
         })),
     });
@@ -148,7 +139,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
             upgrade: {
                 [manager]: {
                     executor: EXECUTORS.upgrade,
-                    options: { supported },
+                    options: { supported, lock: lock.map((step) => [manager, step]) },
                     inputs: [{ externalDependencies: [] }],
                     metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${anchor.exec} nx run --help`, example: { options: { dryRun: true } } } },
                 },
@@ -206,4 +197,4 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, file: string, recall
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CLOUDFLARE, installed, MANAGERS, MANIFEST, Supported, tarball, worker, workspace };
+export { CLOUDFLARE, installed, MANIFEST, tarball, worker, workspace };
