@@ -1,8 +1,8 @@
 import { Dry, newest } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
-import { Array, Effect, Option, Path, Record, Result, Schema, SchemaGetter, SemVer } from 'effect';
+import { Array, Effect, Match, Option, Path, Predicate, Record, Result, Schema, SemVer } from 'effect';
 import { CRATES_IO, indexed, listed } from '#/registry';
-import { decoded, MANIFEST } from '#/workspace';
+import { decoded, MANIFEST, Manifest } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,12 +15,6 @@ const Upgrade = Schema.Struct({
         'Moves every dependency requirement of a Cargo workspace to its newest release with cargo upgrade --incompatible allow, then each crates.io requirement on a stable release to the newest prerelease above it with cargo upgrade --package <crate>@<version>, then the lock with cargo update; a prerelease counts where it names no commit build and was published at or after the newest stable release, as cargo upgrade follows prereleases only from a requirement already on one',
 });
 const Dependencies = Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ name: Schema.String, req: Schema.String, source: Schema.NullOr(Schema.String) })) })) }));
-const Row = Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String), git: Schema.optionalKey(Schema.String), registry: Schema.optionalKey(Schema.String) });
-const Shared = Schema.Struct({
-    workspace: Schema.Struct({
-        dependencies: Schema.Record(Schema.String, Schema.Union([Schema.String.pipe(Schema.decodeTo(Row, { decode: SchemaGetter.transform((version) => ({ version })), encode: SchemaGetter.transform((row) => row.version ?? '*') })), Row])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({ dependencies: {} }))),
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -30,8 +24,13 @@ const execute = executor(Upgrade, function* ({ cwd: root, dryRun }, context) {
     const cwd = path.resolve(context.root, root);
     const shell = { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
     yield* spawned(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
-    const [{ packages }, { workspace }] = yield* Effect.all([Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }), Schema.decodeEffect(Dependencies)), decoded(Shared, path.join(cwd, MANIFEST))]);
-    const shared = Record.filterMap(workspace.dependencies, (row, key) => (row.version === undefined || row.path !== undefined || row.git !== undefined || row.registry !== undefined ? Result.failVoid : Result.succeed({ name: row.package ?? key, req: row.version })));
+    const [{ packages }, { workspace }] = yield* Effect.all([Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }), Schema.decodeEffect(Dependencies)), decoded(Manifest, path.join(cwd, MANIFEST))]);
+    const shared = Record.filterMap(workspace?.dependencies ?? {}, (row, key) =>
+        Match.value(row).pipe(
+            Match.when(Predicate.isString, (req) => Result.succeed({ name: key, req })),
+            Match.orElse(({ version, package: name = key, path: linked, git, registry }) => (version === undefined || linked !== undefined || git !== undefined || registry !== undefined ? Result.failVoid : Result.succeed({ name, req: version }))),
+        ),
+    );
     const required = Array.groupBy([...packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === CRATES_IO.source)), ...Object.values(shared)], ({ name }) => name);
     const stable = Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('='))));
     const found = yield* Effect.forEach(

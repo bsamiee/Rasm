@@ -2,34 +2,25 @@ import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
 import { relocked, texted } from '@rasm/nx/release';
 import { run, toml } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Option, Record, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Effect, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { VersionActions } from 'nx/release';
 import { CRATES_IO, indexed, listed } from '#/registry';
-import { ACTIONS, MANIFEST, Table } from '#/workspace';
+import { ACTIONS, MANIFEST, Manifest } from '#/workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const TABLES = ['dependencies', 'dev-dependencies', 'build-dependencies', 'dev_dependencies', 'build_dependencies'];
-const SHARED = ['workspace', 'dependencies'];
+type Parsed = Effect.Success<ReturnType<typeof read>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ workspace: Schema.String, lock: Schema.String, registry: Schema.optionalKey(Schema.String) });
-const Requirement = Schema.Union([Schema.String, Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean) })]);
-const Dependencies = Schema.Record(Schema.String, Requirement);
-const Manifest = Schema.Struct({
-    package: Schema.optionalKey(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ workspace: Schema.Literal(true) })])) })),
-    workspace: Schema.optionalKey(Schema.Struct({ package: Schema.optionalKey(Schema.Struct({ version: Schema.optionalKey(Schema.String) })) })),
-});
+const Options = Schema.Struct({ workspace: Schema.String, registry: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const table = (value: unknown): Readonly<Record<string, unknown>> => Option.getOrElse(Schema.decodeUnknownOption(Table)(value), Record.empty);
-
 const read = Effect.fnUntraced(function* (tree: Tree, file: string) {
     const text = yield* texted(tree, file);
-    const raw = table(yield* toml(text, file));
-    return { file, text, raw, manifest: yield* Schema.decodeEffect(Manifest)(raw) };
+    const raw = yield* toml(text, file);
+    return { file, text, raw, manifest: yield* Schema.decodeUnknownEffect(Manifest)(raw) };
 });
 
 const versioned = Effect.fnUntraced(function* (tree: Tree, manifest: string, shared: string) {
@@ -47,7 +38,8 @@ const crated = (tree: Tree, projectGraph: ProjectGraph, project: string) =>
         Option.match({ onNone: () => Effect.succeed(project), onSome: (manifest) => Effect.map(read(tree, manifest), (held) => held.manifest.package?.name ?? project) }),
     );
 
-const assigned = (value: Record<string, unknown>, [key, ...rest]: readonly string[], next: unknown): Record<string, unknown> => (key === undefined ? value : { ...value, [key]: rest.length === 0 ? next : assigned(table(value[key]), rest, next) });
+const assigned = (value: Record<string, unknown>, [key, ...rest]: readonly string[], next: unknown): Record<string, unknown> =>
+    key === undefined ? value : { ...value, [key]: rest.length === 0 ? next : assigned(Record.get(value, key).pipe(Option.filter(Predicate.isObject), Option.getOrElse(Record.empty)), rest, next) };
 
 const patched = (tree: Tree, edits: readonly { readonly file: string; readonly text: string; readonly raw: Readonly<Record<string, unknown>>; readonly field: readonly string[]; readonly value: string }[]) =>
     Record.collect(Array.groupBy(edits, Struct.get('file')), (file, group) => {
@@ -57,17 +49,18 @@ const patched = (tree: Tree, edits: readonly { readonly file: string; readonly t
         return `Updated ${group.length} fields in ${file}`;
     });
 
-const requirements = <M extends { readonly raw: Readonly<Record<string, unknown>> }>(held: M, collections: readonly (readonly string[])[]) =>
-    collections.flatMap((at) =>
-        Record.collect(Option.getOrElse(Schema.decodeUnknownOption(Dependencies)(at.reduce<unknown>((value, key) => table(value)[key], held.raw)), Record.empty), (key, requirement) =>
-            typeof requirement === 'string' ? { ...held, key, crate: key, at, field: [...at, key], current: requirement, inherited: false } : { ...held, key, crate: requirement.package ?? key, at, field: [...at, key, 'version'], current: requirement.version, inherited: requirement.workspace === true },
-        ),
-    );
+const located = (held: Parsed, at: readonly string[], rows: (typeof Manifest.Type)['dependencies'] = {}) =>
+    Record.collect(rows, (key, row) => (Predicate.isString(row) ? { ...held, key, crate: key, at, field: [...at, key], current: row, inherited: false } : { ...held, key, crate: row.package ?? key, at, field: [...at, key, 'version'], current: row.version, inherited: row.workspace === true }));
+
+const required = (held: Parsed) =>
+    [{ at: [], kinds: held.manifest }, ...Record.collect(held.manifest.target ?? {}, (platform, kinds) => ({ at: ['target', platform], kinds }))].flatMap(({ at, kinds }) => Struct.keys(Manifest.fields.target.schema.value.fields).flatMap((kind) => located(held, [...at, kind], kinds[kind])));
+
+const catalogued = (held: Parsed) => located(held, ['workspace', 'dependencies'], held.manifest.workspace?.dependencies);
 
 const declared = Effect.fnUntraced(function* (tree: Tree, manifest: string, shared: string) {
     const own = yield* read(tree, manifest);
-    const rows = requirements(own, [...TABLES.map((kind) => [kind]), ...Array.cartesianWith(Record.keys(table(own.raw['target'])), TABLES, (platform, kind) => ['target', platform, kind])]);
-    const owners = rows.some(Struct.get('inherited')) ? requirements(shared === manifest ? own : yield* read(tree, shared), [SHARED]) : [];
+    const rows = required(own);
+    const owners = rows.some(Struct.get('inherited')) ? catalogued(shared === manifest ? own : yield* read(tree, shared)) : [];
     return rows.flatMap((row) => (row.inherited ? owners.filter(({ key }) => key === row.key).map((owner) => ({ ...owner, at: row.at })) : [row]));
 });
 
@@ -149,7 +142,7 @@ class CargoVersionActions extends VersionActions {
                     Effect.fnUntraced(function* ({ manifestPath }) {
                         const owner = yield* versioned(tree, manifestPath, shared);
                         const held = owner.file === shared ? owner : yield* read(tree, shared);
-                        const rows = requirements(held, [SHARED]).filter(({ crate, current }) => crate === owner.name && current !== undefined);
+                        const rows = catalogued(held).filter(({ crate, current }) => crate === owner.name && current !== undefined);
                         patched(tree, [{ ...owner, value: newVersion }, ...rows.map((row) => ({ ...row, value: newVersion }))]);
                         return `New version ${newVersion} written to ${owner.file}`;
                     }),

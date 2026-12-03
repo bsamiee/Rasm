@@ -75,11 +75,21 @@ const Metadata = Schema.fromJsonString(
 );
 const Crate = Schema.Struct({ root: Schema.String, name: Schema.String }).annotate({ description: 'Workspace crate by its folder, relative to the Nx workspace root, and package name' });
 const Unification = Schema.Literals(['selected', 'workspace', 'package']).annotate({ description: 'Cargo resolver.feature-unification: features unify over the packages one invocation selects, over every workspace member, or per package' });
-const Table = Schema.Record(Schema.String, Schema.Unknown);
-const RootManifest = Schema.Struct({
-    profile: Schema.Record(Schema.String, Schema.Struct({ inherits: Schema.optionalKey(Schema.String), panic: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    workspace: Schema.optionalKey(Schema.Struct({ dependencies: Schema.optionalKey(Table) })),
-});
+const Dependencies = Schema.optionalKey(
+    Schema.Record(
+        Schema.String,
+        Schema.Union([Schema.String, Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean), path: Schema.optionalKey(Schema.String), git: Schema.optionalKey(Schema.String), registry: Schema.optionalKey(Schema.String) })]),
+    ),
+);
+const Platform = Schema.Struct({ dependencies: Dependencies, 'dev-dependencies': Dependencies, 'build-dependencies': Dependencies });
+const Manifest = Platform.mapFields(
+    Struct.assign({
+        package: Schema.optionalKey(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ workspace: Schema.Literal(true) })])) })),
+        target: Schema.optionalKey(Schema.Record(Schema.String, Platform)),
+        workspace: Schema.optionalKey(Schema.Struct({ package: Schema.optionalKey(Schema.Struct({ version: Schema.optionalKey(Schema.String) })), dependencies: Dependencies })),
+        profile: Schema.Record(Schema.String, Schema.Struct({ inherits: Schema.optionalKey(Schema.String), panic: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    }),
+);
 const Settings = Schema.Struct({
     env: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ value: Schema.optionalKey(Schema.String), force: Schema.optionalKey(Schema.Boolean), relative: Schema.optionalKey(Schema.Boolean) })])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     unstable: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
@@ -116,7 +126,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     const settings = found(SETTINGS);
     const [{ profile, workspace }, host, toolchain, layers, exported, resolving, gated, directed, relocated] = yield* Effect.all(
         [
-            decoded(RootManifest, join(metadata.workspace_root, MANIFEST)),
+            decoded(Manifest, join(metadata.workspace_root, MANIFEST)),
             Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd: metadata.workspace_root }), String.trim),
             pinned(metadata.workspace_root, found(TOOLCHAIN)),
             Effect.forEach(settings, (file) => decoded(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }),
@@ -149,7 +159,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     return {
         metadata,
         profile,
-        inheritable: Record.keys(Record.filter(workspace?.dependencies ?? {}, (row) => Predicate.hasProperty(row, 'path'))),
+        inheritable: Record.keys(Record.filter(workspace?.dependencies ?? {}, (row) => !Predicate.isString(row) && row.path !== undefined)),
         host,
         toolchain,
         configs: found(CONFIG),
@@ -254,4 +264,4 @@ const workspaces = (workspaceRoot: string, manifests: readonly string[], files: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, Table, Target, Unification, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, MANIFEST, Manifest, type Member, NEXTEST, placed, type Reading, resolved, Target, Unification, type Workspace, workspaces };
