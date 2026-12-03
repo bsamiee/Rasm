@@ -7,7 +7,7 @@ on:
     workflow_dispatch:
         inputs:
             uncached:
-                description: Runs every task of each leg's nx affected step past the Nx cache, to time them
+                description: Runs each row's Nx tasks past the task cache, to time them
                 type: boolean
                 default: false
 
@@ -42,25 +42,22 @@ jobs:
         runs-on: ubuntu-slim
         timeout-minutes: 15
         outputs:
-            base: ${{ steps.shas.outputs.base || steps.root.outputs.sha }}
-            head: ${{ steps.shas.outputs.head || github.sha }}
+            base: ${{ steps.shas.outputs.base || steps.base.outputs.base }}
+            head: ${{ steps.shas.outputs.head || steps.base.outputs.head }}
             engines: ${{ steps.images.outputs.engines }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
                   filter: tree:0
-            - id: root
-              run: |-
-                  root="$(git rev-list --max-parents=0 HEAD)"
-                  printf "sha=%s\n" "${root}" >> "${GITHUB_OUTPUT}"
+            - id: base
+              if: ${{ github.event_name != 'pull_request' }}
+              uses: $/.github/actions/base
             - id: shas
-              if: ${{ github.event_name != 'workflow_dispatch' }}
+              if: ${{ github.event_name == 'pull_request' }}
               uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
               with:
-                  fallback-sha: ${{ steps.root.outputs.sha }}
-                  lookup-strategy: per-commit
-                  max-commits: 150
+                  set-environment-variables-for-job: false
             - id: images
               uses: $/.github/actions/images
 
@@ -128,6 +125,7 @@ jobs:
         env:
             NX_BASE: ${{ needs.shas.outputs.base }}
             NX_HEAD: ${{ needs.shas.outputs.head }}
+            NX_RUN: &nx_run ${{ case(needs.shas.outputs.base != '', 'affected', 'run-many') }}
             NX_BATCH_MODE: ${{ matrix.batch }}
             TARGETS: ${{ matrix.targets }}
             EXCLUDE: ${{ matrix.exclude }}
@@ -146,6 +144,7 @@ jobs:
                       !.cache/nx/workspace-data/cache
                       !.cache/nx/workspace-data/*.db*
                       !.cache/nx/workspace-data/xcode-packages
+                      !.cache/nx/workspace-data/file-map.json
                   key: nx-${{ runner.os }}-${{ matrix.name }}-
             - if: ${{ runner.os == 'macOS' }}
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
@@ -161,13 +160,6 @@ jobs:
               with:
                   p12-file-base64: ${{ env.APPLE_DEVELOPMENT_P12 }}
                   p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
-            - if: ${{ matrix.host == 'tag:host:rhino' }}
-              run: |-
-                  major="$(yq -p xml -oy '.Project.PropertyGroup[] | select(.+@Label == "Rhino") | .RhinoVersion | split(".") | .[0]' Directory.Build.props)"
-                  installer="$(curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode "slug=rhino-for-windows/${major}/latest" --data-urlencode "email=${RHINO_EMAIL}" https://www.rhino3d.com/www-api/download/direct)"
-                  printf "RHINO_INSTALLER=%s\n" "${installer}" >> "${GITHUB_ENV}"
-              env:
-                  RHINO_EMAIL: ${{ secrets.RHINO_EMAIL }}
             - if: ${{ matrix.cmake }}
               run: nx run-many --targets=typegen--cmake
             - if: ${{ matrix.graph }}
@@ -177,11 +169,16 @@ jobs:
               run: nx conformance:check
             - if: ${{ !cancelled() && matrix.hk }}
               background: true
-              run: hk check ${{ matrix.steps }} --from-ref "${NX_BASE}" --to-ref "${NX_HEAD}"
+              run: |-
+                  files=(--all)
+                  [[ -z "${NX_BASE}" ]] || files=(--from-ref "${NX_BASE}" --to-ref "${NX_HEAD}")
+                  hk check ${{ matrix.steps }} "${files[@]}"
             - id: scope
               if: ${{ matrix.cargo || matrix.host }}
               run: |-
-                  projects="$(nx show projects --affected --withTarget="${TARGETS}" --exclude="${SCOPE}" --json)"
+                  scope=()
+                  [[ -z "${NX_BASE}" ]] || scope=(--affected)
+                  projects="$(nx show projects "${scope[@]}" --withTarget="${TARGETS}" --exclude="${SCOPE}" --json)"
                   affected="$(jq 'length > 0' <<< "${projects}")"
                   printf "affected=%s\n" "${affected}" >> "${GITHUB_OUTPUT}"
               env:
@@ -206,13 +203,20 @@ jobs:
                       ~/.local/share/mise/cargo/git/db
                   key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-            - if: ${{ matrix.host == 'tag:host:rhino' && steps.scope.outputs.affected == 'true' }}
+            - if: &rhino ${{ matrix.host == 'tag:host:rhino' && steps.scope.outputs.affected == 'true' }}
+              run: |-
+                  major="$(yq -p xml -oy '.Project.PropertyGroup[] | select(.+@Label == "Rhino") | .RhinoVersion | split(".") | .[0]' Directory.Build.props)"
+                  installer="$(curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode "slug=rhino-for-windows/${major}/latest" --data-urlencode "email=${RHINO_EMAIL}" https://www.rhino3d.com/www-api/download/direct)"
+                  printf "RHINO_INSTALLER=%s\n" "${installer}" >> "${GITHUB_ENV}"
+              env:
+                  RHINO_EMAIL: ${{ secrets.RHINO_EMAIL }}
+            - if: *rhino
               uses: mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af # v4.0.0
               with:
                   email-address: ${{ secrets.RHINO_EMAIL }}
                   download-url: ${{ env.RHINO_INSTALLER }}
             - if: ${{ !cancelled() }}
-              run: nx affected --targets="${TARGETS}" ${{ matrix.configuration && format('--configuration={0}', matrix.configuration) || '' }} --exclude="${EXCLUDE}"
+              run: nx "${NX_RUN}" --targets="${TARGETS}" ${{ matrix.configuration && format('--configuration={0}', matrix.configuration) || '' }} --exclude="${EXCLUDE}"
               env:
                   NX_SKIP_NX_CACHE: ${{ inputs.uncached == true || github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
                   RHINO_TOKEN: ${{ case(matrix.host == 'tag:host:rhino', secrets.RHINO_TOKEN, '') }}
@@ -220,7 +224,7 @@ jobs:
               run: |-
                   failed=0
                   for configuration in ${SANITIZERS}; do
-                      nx affected --targets=test--ctest --configuration="${configuration}" --exclude="${EXCLUDE}" || failed=1
+                      nx "${NX_RUN}" --targets=test--ctest --configuration="${configuration}" --exclude="${EXCLUDE}" || failed=1
                   done
                   exit "${failed}"
               env:
@@ -279,6 +283,7 @@ jobs:
         env:
             NX_BASE: ${{ needs.shas.outputs.base }}
             NX_HEAD: ${{ needs.shas.outputs.head }}
+            NX_RUN: *nx_run
             HOME: /home/ue4
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
@@ -286,7 +291,7 @@ jobs:
             - uses: $/.github/actions/tools
               with:
                   mise-env: ci,ci-no-uv
-            - run: nx affected --targets=check,test,build --exclude='*,!tag:host:unreal'
+            - run: nx "${NX_RUN}" --targets=check,test,build --exclude='*,!tag:host:unreal'
             - if: ${{ failure() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:

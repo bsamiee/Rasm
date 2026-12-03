@@ -37,17 +37,11 @@ jobs:
                   ref: ${{ case(github.event_name == 'push' && github.run_attempt == '1', github.sha, 'main') }}
                   fetch-depth: 0
                   filter: blob:none
-            - id: root
-              if: &pushed ${{ github.event_name == 'push' }}
-              run: |-
-                  root="$(git rev-list --max-parents=0 HEAD)"
-                  printf "sha=%s\n" "${root}" >> "${GITHUB_OUTPUT}"
-            - if: *pushed
-              uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
+            - id: base
+              if: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
+              uses: $/.github/actions/base
               with:
-                  fallback-sha: ${{ steps.root.outputs.sha }}
-                  lookup-strategy: per-commit
-                  max-commits: 150
+                  first-attempt-only: true
             - id: graph
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -56,12 +50,16 @@ jobs:
                       !.cache/nx/workspace-data/cache
                       !.cache/nx/workspace-data/*.db*
                       !.cache/nx/workspace-data/xcode-packages
+                      !.cache/nx/workspace-data/file-map.json
                   key: nx-${{ runner.os }}-${{ github.job }}-
             - uses: $/.github/actions/tools
               with:
                   mise-env: ci-linux,ci-no-uv
             - id: affected
-              if: *pushed
+              if: ${{ steps.base.outputs.base != '' }}
+              env:
+                  NX_BASE: ${{ steps.base.outputs.base }}
+                  NX_HEAD: ${{ steps.base.outputs.head }}
               run: |-
                   projects="$(nx show projects --affected --withTarget=deploy--pulumi --exclude='*,!@rasm/infra' --json)"
                   infra="$(jq 'length > 0' <<< "${projects}")"

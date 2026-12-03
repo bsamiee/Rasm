@@ -7,7 +7,6 @@ Reasons and runner behavior of GitHub Actions workflows their files do not state
 Rules every workflow follows:
 - Jobs run on GitHub-hosted runners, and Unreal Engine jobs alone on derby's runner, where role `Runner` pulls each engine image ahead of them
 - Jobs install the tools and environments their own steps read, as a job waiting on another waits out its installs
-- Jobs install a host application only once a task needing it misses the cache, as a cached task reads no host
 - Jobs wait for the jobs whose outputs they need alone, as each wait lengthens the chain a run ends with
 - Work no other job waits for runs as background steps of a job holding its tools, as each job installs its tools on a new machine
 - Jobs share one Nx remote cache with the owner's Mac, which pushes and manual runs write and pull request runs read alone
@@ -21,14 +20,13 @@ Rules every workflow follows:
 
 Workflow `CI` concurrency, bases, and checkouts:
 - Pull request runs share one concurrency group per ref and cancel the older run, and pushes and manual runs each take a group of their own
-- Job `shas` runs `nrwl/nx-set-shas` once for every row and job `unreal`, as a CI run finishing between jobs moves the base `nx-set-shas` finds
-- Job `shas` runs on `ubuntu-slim` over a clone without trees (`filter: tree:0`), as its steps read commits and the `HEAD` tree alone
-- `nx-set-shas` walks first-parent ancestors of `HEAD~1` (`per-commit`), as its default list can pick a later commit for a re-run of an older run
-- `nx-set-shas` stops at the first commit with a successful push run, at one API request per walked commit
-- `max-commits` (150) covers a streak of failed runs on `main`, and seven runs walking that far reach the token's 1000 requests an hour
-- Manual runs skip `nx-set-shas`, take the first commit as base, and run every task
-- `nx-set-shas` falls back to the first commit where no successful run is in reach, in place of default `HEAD~1`, and every task runs
-- Jobs select projects by tag through `nx affected --exclude`, as `nx affected` takes no `--projects`
+- Job `shas` resolves one comparison range for all matrix rows and Unreal jobs
+- Job `shas` runs on `ubuntu-slim` with `filter: tree:0`, as its steps read commit history and files at `HEAD`
+- Pull requests use `nrwl/nx-set-shas` to select their base and head
+- Action `base` lists up to 1000 successful push runs for the current workflow and branch
+- Push runs compare against the closest matching first-parent ancestor of their checked-out commit
+- Manual runs and pushes without a matching ancestor use `nx run-many` and `hk check --all`, covering files unchanged since the first commit
+- Jobs use `--exclude` to select projects by tag in both affected and full runs
 - `nx affected` compares file names between base and head, and reads lockfiles and root manifests changed between them at base
 - Rows clone every commit without file contents (`filter: blob:none`), each read at base costing one request
 - Fork pull requests hold no secret and run on their local cache
@@ -39,7 +37,7 @@ Workflow `CI` concurrency, bases, and checkouts:
 
 Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows share one job body, and matrix fields set runner, mise environment, targets, configuration, exclusions, and checks
-- Rows start on every run and end after tool setup where `nx affected` selects no task, as a listing job would add a machine and a graph to each row's wait
+- Rows start on every run, as a listing job would add a machine and a graph to each row's wait
 - Row `Linux` runs every Linux project but Rust crates and `host:rhino`, `host:browser`, `host:unreal`, and `host:claude-code` projects
 - Rows `Rust check` and `Rust test` run Linux projects tagged `technology:rust`, target `check` apart from `test,build`, as both builds share no compile unit
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, as `rust-toolchain.toml` names no `targets` and no other machine compiles a `cfg(windows)` branch
@@ -55,16 +53,16 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
 - Rows `Linux` and `macOS` run `nx sync:check` and `nx conformance:check`, as CI task runs skip sync, no Nx task runs conformance, and Apple projects enter the macOS graph alone
-- Rows `Linux` and `macOS` run `nx conformance:check` and `hk check` from base to head as background steps, and tasks run past a failed check
+- Rows `Linux` and `macOS` run `nx conformance:check` and `hk check` as background steps, and tasks run past a failed check
 - Row `macOS` runs `hk check` steps `swiftlint`, `swift-format`, `plutil`, and `xcprojformatter`, as hk defines them on macOS alone
 - Workflow env `HK_LIBGIT2` runs `hk check` through `git`, as libgit2 fails on a file a partial clone lacks where `git` lists names without it
 - Row `Windows` runs no graph check, hk step, or background step, as background steps on Windows hit `event.json` locks and a cancel stops every step
-- Row `Windows` exports as `RHINO_INSTALLER` the installer URL McNeel's download redirect names for the pinned Rhino major, which every `host:rhino` task hashes
-- Row `Windows` installs Rhino only where `nx show projects --affected` lists a `host:rhino` project for its targets, then runs every task once with core-hour token `RHINO_TOKEN`
+- Row `Windows` resolves `RHINO_INSTALLER` and installs Rhino after `nx show projects` finds a `host:rhino` project in scope
+- Headless Rhino tests on Windows hash `RHINO_INSTALLER` and run with core-hour token `RHINO_TOKEN`
 - Selenium Manager downloads stable Firefox and `geckodriver` for WebDriver suites, and the runner image holds the libraries Firefox loads
 - `pack--playwright` renders on row `Browser`, extension UI in the runner image's Linux `system-ui`
 - Job `unreal` runs on derby's runner, labels `self-hosted` and `unreal`, in push and manual runs alone, as a pull request would run its code on the machine
-- Job `unreal` runs affected `host:unreal` projects in Epic's `dev-slim` image of each engine a tracked `.uproject` names
+- Job `unreal` runs selected `host:unreal` projects in Epic's `dev-slim` image of each engine a tracked `.uproject` names
 - Unreal projects hold their targets on every machine, and a task run without the engine its `.uproject` associates refuses, naming where it looked
 - Unreal image pulls sign in to GHCR as the repository owner, the account `EPIC_GHCR_TOKEN` belongs to
 
@@ -72,6 +70,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 
 Composite actions and the mise environments jobs load:
 - Workflows name composite actions and reusable workflows by `$/` paths, read from the archive of the commit a run started from
+- Workflows accept YAML anchors, and runner 2.338.2 rejects them in composite action manifests before any job step runs
 - Runners fail a job before its first step where a tracked symlink of the archive names an untracked file
 - Action `tools` replaces a restored mise with its newest release, as an older mise refuses a newer lock format
 - Mise caches hold one entry per platform keyed by its locks, saved by one row each, and rows loading `ci-llvm` install its tools over it
@@ -95,9 +94,9 @@ Composite actions and the mise environments jobs load:
 ## [05]-[CACHE]
 
 Actions caches and cargo state of each workflow:
-- Each row and job restores the newest graph cache it saved, as rows of one OS infer different plugin entries
+- Graph cache restores run before tool setup and use a prefix per runner OS and row or job, as rows of one OS infer different plugin entries
 - Nx plugins check each entry of their `*.hash` file against its source files and recompute a stale one
-- Graph caches leave out `cache`, the task database, and the `xcode-packages` clones
+- Graph caches leave out `cache`, task databases, the `xcode-packages` clones, and `file-map.json`
 - Graph cache paths name `workspace-data/*`, as an excluded folder inside a named folder enters its archive
 - Graph caches save whether a run passes or fails, keyed by a hash of every `*.hash` file, as those files change with plugin entries alone
 - Graph cache saves skip a hash the restored key ends with
@@ -106,16 +105,19 @@ Actions caches and cargo state of each workflow:
 - Tool cache keys leave out `mise.toml` and the OS and machine mise files, as `mise.lock` pins every tool and those files change with hooks and rows no tool reads
 - GitHub-hosted jobs hold rustup and cargo homes inside the mise folder `jdx/mise-action` caches, and a restored cache holds the Rust toolchain
 - Hosted jobs restore both analyzers and mise freshness state as one entry, as an entry per analyzer overwrote the other's freshness rows
-- Analyzer entries key on both analyzers' sources, the root MSBuild files the .NET analyzer inherits, and `mise.lock`
+- Analyzer cache keys cover both mise providers' source sets, including imported MSBuild files, NuGet settings, and Roslyn analyzer projects
 - Analyzer entries save from pushes to `main` on rows setting `save` that restored no exact entry
-- Analyzer caches save a new entry where the mise file holding the analyzer row changed, as mise rebuilds where restored state names another command
+- Analyzer cache keys include mise configuration files, as mise rebuilds where restored state names another command
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves
-- Jobs setting `cmake` run `typegen--cmake` before reading their graph and restore vcpkg binary archives, as a configure builds ports no archive holds
+- GitHub-hosted Linux jobs with the uv dependency provider enabled restore `.cache/uv` before mise bootstrap
+- Action `tools` restores vcpkg binary archives and registry data before mise bootstrap on jobs setting `cmake`
+- Cache keys for vcpkg hash manifests, presets, toolchain settings, and mise locks under an OS and architecture restore prefix
+- CI rows setting `cmake` run `typegen--cmake` before selecting tasks
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
 - Rust rows keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would evict the mise entries every row restores
 - Cargo state holds the cargo build folder, Dylint outputs and drivers, and the registry and git database of the mise cargo home
 - Cargo state keys name row, architecture, `rust-toolchain.toml`, and `Cargo.lock`, and a changed lock restores the newest state of its toolchain
-- Rust rows restore state only where `nx show projects --affected` lists a project for their targets
+- Rust rows restore state only where `nx show projects` lists a project in scope for their targets
 - Pushes missing the exact state key run Rust tasks past the Nx cache, then save state, as state saved over cache hits lacks the new build
 - Restores holding no state count as a miss, as `runs-on/cache` leaves `cache-hit` empty where it restores nothing and `false` for a prefix match alone
 
@@ -123,17 +125,16 @@ Actions caches and cargo state of each workflow:
 
 Workflow `Deploy` triggers and steps:
 - `Deploy` runs on each push to `main` apart from `CI`, as fixes apply past a failing test
-- Pushes apply only where a change since the last successful Deploy push reaches an input of `deploy--pulumi` of `@rasm/infra`
-- `nx-set-shas` over `deploy.yml` finds that base, and a failed deploy keeps it, so the next push applies again
+- First attempts apply when a change reaches `@rasm/infra:deploy--pulumi` or first-parent history has no successful first-attempt push
+- Action `base` excludes Deploy re-runs because their checked-out commit can differ from the run's triggering SHA
 - `deploy--pulumi` hashes every file of `@rasm/infra` and of each project it depends on, and an edit to any of them starts an apply
-- Pushes reaching no input of `deploy--pulumi` end after the graph read, with no machine bootstrap and no apply
+- First-attempt pushes with a comparison base and no affected deploy task skip machine bootstrap and apply
 - One concurrency group queues push, scheduled, and dispatched runs, as applies of the same stacks must not overlap
 - CI runs wait for no deploy, and Docker keeps the Unreal job's container through a daemon restart (`live-restore`) while a `docker` call during one fails
 - Doppler config `deploy` changes start `Deploy` through a Doppler webhook sending GitHub a `repository_dispatch` event
 - `Deploy` runs daily, applying image tags that moved with no commit
-- Push runs check out their commit on a first attempt, and scheduled, dispatched, and re-run runs the tip of `main`
-- Re-runs check out the tip of `main`, as a re-run keeps its run's commit, and stacks there can be older than `main`
-- Deploy checkouts clone every commit without file contents, as `nx-set-shas` and `nx affected` read history
+- First-attempt pushes check out their commit; schedules, dispatches, and re-runs check out and apply the tip of `main`
+- Deploy checkouts clone every commit without file contents, as action `base` and `nx affected` read history
 - Job `deploy` runs on a GitHub-hosted runner, reads Doppler `deploy`, and runs with no Nx remote cache, independent of the cache server it deploys
 - Job `deploy` signs in to Google Cloud as service account `deploy` through workload identity federation, under `id-token: write`
 - Job `deploy` accepts each machine's host key on first contact and runs `mise bootstrap remote` on every machine before `nx deploy`
@@ -188,7 +189,7 @@ Sources of run, job, and task times and cache hits:
 - First `nx` commands of a job create the project graph, and their time holds graph creation, longest after a plugin change
 - `gh api repos/<owner>/<repository>/actions/runs/<run>/jobs` returns start and end of each job and step, a job's `created_at` to `started_at` its runner pickup
 - Runs wait in a concurrency queue from their own `created_at` to the earliest `created_at` of their jobs
-- Manual runs of `CI` take input `uncached`, which runs every task of each row's `nx affected` step past the Nx cache
+- Manual runs of `CI` take input `uncached`, which runs each row's Nx tasks past the task cache
 - `NX_PERF_LOGGING=true` prints each task's time and graph creation times, and `NX_PROFILE=<file>` writes a trace of a run's tasks
 - `vitest bench workspace.bench.ts --reporter=verbose` in `tests/products/developer/nx/distribution` times graph creation and one task per ecosystem
 - Task benchmarks time a cache restore, what every run pays, and a run past the cache over kept tool state, the least a change costs

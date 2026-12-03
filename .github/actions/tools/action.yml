@@ -31,26 +31,73 @@ runs:
                   products/developer/nx/apple/analyzer/dist/out/Products/Release/nx-apple-analyzer.hash
                   products/developer/nx/dotnet/analyzer/dist
                   ~/.local/state/mise/deps
+              VCPKG_PATHS: |-
+                  .cache/vcpkg/archives
+                  .cache/vcpkg/registries
+              VCPKG_PREFIX: vcpkg-${{ runner.os }}-${{ runner.arch }}-
+              VCPKG_HASH: ${{ inputs.cmake == 'true' && hashFiles('**/vcpkg.json', '**/vcpkg-configuration.json', '**/CMakePresets.json', '.config/cmake/**', '.config/xcode.xcconfig', '.config/mise.lock', '.config/mise.ci-llvm.lock') || '' }}
           run: |-
               [[ "${RUNNER_OS}" != Windows ]] || TOOLS="${GITHUB_WORKSPACE:0:2}/mise"
               [[ -z "${TOOLS}" ]] || printf "%s\n" "MISE_DATA_DIR=${TOOLS}" >> "${GITHUB_ENV}"
               tools="${TOOLS:-${HOME}/.local/share/mise}"
               printf "%s\n" "TMPDIR=${RUNNER_TEMP}" "RUSTUP_HOME=${tools}/rustup" "CARGO_HOME=${tools}/cargo" "RUSTUP_INIT_SKIP_PATH_CHECK=yes" >> "${GITHUB_ENV}"
               printf "%s\n" "analyzers<<PATHS" "${ANALYZERS}" PATHS >> "${GITHUB_OUTPUT}"
+              printf "%s\n" "vcpkg-paths<<PATHS" "${VCPKG_PATHS}" PATHS "vcpkg-prefix=${VCPKG_PREFIX}" "vcpkg-key=${VCPKG_PREFIX}${VCPKG_HASH}" >> "${GITHUB_OUTPUT}"
         - id: analyzers
           if: ${{ runner.environment == 'github-hosted' }}
           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ${{ steps.setup.outputs.analyzers }}
-              key: analyzers-${{ runner.os }}-${{ hashFiles('products/developer/nx/apple/analyzer/Package.swift', 'products/developer/nx/apple/analyzer/Package.resolved', 'products/developer/nx/apple/analyzer/Sources/**', 'products/developer/nx/dotnet/analyzer/*.cs', 'products/developer/nx/dotnet/analyzer/*.csproj', 'products/developer/nx/dotnet/analyzer/packages.lock.json', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', '.config/mise.lock') }}-${{ hashFiles('.config/mise.toml', '.config/mise.macos.toml', '.config/mise.linux.toml', '.config/mise.windows.toml') }}
+              key: >-
+                  analyzers-${{ runner.os }}-${{ hashFiles(
+                      'products/developer/nx/apple/analyzer/Package.swift',
+                      'products/developer/nx/apple/analyzer/Package.resolved',
+                      'products/developer/nx/apple/analyzer/Sources/**/*',
+                      'products/developer/nx/dotnet/analyzer/*.cs',
+                      'products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj',
+                      'products/developer/nx/dotnet/analyzer/packages.lock.json',
+                      'products/developer/roslyn/Directory.Build.props',
+                      'products/developer/roslyn/Rasm.Analyzers*/*.cs',
+                      'products/developer/roslyn/Rasm.Analyzers*/*.csproj',
+                      'products/developer/roslyn/Rasm.Analyzers*/*.json',
+                      'products/developer/roslyn/Rasm.Analyzers*/*.md',
+                      'products/developer/roslyn/Rasm.Analyzers/build/Rasm.Analyzers.props',
+                      '.config/.globalconfig',
+                      '.config/ClangSharp.targets',
+                      '.editorconfig',
+                      'Directory.Build.props',
+                      'Directory.Build.targets',
+                      'Directory.Packages.props',
+                      'NuGet.config',
+                      'global.json',
+                      '.config/mise.lock',
+                      '.config/mise.toml',
+                      '.config/mise.macos.toml',
+                      '.config/mise.linux.toml',
+                      '.config/mise.windows.toml'
+                  ) }}
               restore-keys: analyzers-${{ runner.os }}-
         - id: uv
-          if: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' }}
+          if: >-
+              ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' &&
+                  !contains(format(',{0},', inputs.mise-env), ',ci-no-uv,') }}
           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: .cache/uv
               key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', '.config/pixi.lock') }}
               restore-keys: uv-${{ runner.os }}-${{ runner.arch }}-
+        - if: ${{ runner.environment == 'github-hosted' && inputs.cmake == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ steps.setup.outputs.vcpkg-paths }}
+              key: ${{ steps.setup.outputs.vcpkg-key }}
+              restore-keys: ${{ steps.setup.outputs.vcpkg-prefix }}
+        - if: ${{ runner.environment == 'github-hosted' && inputs.cmake == 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ steps.setup.outputs.vcpkg-paths }}
+              key: ${{ steps.setup.outputs.vcpkg-key }}
+              restore-keys: ${{ steps.setup.outputs.vcpkg-prefix }}
         - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
           with:
               mise_env: ${{ inputs.mise-env }}
@@ -61,20 +108,6 @@ runs:
               cache: ${{ runner.environment == 'github-hosted' }}
               cache_save: ${{ inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
               cache_key: "{{cache_key_prefix}}-{{platform}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.lock', '.config/mise.ci*', 'rust-toolchain.toml') }}"
-        - if: ${{ runner.environment == 'github-hosted' && inputs.cmake == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: &vcpkg |-
-                  .cache/vcpkg/archives
-                  .cache/vcpkg/registries
-              key: &ports vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/vcpkg.json', '**/vcpkg-configuration.json', '.config/cmake/**', '.config/mise.lock') }}
-              restore-keys: &prefix vcpkg-${{ runner.os }}-${{ runner.arch }}-
-        - if: ${{ runner.environment == 'github-hosted' && inputs.cmake == 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: *vcpkg
-              key: *ports
-              restore-keys: *prefix
         - if: ${{ runner.os == 'macOS' }}
           shell: bash
           run: |-
