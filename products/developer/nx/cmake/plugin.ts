@@ -6,18 +6,14 @@ import { run } from '@rasm/nx/runtime';
 import { Array, type Cause, Effect, FileSystem, Function, type PlatformError, Record, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 import { edges, grouped, memberProject, Options } from '#/targets';
-import { type Entry, evaluated, findVersion, MANIFEST, PRESETS, watched } from '#/workspace';
+import { type Entry, evaluated, MANIFEST, PRESETS, watched } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const treeProjects = Effect.fnUntraced(function* (entry: Entry, settings: Options, context: CreateNodesContext, anchor: Anchor) {
-    const fs = yield* FileSystem.FileSystem;
     const groups = grouped(entry).map((rows) => ({ ...Struct.pick(Array.headNonEmpty(rows).member, ['name', 'root']), rows }));
     const rooted = groups.some(({ root }) => root === entry.tree) ? groups : [...groups, { name: entry.name, root: entry.tree, rows: [] }];
-    const projects = yield* Effect.forEach(rooted, ({ name, root, rows }) => {
-        const versioned = rows.some(({ member, configuration }) => member.packed && configuration.package !== undefined) ? Effect.flatMap(fs.readFileString(join(context.workspaceRoot, root, MANIFEST)), (text) => Effect.isSuccess(findVersion(text, posix.join(root, MANIFEST)))) : Effect.succeed(false);
-        return Effect.zipWith(manifested(context.workspaceRoot, root), versioned, (declared, released) => memberProject(entry, { name, root }, rows, settings, declared, released, context, anchor));
-    });
+    const projects = yield* Effect.forEach(rooted, ({ name, root, rows }) => Effect.map(manifested(context.workspaceRoot, root), (declared) => memberProject(entry, { name, root }, rows, settings, declared, context, anchor)));
     return Record.fromIterableWith(Array.getSomes(projects), (project) => [project.root, project] as const);
 });
 

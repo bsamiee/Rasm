@@ -383,42 +383,6 @@ const targeted = Effect.fnUntraced(function* (workspaceRoot: string, folder: str
     return Array.findFirst(scope.first.projects, (project, index) => Option.filter(member(scope, new Set())(project, index), (found) => found.root === root)).pipe(Option.map(Struct.get('targets')), Option.getOrElse(Array.empty<string>));
 });
 
-const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { readonly name: string; readonly configure: string; readonly build?: string | undefined; readonly test?: string | undefined; readonly package?: string | undefined }, reading: Reading) {
-    const fs = yield* FileSystem.FileSystem;
-    const scope = scoped(workspaceRoot, reading);
-    const members = Array.getSomes(scope.first.projects.map(member(scope, new Set(plan.test === undefined ? [] : reading.tested.map((at) => located(workspaceRoot)(at)('.'))))));
-    const packed = new Set(yield* Effect.filter(members.map(Struct.get('directory')), (directory) => fs.exists(join(workspaceRoot, directory, 'CPackConfig.cmake')), { concurrency: 'unbounded' }));
-    const inputs = Array.dedupe(reading.files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned);
-    const ports = Option.toArray(reading.vcpkg).flatMap(({ installed, ports: listed }) =>
-        listed.map(({ name, root, artifacts }) => ({
-            name,
-            root: scope.source(root),
-            directory: scope.source(installed),
-            targets: Array.empty<string>(),
-            hasAbstractTargets: false,
-            artifacts: artifacts.map(scope.source),
-            install: false,
-            tested: false,
-            inputs: Array.empty<string>(),
-            links: Array.empty<{ readonly root: string; readonly file: string | undefined }>(),
-            packed: false,
-        })),
-    );
-    return {
-        ...plan,
-        folder: scope.folder,
-        tidy: reading.tidy,
-        inputs,
-        manifest: Option.getOrUndefined(
-            Option.filter(
-                Option.map(reading.manifest, (folder) => scope.source(join(folder, REGISTRY.manifest))),
-                (at) => inputs.includes(at),
-            ),
-        ),
-        members: [...members.map((listed) => ({ ...listed, packed: packed.has(listed.directory) })), ...ports.filter(({ root }) => scope.owned(root))],
-    };
-});
-
 const tokens = (text: string) => {
     const [, read] = Array.mapAccum(
         text.matchAll(TOKEN).filter(([token]) => !token.startsWith('#')),
@@ -443,6 +407,66 @@ const called = (text: string) => {
         ({ call }) => read.filter((token) => token.call === call).flatMap(({ argument }) => Array.fromNullishOr(argument)),
     );
 };
+
+const findVersion = (text: string, at: string) =>
+    called(text).pipe(
+        Option.flatMap((args) => Array.findFirst(args, ({ value }, index) => (value === 'VERSION' ? Array.get(args, index + 1) : Option.none()))),
+        Effect.fromOption,
+        Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} states no VERSION in a project() call, which nx release reads and writes`)),
+    );
+
+const writeVersion = Effect.fnUntraced(function* (text: string, version: string, at: string) {
+    yield* Effect.fromResult(SemVer.parse(version)).pipe(
+        Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
+        Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} takes a major.minor.patch version alone in project(VERSION), which ${version} is not`)),
+    );
+    const { start, end } = yield* findVersion(text, at);
+    return `${text.slice(0, start)}${version}${text.slice(end)}`;
+});
+
+const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { readonly name: string; readonly configure: string; readonly build?: string | undefined; readonly test?: string | undefined; readonly package?: string | undefined }, reading: Reading) {
+    const fs = yield* FileSystem.FileSystem;
+    const scope = scoped(workspaceRoot, reading);
+    const members = Array.getSomes(scope.first.projects.map(member(scope, new Set(plan.test === undefined ? [] : reading.tested.map((at) => located(workspaceRoot)(at)('.'))))));
+    const packed = new Set(yield* Effect.filter(members.map(Struct.get('directory')), (directory) => fs.exists(join(workspaceRoot, directory, 'CPackConfig.cmake')), { concurrency: 'unbounded' }));
+    const versioned = new Set(
+        yield* Effect.filter(
+            members.filter(({ directory }) => packed.has(directory)).map(Struct.get('root')),
+            (root) => Effect.flatMap(fs.readFileString(join(workspaceRoot, root, MANIFEST)), (text) => Effect.isSuccess(findVersion(text, posix.join(root, MANIFEST)))),
+            { concurrency: 'unbounded' },
+        ),
+    );
+    const inputs = Array.dedupe(reading.files.inputs.filter(({ isGenerated, isCMake }) => isGenerated !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned);
+    const ports = Option.toArray(reading.vcpkg).flatMap(({ installed, ports: listed }) =>
+        listed.map(({ name, root, artifacts }) => ({
+            name,
+            root: scope.source(root),
+            directory: scope.source(installed),
+            targets: Array.empty<string>(),
+            hasAbstractTargets: false,
+            artifacts: artifacts.map(scope.source),
+            install: false,
+            tested: false,
+            inputs: Array.empty<string>(),
+            links: Array.empty<{ readonly root: string; readonly file: string | undefined }>(),
+            packed: false,
+            versioned: false,
+        })),
+    );
+    return {
+        ...plan,
+        folder: scope.folder,
+        tidy: reading.tidy,
+        inputs,
+        manifest: Option.getOrUndefined(
+            Option.filter(
+                Option.map(reading.manifest, (folder) => scope.source(join(folder, REGISTRY.manifest))),
+                (at) => inputs.includes(at),
+            ),
+        ),
+        members: [...members.map((listed) => ({ ...listed, packed: packed.has(listed.directory), versioned: versioned.has(listed.root) })), ...ports.filter(({ root }) => scope.owned(root))],
+    };
+});
 
 const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -498,26 +522,10 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
         presets,
         planned,
         configures,
-        sources: Array.dedupe([...presets, user, manifest]),
+        sources: Array.dedupe([...presets, user, manifest, ...configurations.flatMap(({ members }) => members.filter(Struct.get('packed')).map(({ root }) => posix.join(root, MANIFEST)))]),
         variables: Array.dedupe([...read.flatMap(({ text }) => [...text.matchAll(ENVIRONMENT)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['name']))), ...(readings.some(({ reading }) => Option.isSome(reading.vcpkg)) ? [OVERLAYS] : [])]),
         configurations: configurations.map((configuration) => ({ ...configuration, shared: configuration.inputs.filter((file) => (findProjectForPath(file, roots) ?? tree) === tree), owner: configuration.manifest === undefined ? undefined : findProjectForPath(configuration.manifest, roots) })),
     };
-});
-
-const findVersion = (text: string, at: string) =>
-    called(text).pipe(
-        Option.flatMap((args) => Array.findFirst(args, ({ value }, index) => (value === 'VERSION' ? Array.get(args, index + 1) : Option.none()))),
-        Effect.fromOption,
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} states no VERSION in a project() call, which nx release reads and writes`)),
-    );
-
-const writeVersion = Effect.fnUntraced(function* (text: string, version: string, at: string) {
-    yield* Effect.fromResult(SemVer.parse(version)).pipe(
-        Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} takes a major.minor.patch version alone in project(VERSION), which ${version} is not`)),
-    );
-    const { start, end } = yield* findVersion(text, at);
-    return `${text.slice(0, start)}${version}${text.slice(end)}`;
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

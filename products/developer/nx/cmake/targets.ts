@@ -50,7 +50,6 @@ const memberProject = (
     rows: readonly Row[],
     { outputPath }: Options,
     declared: Stated,
-    versioned: boolean,
     context: CreateNodesContext,
     anchor: Anchor,
 ): Option.Option<ProjectConfiguration> => {
@@ -202,7 +201,7 @@ const memberProject = (
         }),
         attach: Record.getSomes({ gh: Option.as(Array.head(packing), { dependsOn: ['pack--cpack'] }) }),
     };
-    const released = versioned && Array.isReadonlyArrayNonEmpty(packing);
+    const released = packing.some(({ member }) => member.versioned);
     const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration }) => configuration.shared), ...rows.flatMap(({ member }) => member.inputs)]).filter((file) => !inside(root)(file));
     return Option.liftPredicate(
         projected(root, 'cmake', tools, declared, anchor, {
