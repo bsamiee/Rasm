@@ -1,237 +1,244 @@
 import { basename, join, posix, relative, resolve } from 'node:path';
-import { normalizePath, type TargetConfiguration } from '@nx/devkit';
-import { inside } from '@rasm/nx/files';
-import { Root } from '@rasm/nx/inference';
+import { arch, platform } from 'node:process';
+import { hashArray, normalizePath, type TargetConfiguration } from '@nx/devkit';
+import { findProjectForPath, hashObject } from '@nx/devkit/internal';
+import { globbed, inside } from '@rasm/nx/files';
+import { caching, Root, type Workspace } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, Equal, FileSystem, Graph, Option, Predicate, Record, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Reading = Effect.Success<ReturnType<typeof read>>;
-type Workspace = ReturnType<typeof resolved>;
-type Member = Workspace['members'][number];
+type CargoWorkspace = Effect.Success<ReturnType<typeof readWorkspace>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'Cargo.toml';
-const CRATE = 'nx_cargo';
-const SETTINGS = ['.cargo/config.toml', '.cargo/config'] as const;
-const TOOLCHAIN = ['rust-toolchain.toml', 'rust-toolchain'] as const;
-const CONFIG = [...SETTINGS, ...TOOLCHAIN] as const;
-const CLIPPY = ['.clippy.toml', 'clippy.toml'] as const;
-const NEXTEST = '.config/nextest.toml';
-const DENY = Record.map({ config: 'deny', exceptions: 'deny.exceptions' }, (stem) => [`${stem}.toml`, `.${stem}.toml`, `.cargo/${stem}.toml`, `.config/${stem}.toml`]);
+const CONFIGS = {
+    settings: ['.cargo/config.toml', '.cargo/config'],
+    toolchain: ['rust-toolchain.toml', 'rust-toolchain'],
+    clippy: ['.clippy.toml', 'clippy.toml'],
+    nextest: ['.config/nextest.toml'],
+    ...Record.map({ deny: 'deny', exceptions: 'deny.exceptions' }, (stem) => [`${stem}.toml`, `.${stem}.toml`, `.cargo/${stem}.toml`, `.config/${stem}.toml`]),
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const WorkspacePath = Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transformEffect((at) => Root.useSync((root) => normalizePath(relative(root, at)) || '.')), encode: SchemaGetter.forbiddenEncoding }));
-class Target extends Schema.Opaque<Target>()(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })) {
-    static readonly own = ({ kind, crate_types }: Target) => Array.makeEquivalence(Equivalence.String)(kind, crate_types);
-    static readonly binary = ({ kind }: Target) => kind.includes('bin');
-    static readonly example = ({ kind }: Target) => kind.includes('example');
-    static readonly suite = ({ kind }: Target) => kind.includes('test');
-    static readonly library = (candidate: Target) => Target.own(candidate) && !Target.binary(candidate);
-}
-const Package = Schema.Struct({
-    name: Schema.String,
-    version: Schema.String,
-    manifest_path: WorkspacePath,
-    readme: Schema.NullOr(Schema.String),
-    publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
-    dependencies: Schema.Array(Schema.Struct({ path: Schema.optionalKey(WorkspacePath) })),
-    targets: Schema.Array(Target),
-    features: Schema.Record(Schema.String, Schema.Array(Schema.String)),
-    metadata: Schema.NullOr(
-        Schema.Struct({
-            'cargo-shear': Schema.optionalKey(Schema.Unknown),
-            nx: Schema.optionalKey(
-                Schema.Struct({
-                    implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-                    tags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-                    targets: Schema.optionalKey(
-                        Schema.Record(
-                            Schema.String,
-                            Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
-                        ),
-                    ),
-                }),
-            ),
-        }),
-    ),
-});
 const Metadata = Schema.fromJsonString(
     Schema.Struct({
-        packages: Schema.Array(Package),
+        packages: Schema.Array(
+            Schema.Struct({
+                name: Schema.String,
+                version: Schema.String,
+                manifest_path: WorkspacePath,
+                readme: Schema.NullOr(Schema.String),
+                publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
+                dependencies: Schema.Array(Schema.Struct({ path: Schema.optionalKey(WorkspacePath) })),
+                targets: Schema.Array(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })),
+                metadata: Schema.NullOr(
+                    Schema.Struct({
+                        'cargo-shear': Schema.optionalKey(Schema.Unknown),
+                        nx: Schema.optionalKey(
+                            Schema.Struct({
+                                implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+                                tags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+                                targets: Schema.optionalKey(
+                                    Schema.Record(
+                                        Schema.String,
+                                        Schema.declare((row: unknown): row is TargetConfiguration => Predicate.isObject(row)),
+                                    ),
+                                ),
+                            }),
+                        ),
+                    }),
+                ),
+            }),
+        ),
         workspace_root: WorkspacePath,
         target_directory: WorkspacePath,
         metadata: Schema.NullOr(Schema.Struct({ 'cargo-shear': Schema.optionalKey(Schema.Unknown), dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) })) })),
     }),
 );
-const Unification = Schema.Literals(['selected', 'workspace', 'package']);
-const Dependencies = Schema.optionalKey(
-    Schema.Record(
-        Schema.String,
-        Schema.Union([Schema.String, Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean), path: Schema.optionalKey(Schema.String), git: Schema.optionalKey(Schema.String), registry: Schema.optionalKey(Schema.String) })]),
-    ),
-);
+const Dependencies = Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ version: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean), path: Schema.optionalKey(Schema.String) })])));
 const Platform = Schema.Struct({ dependencies: Dependencies, 'dev-dependencies': Dependencies, 'build-dependencies': Dependencies });
 const Manifest = Platform.mapFields(
     Struct.assign({
-        package: Schema.optionalKey(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ workspace: Schema.Literal(true) })])) })),
+        package: Schema.optionalKey(Schema.Struct({ version: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ workspace: Schema.Literal(true) })])), name: Schema.String })),
         target: Schema.optionalKey(Schema.Record(Schema.String, Platform)),
-        workspace: Schema.optionalKey(Schema.Struct({ package: Schema.optionalKey(Schema.Struct({ version: Schema.optionalKey(Schema.String) })), dependencies: Dependencies })),
-        profile: Schema.Record(Schema.String, Schema.Struct({ inherits: Schema.optionalKey(Schema.String), panic: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        workspace: Schema.optionalKey(Platform.mapFields(Struct.assign({ package: Schema.optionalKey(Schema.Struct({ version: Schema.optionalKey(Schema.String) })) }))),
+        profile: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ inherits: Schema.optionalKey(Schema.String), panic: Schema.optionalKey(Schema.String) }))),
     }),
 );
 const Settings = Schema.Struct({
-    env: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ value: Schema.optionalKey(Schema.String), force: Schema.optionalKey(Schema.Boolean), relative: Schema.optionalKey(Schema.Boolean) })])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    unstable: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    build: Schema.Struct({ target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    resolver: Schema.Struct({ 'feature-unification': Schema.optionalKey(Unification), 'lockfile-path': Schema.optionalKey(Schema.String) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    env: Schema.optionalKey(Schema.Struct({ CLIPPY_CONF_DIR: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ value: Schema.optionalKey(Schema.String), force: Schema.optionalKey(Schema.Boolean), relative: Schema.optionalKey(Schema.Boolean) })])) })),
+    unstable: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    build: Schema.optionalKey(Schema.Struct({ target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) })),
+    resolver: Schema.optionalKey(Schema.Struct({ 'feature-unification': Schema.optionalKey(Schema.String), 'lockfile-path': Schema.optionalKey(Schema.String) })),
 });
-const Environment = Config.all({
-    exported: Config.option(Config.String('CARGO_BUILD_TARGET')),
-    resolving: Config.option(Config.Literals(Unification.literals, 'CARGO_RESOLVER_FEATURE_UNIFICATION')),
-    gated: Config.option(Config.Boolean('CARGO_UNSTABLE_FEATURE_UNIFICATION')),
-    directed: Config.option(Config.String('CLIPPY_CONF_DIR')),
-    relocated: Config.option(Config.String('CARGO_RESOLVER_LOCKFILE_PATH')),
-    targetDir: Config.option(Config.String('CARGO_TARGET_DIR')),
-    buildTargetDir: Config.option(Config.String('CARGO_BUILD_TARGET_DIR')),
-    toolchain: Config.option(Config.String('RUSTUP_TOOLCHAIN')),
-});
+const Environment = Config.all(
+    Record.map(
+        { target: 'CARGO_BUILD_TARGET', unification: 'CARGO_RESOLVER_FEATURE_UNIFICATION', unified: 'CARGO_UNSTABLE_FEATURE_UNIFICATION', lock: 'CARGO_RESOLVER_LOCKFILE_PATH', clippy: 'CLIPPY_CONF_DIR', targetDirectory: 'CARGO_TARGET_DIR', buildDirectory: 'CARGO_BUILD_TARGET_DIR', toolchain: 'RUSTUP_TOOLCHAIN' },
+        (name) => Config.option(Config.String(name)),
+    ),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const nearest = (files: ReadonlySet<string>, folder: string, names: readonly string[]) => Array.cartesianWith(ancestorDirectories(posix.join(folder, MANIFEST)), names, posix.join).filter((file) => files.has(file));
-
-const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
-    FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
-        Effect.map(Toml.parse),
-        Effect.flatMap(Effect.fromResult),
-        Effect.flatMap(Schema.decodeUnknownEffect(schema)),
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
-    );
-
-const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: string, files: ReadonlySet<string>) {
-    const metadata = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata));
-    const cwd = join(workspaceRoot, metadata.workspace_root);
-    const types = Array.difference(Array.dedupe(metadata.packages.flatMap(({ targets }) => targets.flatMap((target) => target.crate_types))), ['lib', 'rlib']);
-    const settings = nearest(files, metadata.workspace_root, SETTINGS);
-    const pinned = Effect.forEach(Array.take(nearest(files, metadata.workspace_root, TOOLCHAIN), 1), () => Effect.map(spawned(['rustup', 'show', 'active-toolchain'], { cwd }), (stdout) => `+${Array.headNonEmpty(String.split(stdout, ' '))}`)).pipe(
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
-    );
-    const [{ profile }, host, toolchain, layers, { exported, resolving, gated, directed, relocated }] = yield* Effect.all(
-        [decoded(Manifest, join(cwd, MANIFEST)), Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd }), String.trim), pinned, Effect.forEach(settings, (file) => decoded(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }), Environment],
+const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manifest: string, files: ReadonlySet<string>) {
+    const fs = yield* FileSystem.FileSystem;
+    const { packages, metadata, target_directory, workspace_root: root } = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata));
+    const cwd = join(workspaceRoot, root);
+    const nearest = (names: readonly string[], folder = root) => Array.cartesianWith(ancestorDirectories(posix.join(folder, MANIFEST)), names, posix.join).filter((file) => files.has(file));
+    const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
+        fs.readFileString(join(workspaceRoot, file)).pipe(
+            Effect.map(Toml.parse),
+            Effect.flatMap(Effect.fromResult),
+            Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+            Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
+        );
+    const pinned = Effect.forEach(Array.take(nearest(CONFIGS.toolchain), 1), () => Effect.map(spawned(['rustup', 'show', 'active-toolchain'], { cwd }), (stdout) => `+${Array.headNonEmpty(String.split(stdout, ' '))}`)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
+    const [{ profile = {} }, host, toolchain, layers, environment] = yield* Effect.all(
+        [
+            decoded(Manifest, posix.join(root, MANIFEST)),
+            Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd }), String.trim),
+            pinned,
+            Effect.forEach(nearest(CONFIGS.settings), (file) => Effect.map(decoded(Settings, file), (settings) => ({ settings, from: join(workspaceRoot, posix.dirname(posix.dirname(file))) })), { concurrency: 'unbounded' }),
+            Environment,
+        ],
         { concurrency: 'unbounded' },
     );
-    const stated = Array.findFirst(Array.zip(settings, layers), ([file, { resolver }]) => Option.map(Option.fromUndefinedOr(resolver['lockfile-path']), (at) => resolve(workspaceRoot, posix.dirname(posix.dirname(file)), at)));
-    const lock = Option.map(relocated, (at) => resolve(cwd, at)).pipe(
-        Option.orElse(() => stated),
+    const stated = <A>(exported: Option.Option<A>, field: (settings: typeof Settings.Type) => A | undefined) =>
+        Option.firstSomeOf([Option.map(exported, (value) => ({ value, from: cwd })), Array.findFirst(layers, ({ settings, from }) => Option.map(Option.fromUndefinedOr(field(settings)), (value) => ({ value, from })))]);
+    const lock = stated(environment.lock, ({ resolver }) => resolver?.['lockfile-path']).pipe(
+        Option.map(({ value, from }) => resolve(from, value)),
         Option.getOrElse(() => join(cwd, 'Cargo.lock')),
+        (at) => normalizePath(relative(workspaceRoot, at)),
     );
-    const enabled = Option.orElse(gated, () => Array.findFirst(layers, ({ unstable }) => Record.get(unstable, 'feature-unification'))).pipe(Option.contains<unknown>(true));
-    const configured = Array.findFirst(Array.zip(settings, layers), ([file, layer]) => Option.map(Option.fromUndefinedOr(layer.build.target), (targets) => ({ targets: Array.ensure(targets), from: join(workspaceRoot, posix.dirname(posix.dirname(file))) })));
-    const chosen = Option.map(exported, (target) => ({ targets: [target], from: cwd })).pipe(Option.orElse(() => configured));
-    const layouts = yield* Effect.forEach(
-        Option.match(chosen, { onNone: () => [{ argument: [], folder: [] }], onSome: ({ targets, from }) => targets.map((target) => ({ argument: ['--target', target.endsWith('.json') ? resolve(from, target) : target], folder: [basename(target, '.json')] })) }),
-        ({ argument, folder }) => Effect.map(spawned(['rustc', ...argument, '--print', 'file-names', '--crate-name', CRATE, ...types.flatMap((type) => ['--crate-type', type]), '-'], { cwd }), (stdout) => ({ folder, uplifted: Record.fromEntries(Array.zip(types, String.split(stdout, '\n'))) })),
-        { concurrency: 'unbounded' },
+    const triples = Option.match(
+        stated<string | readonly string[]>(environment.target, ({ build }) => build?.target),
+        { onNone: () => [{ argument: [], folder: [] }], onSome: ({ value, from }) => Array.ensure(value).map((target) => ({ argument: ['--target', target.endsWith('.json') ? resolve(from, target) : target], folder: [basename(target, '.json')] })) },
     );
-    const rows = Array.getSomes(Array.zip(settings, layers).map(([file, layer]) => Option.map(Record.get(layer.env, 'CLIPPY_CONF_DIR'), (row) => ({ ...(Predicate.isString(row) ? { value: row, force: false, relative: false } : row), from: join(workspaceRoot, posix.dirname(posix.dirname(file))) }))));
+    const types = Array.difference(Array.dedupe(packages.flatMap(({ targets }) => targets.flatMap(Struct.get('crate_types')))), ['lib', 'rlib']);
+    const printed = yield* Effect.forEach(triples, ({ argument }) => spawned(['rustc', ...argument, '--print', 'file-names', '--crate-name', '_', ...types.flatMap((type) => ['--crate-type', type]), '-'], { cwd }), { concurrency: 'unbounded' });
+    const uplifted = Array.zip(triples, printed).flatMap(([{ folder }, stdout]) => Array.zip(types, String.split(stdout, '\n')).map(([type, file]) => ({ folder, type, file })));
+    const rows = layers.flatMap(({ settings: { env }, from }) => Array.fromNullishOr(env?.CLIPPY_CONF_DIR).map((row) => ({ from, ...(Predicate.isString(row) ? { value: row } : row) })));
     const merged = (option: 'force' | 'relative') => Array.findFirst(rows, (row) => Option.fromUndefinedOr(row[option])).pipe(Option.contains(true));
     const layered = Array.findFirst(rows, ({ value, from }) => Option.map(Option.fromUndefinedOr(value), (at) => resolve(merged('relative') ? from : cwd, at)));
-    const inherited = Option.map(directed, (at) => resolve(cwd, at));
-    const clippy = merged('force') ? Option.orElse(layered, () => inherited) : Option.orElse(inherited, () => layered);
-    return {
-        metadata,
-        profile,
-        host,
-        toolchain,
-        configs: nearest(files, metadata.workspace_root, CONFIG),
-        lock: normalizePath(relative(workspaceRoot, lock)),
-        clippy: Option.toArray(Option.map(clippy, (at) => normalizePath(relative(workspaceRoot, at)) || '.')),
-        unstable: Array.dedupe(layers.flatMap(({ unstable }) => Record.keys(unstable))),
-        unification: Option.orElse(resolving, () => Array.findFirst(layers, ({ resolver }) => Option.fromUndefinedOr(resolver['feature-unification']))).pipe(
-            Option.filter(() => enabled),
-            Option.getOrElse((): typeof Unification.Type => 'selected'),
-        ),
-        layouts,
-    };
-});
-
-const variable = (key: string) => key.toUpperCase().replaceAll(/[-.]/gu, '_');
-
-const resolved = ({ metadata, profile, host, toolchain, configs, lock, clippy, unstable, unification, layouts }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
-    const root = metadata.workspace_root;
-    const rustc = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS'] as const;
+    const inherited = Option.map(environment.clippy, (at) => resolve(cwd, at));
+    const clippy = Array.getSomes(merged('force') ? [layered, inherited] : [inherited, layered]).map((at) => normalizePath(relative(workspaceRoot, at)) || '.');
+    const uplifts = ({ kind, crate_types }: (typeof packages)[number]['targets'][number]) => Equal.equals(kind, crate_types);
+    const crates = packages.map((crate) => ({ ...crate, root: posix.dirname(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null, registry: crate.publish !== null && Predicate.isTupleOf(crate.publish, 1) ? { registry: crate.publish[0] } : {} }));
+    const roots = crates.map(Struct.get('root'));
+    const edges = crates.flatMap(({ dependencies }, source) => dependencies.flatMap(({ path = [] }) => path).map((path) => ({ source, target: roots.indexOf(path), data: undefined }))).filter(({ target }) => target >= 0);
+    const graph = Graph.fromSnapshot({ type: 'directed', nodes: crates.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, index })) });
     const profiles = Record.keys(Record.filter(profile, ({ inherits }) => inherits !== undefined));
     const strategy = (name: string): string => profile[name]?.panic ?? UndefinedOr.map(profile[name]?.inherits, strategy) ?? 'unwind';
     const strategies = Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev'));
-    const crates = metadata.packages.map((crate) => ({ crate, root: posix.dirname(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null, registry: Option.filter(Array.head(crate.publish ?? []), () => crate.publish?.length === 1) }));
-    const edges = crates.flatMap(({ crate }, source) => crates.flatMap((other, target) => (crate.dependencies.some(({ path }) => path === other.root) ? [{ source, target, data: undefined }] : [])));
-    const graph = Graph.fromSnapshot({ type: 'directed', nodes: crates.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, index })) });
+    const unstable = Array.dedupe(layers.flatMap(({ settings }) => Record.keys(settings.unstable ?? {})));
+    const unified = Option.exists(
+        stated<unknown>(environment.unified, (settings) => settings.unstable?.['feature-unification']),
+        ({ value }) => value === true || value === 'true',
+    );
+    const unification = Option.match(unified ? stated(environment.unification, ({ resolver }) => resolver?.['feature-unification']) : Option.none(), { onNone: () => 'selected', onSome: Struct.get('value') });
+    const configs = nearest([...CONFIGS.settings, ...CONFIGS.toolchain]);
+    const rustc = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS'] as const;
+    const variables = [
+        [['BUILD'], ['TARGET', ...rustc]],
+        [['ENCODED'], ['RUSTFLAGS', 'RUSTDOCFLAGS']],
+        [Array.dedupe([host, ...triples.flatMap(Struct.get('folder'))]).map((triple) => `TARGET_${triple}`), ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS']],
+        [['dev', 'release', 'test', 'bench', ...profiles].map((name) => `PROFILE_${name}`), ['INHERITS', 'OPT_LEVEL', 'DEBUG', 'SPLIT_DEBUGINFO', 'STRIP', 'DEBUG_ASSERTIONS', 'OVERFLOW_CHECKS', 'LTO', 'PANIC', 'CODEGEN_UNITS', 'RPATH', 'TRIM_PATHS', 'CODEGEN_BACKEND', 'RUSTFLAGS']],
+        [['UNSTABLE'], unstable],
+        [['RESOLVER'], ['FEATURE_UNIFICATION', 'LOCKFILE_PATH']],
+    ] as const;
     return {
         root,
-        members: crates.map((member, position) => {
-            const needed = new Set(Graph.indices(Graph.dfs(graph, { start: [position] })));
-            const reachable = crates.filter((_, index) => index !== position && needed.has(index));
+        members: crates.map((crate, index) => {
+            const own = crate.targets.filter(uplifts);
+            const reached = graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable).filter((other) => other !== crate);
             return {
-                ...member,
-                packages: Record.fromIterableWith(reachable, (other) => [other.crate.name, other.root]),
-                packable: reachable.every(({ crate }) => crate.publish?.length !== 0),
-                linted: Array.take(nearest(files, clippy[0] ?? member.root, CLIPPY), 1),
-                strategies: panicking.has(member.root) ? strategies : [],
+                ...crate,
+                built: Array.dedupe(own.flatMap(Struct.get('kind'))),
+                products: Array.cartesian(own, uplifted).flatMap(([{ name, crate_types }, { folder, type, file }]) => (crate_types.includes(type) ? [{ folder, file: file.replace('_', name) }] : [])),
+                packages: Record.fromIterableWith(reached, (other) => [other.name, other.root]),
+                packable: reached.every(({ publish }) => publish?.length !== 0),
+                linted: nearest(CONFIGS.clippy, clippy[0] ?? crate.root).slice(0, 1),
+                strategies,
             };
         }),
-        libraries: Array.filterMap(metadata.metadata?.dylint?.libraries ?? [], ({ path: at }) => Result.map(Result.fromNullishOr(at, Function.constVoid), (folder) => posix.join(root, folder))).flatMap((folder) => {
-            const owned = crates.filter((member) => member.root === folder).flatMap(({ crate }) => crate.targets.map((target) => [target, posix.dirname(target.src_path)] as const));
-            const [sources, others] = Array.partition(owned, ([target, at]) => (Target.library(target) ? Result.succeed(at) : Result.fail(at)));
-            const found = Array.dedupe(sources);
-            const included = Array.isReadonlyArrayNonEmpty(found) ? found : [folder];
-            const excluded = Array.difference(Array.dedupe([...others, ...crates.map((member) => member.root).filter((nested) => folder !== '.' && nested !== folder && inside(folder)(nested))]), included);
-            return [...included.map((at) => posix.join('{workspaceRoot}', at, '**/*')), ...excluded.map((at) => `!${posix.join('{workspaceRoot}', at, '**/*')}`)];
-        }),
-        sheared: [metadata.metadata, ...metadata.packages.map(Struct.get('metadata'))].some((held) => held?.['cargo-shear'] !== undefined),
+        libraries: (metadata?.dylint?.libraries ?? [])
+            .flatMap(({ path: at = [] }) => at)
+            .flatMap((at) => {
+                const folder = posix.join(root, at);
+                const targets = crates.filter((crate) => crate.root === folder).flatMap(Struct.get('targets'));
+                const folders = (library: boolean) => Array.dedupe(targets.filter((target) => (uplifts(target) && !target.kind.includes('bin')) === library).map(({ src_path }) => posix.dirname(src_path)));
+                const included = folders(true).length > 0 ? folders(true) : [folder];
+                const nested = roots.filter((held) => folder !== '.' && held !== folder && inside(folder)(held));
+                const excluded = Array.difference(Array.dedupe([...folders(false), ...nested]), included);
+                return [...included.map((held) => posix.join('{workspaceRoot}', held, '**/*')), ...excluded.map((held) => posix.join('!{workspaceRoot}', held, '**/*'))];
+            }),
+        sheared: [metadata, ...packages.map(Struct.get('metadata'))].some((held) => held?.['cargo-shear'] !== undefined),
+        collected: unstable.includes('gc'),
         configs,
         lock,
+        inputs: [lock, posix.join(root, MANIFEST), ...(unification === 'workspace' ? packages.map(Struct.get('manifest_path')) : []), ...configs],
         toolchain,
         unification,
-        unstable,
-        compiler: [
-            'RUSTUP_TOOLCHAIN',
-            ...rustc,
-            ...(
-                [
-                    [['BUILD'], ['TARGET', ...rustc]],
-                    [['ENCODED'], ['RUSTFLAGS', 'RUSTDOCFLAGS']],
-                    [Array.dedupe([host, ...layouts.flatMap(({ folder }) => folder)]).map((triple) => `TARGET_${variable(triple)}`), ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS']],
-                    [['dev', 'release', 'test', 'bench', ...profiles].map((name) => `PROFILE_${variable(name)}`), ['INHERITS', 'OPT_LEVEL', 'DEBUG', 'SPLIT_DEBUGINFO', 'STRIP', 'DEBUG_ASSERTIONS', 'OVERFLOW_CHECKS', 'LTO', 'PANIC', 'CODEGEN_UNITS', 'RPATH', 'TRIM_PATHS', 'CODEGEN_BACKEND', 'RUSTFLAGS']],
-                    [['UNSTABLE'], unstable.map(variable)],
-                    [['RESOLVER'], ['FEATURE_UNIFICATION', 'LOCKFILE_PATH']],
-                ] as const
-            ).flatMap(([scopes, keys]) => Array.cartesianWith(scopes, keys, (scope, key) => `CARGO_${scope}_${key}`)),
-        ],
-        nextest: Option.liftPredicate(posix.join(root, NEXTEST), (file) => files.has(file)),
+        compiler: ['RUSTUP_TOOLCHAIN', ...rustc, ...variables.flatMap(([scopes, keys]) => Array.cartesianWith(scopes, keys, (scope, key) => `CARGO_${scope}_${key}`.toUpperCase().replaceAll(/[-.]/gu, '_')))],
+        nextest: CONFIGS.nextest.map((file) => posix.join(root, file)).filter((file) => files.has(file)),
         profiles,
-        deny: Option.map(Array.head(nearest(files, root, DENY.config)), (file) => [file, ...Array.take(nearest(files, root, DENY.exceptions), 1)]),
-        targetDirectory: Option.liftPredicate(metadata.target_directory, isContainedRelativePath),
-        uplifted: (target: Target) => layouts.flatMap(({ folder, uplifted }) => Array.filterMap(target.crate_types, (type) => Result.map(Result.fromNullishOr(uplifted[type], Function.constVoid), (file) => ({ folder, file: file.replace(CRATE, target.name) })))),
+        deny: Array.take(nearest(CONFIGS.deny), 1).flatMap((file) => [file, ...Array.take(nearest(CONFIGS.exceptions), 1)]),
+        artifacts: [target_directory].filter(isContainedRelativePath),
     };
-};
+});
 
-const workspaces = (workspaceRoot: string, manifests: readonly string[], files: ReadonlySet<string>) =>
-    Effect.reduce(
-        manifests.toSorted((left, right) => left.split('/').length - right.split('/').length || left.localeCompare(right)),
-        (): readonly Result.Result<Reading, [string, Error]>[] => [],
-        (done, manifest) =>
-            done.some((reading) => Result.isSuccess(reading) && reading.success.metadata.packages.some(({ manifest_path }) => manifest_path === manifest))
-                ? Effect.succeed(done)
-                : Effect.map(Effect.result(Effect.mapError(read(workspaceRoot, manifest, files), (error): [string, Error] => [manifest, error])), (reading) => [...done, reading]),
+const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[], { workspaceRoot, failures, ...workspace }: Workspace) {
+    const fs = yield* FileSystem.FileSystem;
+    const configured = Record.values(CONFIGS).flatMap((names) => names.map((file) => `**/${file}`));
+    const environment = yield* Environment;
+    const cache = yield* workspace.caching<{ readonly sources: readonly string[]; readonly workspaces: readonly CargoWorkspace[] }>({
+        modules: [import.meta.url],
+        extra: () => Effect.map(globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join)), (laid) => [...laid, hashObject(Record.getSomes(environment)), platform, arch]),
+        keep: () => failures.length === 0,
+    });
+    const { workspaces } = yield* cache.recall(
+        hashArray([...manifests]),
+        Effect.gen(function* () {
+            const files = new Set([...manifests, ...(yield* globbed(workspaceRoot, configured))]);
+            const sorted = manifests.toSorted((left, right) => left.split('/').length - right.split('/').length || left.localeCompare(right));
+            const read = yield* Effect.reduce(
+                sorted,
+                (): readonly CargoWorkspace[] => [],
+                (held, manifest) =>
+                    held.flatMap(Struct.get('members')).map(Struct.get('manifest_path')).includes(manifest)
+                        ? Effect.succeed(held)
+                        : Effect.match(readWorkspace(workspaceRoot, manifest, files), {
+                              onFailure: (error) => {
+                                  failures.push([manifest, error]);
+                                  return held;
+                              },
+                              onSuccess: (cargo) => [...held, cargo],
+                          }),
+            );
+            return { sources: [...manifests, ...configured], workspaces: read };
+        }),
     );
+    const roots = new Map(workspaces.flatMap(({ members }) => members.map(({ root }) => [root, root] as const)));
+    const scan = yield* caching<{ readonly sources: readonly string[]; readonly panicking: readonly string[] }>({ name: 'cargo-cfg.hash', modules: [import.meta.url] });
+    const tested = Effect.flatMap(
+        globbed(workspaceRoot, ['**/*.rs']),
+        Effect.filter((file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) => /\bpanic\s*=\s*"/u.test(text)), { concurrency: 'unbounded' }),
+    );
+    const { panicking } = yield* scan.recall(
+        hashArray([...roots.keys()]),
+        Effect.map(tested, (files) => ({ sources: ['**/*.rs'], panicking: Array.dedupe(files.flatMap((file) => Array.fromNullishOr(findProjectForPath(file, roots)))) })),
+    );
+    return workspaces.map((held) => ({ ...held, members: held.members.map((crate) => ({ ...crate, strategies: panicking.includes(crate.root) ? crate.strategies : [] })) }));
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CLIPPY, CONFIG, DENY, Environment, MANIFEST, Manifest, type Member, NEXTEST, type Reading, resolved, Target, type Workspace, workspaces };
+export { type CargoWorkspace, MANIFEST, Manifest, readWorkspaces };
