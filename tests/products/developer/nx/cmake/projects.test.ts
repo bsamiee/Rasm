@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chdir } from 'node:process';
-import { Cmake } from '@rasm/nx-cmake/executors/cmake';
+import { execute } from '@rasm/nx-cmake/executors/cmake';
 import { refused } from '@rasm/testing/errors';
 import { it as nx, pathed, targetOptions } from '@rasm/testing/nx';
 import { Record } from 'effect';
@@ -37,7 +37,7 @@ describe('inferred projects', () => {
     it('builds a project whose one list file adds its targets', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ 'CMakePresets.json': presets({ default: {} }), 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(single LANGUAGES CXX)\nadd_executable(single main.cpp)\n', 'main.cpp': 'int main() { return 0; }\n' }));
 
-        await expect(targetOptions(Cmake, graph, 'single', 'build--cmake')).resolves.toStrictEqual({ tree: '.', configure: 'default', build: { preset: 'default' }, outputs: ['build/default/single'], __unparsed__: [] });
+        await expect(targetOptions(execute.options, graph, 'single', 'build--cmake')).resolves.toStrictEqual({ tree: '.', configure: 'default', build: ['--preset', 'default'], outputs: ['build/default/single'], __unparsed__: [] });
     });
 
     it.for([
@@ -75,7 +75,7 @@ describe('inferred projects', () => {
     it('fails typegen--cmake alone where cmake refuses the configure, the graph keeping the tree project that runs it', async ({ workspace }) => {
         const configuring = typegens(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
 
-        await expect(configuring).rejects.toSatisfy(refused(/^cmake --preset default exited/u));
+        await expect(configuring).rejects.toSatisfy(refused(/^cmake --preset default .*exited/u));
         const kept = await workspace.graph(cmake);
         expect(Record.keys(kept.nodes)).toStrictEqual(['Fixture']);
     });
@@ -107,7 +107,7 @@ describe('graph cache', () => {
         const edited = await configuredGraph(workspace.write({ 'libs/core/CMakeLists.txt': `${configured['libs/core/CMakeLists.txt']}add_executable(fixture_core_tool test.cpp)\n` }));
 
         expect({ nodes: bare.nodes, dependencies: bare.dependencies }).toStrictEqual({ nodes: tooled.nodes, dependencies: tooled.dependencies });
-        await expect(targetOptions(Cmake, edited, 'fixture_core', 'build--cmake').then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/default/libs/core/libfixture_core.a', 'build/default/libs/core/fixture_core_test', 'build/default/libs/core/fixture_core_tool']);
+        await expect(targetOptions(execute.options, edited, 'fixture_core', 'build--cmake').then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/default/libs/core/libfixture_core.a', 'build/default/libs/core/fixture_core_test', 'build/default/libs/core/fixture_core_tool']);
     });
 
     it('warns of a configure preset no recorded tree answers on the graph it serves from the cache, as on the graph it computes', async ({ workspace }) => {

@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { execute } from '@rasm/nx-cmake/executors/clang-tidy';
 import { it } from '@rasm/testing/nx';
 import { Predicate } from 'effect';
 import { describe, expect } from 'vitest';
-import { configuredGraph, presets, tidied } from '#/fixtures';
+import { configuredGraph, presets } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -44,7 +45,7 @@ describe('clang-tidy targets', () => {
     it('fix--clang-tidy rewrites the project source with the fixes clang-tidy exports, leaving the tree of its preset as configured', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=*' } }) }));
 
-        const { success } = await tidied(workspace, graph, 'fixture_core', 'fix--clang-tidy');
+        const { success } = await workspace.execute(execute, graph, 'fixture_core', 'fix--clang-tidy');
 
         expect([success, readFileSync(join(workspace.root, 'libs/core/core.cpp'), 'utf-8'), readFileSync(join(workspace.root, 'build/default/CMakeCache.txt'), 'utf-8').includes('EXPORT_FIXES_DIR')]).toStrictEqual([true, 'int *none() { return nullptr; }\n', false]);
     });
@@ -56,7 +57,7 @@ describe('clang-tidy targets', () => {
         );
         workspace.write({ 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: launcher, CMAKE_C_CLANG_TIDY: `${launcher};--extra-arg=-std=c23` } }) });
 
-        const { success } = await tidied(workspace, graph, 'fixture_core', 'fix--clang-tidy');
+        const { success } = await workspace.execute(execute, graph, 'fixture_core', 'fix--clang-tidy');
 
         expect([success, readFileSync(join(workspace.root, 'libs/core/none.c'), 'utf-8')]).toStrictEqual([true, 'int *none(void) { return nullptr; }\n']);
     });

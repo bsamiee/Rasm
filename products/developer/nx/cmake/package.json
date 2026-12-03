@@ -11,12 +11,14 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
+        "file-api.cmake",
         "executors.json",
         "executors/*/schema.json"
     ],
     "type": "module",
     "imports": {
         "#/*": "./*.ts",
+        "#/*.cmake": "./*.cmake",
         "#/*.json": "./*.json"
     },
     "exports": {
@@ -29,6 +31,7 @@
     "publishConfig": {
         "imports": {
             "#/*": "./dist/*.js",
+            "#/*.cmake": "./*.cmake",
             "#/*.json": "./*.json"
         },
         "exports": {

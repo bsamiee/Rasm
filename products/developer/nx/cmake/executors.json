@@ -8,12 +8,12 @@
         "cmake": {
             "implementation": "./dist/executors/cmake/executor#execute",
             "schema": "./executors/cmake/schema.json",
-            "description": "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build, runs the project's tests with ctest, installs it with cmake --install, or packs it with cpack under a package preset, words after -- reaching the last command"
+            "description": "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build and runs the project's tests, install, or packaging commands, words after -- reaching the last command"
         },
         "configure": {
             "implementation": "./dist/executors/configure/executor#execute",
             "schema": "./executors/configure/schema.json",
-            "description": "Configures a CMake tree under each configure preset in turn with cmake --preset, which installs the packages the preset states, and records each tree with the File API queries whose reply the graph reads, words after -- reaching each cmake --preset"
+            "description": "Configures a CMake tree under each configure preset at once with cmake --preset, which installs the packages the preset states, and records each tree with the File API queries whose reply the graph reads, words after -- reaching each cmake --preset"
         }
     }
 }

@@ -1,48 +1,46 @@
 import { join, posix } from 'node:path';
 import { env, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext } from '@nx/devkit';
-import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { type Anchor, anchored, caching, inferring, linking } from '@rasm/nx/inference';
+import { AggregateCreateNodesError, type CreateNodes } from '@nx/devkit';
+import { emitPluginWorkerLog, hashObject } from '@nx/devkit/internal';
+import { anchored, caching, inferring, linking } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, type Cause, Effect, FileSystem, Function, type PlatformError, Record, Struct } from 'effect';
+import { Array, type Cause, Effect, FileSystem, Function, type PlatformError, Record, Schema } from 'effect';
+import { findReply } from '#/file-api';
 import plugin from '#/package.json' with { type: 'json' };
-import { edges, grouped, memberProject, Options } from '#/targets';
-import { type Entry, evaluated, MANIFEST, PRESETS, watched } from '#/workspace';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const treeProjects = (entry: Entry, settings: Options, context: CreateNodesContext, anchor: Anchor) => {
-    const groups = grouped(entry).map((rows) => ({ ...Struct.pick(Array.headNonEmpty(rows).member, ['name', 'root']), rows }));
-    const rooted = groups.some(({ root }) => root === entry.tree) ? groups : [...groups, { name: entry.name, root: entry.tree, rows: [] }];
-    const projects = Array.getSomes(rooted.map(({ name, root, rows }) => memberProject(entry, { name, root }, rows, settings, context, anchor)));
-    return Record.fromIterableWith(projects, (project) => [project.root, project] as const);
-};
+import { memberProject } from '#/targets';
+import { type Entry, evaluate, MANIFEST } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { link, createDependencies } = linking();
 
 const createNodes: CreateNodes = [
-    `**/${PRESETS}`,
-    inferring(Options, run, function* (matched, settings, context) {
+    '**/CMakePresets.json',
+    inferring(Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), run, function* (matched, { outputPath }, context) {
         const { workspaceRoot } = context;
         const fs = yield* FileSystem.FileSystem;
         const anchor = anchored(workspaceRoot);
         const trees = yield* Effect.filter(matched, (file) => fs.exists(join(workspaceRoot, posix.dirname(file), MANIFEST)), { concurrency: 'unbounded' });
         const pass = yield* caching<Entry, PlatformError.PlatformError | Cause.UnknownError>({
             name: 'cmake.hash',
-            modules: [import.meta.resolve('#/workspace')],
+            modules: [import.meta.resolve('#/workspace'), import.meta.resolve('#/file-api')],
             depth: 2,
-            extra: (entry) => Effect.map(Effect.provideService(watched(workspaceRoot, entry), FileSystem.FileSystem, fs), (replies) => [platform, ...entry.variables.map((name) => `${name}=${env[name] ?? ''}`), ...replies]),
+            extra: Effect.fnUntraced(
+                function* ({ tree, configures, variables }) {
+                    const replies = yield* Effect.forEach(configures, (preset) => Effect.catchNoSuchElement(findReply(workspaceRoot, tree, preset)));
+                    return [hashObject({ platform, replies, values: variables.map((variable) => env[variable]) })];
+                },
+                Effect.provideService(FileSystem.FileSystem, fs),
+            ),
         });
-        const [entries, failures] = yield* Effect.partition(trees, (file) => Effect.mapBoth(pass.recall(file, evaluated(workspaceRoot, file)), { onFailure: (error): [string, Error] => [file, error], onSuccess: (entry) => ({ file, entry }) }), { concurrency: 'unbounded' });
+        const [entries, failures] = yield* Effect.partition(trees, (file) => Effect.mapBoth(pass.recall(file, evaluate(workspaceRoot, file)), { onFailure: (error): [string, Error] => [file, error], onSuccess: (entry) => ({ file, entry }) }), { concurrency: 'unbounded' });
         yield* Effect.forEach(
             entries.flatMap(({ entry }) => entry.warnings),
             (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)),
             { discard: true },
         );
-        const results = entries.map(({ file, entry }) => [file, { projects: treeProjects(entry, settings, context, anchor) }] as const);
-        yield* link(workspaceRoot, Function.constant(entries.flatMap(({ entry }) => edges(entry))));
+        const results = entries.map(({ file, entry }) => [file, { projects: Record.getSomes(Record.fromIterableWith(entry.roots, (root) => [root, memberProject(entry, root, outputPath, context, anchor)] as const)) }] as const);
+        yield* link(workspaceRoot, Function.constant(entries.flatMap(({ entry }) => entry.edges)));
         return yield* Array.match(failures, { onEmpty: () => Effect.succeed(results), onNonEmpty: (errors) => Effect.fail(new AggregateCreateNodesError(errors, results)) });
     }),
 ];

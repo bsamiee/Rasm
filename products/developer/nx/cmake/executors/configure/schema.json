@@ -10,7 +10,7 @@
         "presets": {
             "type": "array",
             "minItems": 1,
-            "description": "Configure presets cmake --preset runs in turn",
+            "description": "Configure presets cmake --preset runs at once, each in its own build folder, a failed one stopping no other",
             "items": [
                 {
                     "type": "string"
@@ -23,7 +23,7 @@
         "graphed": {
             "type": "boolean",
             "enum": [true],
-            "description": "Fails where a configure lists a project the graph of the run lacks, as the run selected none of its tasks"
+            "description": "Fails where the project graph holds a project after the configures that the graph of the run lacks, as the run selected none of its tasks"
         },
         "__unparsed__": {
             "type": "array",
@@ -41,5 +41,5 @@
     "required": ["tree", "presets"],
     "additionalProperties": true,
     "title": "Configure",
-    "description": "Configures a CMake tree under each configure preset in turn with cmake --preset, which installs the packages the preset states, and records each tree with the File API queries whose reply the graph reads, words after -- reaching each cmake --preset"
+    "description": "Configures a CMake tree under each configure preset at once with cmake --preset, which installs the packages the preset states, and records each tree with the File API queries whose reply the graph reads, words after -- reaching each cmake --preset"
 }
