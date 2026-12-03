@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Xunit;
 
 namespace MsbuildAnalyzer.Tests;
@@ -42,17 +41,16 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     [InlineData("central/src/Core/Core.csproj", "central/")]
     [InlineData("layout/src/Api/Api.csproj", "layout/")]
     public void ReleaseFoldersHoldThePublishedAssemblyEveryReleaseWriteOutsideTheIntermediateFolderAndThePackageButNoDebugWrite(string project, string area) {
-        JsonElement release = analyzed.Node(project).Mode("Release");
-        string?[] published = release.Strings("published");
-        string?[] outputs = [.. release.Strings("outputs"), .. published];
+        Mode release = Assert.Single(analyzed.Node(project).Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal));
+        string[] outputs = [.. release.Outputs, .. release.Published];
         string[] built = [.. analyzed.Built.Where(file => file.StartsWith(area, StringComparison.Ordinal) && !file.Contains("/obj/", StringComparison.Ordinal))];
         string[] packed = [.. analyzed.Packed.Where(file => file.StartsWith(area, StringComparison.Ordinal) && file.EndsWith(".nupkg", StringComparison.Ordinal))];
 
-        Assert.Contains(built, file => file.EndsWith(".dll", StringComparison.Ordinal) && published.Any(folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
+        Assert.Contains(built, file => file.EndsWith(".dll", StringComparison.Ordinal) && release.Published.Any(folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
         Assert.Contains(analyzed.Debugged, file => file.StartsWith(area, StringComparison.Ordinal) && file.EndsWith(".dll", StringComparison.Ordinal));
         Assert.All(built, file => Assert.Contains(outputs, folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
         Assert.DoesNotContain(analyzed.Debugged, file => outputs.Any(folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
-        Assert.Equal(release.GetProperty("packed").GetString(), Path.GetDirectoryName(Assert.Single(packed))?.Replace('\\', '/'));
+        Assert.Equal(release.Packed, Path.GetDirectoryName(Assert.Single(packed))?.Replace('\\', '/'));
     }
 
     [Theory]
@@ -62,23 +60,23 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     public void RestoredFilesAreTheAssetsFileAndImportsRestoreWrote(string project, string area) =>
         Assert.Equal(
             analyzed.Restored.Where(file => file.StartsWith(area, StringComparison.Ordinal) && (file.EndsWith("/project.assets.json", StringComparison.Ordinal) || file.Contains(".nuget.g.", StringComparison.Ordinal))).Order(StringComparer.Ordinal),
-            analyzed.Node(project).Strings("restored"),
+            analyzed.Node(project).Restored,
             StringComparer.Ordinal);
 
     // --- [EVALUATION]
 
     [Fact]
     public void EveryTargetFrameworkAddsItsOwnFolders() =>
-        Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Strings("evaluated", "outputs"));
+        Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
 
     [Fact]
     public void UnpublishableProjectReportsNoPublishFolder() =>
-        Assert.Empty(analyzed.Node("apps/Private/Private.csproj").Mode("Release").Strings("published"));
+        Assert.Empty(Assert.Single(analyzed.Node("apps/Private/Private.csproj").Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).Published);
 
     [Fact]
     public void TestResultsSitUnderTheBuildOfATestingPlatformApplicationTheProjectOfAVsTestProjectAndTheArtifactsTestFolder() {
-        Assert.Equal(["tests/Platform/bin/Debug/net10.0/TestResults", "tests/Platform/bin/Release/net10.0/TestResults"], analyzed.Node("tests/Platform/Platform.csproj").Strings("results"));
-        Assert.Equal(["tests/VsTest/TestResults"], analyzed.Node("tests/VsTest/VsTest.csproj").Strings("results"));
-        Assert.Equal(["layout/artifacts/test/ApiTests"], analyzed.Node("layout/tests/ApiTests/ApiTests.csproj").Strings("results"));
+        Assert.Equal(["tests/Platform/bin/Debug/net10.0/TestResults", "tests/Platform/bin/Release/net10.0/TestResults"], analyzed.Node("tests/Platform/Platform.csproj").Results);
+        Assert.Equal(["tests/VsTest/TestResults"], analyzed.Node("tests/VsTest/VsTest.csproj").Results);
+        Assert.Equal(["layout/artifacts/test/ApiTests"], analyzed.Node("layout/tests/ApiTests/ApiTests.csproj").Results);
     }
 }

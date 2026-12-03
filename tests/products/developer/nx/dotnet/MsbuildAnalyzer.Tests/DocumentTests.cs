@@ -37,8 +37,10 @@ public sealed class DocumentTests(DocumentWorkspace analyzed) : IClassFixture<Do
     [InlineData("Later", "docs/Later/openapi/PublicApi.json", "docs/Later/openapi/PublicApi_*.json")]
     [InlineData("Unnamed", "docs/Unnamed/openapi/Unnamed.json", "docs/Unnamed/openapi/Unnamed_*.json")]
     public void BuildWritesTheDocumentAndItsNamedVariantsIntoTheDocumentsDirectoryInEveryConfiguration(string project, params string[] documents) {
-        Assert.Equal(documents, analyzed.Node($"docs/{project}/{project}.csproj").Strings("evaluated", "documents"));
-        Assert.Equal(documents, analyzed.Node($"docs/{project}/{project}.csproj").Mode("Release").Strings("documents"));
+        Node node = analyzed.Node($"docs/{project}/{project}.csproj");
+
+        Assert.Equal(documents, node.Evaluated.Documents);
+        Assert.Equal(documents, Assert.Single(node.Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).Documents);
     }
 
     [Theory]
@@ -48,7 +50,9 @@ public sealed class DocumentTests(DocumentWorkspace analyzed) : IClassFixture<Do
     [InlineData("Output")]
     [InlineData("Plain")]
     public void NoDocumentIsAnOutputWhereGenerationIsOffOrUndeclaredOrTheDirectoryIsOutsideTheWorkspaceOrAnotherOutput(string project) {
-        Assert.Empty(analyzed.Node($"docs/{project}/{project}.csproj").Strings("evaluated", "documents"));
-        Assert.Empty(analyzed.Node($"docs/{project}/{project}.csproj").Mode("Release").Strings("documents"));
+        Node node = analyzed.Node($"docs/{project}/{project}.csproj");
+
+        Assert.Empty(node.Evaluated.Documents);
+        Assert.Empty(Assert.Single(node.Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).Documents);
     }
 }

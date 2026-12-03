@@ -35,5 +35,5 @@ public sealed class TestDetectionTests(TestDetectionWorkspace analyzed) : IClass
     [InlineData("NoPlatformWithTestSdk", true)]
     [InlineData("OneFramework", true)]
     public void ProjectIsATestProjectByItsTestPropertiesElseItsTestPlatformPackages(string project, bool test) =>
-        Assert.Equal(test, analyzed.Node($"cases/{project}/{project}.csproj").GetProperty("test").GetBoolean());
+        Assert.Equal(test, analyzed.Node($"cases/{project}/{project}.csproj").Test);
 }

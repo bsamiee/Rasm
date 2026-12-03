@@ -51,67 +51,61 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     public void ReferencesNameTheFileDeclaringEach() =>
         Assert.Equal(
             [("graph/libs/Core", "graph/apps/App/App.csproj"), ("graph/libs/Shared", "graph/Directory.Build.props")],
-            analyzed.Node("graph/apps/App/App.csproj").GetProperty("references").EnumerateArray()
-                .Select(static reference => (reference.GetProperty("root").GetString(), reference.GetProperty("declared").GetString()))
+            analyzed.Node("graph/apps/App/App.csproj").References
+                .Select(static reference => (reference.Root, reference.Declared))
                 .Order());
 
     [Fact]
     public void LockedPackagesAreTheLockFileGraphOnceEachWithoutProjects() {
-        JsonElement node = analyzed.Node("locked/App/App.csproj");
+        Node node = analyzed.Node("locked/App/App.csproj");
 
         Assert.Equal(
             [
-                ((string?)"Serilog", (string?)"4.3.0", (string?)"sha512-serilog", false, ""),
+                ("Serilog", "4.3.0", "sha512-serilog", false, ""),
                 ("Serilog.Formatting", "1.0.0", "sha512-formatting", false, "Serilog"),
                 ("Serilog.Sinks.File", "7.0.0", "sha512-file", true, "Serilog,Serilog.Formatting"),
             ],
-            node.GetProperty("packages").EnumerateArray()
-                .Select(static package => (
-                    Id: package.GetProperty("id").GetString(),
-                    Version: package.GetProperty("version").GetString(),
-                    Hash: package.GetProperty("hash").GetString(),
-                    Direct: package.GetProperty("direct").GetBoolean(),
-                    Dependencies: string.Join(',', package.Strings("dependencies").Order(StringComparer.Ordinal))))
+            node.Packages
+                .Select(static package => (package.Id, package.Version, package.Hash, package.Direct, Dependencies: string.Join(',', package.Dependencies.Order(StringComparer.Ordinal))))
                 .OrderBy(static package => package.Id, StringComparer.Ordinal));
-        Assert.Equal(["locked/App/packages.lock.json"], node.Strings("locks"));
+        Assert.Equal(["locked/App/packages.lock.json"], node.Locks);
     }
 
     [Fact]
     public void LockFileIsTheOneNuGetLockFilePathNames() =>
-        Assert.Equal(["locked/Custom/locks/custom.json"], analyzed.Node("locked/Custom/Custom.csproj").Strings("locks"));
+        Assert.Equal(["locked/Custom/locks/custom.json"], analyzed.Node("locked/Custom/Custom.csproj").Locks);
 
     // --- [STATED]
 
     [Fact]
     public void TagsEnvironmentInputsAndPlatformsComeFromEveryFrameworkEvaluationAndImplicitDependenciesFromTheProject() {
-        JsonElement node = analyzed.Node("stated/Plugin/Plugin.csproj");
+        Node node = analyzed.Node("stated/Plugin/Plugin.csproj");
 
-        Assert.Equal(["host:rhino", "os:windows"], node.Strings("tags"));
-        Assert.Equal(["HOST_INSTALLER"], node.Strings("environment"));
-        Assert.Equal(["Host"], node.Strings("implicit"));
-        Assert.Equal(["Linux", "Windows", "macOS"], node.Strings("platforms"));
+        Assert.Equal(["host:rhino", "os:windows"], node.Tags);
+        Assert.Equal(["HOST_INSTALLER"], node.Environment);
+        Assert.Equal(["Host"], node.Implicit);
+        Assert.Equal(["Linux", "Windows", "macOS"], node.Platforms);
     }
 
     [Fact]
     public void ExternalFilesAreTheBuildInputsOutsideTheWorkspace() =>
-        Assert.Equal([typeof(ProjectFactsTests).Assembly.Location], analyzed.Node("stated/External/External.csproj").Strings("external"));
+        Assert.Equal([typeof(ProjectFactsTests).Assembly.Location], analyzed.Node("stated/External/External.csproj").External);
 
     [Fact]
     public void ReleaseNotesAreTheAnalyzerReleaseFilesOfTheProject() {
-        JsonElement releases = analyzed.Node("stated/Rules/Rules.csproj").GetProperty("releases");
-        Assert.Equal(("stated/Rules/AnalyzerReleases.Shipped.md", "stated/Rules/AnalyzerReleases.Unshipped.md"), (releases.GetProperty("shipped").GetString(), releases.GetProperty("unshipped").GetString()));
-        Assert.Equal(JsonValueKind.Null, analyzed.Node("stated/External/External.csproj").GetProperty("releases").ValueKind);
+        Assert.Equal(new Tracking("stated/Rules/AnalyzerReleases.Shipped.md", "stated/Rules/AnalyzerReleases.Unshipped.md"), analyzed.Node("stated/Rules/Rules.csproj").Releases);
+        Assert.Null(analyzed.Node("stated/External/External.csproj").Releases);
     }
 
     // --- [RELEASE]
 
     [Fact]
     public void PackablePackageIsNamedByItsPackageIdAndVersionedByItsOwnFile() {
-        JsonElement own = analyzed.Node("release/Own/Own.csproj");
-        JsonElement inherited = analyzed.Node("release/Inherited/Inherited.csproj");
+        Node own = analyzed.Node("release/Own/Own.csproj");
+        Node inherited = analyzed.Node("release/Inherited/Inherited.csproj");
 
-        Assert.Equal(("fixture-own", true, true), (own.GetProperty("name").GetString(), own.GetProperty("versioned").GetBoolean(), own.GetProperty("pushed").GetBoolean()));
-        Assert.Equal(("Inherited", false, true), (inherited.GetProperty("name").GetString(), inherited.GetProperty("versioned").GetBoolean(), inherited.GetProperty("pushed").GetBoolean()));
-        Assert.False(analyzed.Node("graph/libs/Core/Core.csproj").GetProperty("pushed").GetBoolean());
+        Assert.Equal(("fixture-own", true, true), (own.Name, own.Versioned, own.Pushed));
+        Assert.Equal(("Inherited", false, true), (inherited.Name, inherited.Versioned, inherited.Pushed));
+        Assert.False(analyzed.Node("graph/libs/Core/Core.csproj").Pushed);
     }
 }

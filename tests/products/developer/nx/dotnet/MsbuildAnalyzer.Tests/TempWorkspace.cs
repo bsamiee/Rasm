@@ -37,7 +37,7 @@ public sealed class TempWorkspace : IDisposable {
 
     // --- [ANALYSIS]
 
-    public JsonElement Analyze(params ReadOnlySpan<string> files) => JsonElement.Parse(Run(string.Join('\n', files), root.FullName));
+    internal Report Analyze(params ReadOnlySpan<string> files) => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(Run(string.Join('\n', files), root.FullName), Program.Json));
 
     public static string Run(string input, params ReadOnlySpan<string> arguments) =>
         Launched(Path.GetTempPath(), input, [Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll"), .. arguments]);
@@ -74,7 +74,7 @@ public sealed class TempWorkspace : IDisposable {
 }
 
 public abstract class Analyzed : IDisposable {
-    private readonly Lazy<JsonElement> report;
+    private readonly Lazy<Report> report;
 
     protected Analyzed(params ReadOnlySpan<(string Path, string Text)> files) {
         foreach ((string path, string text) in files) Workspace.Write(path, text);
@@ -84,12 +84,12 @@ public abstract class Analyzed : IDisposable {
 
     protected TempWorkspace Workspace { get; } = new();
 
-    public JsonElement Report => report.Value;
+    internal Report Report => report.Value;
 
-    public JsonElement Node(string file) =>
-        Report.GetProperty("nodes").EnumerateArray().Where(node => node.GetProperty("file").ValueEquals(file)).ToArray() is [var node]
+    internal Node Node(string file) =>
+        Report.Nodes.Where(node => node.File.Equals(file, StringComparison.Ordinal)).ToArray() is [var node]
             ? node
-            : throw FailException.ForFailure($"{file} is not one node of the report, whose failures are {Report.GetProperty("failures")}");
+            : throw FailException.ForFailure($"{file} is not one node of the report, whose failures are {string.Join('\n', Report.Failures)}");
 
     public void Dispose() {
         Dispose(disposing: true);
@@ -98,17 +98,5 @@ public abstract class Analyzed : IDisposable {
 
     protected virtual void Dispose(bool disposing) {
         if (disposing) Workspace.Dispose();
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Reported {
-    extension(JsonElement element) {
-        public string?[] Strings(params ReadOnlySpan<string> path) =>
-            [.. path.ToArray().Aggregate(element, static (held, name) => held.GetProperty(name)).EnumerateArray().Select(static item => item.GetString())];
-
-        public JsonElement Mode(string configuration) =>
-            Assert.Single(element.GetProperty("declared").EnumerateArray(), mode => mode.GetProperty("configuration").ValueEquals(configuration));
     }
 }

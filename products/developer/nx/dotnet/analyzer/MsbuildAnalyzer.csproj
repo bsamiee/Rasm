@@ -43,6 +43,10 @@
         <SourceChecksum Include="$(MSBuildProjectFile);@(Compile);$([MSBuild]::ValueOrDefault('$(NuGetLockFilePath)', 'packages.lock.json'))" />
     </ItemGroup>
 
+    <ItemGroup Label="Test Access">
+        <InternalsVisibleTo Include="MsbuildAnalyzer.Tests" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="PublishSourceChecksums" AfterTargets="ComputeFilesToPublish">

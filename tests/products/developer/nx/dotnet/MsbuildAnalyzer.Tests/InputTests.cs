@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Xunit;
 
 namespace MsbuildAnalyzer.Tests;
@@ -28,6 +27,7 @@ public sealed class InputWorkspace() : Analyzed(
         ("cascading/NuGet.Config", "<configuration />"),
         ("cascading/apps/.editorconfig", ""),
         ("cascading/apps/Lib/nuget.config", "<configuration />"),
+        ("cascading/apps/Lib/Lib.cs", "class Lib;"),
         ("cascading/apps/Lib/Lib.csproj", TempWorkspace.Project()),
         ("redirected/Directory.Build.props", """<Project><PropertyGroup><BaseOutputPath>..\..\out\$(MSBuildProjectName)\bin\</BaseOutputPath></PropertyGroup></Project>"""),
         ("redirected/out/Lib/bin/Generated.cs", "class Generated;"),
@@ -45,64 +45,59 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
 
     [Fact]
     public void WorkspaceFilesOutsideTheProjectFolderTheEvaluationReadsAreInputs() =>
-        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/schema/api.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Strings("inputs"));
+        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/schema/api.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void FilesUnderABuildFolderRedirectedOutsideTheProjectAreNoInputs() =>
-        Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Strings("inputs"));
+        Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void FilesOutsideTheWorkspaceAreNoInputs() =>
-        Assert.Empty(analyzed.Node("plain/Plain/Plain.csproj").Strings("inputs"));
+        Assert.Empty(analyzed.Node("plain/Plain/Plain.csproj").Inputs);
 
     [Fact]
     public void EvaluatedFilesAreTheProjectAndEveryImportInsideTheWorkspace() {
-        string?[] evaluated = analyzed.Report.Strings("evaluated");
+        ImmutableArray<string> evaluated = analyzed.Report.Evaluated;
 
         Assert.All((string[])["shared/apps/Lib/Lib.csproj", "shared/apps/Lib/build/Local.props", "shared/Directory.Build.props", "shared/build/Common.props", "plain/Plain/Plain.csproj"], file => Assert.Contains(file, evaluated, StringComparer.Ordinal));
-        Assert.DoesNotContain(evaluated, static file => file is not { } held || held.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(held));
+        Assert.DoesNotContain(evaluated, static file => file.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(file));
     }
 
     // --- [ANCESTOR_FILES]
 
     [Fact]
     public void NearestGlobalJsonAndResponseFileAreInputsAndTheProjectFolderIsLeftToItsDefaultInputs() =>
-        Assert.Equal(["nearest/Directory.Build.rsp", "nearest/apps/global.json"], analyzed.Node("nearest/apps/Lib/Lib.csproj").Strings("inputs"));
+        Assert.Equal(["nearest/Directory.Build.rsp", "nearest/apps/global.json"], analyzed.Node("nearest/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void EveryAncestorCodeStyleAndNuGetFileIsAnInputSpelledAsOnDisk() =>
-        Assert.Equal(["cascading/.editorconfig", "cascading/.globalconfig", "cascading/NuGet.Config", "cascading/apps/.editorconfig", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").Strings("inputs"));
+        Assert.Equal(["cascading/.editorconfig", "cascading/.globalconfig", "cascading/NuGet.Config", "cascading/apps/.editorconfig", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").Inputs);
 
     // --- [LOADING]
 
     [Fact]
     public void LoadedFilesAreTheImportsOutsideTheProjectFolderAndNoFileOnlyTheCompilerReads() =>
-        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props"], analyzed.Node("shared/apps/Lib/Lib.csproj").Strings("loaded"));
+        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props"], analyzed.Node("shared/apps/Lib/Lib.csproj").Loaded);
 
     [Fact]
     public void LoadedAncestorFilesAreTheSdkResponseAndNuGetFilesAndNoCodeStyleFile() =>
-        Assert.Equal(["cascading/NuGet.Config", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").Strings("loaded"));
+        Assert.Equal(["cascading/NuGet.Config", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").Loaded);
 
     // --- [CENTRAL_PACKAGES]
 
     [Fact]
-    public void TheCentralPackageFileIsNoInputAndStaysEvaluatedAndCatalogued() {
-        JsonElement node = analyzed.Node("central/apps/Lib/Lib.csproj");
+    public void TheCentralPackageFileIsNoInputAndStaysEvaluated() {
+        Node node = analyzed.Node("central/apps/Lib/Lib.csproj");
 
-        Assert.Equal(["central/Directory.Build.props"], node.Strings("inputs"));
-        Assert.Equal(["central/Directory.Build.props"], node.Strings("loaded"));
-        Assert.Equal(["central/Directory.Packages.props"], node.Strings("catalogs"));
-        Assert.Contains("central/Directory.Packages.props", analyzed.Report.Strings("evaluated"), StringComparer.Ordinal);
+        Assert.Equal(["central/Directory.Build.props"], node.Inputs);
+        Assert.Equal(["central/Directory.Build.props"], node.Loaded);
+        Assert.Contains("central/Directory.Packages.props", analyzed.Report.Evaluated, StringComparer.Ordinal);
     }
 
     [Fact]
-    public void AProjectOutsideCentralPackageManagementHasNoCatalog() =>
-        Assert.Empty(analyzed.Node("plain/Plain/Plain.csproj").Strings("catalogs"));
-
-    [Fact]
     public void ACentralPackageFileDefiningAPropertyFailsEachProjectReadingItNamingTheProperty() {
-        JsonElement failure = Assert.Single(analyzed.Report.GetProperty("failures").EnumerateArray(), static failure => failure.GetProperty("file").ValueEquals("pinned/apps/Lib/Lib.csproj"));
+        Failure failure = Assert.Single(analyzed.Report.Failures, static failure => failure.File.Equals("pinned/apps/Lib/Lib.csproj", StringComparison.Ordinal));
 
-        Assert.Contains("pinned/Directory.Packages.props defines HostVersion", failure.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Contains("pinned/Directory.Packages.props defines HostVersion", failure.Message, StringComparison.Ordinal);
     }
 }

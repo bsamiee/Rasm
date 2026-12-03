@@ -16,7 +16,7 @@ internal static class Program {
     private const string PropertyTracking = "MsBuildLogPropertyTracking";
     private const int EnvironmentVariableRead = 1 << 2;
     private const int UninitializedPropertyRead = 1 << 3;
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
 
     public static int Main(string[] args) =>
         (args switch {
