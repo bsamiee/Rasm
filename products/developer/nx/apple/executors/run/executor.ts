@@ -28,12 +28,11 @@ class Run extends Schema.Opaque<Run>()(
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Files the configuration writes, which the target's outputs name through {options.outputs.<n>}" }),
     }).annotate({ title: 'Run', description: "Runs swift and xcodebuild invocations in order with Nx's per-task environment removed and git status.branch off after the caller's GIT_CONFIG_<n> entries, stopping at the first failure" }),
 ) {}
+const Products = Schema.Array(Schema.Struct({ buildSettings: Schema.Struct({ PRODUCT_TYPE: Schema.String, SKIP_INSTALL: Schema.optionalKey(Schema.String), TARGET_BUILD_DIR: Schema.String, FULL_PRODUCT_NAME: Schema.String, INSTALL_PATH: Schema.String }) })).pipe(Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const configured = Config.map(Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0), (count) => ({ GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false' }));
-
-const Products = Schema.Array(Schema.Struct({ buildSettings: Schema.Struct({ PRODUCT_TYPE: Schema.String, SKIP_INSTALL: Schema.optionalKey(Schema.String), TARGET_BUILD_DIR: Schema.String, FULL_PRODUCT_NAME: Schema.String, INSTALL_PATH: Schema.String }) })).pipe(Schema.fromJsonString);
 
 const commands = Effect.fnUntraced(function* ({ runs, applications = [], results = [], built, symbols, dryRun: dry = false, __unparsed__: words = [] }: Run, root: string) {
     const [fs, stated] = yield* Effect.all([FileSystem.FileSystem, configured]);
