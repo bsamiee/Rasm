@@ -9,7 +9,7 @@ const Release = Schema.Struct({ version: Schema.SemVerFromString, yanked: Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const indexed = Effect.fnUntraced(function* (name: string, { registry, cwd }: { readonly registry?: string | undefined; readonly cwd: string }) {
+const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd }: { readonly registry?: string | undefined; readonly cwd: string }) {
     const index = registry === undefined ? 'sparse+https://index.crates.io/' : yield* Effect.flatMap(spawned(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd }), Schema.decodeEffect(Index));
     const lower = name.toLowerCase();
     const shard = lower.length < 4 ? [lower.length, ...(lower.length === 3 ? [lower.slice(0, 1)] : [])] : [lower.slice(0, 2), lower.slice(2, 4)];
@@ -21,4 +21,4 @@ const indexed = Effect.fnUntraced(function* (name: string, { registry, cwd }: { 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { indexed };
+export { readReleases };

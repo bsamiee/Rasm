@@ -18,8 +18,8 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Located = Schema.Struct({ cwd: Schema.String });
-const Cleaned = execute.options.mapFields(Struct.pick(['targets']));
+const RunOptions = Schema.Struct({ cwd: Schema.String });
+const CleanOptions = execute.options.mapFields(Struct.pick(['targets']));
 const cleaner = `${nx.name}:clean`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,7 +59,7 @@ export default createConformanceRule({
                 declared
                     .filter(({ configuration }) => configuration.executor === cleaner)
                     .flatMap(({ node, configuration }) =>
-                        Option.toArray(Schema.decodeUnknownOption(Cleaned)(configuration.options))
+                        Option.toArray(Schema.decodeUnknownOption(CleanOptions)(configuration.options))
                             .flatMap(({ targets }) => targets)
                             .map((target) => createTaskId(node.name, target, undefined)),
                     ),
@@ -137,7 +137,7 @@ export default createConformanceRule({
                         .map((fileset) => ({ sourceProject: node.name, message: `${id} hashes ${fileset} outside the workspace, which matches no file Nx hashes, move it inside` })),
                 ),
                 ...configured.flatMap(({ node, configuration, label, options }) =>
-                    Option.toArray(Schema.decodeUnknownOption(Located)({ ...configuration.options, ...options }))
+                    Option.toArray(Schema.decodeUnknownOption(RunOptions)({ ...configuration.options, ...options }))
                         .map((located) => resolveNxTokensInOptions(located, node.data, `${label}.cwd`).cwd)
                         .filter(outside)
                         .map((cwd) => ({ sourceProject: node.name, message: `${label} runs in ${cwd} outside the workspace, which no other runner holds, run it inside` })),

@@ -2,12 +2,12 @@ import { posix } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
 import { run } from '@rasm/nx/runtime';
-import { relocked } from '@rasm/nx/versioning';
+import { updateLockFiles } from '@rasm/nx/versioning';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { VersionActions } from 'nx/release';
 import plugin from '#/package.json' with { type: 'json' };
-import { indexed } from '#/registry';
+import { readReleases } from '#/registry';
 import { MANIFEST, Manifest } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,13 +29,13 @@ const read = Effect.fnUntraced(function* (tree: Tree, file: string, root: string
     return { file, text, raw, crate, shared: workspace?.package?.version, catalog: rows(['workspace'], workspace ?? {}), required: [...rows([], tables), ...Record.collect(target ?? {}, (platform, kinds) => rows(['target', platform], kinds)).flat()] };
 });
 
-const assigned = (value: Record<string, unknown>, [key, ...rest]: readonly string[], next: unknown): Record<string, unknown> =>
-    key === undefined ? value : { ...value, [key]: rest.length === 0 ? next : assigned(Record.get(value, key).pipe(Option.filter(Predicate.isObject), Option.getOrElse(Record.empty)), rest, next) };
+const setField = (value: Record<string, unknown>, [key, ...rest]: readonly string[], next: unknown): Record<string, unknown> =>
+    key === undefined ? value : { ...value, [key]: rest.length === 0 ? next : setField(Record.get(value, key).pipe(Option.filter(Predicate.isObject), Option.getOrElse(Record.empty)), rest, next) };
 
-const patched = (tree: Tree, edits: readonly { readonly file: string; readonly text: string; readonly raw: Readonly<Record<string, unknown>>; readonly field: readonly string[]; readonly value: string }[]) =>
+const patchManifests = (tree: Tree, edits: readonly { readonly file: string; readonly text: string; readonly raw: Readonly<Record<string, unknown>>; readonly field: readonly string[]; readonly value: string }[]) =>
     Record.collect(Array.groupBy(edits, Struct.get('file')), (file, group) => {
         const { text, raw } = Array.headNonEmpty(group);
-        const value = group.reduce((held, edit) => assigned(held, edit.field, edit.value), raw);
+        const value = group.reduce((held, edit) => setField(held, edit.field, edit.value), raw);
         tree.write(file, patch(text, value));
         return `Updated ${group.length} fields in ${file}`;
     });
@@ -83,7 +83,7 @@ class CargoVersionActions extends VersionActions {
         return run(
             Effect.gen({ self: this }, function* () {
                 const { name, registry } = yield* this.#read(tree);
-                const releases = yield* indexed(yield* Effect.fromNullishOr(name), { registry, cwd: tree.root });
+                const releases = yield* readReleases(yield* Effect.fromNullishOr(name), { registry, cwd: tree.root });
                 return Option.getOrNull(
                     Option.map(
                         Array.findFirst(releases, ({ yanked }) => !yanked),
@@ -108,16 +108,16 @@ class CargoVersionActions extends VersionActions {
     }
 
     updateProjectVersion(tree: Tree, value: string) {
-        const written = ({ manifestPath }: VersionActions['manifestsToUpdate'][number]) =>
+        const update = ({ manifestPath }: VersionActions['manifestsToUpdate'][number]) =>
             Effect.map(this.#read(tree, manifestPath), ({ version, catalog }) => {
                 const own = catalog.filter(({ root, current }) => current !== undefined && root === this.projectGraphNode.data.root);
-                patched(
+                patchManifests(
                     tree,
                     [version, ...own].map((row) => ({ ...row, value })),
                 );
                 return `New version ${value} written to ${version.file}`;
             });
-        return run(Effect.forEach(this.manifestsToUpdate, written));
+        return run(Effect.forEach(this.manifestsToUpdate, update));
     }
 
     updateProjectDependencies(tree: Tree, { nodes }: ProjectGraph, dependenciesToUpdate: Record<string, string>) {
@@ -126,7 +126,7 @@ class CargoVersionActions extends VersionActions {
                 const versions = new Map(Record.collect(dependenciesToUpdate, (project, value) => [nodes[project]?.data.root, value]));
                 const manifests = yield* Effect.forEach(this.manifestsToUpdate, ({ manifestPath }) => this.#read(tree, manifestPath));
                 const rows = manifests.flatMap(Struct.get('required')).filter(({ current }) => current !== undefined);
-                return patched(
+                return patchManifests(
                     tree,
                     rows.flatMap((row) => Array.fromNullishOr(versions.get(row.root)).map((value) => ({ ...row, value }))),
                 );
@@ -135,7 +135,7 @@ class CargoVersionActions extends VersionActions {
     }
 }
 
-const afterAllProjectsVersioned = relocked(`${plugin.name}/release/version-actions`, ['cargo', 'update', '--workspace']);
+const afterAllProjectsVersioned = updateLockFiles(`${plugin.name}/release/version-actions`, ['cargo', 'update', '--workspace']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -10,7 +10,7 @@ import { FILES, xcodeContainers, xcodePart } from '#/xcode-project';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const produced = (projects: Readonly<Record<string, ProjectConfiguration>>, buildFiles: readonly { readonly source: string; readonly at: string }[]) => {
+const findProducers = (projects: Readonly<Record<string, ProjectConfiguration>>, buildFiles: readonly { readonly source: string; readonly at: string }[]) => {
     const declared = Record.collect(projects, (name, data) =>
         Record.collect(
             Record.filter(data.targets ?? {}, ({ outputs }) => outputs !== undefined),
@@ -65,7 +65,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, Schema
     const [named, conflicts] = Array.partition(Record.toEntries(Array.groupBy(parts, Struct.get('root'))), (group) => (group[1].every(({ name }) => name === group[1][0].name) ? Result.succeed(group) : Result.fail(group)));
     failures.push(...conflicts.map(([root, [first, ...rest]]): [string, Error] => [first.file, new Cause.UnknownError(root, `${root} holds projects named ${[first, ...rest].map(({ name }) => name).join(' and ')}`)]));
     const buildFiles = containers.flatMap(({ root, buildFiles: built }) => built.map((at) => ({ source: root, at })));
-    yield* link((context) => (buildFiles.length === 0 ? packages.edges : [...packages.edges, ...produced(context.projects, buildFiles)]));
+    yield* link((context) => (buildFiles.length === 0 ? packages.edges : [...packages.edges, ...findProducers(context.projects, buildFiles)]));
     return named.map(assemble);
 });
 

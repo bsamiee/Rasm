@@ -29,7 +29,7 @@ const BUILDER = 'mise deps install nx-apple';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String), files: Schema.Record(Schema.String, Schema.String) }));
-class Analyzed extends Schema.Struct({
+class Report extends Schema.Struct({
     containers: Schema.Array(
         Schema.Struct({
             path: Schema.String,
@@ -51,7 +51,7 @@ class Analyzed extends Schema.Struct({
         }),
     ),
     failures: Schema.Record(Schema.String, Schema.String),
-}).pipe(Schema.fromJsonString, Schema.Opaque<Analyzed>()) {}
+}).pipe(Schema.fromJsonString, Schema.Opaque<Report>()) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,45 +66,45 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, failures, 
     const [fs, xcconfig] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('XCODE_XCCONFIG_FILE'))]);
     const legacy = files.filter((file) => basename(file) === 'project.pbxproj' && !files.includes(join(dirname(file), 'project.xcproj')));
     const containers = files.filter((file) => basename(file) === 'project.xcproj' || (basename(file) !== 'project.pbxproj' && isPackage(dirname(dirname(file))))).toSorted();
-    const { recall } = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly report: Analyzed }>({ name: 'containers', modules: ['#/xcode-project'], extra: () => Effect.succeed(manifests), keep: ({ report }) => Record.isEmptyRecord(report.failures) });
+    const { recall } = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly report: Report }>({ name: 'containers', modules: ['#/xcode-project'], extra: () => Effect.succeed(manifests), keep: ({ report }) => Record.isEmptyRecord(report.failures) });
     const analyze = Effect.gen(function* () {
         const xcodebuild = Effect.flatMap(Effect.fromOption(developer), (path) => fs.access(join(path, 'usr', 'bin', 'xcodebuild')));
         yield* Effect.mapError(xcodebuild, () => new Cause.NoSuchElementError('xcodebuild is absent on this host'));
         const binary = yield* analyzer;
         const stamp = relative(workspaceRoot, `${binary}.hash`);
-        const stamped = fs.readFileString(`${binary}.hash`).pipe(
+        const readStamp = fs.readFileString(`${binary}.hash`).pipe(
             Effect.flatMap(Schema.decodeEffect(Stamp)),
             Effect.orElseSucceed(() => ({ sources: [], files: { [stamp]: '' } })),
         );
-        const { sources, files: hashes } = within(stamp) ? yield* stamped : { sources: [], files: {} };
+        const { sources, files: hashes } = within(stamp) ? yield* readStamp : { sources: [], files: {} };
         const changed = Array.union(yield* globbed(workspaceRoot, sources), Record.keys(hashes)).filter((file) => hashes[file] !== hashFile(join(workspaceRoot, file)));
         yield* Effect.when(new Cause.UnknownError(changed, `the ${CORE} core predates ${changed.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(changed.length > 0));
-        const analyzed = spawned([binary, 'analyze', ...containers], { cwd: workspaceRoot }).pipe(
-            Effect.flatMap(Schema.decodeEffect(Analyzed)),
+        const analysis = spawned([binary, 'analyze', ...containers], { cwd: workspaceRoot }).pipe(
+            Effect.flatMap(Schema.decodeEffect(Report)),
             Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
             Effect.map((report) => ({ report, sources: [FILES, '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}'], installed: [binary] })),
         );
-        return (yield* recall(FILES, analyzed)).report;
+        return (yield* recall(FILES, analysis)).report;
     });
-    const warned = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) =>
+    const report = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) =>
         Effect.sync(() => {
             emitPluginWorkerLog('warn', `No Xcode target is inferred from ${containers.join(', ')}: ${message}`);
-            return Analyzed.make({ containers: [], failures: {} });
+            return Report.make({ containers: [], failures: {} });
         }),
     );
-    const reports = (yield* forEach(Array.take(containers, 1), () => warned)).map(([, report]) => report);
+    const reports = (yield* forEach(Array.take(containers, 1), () => report)).map(([, each]) => each);
     const marker = (path: string) => containers.find((file) => dirname(file) === path) ?? path;
-    failures.push(...reports.flatMap((report) => Record.collect(report.failures, (path, reason): [string, Error] => [marker(path), new Cause.UnknownError(path, reason)])), ...legacy.map((file): [string, Error] => [file, new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)]));
-    const analyzed = reports.flatMap((report) => report.containers);
+    failures.push(...reports.flatMap((each) => Record.collect(each.failures, (path, reason): [string, Error] => [marker(path), new Cause.UnknownError(path, reason)])), ...legacy.map((file): [string, Error] => [file, new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)]));
+    const found = reports.flatMap((each) => each.containers);
     const building = (path: string) => {
-        const workspaces = analyzed.filter((container) => extname(container.path) === '.xcworkspace' && container.projects.includes(path));
+        const workspaces = found.filter((container) => extname(container.path) === '.xcworkspace' && container.projects.includes(path));
         return Predicate.isTupleOf(workspaces, 1) ? workspaces[0].path : path;
     };
-    return analyzed.map((container) => {
+    return found.map((container) => {
         const { path, schemes } = container;
         const listing = extname(path) === '.xcworkspace';
         const packaging = Array.dedupe(schemes.filter((scheme) => listing && scheme.containers.some(isPackage)).map(Struct.get('name')));
-        const held = analyzed.filter((other) => building(other.path) === path).flatMap(Struct.get('schemes'));
+        const held = found.filter((other) => building(other.path) === path).flatMap(Struct.get('schemes'));
         return {
             ...container,
             inputs: [...container.inputs, ...Option.toArray(xcconfig).map((at) => relative(workspaceRoot, at))],
@@ -154,7 +154,7 @@ const xcodePart = (workspaceRoot: string, container: Container, { packageAt, inp
         .map((row) => ({ ...row, bundle: [row.scheme, ...row.plan], run: invoke('test', row.scheme, ...destination, ...row.plan.flatMap((plan) => ['-testPlan', plan])) }));
     const [defaults, others] = Array.partition(tests, (row) => (row.default ? Result.succeed(row) : Result.fail(row)));
     const plans = Array.groupBy(others, ({ plan }) => plan.join('').toLowerCase());
-    const tested = (rows: typeof tests, added: readonly string[] = [], ...variant: readonly string[]) => ({
+    const configureTests = (rows: typeof tests, added: readonly string[] = [], ...variant: readonly string[]) => ({
         runs: rows.map(({ run }) => [...run, ...added]),
         ...(outputPath !== undefined && { results: rows.map(({ bundle }) => join(outputPath, `${[...bundle, ...variant].join('-')}.xcresult`)) }),
     });
@@ -212,9 +212,9 @@ const xcodePart = (workspaceRoot: string, container: Container, { packageAt, inp
             'test--xcodebuild': {
                 ...ran,
                 dependsOn: ['build--xcodebuild'],
-                options: tested(defaults),
+                options: configureTests(defaults),
                 ...results(defaults.length),
-                configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), tested(defaults, added, variant)]), ...Record.map(plans, () => ({ runs: [], results: [] })) },
+                configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), configureTests(defaults, added, variant)]), ...Record.map(plans, () => ({ runs: [], results: [] })) },
                 ...launched,
                 metadata: {
                     description: `Tests the default test plan of each shared scheme with xcodebuild, or the scheme's own testables where it references no plan, each run first removing the result bundle an earlier run or cache restore left at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, then writing its own there, ${Record.collect(SANITIZERS, (variant, added) => `under configuration ${variant} adding ${added.join(' ')}`).join(', ')}, and runs nothing under the configuration of another plan's name, which test--xcodebuild-plans runs`,
@@ -229,7 +229,7 @@ const xcodePart = (workspaceRoot: string, container: Container, { packageAt, inp
                     inputs: read,
                     options: { runs: [] },
                     ...results(Math.max(...Record.values(plans).map((rows) => rows.length))),
-                    configurations: Record.map(plans, (rows) => tested(rows)),
+                    configurations: Record.map(plans, (rows) => configureTests(rows)),
                     metadata: {
                         description:
                             "Tests each test plan a shared scheme references beside its default one with xcodebuild -testPlan, under the configuration of the plan's name in lowercase and never cached, as performance plans measure this Mac alone, writing <outputPath>/<scheme>-<plan>.xcresult, and runs nothing with no configuration",

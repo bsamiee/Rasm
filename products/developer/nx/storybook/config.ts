@@ -15,9 +15,9 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const braced = (glob: string): string => {
+const expandGroups = (glob: string): string => {
     const flat = glob.replaceAll(/@\((?<choices>[^()]*)\)/gu, (_group, choices: string) => `{${choices.replaceAll('|', ',')}}`);
-    return flat === glob ? glob : braced(flat);
+    return flat === glob ? glob : expandGroups(flat);
 };
 
 const read = Effect.fnUntraced(function* ({ workspaceRoot, load }: Workspace, file: string) {
@@ -31,7 +31,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, load }: Workspace, fi
     return {
         packages: Array.dedupe([...framed, ...reached]),
         linked,
-        globs: Array.dedupe([...stories.map(({ directory, files }) => posix.join(directory, braced(files))).filter(inside('.')), ...Array.getSomes(statics).map(normalizePath).filter(within).map(escapeGlob)]),
+        globs: Array.dedupe([...stories.map(({ directory, files }) => posix.join(directory, expandGroups(files))).filter(inside('.')), ...Array.getSomes(statics).map(normalizePath).filter(within).map(escapeGlob)]),
         loaded,
         ...(statics.every(Option.isSome) ? { sources: loaded, installed: Array.dedupe([...tools, ...installed]) } : { sources: [] }),
     };

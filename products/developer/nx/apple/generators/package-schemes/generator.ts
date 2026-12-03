@@ -7,16 +7,16 @@ import { Xml } from 'effect/encoding';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Located = Schema.TemplateLiteralParser(['container:', Schema.String]);
-const Dumped = Schema.fromJsonString(Schema.Struct({ targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String })) }));
-const Built = Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: Located }) }));
-const Planned = Schema.Struct({ attributes: Schema.Struct({ reference: Located, default: Schema.optionalKey(Schema.String) }) });
+const ContainerPath = Schema.TemplateLiteralParser(['container:', Schema.String]);
+const PackageDump = Schema.fromJsonString(Schema.Struct({ targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String })) }));
+const BuildableReferences = Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) }));
+const TestPlanReference = Schema.Struct({ attributes: Schema.Struct({ reference: ContainerPath, default: Schema.optionalKey(Schema.String) }) });
 const Plan = Schema.Struct({ testTargets: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
-const Tested = Schema.Struct({ target: Schema.Struct({ containerPath: Located, name: Schema.String }) });
+const TestTarget = Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dump = (cwd: string) => (folder: string) => Effect.flatMap(spawned(['swift', 'package', '--package-path', folder, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd }), Schema.decodeEffect(Dumped));
+const dump = (cwd: string) => (folder: string) => Effect.flatMap(spawned(['swift', 'package', '--package-path', folder, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd }), Schema.decodeEffect(PackageDump));
 
 const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof dump>, file: string) {
     const base = join(file, '..', '..', '..', '..');
@@ -24,7 +24,7 @@ const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof 
     const events = yield* Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect);
     const select = (...path: readonly string[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(['Scheme', ...path])), Stream.runCollect);
     const entries = yield* select('BuildAction', 'BuildActionEntries', 'BuildActionEntry');
-    const built = Schema.decodeUnknownOption(Built)(yield* select('BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
+    const built = Schema.decodeUnknownOption(BuildableReferences)(yield* select('BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
     const members = Array.zipWith(entries, Option.getOrElse(built, Array.empty), (entry, { attributes: { BlueprintIdentifier: name, ReferencedContainer: container } }) => ({ entry, id: join(base, container[1], name), container: container.join(''), folder: join(base, container[1]) }));
     if (members.length === 0 || members.length !== entries.length || !members.every(({ folder }) => tree.exists(join(folder, 'Package.swift')))) {
         return [];
@@ -42,10 +42,10 @@ const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof 
     const line: Xml.Text = { _tag: 'Text', text: '\n' };
     const schemed = [...events.slice(0, start), ...restated, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
     const planned = yield* select('TestAction', 'TestPlans', 'TestPlanReference');
-    const located = Array.filterMap(planned, (reference) => Schema.decodeUnknownResult(Planned)(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
+    const located = Array.filterMap(planned, (reference) => Schema.decodeUnknownResult(TestPlanReference)(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
     const read = yield* Effect.forEach(located, ({ at }) => Schema.decodeEffect(Plan)(readJson<typeof Plan.Encoded>(tree, at)));
     const plans = Array.zipWith(located, read, ({ at, primary }, { testTargets }) => {
-        const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(Schema.decodeUnknownOption(Tested)(entry))?.target }));
+        const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(Schema.decodeUnknownOption(TestTarget)(entry))?.target }));
         return { at, primary, rows: owned.map(({ entry, tested }) => ({ entry, id: tested && join(base, tested.containerPath[1], tested.name) })) };
     });
     const claimed = new Set(plans.flatMap(({ primary, rows }) => (primary ? [] : rows.map(Struct.get('id')))));

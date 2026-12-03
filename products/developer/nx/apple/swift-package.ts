@@ -11,18 +11,18 @@ import type { Container } from '#/xcode-project';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Listed = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const Published = Schema.fromJsonString(Schema.Struct({ files: Listed }));
-const Printed = Schema.Struct({
+const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
+const SwiftPackage = Schema.Struct({
     described: Schema.Struct({
         name: Schema.String,
         dependencies: Schema.Array(Schema.Struct({ url: Schema.optionalKey(Schema.String), requirement: Schema.optionalKey(Schema.Struct({ range: Schema.Struct({ lower_bound: Schema.SemVerFromString, upper_bound: Schema.SemVerFromString }).pipe(Schema.Array, Schema.optionalKey) })) })),
-        targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, path: Schema.String, target_dependencies: Listed, product_dependencies: Listed, resources: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey) })),
+        targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, path: Schema.String, target_dependencies: Strings, product_dependencies: Strings, resources: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey) })),
         products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
     }).pipe(Schema.fromJsonString),
     dumped: Schema.Struct({
         dependencies: Schema.Array(Schema.Struct({ fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) })),
-        targets: Schema.Array(Schema.Struct({ name: Schema.String, exclude: Listed, dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })) })),
+        targets: Schema.Array(Schema.Struct({ name: Schema.String, exclude: Strings, dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })) })),
     }).pipe(Schema.fromJsonString),
     debug: Schema.String,
     release: Schema.String,
@@ -30,7 +30,7 @@ const Printed = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const describe = (file: string, { described, dumped, ...bins }: typeof Printed.Type, published: readonly string[], bundled: readonly string[], builder: Container | undefined) => {
+const describe = (file: string, { described, dumped, ...bins }: typeof SwiftPackage.Type, published: readonly string[], bundled: readonly string[], builder: Container | undefined) => {
     const folder = dirname(file);
     const { name, root } = builder ?? { name: described.name, root: folder };
     const stated = new Map(dumped.targets.map((target) => [target.name, target] as const));
@@ -61,7 +61,7 @@ const describe = (file: string, { described, dumped, ...bins }: typeof Printed.T
     return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, products: described.products, published, targets, requirements, locals, inputs };
 };
 
-const provided = ({ products, targets }: ReturnType<typeof describe>, names: readonly string[]) => {
+const findProductTargets = ({ products, targets }: ReturnType<typeof describe>, names: readonly string[]) => {
     const listed = products.filter(({ name }) => names.includes(name));
     return targets.filter(({ name }) => listed.some((product) => product.targets.includes(name)));
 };
@@ -75,7 +75,7 @@ const relate = (workspaceRoot: string, packages: readonly ReturnType<typeof desc
         return [
             ...held.map(({ owner: to }) => ({ from: local, to, type: DependencyType.static as const, sourceFile: local.file })),
             ...local.targets.flatMap((from) => local.targets.filter(({ name }) => from.target_dependencies.includes(name)).map((to) => ({ from, to, type: DependencyType.implicit as const }))),
-            ...used.flatMap(([{ from, used: product }, { owner }]) => provided(owner, [product]).map((to) => ({ from, to, type: DependencyType.implicit as const }))),
+            ...used.flatMap(([{ from, used: product }, { owner }]) => findProductTargets(owner, [product]).map((to) => ({ from, to, type: DependencyType.implicit as const }))),
         ];
     });
     const nodes = [...packages, ...packages.flatMap(({ targets }) => targets)];
@@ -84,25 +84,25 @@ const relate = (workspaceRoot: string, packages: readonly ReturnType<typeof desc
     return {
         packageAt: (at: string) => Array.fromNullishOr(placed.get(resolve(workspaceRoot, at))),
         edges: Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target),
-        inputs: (local: (typeof packages)[number], products?: readonly string[]) => [...Graph.values(Graph.dfs(graph, { start: [local, ...(products === undefined ? local.targets : provided(local, products))].map((node) => nodes.indexOf(node)) }))].flatMap((node) => node.inputs),
+        inputs: (local: (typeof packages)[number], products?: readonly string[]) => [...Graph.values(Graph.dfs(graph, { start: [local, ...(products === undefined ? local.targets : findProductTargets(local, products))].map((node) => nodes.indexOf(node)) }))].flatMap((node) => node.inputs),
     };
 };
 
 const packageParts = ({ file, folder, name, root, title, built, products, published, targets, requirements, ...bins }: ReturnType<typeof describe>, read: readonly string[], outputPath: string | undefined) => {
     const inputs = [...read, join(rooted(folder), 'Package.resolved'), ...INPUTS];
     const whole = Array.isReadonlyArrayNonEmpty(products) && products.every(({ type }) => 'executable' in type) && targets.every(({ resources = [] }) => resources.length === 0);
-    const written = (bin: string) => (whole ? products.map((product) => rooted(join(bin, product.name))) : []);
+    const listOutputs = (bin: string) => (whole ? products.map((product) => rooted(join(bin, product.name))) : []);
     const suite = targets.find(({ type }) => type === 'test');
     const pinned = ['--package-path', folder, '--force-resolved-versions', '--disable-index-store'];
     const build = ['swift', 'build', ...pinned];
     const release = [...build, '--configuration', 'release'];
-    const released = written(bins.release);
+    const released = listOutputs(bins.release);
     const work: Record<string, TargetConfiguration> = {
         'build--swift-build': {
             executor: 'run',
             cache: true,
             inputs,
-            options: { runs: [build], outputs: written(bins.debug) },
+            options: { runs: [build], outputs: listOutputs(bins.debug) },
             outputs: released.map((_, index) => `{options.outputs.${index}}`),
             configurations: { release: { runs: [release], outputs: released } },
             ...(products.some((product) => published.some((entry) => Glob.match(Glob.make(entry), relative(folder, join(bins.release, product.name))))) && { defaultConfiguration: 'release' }),
@@ -169,7 +169,7 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, cac
         Effect.succeed(Option.isNone(toolchain) && manifests.length > 0),
     );
     const installed = Option.match(toolchain, { onNone: () => [], onSome: ([path, swift]) => [join(path, '..', 'version.plist'), swift] });
-    const { recall } = yield* caching<typeof Printed.Encoded & { readonly sources: readonly string[]; readonly installed: readonly string[] }>({ name: 'packages', modules: ['#/swift-package'], extra: () => Effect.succeed([...installed, ...Option.toArray(toolchains)]) });
+    const { recall } = yield* caching<typeof SwiftPackage.Encoded & { readonly sources: readonly string[]; readonly installed: readonly string[] }>({ name: 'packages', modules: ['#/swift-package'], extra: () => Effect.succeed([...installed, ...Option.toArray(toolchains)]) });
     const read = Effect.fnUntraced(function* (file: string) {
         const folder = dirname(file);
         const swift = (command: string, ...argv: readonly string[]) => spawned(['swift', command, '--package-path', folder, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot });
@@ -179,9 +179,9 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, forEach, cac
             Effect.flatMap(spawns, (results) => Effect.fromResult(Result.all(results))),
             (printed) => ({ ...printed, sources: [file, join(folder, 'Package@swift-*.swift')], installed }),
         );
-        const printed = yield* Effect.flatMap(recall(file, fresh), Schema.decodeEffect(Printed));
+        const printed = yield* Effect.flatMap(recall(file, fresh), Schema.decodeEffect(SwiftPackage));
         const published = fs.readFileString(join(workspaceRoot, folder, 'package.json')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')));
-        const { files } = yield* Effect.flatMap(published, Schema.decodeEffect(Published));
+        const { files } = yield* Effect.flatMap(published, Schema.decodeEffect(PackageFiles));
         const builder = containers.findLast(({ packages: built }) => built.includes(resolve(workspaceRoot, folder)));
         return describe(file, printed, files, bundled, builder);
     });

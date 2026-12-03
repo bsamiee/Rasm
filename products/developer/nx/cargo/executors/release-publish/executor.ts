@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { deliver } from '@rasm/nx/deliver';
 import { Dry, spawned, Words } from '@rasm/nx/runtime';
 import { Config, Console, Option, Record, Schema, SemVer, String, Struct } from 'effect';
-import { indexed } from '#/registry';
+import { readReleases } from '#/registry';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const execute = deliver(
         const cwd = resolve(root, at);
         const credential = registry === undefined ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${String.kebabToSnake(registry).toUpperCase()}_TOKEN`;
         const token = yield* Config.option(Config.String(credential));
-        const versions = dryRun || Option.isNone(token) ? [] : yield* indexed(named, { registry, cwd });
+        const versions = dryRun || Option.isNone(token) ? [] : yield* readReleases(named, { registry, cwd });
         const published = Option.filter(Option.map(tag, Struct.get('extractedVersion')), (version) => versions.some((held) => SemVer.format(held.version) === version));
         const selected = Record.collect({ ...(dryRun && packages), [named]: project.data.root }, (name, folder) => `--package=${pathToFileURL(resolve(root, folder)).href}#${name}`);
         yield* dryRun || (Option.isSome(token) && Option.isNone(published))

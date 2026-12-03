@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
 import { run, spawned } from '@rasm/nx/runtime';
-import { relocked, versionActions } from '@rasm/nx/versioning';
+import { updateLockFiles, versionActions } from '@rasm/nx/versioning';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -152,7 +152,7 @@ class UvVersionActions extends versionActions({
     }
 }
 
-const afterAllProjectsVersioned = relocked(`${plugin.name}/release/version-actions`, ['uv', 'lock', '--no-locked']);
+const afterAllProjectsVersioned = updateLockFiles(`${plugin.name}/release/version-actions`, ['uv', 'lock', '--no-locked']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

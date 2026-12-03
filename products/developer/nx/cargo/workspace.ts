@@ -95,7 +95,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     const { packages, metadata, target_directory, workspace_root: root } = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata(Local)));
     const cwd = join(workspaceRoot, root);
     const nearest = (names: readonly string[], folder = root) => Array.cartesianWith(ancestorDirectories(posix.join(folder, MANIFEST)), names, posix.join).filter((file) => files.has(file));
-    const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
+    const decodeFile = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
         fs.readFileString(join(workspaceRoot, file)).pipe(
             Effect.map(Toml.parse),
             Effect.flatMap(Effect.fromResult),
@@ -105,33 +105,33 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     const pinned = Effect.forEach(Array.take(nearest(CONFIGS.toolchain), 1), () => Effect.map(spawned(['rustup', 'show', 'active-toolchain'], { cwd }), (stdout) => `+${Array.headNonEmpty(String.split(stdout, ' '))}`)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
     const [{ profile = {} }, host, toolchain, layers, environment] = yield* Effect.all(
         [
-            decoded(Manifest, posix.join(root, MANIFEST)),
+            decodeFile(Manifest, posix.join(root, MANIFEST)),
             Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd }), String.trim),
             pinned,
-            Effect.forEach(nearest(CONFIGS.settings), (file) => Effect.map(decoded(Settings, file), (settings) => ({ settings, from: join(workspaceRoot, posix.dirname(posix.dirname(file))) })), { concurrency: 'unbounded' }),
+            Effect.forEach(nearest(CONFIGS.settings), (file) => Effect.map(decodeFile(Settings, file), (settings) => ({ settings, from: join(workspaceRoot, posix.dirname(posix.dirname(file))) })), { concurrency: 'unbounded' }),
             Environment,
         ],
         { concurrency: 'unbounded' },
     );
-    const stated = <A>(exported: Option.Option<A>, field: (settings: typeof Settings.Type) => A | undefined) =>
+    const findSetting = <A>(exported: Option.Option<A>, field: (settings: typeof Settings.Type) => A | undefined) =>
         Option.firstSomeOf([Option.map(exported, (value) => ({ value, from: cwd })), Array.findFirst(layers, ({ settings, from }) => Option.map(Option.fromUndefinedOr(field(settings)), (value) => ({ value, from })))]);
-    const lock = stated(environment.lock, ({ resolver }) => resolver?.['lockfile-path']).pipe(
+    const lock = findSetting(environment.lock, ({ resolver }) => resolver?.['lockfile-path']).pipe(
         Option.map(({ value, from }) => resolve(from, value)),
         Option.getOrElse(() => join(cwd, 'Cargo.lock')),
         local,
     );
     const triples = Option.match(
-        stated<string | readonly string[]>(environment.target, ({ build }) => build?.target),
+        findSetting<string | readonly string[]>(environment.target, ({ build }) => build?.target),
         { onNone: () => [{ argument: [], folder: [] }], onSome: ({ value, from }) => Array.ensure(value).map((target) => ({ argument: ['--target', target.endsWith('.json') ? resolve(from, target) : target], folder: [basename(target, '.json')] })) },
     );
     const types = Array.difference(Array.dedupe(packages.flatMap(({ targets }) => targets.flatMap(Struct.get('crate_types')))), ['lib', 'rlib']);
     const printed = yield* Effect.forEach(triples, ({ argument }) => spawned(['rustc', ...argument, '--print', 'file-names', '--crate-name', '_', ...types.flatMap((type) => ['--crate-type', type]), '-'], { cwd }), { concurrency: 'unbounded' });
     const uplifted = Array.zip(triples, printed).flatMap(([{ folder }, stdout]) => Array.zip(types, String.split(stdout, '\n')).map(([type, file]) => ({ folder, type, file })));
     const rows = layers.flatMap(({ settings: { env }, from }) => Array.fromNullishOr(env?.CLIPPY_CONF_DIR).map((row) => ({ from, ...(Predicate.isString(row) ? { value: row } : row) })));
-    const merged = (option: 'force' | 'relative') => Array.findFirst(rows, (row) => Option.fromUndefinedOr(row[option])).pipe(Option.contains(true));
-    const layered = Array.findFirst(rows, ({ value, from }) => Option.map(Option.fromUndefinedOr(value), (at) => resolve(merged('relative') ? from : cwd, at)));
+    const isSet = (option: 'force' | 'relative') => Array.findFirst(rows, (row) => Option.fromUndefinedOr(row[option])).pipe(Option.contains(true));
+    const layered = Array.findFirst(rows, ({ value, from }) => Option.map(Option.fromUndefinedOr(value), (at) => resolve(isSet('relative') ? from : cwd, at)));
     const inherited = Option.map(environment.clippy, (at) => resolve(cwd, at));
-    const clippy = Array.getSomes(merged('force') ? [layered, inherited] : [inherited, layered]).map(local);
+    const clippy = Array.getSomes(isSet('force') ? [layered, inherited] : [inherited, layered]).map(local);
     const uplifts = ({ kind, crate_types }: (typeof packages)[number]['targets'][number]) => Equal.equals(kind, crate_types);
     const crates = packages.map((crate) => ({ ...crate, root: posix.dirname(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null, registry: crate.publish !== null && Predicate.isTupleOf(crate.publish, 1) && crate.publish[0] !== 'crates-io' ? { registry: crate.publish[0] } : {} }));
     const roots = crates.map(Struct.get('root'));
@@ -142,10 +142,10 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     const strategies = Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev'));
     const unstable = Array.dedupe(layers.flatMap(({ settings }) => Record.keys(settings.unstable ?? {})));
     const unified = Option.exists(
-        stated<unknown>(environment.unified, (settings) => settings.unstable?.['feature-unification']),
+        findSetting<unknown>(environment.unified, (settings) => settings.unstable?.['feature-unification']),
         ({ value }) => value === true || value === 'true',
     );
-    const unification = Option.match(unified ? stated(environment.unification, ({ resolver }) => resolver?.['feature-unification']) : Option.none(), { onNone: () => 'selected', onSome: Struct.get('value') });
+    const unification = Option.match(unified ? findSetting(environment.unification, ({ resolver }) => resolver?.['feature-unification']) : Option.none(), { onNone: () => 'selected', onSome: Struct.get('value') });
     const configs = nearest([...CONFIGS.settings, ...CONFIGS.toolchain]);
     const rustc = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS'] as const;
     const variables = [

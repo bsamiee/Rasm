@@ -10,26 +10,26 @@ const SHORT_VERSION = 'CFBundleShortVersionString';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Versioned = Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String), project: Schema.String }));
+const ProjectVersion = Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String), project: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const piped = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => spawned(argv, { stdin: Stream.encodeText(Stream.make(input)) });
+const spawnWithInput = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => spawned(argv, { stdin: Stream.encodeText(Stream.make(input)) });
 
-const versioned = (text: string, marketing: readonly string[]) => Effect.flatMap(analyzer, (core) => piped([core, 'version', ...marketing], text)).pipe(Effect.flatMap(Schema.decodeEffect(Versioned)));
+const readVersion = (text: string, marketing: readonly string[]) => Effect.flatMap(analyzer, (core) => spawnWithInput([core, 'version', ...marketing], text)).pipe(Effect.flatMap(Schema.decodeEffect(ProjectVersion)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 class AppleVersionActions extends versionActions({
     read: Effect.fnUntraced(
         function* (text: string, at: string) {
-            return extname(at) === '.plist' ? (yield* piped(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text)).trim() : yield* Effect.mapError(Effect.fromNullishOr((yield* versioned(text, [])).version), (cause) => new Cause.UnknownError(cause, 'it states no MARKETING_VERSION'));
+            return extname(at) === '.plist' ? (yield* spawnWithInput(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text)).trim() : yield* Effect.mapError(Effect.fromNullishOr((yield* readVersion(text, [])).version), (cause) => new Cause.UnknownError(cause, 'it states no MARKETING_VERSION'));
         },
         (effect, _, at) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${at}`)),
     ),
     write: Effect.fnUntraced(
         function* (text: string, version: string, at: string) {
-            return extname(at) === '.plist' ? yield* piped(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text) : (yield* versioned(text, ['--marketing-version', version])).project;
+            return extname(at) === '.plist' ? yield* spawnWithInput(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text) : (yield* readVersion(text, ['--marketing-version', version])).project;
         },
         (effect, _, __, at) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot update ${at}`)),
     ),

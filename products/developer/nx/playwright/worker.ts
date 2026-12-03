@@ -44,7 +44,7 @@ await answer(Schema.Struct({ entry: Schema.String, outputPath: Schema.optional(S
     const modules = yield* Effect.forEach(['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'], (at) => imported<unknown>(at, playwright));
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
     const environment = new Set<string | symbol>();
-    const noted = (key: string | symbol) => {
+    const trackRead = (key: string | symbol) => {
         const script = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url)?.scriptName ?? '';
         const caller = Option.getOrElse(Option.liftThrowable(fileURLToPath)(script), () => script);
         if (isAbsolute(caller) && !caller.split(sep).includes('node_modules')) {
@@ -54,10 +54,10 @@ await answer(Schema.Struct({ entry: Schema.String, outputPath: Schema.optional(S
     };
     yield* Effect.sync(() => {
         process.env = new Proxy(process.env, {
-            get: (held, key): unknown => Reflect.get(held, noted(key)),
-            has: (held, key) => Reflect.has(held, noted(key)),
-            getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, noted(key)),
-            ownKeys: (held) => Reflect.ownKeys(held).map(noted),
+            get: (held, key): unknown => Reflect.get(held, trackRead(key)),
+            has: (held, key) => Reflect.has(held, trackRead(key)),
+            getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, trackRead(key)),
+            ownKeys: (held) => Reflect.ownKeys(held).map(trackRead),
             set: (held, key, value) => Reflect.set(held, key, value),
         });
     });

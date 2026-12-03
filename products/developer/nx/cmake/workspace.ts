@@ -33,8 +33,8 @@ const Tests = Schema.fromJsonString(Schema.Struct({ backtraceGraph: BacktraceGra
 const Overlays = Schema.Struct({ 'overlay-ports': Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const Registries = Schema.fromJsonString(Schema.Struct({ ...Overlays.fields, ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)) }));
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String }));
-const Installed = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ package_name: Schema.String, triplet: Schema.String })));
-const Owned = Schema.fromJsonString(Schema.Struct({ results: Schema.Record(Schema.String, Schema.Struct({ owns: Schema.Array(Schema.String) })) }));
+const InstalledPorts = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ package_name: Schema.String, triplet: Schema.String })));
+const PortFiles = Schema.fromJsonString(Schema.Struct({ results: Schema.Record(Schema.String, Schema.Struct({ owns: Schema.Array(Schema.String) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,26 +51,26 @@ const include = (workspaceRoot: string, tree: string, file: string): Effect.Effe
 
 const findPorts = Effect.fnUntraced(function* ({ manifest, installed, triplet, overlays }: { readonly manifest: string; readonly installed: string; readonly triplet: string; readonly overlays: Option.Option<string> }, cwd: string) {
     const fs = yield* FileSystem.FileSystem;
-    const readStated = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
+    const readOptional = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
         fs.readFileString(file).pipe(
             Effect.flatMap(decode(schema, file)),
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
     const list = <S extends Schema.Decoder<unknown>>(schema: S, command: string, words: readonly string[]) => Effect.flatMap(spawned(['vcpkg', command, '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...words], { cwd }), decode(schema, `vcpkg ${command} --x-install-root=${installed}`));
-    const registries = yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (file) => readStated(Registries, join(manifest, file)), { concurrency: 'unbounded' });
+    const registries = yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (file) => readOptional(Registries, join(manifest, file)), { concurrency: 'unbounded' });
     const searched = [
         ...[...Option.toArray(overlays).flatMap(String.split(';')), ...(env[OVERLAYS] ?? '').split(delimiter)].filter(String.isNonEmpty).map((at) => resolve(cwd, at)),
         ...Array.getSomes(registries)
             .flatMap((stated) => [stated.configuration, stated['vcpkg-configuration'], stated].flatMap((held) => held?.['overlay-ports'] ?? []))
             .map((at) => resolve(manifest, at)),
     ];
-    const held = searched.length === 0 ? [] : Record.values(yield* list(Installed, 'list', []));
+    const held = searched.length === 0 ? [] : Record.values(yield* list(InstalledPorts, 'list', []));
     const names = Array.dedupe(held.filter((spec) => spec.triplet === triplet).map(Struct.get('package_name')));
     const candidates = Array.cartesian(names, searched).flatMap(([name, overlay]) => [overlay, join(overlay, name)].map((root) => ({ name, root })));
-    const declared = yield* Effect.filter(candidates, ({ name, root }) => Effect.map(readStated(Port, join(root, 'vcpkg.json')), (port) => Option.getOrUndefined(port)?.name === name), { concurrency: 'unbounded' });
+    const declared = yield* Effect.filter(candidates, ({ name, root }) => Effect.map(readOptional(Port, join(root, 'vcpkg.json')), (port) => Option.getOrUndefined(port)?.name === name), { concurrency: 'unbounded' });
     const found = Array.dedupeWith(declared, (left, right) => left.name === right.name);
-    const { results }: typeof Owned.Type = found.length === 0 ? { results: {} } : yield* list(Owned, 'x-package-info', ['--x-installed', ...found.map(({ name }) => `${name}:${triplet}`)]);
+    const { results }: typeof PortFiles.Type = found.length === 0 ? { results: {} } : yield* list(PortFiles, 'x-package-info', ['--x-installed', ...found.map(({ name }) => `${name}:${triplet}`)]);
     return found.map(({ name, root }) => ({ name, root, directory: installed, artifacts: (results[`${name}:${triplet}`]?.owns ?? []).filter((entry) => !entry.endsWith('/')).map((entry) => join(installed, entry)) }));
 });
 

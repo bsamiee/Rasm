@@ -8,7 +8,7 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Emitted = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }));
+const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ await answer(Schema.Struct({ at: Schema.String, outDir: Schema.optional(Schema.S
     const buildable = library || entry || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
     const signals = config.plugins.some(({ name }) => name === nxReadySignal().name);
     const modules = yield* Effect.promise(() => Promise.all(edges.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils').map(([url]): Promise<unknown> => import(url))));
-    const emitted = yield* Schema.decodeUnknownEffect(Emitted)(modules);
+    const emitted = yield* Schema.decodeUnknownEffect(Builds)(modules);
     return {
         page,
         cache: config.cacheDir,

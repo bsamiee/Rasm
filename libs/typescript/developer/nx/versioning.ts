@@ -11,9 +11,9 @@ const COMMIT = /^g?[\da-f]{7,40}$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Manifested = Schema.Struct({ manifest: Schema.String }).annotate({ description: 'The versionActionsOptions of a project whose version one manifest file states, relative to the project root' });
-const Locked = Schema.Struct({ lock: Schema.String, workspace: Schema.optionalKey(Schema.String) }).annotate({ description: "The versionActionsOptions naming a project's lock and the manifest of the workspace its lock command runs beside, the lock's own folder where absent" });
-const Unlocked = Schema.Struct({ skipLockFileUpdate: Schema.optionalKey(Schema.Boolean) });
+const ManifestOptions = Schema.Struct({ manifest: Schema.String }).annotate({ description: 'The versionActionsOptions of a project whose version one manifest file states, relative to the project root' });
+const LockOptions = Schema.Struct({ lock: Schema.String, workspace: Schema.optionalKey(Schema.String) }).annotate({ description: "The versionActionsOptions naming a project's lock and the manifest of the workspace its lock command runs beside, the lock's own folder where absent" });
+const RootOptions = Schema.Struct({ skipLockFileUpdate: Schema.optionalKey(Schema.Boolean) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const versionActions = <E>({ read, write, manifest }: { readonly read: (text: st
         override readonly excludeManifestsFromFormatting = true;
 
         override get validManifestFilenames(): string[] {
-            return manifest === undefined ? Option.toArray(Option.map(Schema.decodeUnknownOption(Manifested)(this.finalConfigForProject.versionActionsOptions), Struct.get('manifest'))) : [manifest];
+            return manifest === undefined ? Option.toArray(Option.map(Schema.decodeUnknownOption(ManifestOptions)(this.finalConfigForProject.versionActionsOptions), Struct.get('manifest'))) : [manifest];
         }
 
         readCurrentVersionFromSourceManifest(tree: Tree) {
@@ -44,12 +44,12 @@ const versionActions = <E>({ read, write, manifest }: { readonly read: (text: st
         }
 
         updateProjectVersion(tree: Tree, version: string) {
-            const written = Effect.fnUntraced(function* ({ manifestPath }: VersionActions['manifestsToUpdate'][number]) {
+            const update = Effect.fnUntraced(function* ({ manifestPath }: VersionActions['manifestsToUpdate'][number]) {
                 const text = yield* Effect.fromNullishOr(tree.read(manifestPath, 'utf-8'));
                 tree.write(manifestPath, yield* write(text, version, manifestPath));
                 return `New version ${version} written to manifest: ${manifestPath}`;
             });
-            return run(Effect.forEach(this.manifestsToUpdate, written));
+            return run(Effect.forEach(this.manifestsToUpdate, update));
         }
 
         override updateProjectDependencies(..._: Parameters<VersionActions['updateProjectDependencies']>): ReturnType<VersionActions['updateProjectDependencies']> {
@@ -57,16 +57,16 @@ const versionActions = <E>({ read, write, manifest }: { readonly read: (text: st
         }
     };
 
-const relocked =
+const updateLockFiles =
     (actions: string, argv: Array.NonEmptyReadonlyArray<string>): AfterAllProjectsVersioned =>
     (cwd, { dryRun, rootVersionActionsOptions }) =>
         run(
             Effect.gen(function* () {
-                const [fs, { skipLockFileUpdate }] = yield* Effect.all([FileSystem.FileSystem, Schema.decodeEffect(Unlocked)(rootVersionActionsOptions ?? {})]);
+                const [fs, { skipLockFileUpdate }] = yield* Effect.all([FileSystem.FileSystem, Schema.decodeEffect(RootOptions)(rootVersionActionsOptions ?? {})]);
                 const nodes = dryRun === true || skipLockFileUpdate === true ? [] : Object.values((yield* Effect.sync(readCachedProjectGraph)).nodes).filter(({ data }) => data.release?.version?.versionActions === actions);
                 const locks = Array.dedupeWith(
-                    Array.filterMap(nodes, ({ data }) => Schema.decodeUnknownResult(Locked)(data.release?.version?.versionActionsOptions)),
-                    (left: typeof Locked.Type, right: typeof Locked.Type) => left.lock === right.lock,
+                    Array.filterMap(nodes, ({ data }) => Schema.decodeUnknownResult(LockOptions)(data.release?.version?.versionActionsOptions)),
+                    (left: typeof LockOptions.Type, right: typeof LockOptions.Type) => left.lock === right.lock,
                 );
                 const changed = yield* Effect.filter(locks, ({ lock, workspace = lock }) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawned(argv, { cwd: join(cwd, dirname(workspace)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
                 return { changedFiles: changed.map(Struct.get('lock')), deletedFiles: [] };
@@ -85,4 +85,4 @@ const newest = <A extends { readonly version: SemVer.SemVer; readonly published?
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { newest, relocked, versionActions };
+export { newest, updateLockFiles, versionActions };
