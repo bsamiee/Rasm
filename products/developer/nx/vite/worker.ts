@@ -11,7 +11,7 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Task = Schema.Struct({ at: Schema.String, outDir: Schema.optional(Schema.String), command: Schema.Literals(['build', 'serve']) }).annotate({ description: 'The Vite config and output directory resolved in the mode of the named command' });
+const Task = Schema.Struct({ at: Schema.String, outDir: Schema.optional(Schema.String), command: Schema.Literals(['build', 'serve']) }).annotate({ description: 'The absolute path of a Vite config, the outDir vite build takes on its command line, and the command whose default mode the config resolves in' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,8 +40,14 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
         catch: (cause) => new Cause.UnknownError(cause, `${at} does not load for vite ${command}`),
     });
     const dependencies = [...config.configFileDependencies, ...Array.filterMap(Array.dedupe(imported.map(([url]) => url)), Filter.try(fileURLToPath))];
+    const directory = config.envDir === false ? null : config.envDir;
+    const env = {
+        directory,
+        files: Array.fromNullishOr(directory).flatMap((folder) => ['.env', '.env.local', `.env.${config.mode}`, `.env.${config.mode}.local`].map((name) => join(folder, name))),
+        prefixes: vite.resolveEnvPrefix(Struct.pick(config, ['envPrefix'])),
+    };
     if (command === 'serve') {
-        return { stated: MutableRef.get(stated), dependencies };
+        return { stated: MutableRef.get(stated), env, dependencies };
     }
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[config.build.ssr === false ? 'client' : 'ssr']) : Object.values(config.environments);
     const library = config.build.lib !== false;
@@ -57,7 +63,7 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
         signals,
         served: buildable && implied,
         written: built.map(({ build }) => build.outDir),
-        env: { directory: config.envDir === false ? null : config.envDir, prefixes: vite.resolveEnvPrefix(Struct.pick(config, ['envPrefix'])) },
+        env,
         dependencies,
     };
 }, Effect.scoped);

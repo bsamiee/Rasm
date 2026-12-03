@@ -1,6 +1,5 @@
-import { globSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { env as processEnv } from 'node:process';
+import process from 'node:process';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, getReadyCheckReadyWhen, hashFile, hashObject } from '@nx/devkit/internal';
 import { type Anchor, child, extended, inferringFiles, line, manifested, namedInput, type Pass, projected, templated } from '@rasm/nx/inference';
@@ -81,18 +80,7 @@ const createNodes: CreateNodes = [
         {
             name: 'vite.hash',
             modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
-            extra: ({ env: { directory, prefixes } }, root) =>
-                Effect.sync(() => {
-                    const files = Array.fromNullishOr(directory)
-                        .map((folder) => join(root, folder))
-                        .flatMap((cwd) =>
-                            globSync(['.env', '.env.*'], { cwd })
-                                .toSorted()
-                                .map((file) => [file, hashFile(join(cwd, file))]),
-                        );
-                    const exposed = Record.filter(processEnv, (_value, name) => prefixes.some((prefix) => name.startsWith(prefix)));
-                    return [hashObject({ files, exposed, node: processEnv['NODE_ENV'] ?? null })];
-                }),
+            extra: ({ env: { files, prefixes } }, root) => Effect.sync(() => [...files.flatMap((file) => [file, ...Array.fromNullishOr(hashFile(join(root, file)))]), hashObject(Record.filter(process.env, (_value, name) => name === 'NODE_ENV' || prefixes.some((prefix) => name.startsWith(prefix))))]),
             steady: getDaemonClientEnvGeneration,
         },
         (files, { holds }) => Effect.succeed(files.filter((file) => holds(posix.dirname(file)))),
