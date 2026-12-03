@@ -3,7 +3,7 @@ import { type CreateNodes, type CreateNodesResultArray, detectPackageManager, ha
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { aggregated, anchored, caching, executors, inferring, within } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Config, Effect, FileSystem, Option, Record, Schema } from 'effect';
+import { Array, Config, Effect, FileSystem, Filter, Option, Record, Schema } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -103,7 +103,7 @@ const nodes = inferring(Options, run, function* (files, { clients, memory, disk 
         Effect.fnUntraced(function* (file) {
             const { dependencies, devDependencies, nx } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Imaged));
             const named = Record.keys({ ...dependencies, ...devDependencies });
-            const reached = Array.getSomes(named.map((name) => Option.liftThrowable(readModulePackageJson)(name, [join(workspaceRoot, posix.dirname(file))])));
+            const reached = Array.filterMap(named, Filter.try((name) => readModulePackageJson(name, [join(workspaceRoot, posix.dirname(file))])));
             return { file, tagged: [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name)), imaged: !Record.isEmptyRecord(nx.metadata.docker.images) };
         }),
         { concurrency: 'unbounded' },

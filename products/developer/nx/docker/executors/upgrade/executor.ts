@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { Dry } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Option, Order, Record, Schema, String } from 'effect';
+import { Array, Effect, FileSystem, Filter, Option, Order, Record, Schema, String } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Imaged } from '#/plugin';
 
@@ -25,7 +25,7 @@ const shaped = (tag: string) => Option.map(Option.fromNullishOr(SHAPE.exec(tag)?
 
 const newest = (current: { readonly lead: string; readonly tail: string; readonly numbers: readonly number[] }, tags: readonly string[]) =>
     Array.match(
-        Array.getSomes(tags.map(shaped)).filter((other) => other.lead === current.lead && other.tail === current.tail && other.numbers.length === current.numbers.length && Order.isGreaterThan(byNumbers)(other, current)),
+        Array.filterMap(tags, Filter.fromPredicateOption(shaped)).filter((other) => other.lead === current.lead && other.tail === current.tail && other.numbers.length === current.numbers.length && Order.isGreaterThan(byNumbers)(other, current)),
         { onEmpty: Option.none, onNonEmpty: (newer) => Option.some(Array.max(newer, byNumbers)) },
     );
 
@@ -42,9 +42,9 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const file = join(root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
     const images = (yield* Schema.decodeEffect(Imaged)(text)).nx.metadata.docker.images;
-    const pins = Array.getSomes(Record.collect(images, (name, reference) => Option.map(parsed(reference), (pin) => ({ name, ...pin }))));
+    const pins = Array.filterMap(Record.toEntries(images), Filter.fromPredicateOption(([name, reference]) => Option.map(parsed(reference), (pin) => ({ name, ...pin }))));
     const [listed, failures] = yield* Effect.partition(pins, (pin) => Effect.map(spawned(['regctl', 'tag', 'ls', pin.repository], { cwd: context.root }), (stdout) => ({ ...pin, tags: String.split(String.trim(stdout), '\n') })), { concurrency: 'unbounded' });
-    const moves = Array.getSomes(listed.map(({ name, repository, current, tags }) => Option.map(newest(current, tags), (to) => ({ name, from: `${repository}:${current.tag}`, to: `${repository}:${to.tag}` }))));
+    const moves = Array.filterMap(listed, Filter.fromPredicateOption(({ name, repository, current, tags }) => Option.map(newest(current, tags), (to) => ({ name, from: `${repository}:${current.tag}`, to: `${repository}:${to.tag}` }))));
     yield* Effect.forEach(moves, ({ name, from, to }) => Effect.logInfo(`${name} ${from} -> ${to} in ${file}`), { discard: true });
     yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
     const edits = moves.flatMap(({ name, to }) => modify(text, [...IMAGES, name], to, {}));
