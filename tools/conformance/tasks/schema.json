@@ -1,7 +1,7 @@
 {
     "$schema": "http://json-schema.org/schema",
-    "$id": "workspace-configuration",
-    "title": "Workspace configuration rule options",
+    "$id": "tasks",
+    "title": "tasks rule configuration",
     "type": "object",
     "properties": {},
     "additionalProperties": false

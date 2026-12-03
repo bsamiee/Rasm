@@ -1,4 +1,4 @@
-import type { ConformanceRule, ConformanceRuleContext, ConformanceViolation, WritableConformanceTree } from '@nx/conformance';
+import type { ConformanceRule, ConformanceViolation, WritableConformanceTree } from '@nx/conformance';
 import { createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
 import { joinPathFragments, type ProjectConfiguration, type ProjectGraphExternalNode } from '@nx/devkit';
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
@@ -15,20 +15,22 @@ interface Workspace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const project = (name: string, data: Omit<ProjectConfiguration, 'root'> & { readonly root?: string } = {}, files: readonly string[] = [], depends: NonNullable<ProjectNodesWithFiles['projectFiles']>[number]['depsItCreates'] = []): ProjectNodesWithFiles => ({
+const project = (name: string, data: Omit<ProjectConfiguration, 'root'> & { readonly root?: string } = {}, files: readonly string[] = ['project.json'], depends: NonNullable<ProjectNodesWithFiles['projectFiles']>[number]['depsItCreates'] = []): ProjectNodesWithFiles => ({
     projectNode: { name, type: 'lib', data: { root: `libs/${name}`, ...data } },
     projectFiles: files.map((file, at) => ({ projectRootRelativeFile: file, depsItCreates: at === 0 ? [...depends] : [] })),
 });
 
-const withWorkspace = <A>({ projects = [], nxJson, files = {}, externalNodes = {} }: Workspace, use: (workspace: Omit<ConformanceRuleContext, 'ruleOptions'>) => Promise<A>) =>
+const violations = <Options>(rule: ConformanceRule<Options>, ruleOptions: Options, { projects = [], nxJson, files = {}, externalNodes = {} }: Workspace = {}) =>
     Effect.gen(function* () {
         const stated = [
             ...projects.flatMap(({ projectNode, projectFiles = [] }) => projectFiles.map(({ projectRootRelativeFile }) => [joinPathFragments(projectNode.data.root, projectRootRelativeFile), ''] as const)),
             ...Object.entries(files),
             ...Array.fromNullishOr(nxJson).map((settings) => ['nx.json', JSON.stringify(settings)] as const),
         ];
-        const written = (writable: WritableConformanceTree): Promise<void> => {
-            stated.forEach(([file, content]) => writable.write(file, content));
+        const written = (writable: WritableConformanceTree) => {
+            stated.forEach(([file, content]) => {
+                writable.write(file, content);
+            });
             flushChanges(writable.root, writable.listChanges());
             return Promise.resolve();
         };
@@ -41,10 +43,9 @@ const withWorkspace = <A>({ projects = [], nxJson, files = {}, externalNodes = {
                 }),
         );
         const { projectGraph, fileMapCache } = yield* Effect.promise(() => createStubbedProjectGraphAndFileMapCache(tree, [...projects]));
-        return yield* Effect.promise(() => use({ tree, projectGraph: { ...projectGraph, dependencies: { ...Record.map(projectGraph.nodes, () => []), ...projectGraph.dependencies }, externalNodes: { ...projectGraph.externalNodes, ...externalNodes } }, fileMapCache }));
+        const { details } = yield* Effect.promise(() => rule.implementation({ tree, projectGraph: { ...projectGraph, dependencies: { ...Record.map(projectGraph.nodes, () => []), ...projectGraph.dependencies }, externalNodes: { ...projectGraph.externalNodes, ...externalNodes } }, fileMapCache, ruleOptions }));
+        return details.violations;
     }).pipe(Effect.scoped, Effect.runPromise);
-
-const violations = <Options>(rule: ConformanceRule<Options>, ruleOptions: Options, fixture: Workspace = {}) => withWorkspace(fixture, (workspace) => rule.implementation({ ...workspace, ruleOptions }).then(({ details }) => details.violations));
 
 const reported = (found: readonly ConformanceViolation[], rows: readonly string[]) =>
     Array.sort(
@@ -54,4 +55,4 @@ const reported = (found: readonly ConformanceViolation[], rows: readonly string[
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { project, reported, violations, withWorkspace };
+export { project, reported, violations };

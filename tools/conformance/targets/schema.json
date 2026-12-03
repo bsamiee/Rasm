@@ -1,7 +1,7 @@
 {
     "$schema": "http://json-schema.org/schema",
-    "$id": "project-targets",
-    "title": "Project targets rule configuration",
+    "$id": "targets",
+    "title": "targets rule configuration",
     "type": "object",
     "properties": {},
     "additionalProperties": false
