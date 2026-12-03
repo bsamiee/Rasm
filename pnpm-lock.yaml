@@ -384,9 +384,6 @@ catalogs:
     miniflare:
       specifier: 5.20261127.1-beta
       version: 5.20261127.1-beta
-    minimatch:
-      specifier: 11.0.9
-      version: 11.0.9
     motion:
       specifier: 14.14.0
       version: 14.14.0
@@ -1369,9 +1366,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3)
-      minimatch:
-        specifier: 'catalog:'
-        version: 11.0.9
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

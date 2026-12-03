@@ -90,7 +90,6 @@ catalog:
 
     '@types/which': 3.0.4
     env-paths: 4.0.0 # Per-user data, config, cache, log, and temp folders of each platform
-    minimatch: 11.0.9
     resolve.exports: 2.0.4 # Files a package.json exports map or main field names under Node's conditions
     which: 7.0.0 # Executable lookup over PATH and PATHEXT
 

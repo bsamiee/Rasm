@@ -1,15 +1,13 @@
-import { readFileSync, utimesSync } from 'node:fs';
+import { existsSync, readFileSync, utimesSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
-import { aggregated, anchored, caching, EXECUTORS, inferring } from '@rasm/nx/inference';
+import { aggregated, anchored, caching, EXECUTORS, inferring, inferringFiles, namedInput, Root } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { it, type Workspace } from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
 import { assert, describe, expect, vi } from 'vitest';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,6 +66,8 @@ const reading = (sources: readonly string[], modules: readonly string[]): { read
     ],
 });
 
+const withContext = inferringFiles(Schema.Struct({}), run, { name: 'context.hash', modules: [] }, Effect.succeed, (_file, _pass, _options, context) => Effect.map(Root, (root) => ({ projects: { lib: { root: 'lib', metadata: { inferenceRoot: root, namedInput: namedInput('lib', context) } } } })));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('executor package inputs', () => {
@@ -105,6 +105,26 @@ describe('executor package inputs', () => {
 });
 
 describe('cache passes', () => {
+    it.for(['shared', 'relative'] as const)('keeps cache entries for each Nx context root under a %s data directory', async (location, { workspace, onTestFinished }) => {
+        const [first, second] = [join(workspace.root, 'first'), join(workspace.root, 'second')];
+        workspace.write({ 'first/nx.json': '{}', 'first/read.txt': 'first', 'second/nx.json': '{}', 'second/read.txt': 'second' });
+        const directory = 'tmp/project-graph-cache';
+        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', location === 'shared' ? join(workspace.root, directory) : directory);
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+        const [, read] = reading([], []).createNodes;
+        const inWorkspace = (workspaceRoot: string) => read(['tool.lock'], {}, { workspaceRoot, nxJsonConfiguration: {} });
+
+        const initial = await inWorkspace(first);
+        const other = await inWorkspace(second);
+        workspace.write({ 'first/read.txt': 'edited' });
+        const warm = await inWorkspace(first);
+
+        expect([initial, other, warm].map((rows) => rows[0]?.[1].projects?.['lib']?.metadata?.description)).toStrictEqual(['first', 'second', 'first']);
+        expect([workspace.root, first, second].map((root) => existsSync(join(root, directory, 'suite.hash')))).toStrictEqual(location === 'shared' ? [true, false, false] : [false, true, true]);
+    });
+
     it.for([
         { sources: [], modules: [], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, rereads: false },
         { sources: [], modules: [], edited: { 'pnpm-lock.yaml': 'lockfileVersion: 9.1\n' }, rereads: false },
@@ -121,6 +141,20 @@ describe('cache passes', () => {
         const graph = await workspace.write(edited).graph(reading(sources, modules));
 
         expect([kept.nodes['lib']?.data.metadata?.description, graph.nodes['lib']?.data.metadata?.description]).toStrictEqual(['first', rereads ? 'second' : 'first']);
+    });
+});
+
+describe('inference context', () => {
+    it('supplies Nx’s root and locally named inputs to each matched file', async ({ workspace }) => {
+        workspace.write({
+            'lib/project.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
+            'nested/nx.json': '{}',
+            'nested/lib/project.json': '{ "namedInputs": { "production": ["{projectRoot}/src/**"] } }',
+        });
+        const workspaceRoot = join(workspace.root, 'nested');
+        const rows = await withContext(['lib/project.json'], {}, { workspaceRoot, nxJsonConfiguration: {} });
+
+        expect(rows[0]?.[1].projects?.['lib']?.metadata).toStrictEqual({ inferenceRoot: workspaceRoot, namedInput: 'production' });
     });
 });
 

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { execute } from '@rasm/nx/executors/clean';
 import { it } from '@rasm/testing/nx';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -68,6 +68,20 @@ describe('clean executor', () => {
         await execute({ targets: ['archive'], commands: [], cwd: '.', folders: [] }, workspace.context(graph, 'lib', 'clean'));
 
         expect(['.artifacts/distribution/lib', '.artifacts/release/lib', '.artifacts'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['.artifacts']);
+    });
+
+    it('keeps the Nx data of the executor workspace until the post-task reset', async ({ workspace, onTestFinished }) => {
+        const graph = await workspace.write({ ...lib, 'nested/cache/nx/workspace-data/project-graph.json': '{}', 'nested/cache/tool/dump.txt': 'temporary' }).graph({});
+        const root = join(workspace.root, 'nested');
+        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', 'cache/nx/workspace-data');
+        vi.stubEnv('CLEAN_FIXTURE_CACHE', join(root, 'cache'));
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+
+        await execute({ targets: [], commands: [], cwd: '.', folders: [{ variable: 'CLEAN_FIXTURE_CACHE' }] }, { ...workspace.context(graph, 'lib', 'clean'), root });
+
+        expect(['cache/nx/workspace-data/project-graph.json', 'cache/tool/dump.txt'].filter((file) => existsSync(join(root, file)))).toStrictEqual(['cache/nx/workspace-data/project-graph.json']);
     });
 
     it('removes each match of a workspace pattern, and keeps a same-named folder outside the pattern and one holding a file the workspace tracks', async ({ workspace }) => {

@@ -5,6 +5,7 @@ import { Array, Effect, FileSystem, Filter, Glob, Option, Order, Path, Record, S
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { getFilesForOutputsBatch } from 'nx/src/native';
 import { readProjectGraphCache } from 'nx/src/project-graph/nx-deps-cache';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { above, below, EXECUTORS, inside } from '#/inference';
 import { executor, Folder, located, NxError, spawned, Words } from '#/runtime';
 
@@ -71,7 +72,8 @@ const execute = executor(Clean, function* ({ targets, commands, cwd, folders, pa
         }),
     );
     const named = Array.getSomes(yield* Effect.forEach(folders, located));
-    const [emptied, unemptied] = yield* Effect.partition(named, (folder) => fs.glob('*', { root: folder, dot: true }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry))), Effect.map(Array.filter((entry) => !inside(entry)(workspaceDataDirectory)))));
+    const workspaceData = workspaceDataDirectoryForWorkspace(context.root);
+    const [emptied, unemptied] = yield* Effect.partition(named, (folder) => fs.glob('*', { root: folder, dot: true }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry))), Effect.map(Array.filter((entry) => !inside(entry)(workspaceData)))));
     const [matched, unmatched] = yield* Effect.partition(patterns, (pattern) => fs.glob(pattern, { root: context.root }));
     const [, unremoved] = yield* Effect.partition([...declared.flatMap(({ swept }) => swept), ...emptied.flat(), ...matched.flat().filter((at) => !tracked.has(at))], (at) =>
         Effect.andThen(fs.remove(path.resolve(context.root, at), { recursive: true, force: true }), Effect.annotateLogs(Effect.logInfo('removed'), { path: at })),

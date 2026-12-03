@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { cwd } from 'node:process';
 import { layer as pathLayer } from '@effect/platform-node/NodePath';
 import {
@@ -36,11 +36,11 @@ import {
     parseExecutor,
     quoteShellArg,
     readModulePackageJson,
-    workspaceDataDirectory,
 } from '@nx/devkit/internal';
 import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
 import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 import { legible } from '#/runtime';
@@ -106,7 +106,7 @@ const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
 
 const templated = (root: string) => (at: string) => (root !== '.' && inside(root)(at) ? posix.join('{projectRoot}', posix.relative(root, at)) : posix.join('{workspaceRoot}', at));
 
-const namedInput = (root: string, context: CreateNodesContext) => ('production' in getNamedInputs(root, context) ? 'production' : 'default');
+const namedInput = (root: string, context: CreateNodesContext) => ('production' in getNamedInputs(resolve(context.workspaceRoot, root), context) ? 'production' : 'default');
 
 const tagged = ({ release }: NxJsonConfiguration) => Array.dedupe([...Array.ensure(release?.projects ?? []), ...Object.values(release?.groups ?? {}).flatMap(({ projects }) => Array.ensure(projects))].filter((selector) => selector.startsWith('tag:')).map((selector) => selector.slice('tag:'.length)));
 
@@ -177,10 +177,10 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     const loaded = yield* Effect.sync(() => files.every((file) => statSync(file).mtimeMs <= evaluated));
     const [stored, reading] = [MutableRef.make(false), steady()];
     const cache = yield* Effect.acquireRelease(
-        Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectory, name))),
+        Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectoryForWorkspace(root), name))),
         (opened) => Effect.sync(() => opened.writeToDisk()).pipe(Effect.when(Effect.sync(() => MutableRef.get(stored) && steady() === reading))),
     );
-    const slot = (key: string) => hashArray([digest, key]);
+    const slot = (key: string) => hashArray([root, digest, key]);
     const stamp = (entry: C) => Effect.zipWith(stamped(root)(entry.sources), extra(entry, root), (held, more) => hashArray([held, ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
     const held = (key: string) => Effect.findFirst(loaded ? (cache.get(slot(key)) ?? []) : [], (entry) => Effect.map(stamp(entry), Equal.equals(entry.stamp)));
     const store = (key: string) =>
@@ -223,7 +223,10 @@ const inferringFiles = <S extends Schema.Decoder<unknown>, C extends Read, R>(
     inferring(options, entered, function* (files, settings, context) {
         const anchor = anchored(context.workspaceRoot);
         const [pass, selected] = yield* Effect.all([caching<C>({ ...cache, options: settings }), select(files, anchor)]);
-        return yield* Effect.tryPromise({ try: () => createNodesFromFiles((file) => entered(infer(file, pass, settings, context, anchor, selected)), selected, settings, context), catch: (cause) => (cause instanceof AggregateCreateNodesError ? cause : new AggregateCreateNodesError([[null, legible(cause)]], [])) });
+        return yield* Effect.tryPromise({
+            try: () => createNodesFromFiles((file) => entered(Effect.provideService(infer(file, pass, settings, context, anchor, selected), Root, context.workspaceRoot)), selected, settings, context),
+            catch: (cause) => (cause instanceof AggregateCreateNodesError ? cause : new AggregateCreateNodesError([[null, legible(cause)]], [])),
+        });
     });
 
 const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: string) {

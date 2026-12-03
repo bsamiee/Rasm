@@ -28,12 +28,14 @@ const mini = {
             futureNodeField: 1,
             data: {
                 root: 'apps/site',
+                sourceRoot: 'apps/site/src',
+                tags: ['web'],
                 futureDataField: { a: 1 },
                 targets: {
-                    lint: { executor: 'nx:noop', dependsOn: ['^lint', 'tool:fmt', 'lint-*', { target: 'fmt', projects: ['tool'] }, { target: 'fmt', dependencies: true }, { target: 'dev', projects: 'site' }], futureTargetField: [1, 2] },
+                    lint: { executor: 'nx:noop', dependsOn: ['^lint', 'tool:fmt', 'lint-*', 'site:types', { target: 'fmt', projects: ['tool'] }, { target: 'fmt', dependencies: true }, { target: 'dev', projects: 'tag:web' }], futureTargetField: [1, 2] },
                     every: { executor: 'nx:noop', dependsOn: ['*'] },
                     'lint-a': { executor: 'nx:run-commands', options: { command: ['eslint', '--max-warnings=0', '.'], cwd: 'apps/site' }, cache: true },
-                    'lint-b': { executor: 'nx:run-commands', options: { commands: ['stylelint "**/*.css"', { command: 'prettier --check .', forwardAllArgs: false }] } },
+                    'lint-b': { executor: 'nx:run-commands', options: { command: '', commands: ['stylelint "**/*.css"', { command: 'prettier --check .', forwardAllArgs: false }] } },
                     fmt: { executor: 'nx:run-commands', options: { command: 'oxfmt', commands: ['never run beside command'] }, configurations: { check: { command: 'oxfmt --check' } }, metadata: { help: { command: 'oxfmt --help', example: {} } } },
                     types: { executor: '@scope/plugin:types', options: { command: ['ignored', 'by', 'its', 'executor'] } },
                     build: {
@@ -52,12 +54,16 @@ const mini = {
                             '{project.name}/legacy',
                             '{options.list.1}',
                             '{projectRoot}/{d.ts,{projectName}}',
+                            '{options.archive ?? {workspaceRoot}/fallback/{projectName}}',
+                            '{project.sourceRoot ?? {workspaceRoot}/default-src}',
                         ],
                         options: { blank: '', list: ['first', 'second/'] },
                         configurations: { release: { outputPath: 'release/site' } },
                     },
                     swift: { executor: '@scope/plugin:swift', defaultConfiguration: 'release', outputs: ['{options.outputs.0}'], options: { outputs: ['base'] }, configurations: { release: { outputs: ['rel'] }, debug: { outputs: ['dbg'] } } },
                     dev: { executor: 'nx:run-commands', options: { command: 'vite' }, continuous: true },
+                    prepare: { executor: 'nx:run-commands', options: { command: 'true' } },
+                    copy: { executor: '@scope/plugin:copy', options: { outputPath: ['copy/a', 'copy/b'] } },
                 },
             },
         },
@@ -179,6 +185,14 @@ describe('task rows', () => {
             ['site:types', { _tag: 'Executor' }, Option.none()],
         ]);
         expect(rows.get('site:build:release')?.options).toStrictEqual({ blank: '', list: ['first', 'second/'], outputPath: 'release/site' });
+    });
+
+    it('keeps valid task rows and dependencies when Nx refuses a legacy project selector', async () => {
+        const { site } = mini.nodes;
+        const targets = { ...site.data.targets, legacy: { executor: 'nx:noop', dependsOn: [{ target: 'types', projects: 'self' }, 'fmt'] } };
+        const { tasks: rows } = await graphOf({ ...mini, nodes: { ...mini.nodes, site: { ...site, data: { ...site.data, targets } } } });
+
+        expect([rows.get('site:legacy')?.runs, rows.get('site:types')?.runs]).toStrictEqual([{ _tag: 'Aggregate', members: ['fmt'] }, { _tag: 'Executor' }]);
     });
 
     it('name the project owning each path as findProjectForPath does, and none outside the workspace', async () => {
