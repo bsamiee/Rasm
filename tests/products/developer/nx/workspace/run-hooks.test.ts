@@ -1,8 +1,9 @@
+import { constants } from 'node:http2';
 import { env } from 'node:process';
 import type { PostTasksExecutionContext, PreTasksExecutionContext, TaskResult } from '@nx/devkit';
 import { postTasksExecution, preTasksExecution } from '@rasm/nx-workspace';
-import { answered, remote } from '@rasm/testing/nx';
-import { Effect, Exit, Function, Option, Scope } from 'effect';
+import { listen } from '@rasm/testing/nx';
+import { Array, Function, Option } from 'effect';
 import { describe, expect, test, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -38,19 +39,20 @@ const it = test
         });
         return warn;
     })
-    .extend('cache', ({}, { onCleanup }) => {
-        const scope = Scope.makeUnsafe();
-        onCleanup(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-        return async (answer: Parameters<typeof remote>[1]) => {
-            const held = await Effect.runPromise(Effect.provideService(remote('held-token', answer), Scope.Scope, scope));
-            vi.stubEnv(server, held.address);
-            return held;
-        };
+    .extend('cache', ({}) => async (answer: (authorized: boolean) => Option.Option<number>) => {
+        const requests = Array.empty<string>();
+        const { port } = await listen(0, (request, response) => {
+            requests.push(`${request.method} ${request.url}`);
+            Option.match(answer(request.headers.authorization === 'Bearer held-token'), { onNone: Function.constVoid, onSome: (status) => response.writeHead(status).end() });
+        });
+        const address = `http://127.0.0.1:${port}`;
+        vi.stubEnv(server, address);
+        return { address, requests };
     });
 
 describe('remote cache read before a run', () => {
     it.for([
-        { case: '404 to the held token', answer: Function.flow(answered, Option.some) },
+        { case: '404 to the held token', answer: (authorized: boolean) => Option.some(authorized ? constants.HTTP_STATUS_NOT_FOUND : constants.HTTP_STATUS_UNAUTHORIZED) },
         { case: '200', answer: Function.constant(Option.some(200)) },
     ])('keeps the server and warns of nothing where its one read is answered $case', async ({ answer }, { cache, warned }) => {
         const { address, requests } = await cache(answer);
@@ -74,7 +76,9 @@ describe('remote cache read before a run', () => {
     });
 
     it('empties the server and warns once where the connection is refused', async ({ warned }) => {
-        const { address } = await remote('held-token', Function.constant(Option.none())).pipe(Effect.scoped, Effect.runPromise);
+        const { port, close } = await listen();
+        await close();
+        const address = `http://127.0.0.1:${port}`;
         vi.stubEnv(server, address);
 
         await preTasksExecution({ remoteCacheTimeout: '10 seconds' }, context);

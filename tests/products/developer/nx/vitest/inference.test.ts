@@ -1,12 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { env, execPath } from 'node:process';
 import { createNodes } from '@rasm/nx-vitest';
 import { refused } from '@rasm/testing/errors';
-import { taskGraph } from '@rasm/testing/nx';
+import { listen, taskGraph } from '@rasm/testing/nx';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
@@ -122,22 +120,17 @@ describe('test mode', () => {
         onTestFinished(() => {
             applyDaemonEnvFromClient(previous);
         });
-        await using server = createServer((_request, response) => {
+        const { port } = await listen(0, (_request, response) => {
             applyDaemonEnvFromClient({ ...previous, NODE_ENV: 'test' });
             response.end();
         });
-        await once(server.listen(0, '127.0.0.1'), 'listening');
-        const address = server.address();
-        if (address === null || typeof address === 'string') {
-            throw new Error('The configuration fixture did not start an HTTP server');
-        }
         workspace.write({
             ...ROOT,
             'libs/a/package.json': '{"name":"a"}',
             'libs/b/package.json': '{"name":"b"}',
             'vitest.config.ts': `export default async () => {
     const project = process.env.NODE_ENV === 'production' ? 'libs/a' : 'libs/b';
-    if (project === 'libs/a') await fetch('http://127.0.0.1:${address.port}');
+    if (project === 'libs/a') await fetch('http://127.0.0.1:${port}');
     return { test: { projects: [project] } };
 };\n`,
         });

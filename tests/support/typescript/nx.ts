@@ -1,9 +1,7 @@
-import { Buffer } from 'node:buffer';
 import type { SpawnSyncOptions, SpawnSyncOptionsWithBufferEncoding } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempDisposableSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { constants } from 'node:http2';
+import { createServer, type RequestListener } from 'node:http';
 import { url } from 'node:inspector';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
@@ -12,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, getOutputsForTargetAndConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph } from '@nx/devkit';
 import { below } from '@rasm/nx/inference';
 import { NxError } from '@rasm/nx/runtime';
-import { Array, Cause, DateTime, Duration, Effect, Function, Match, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { LoadedNxPlugin, resolveNxTokensInOptions, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
@@ -28,11 +26,6 @@ import { setWorkspaceRoot, workspaceRoot } from 'nx/src/utils/workspace-root';
 import { expect, onTestFinished, type RunnerTestCase, TestRunner, test, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-interface Asked {
-    readonly authorized: boolean;
-    readonly held: Buffer | undefined;
-}
 
 type Spawned<O> = readonly [file: string, args: readonly string[], options: O];
 
@@ -97,34 +90,6 @@ const pathed = (folder: string, scripts: Record.ReadonlyRecord<string, string>) 
 
 const shimmed = (folder: string, scripts: Record.ReadonlyRecord<string, string>) => scripted(folder, scripts, Array.dedupe([folder, ...(env['PATH']?.split(delimiter) ?? [])]).join(delimiter));
 
-const answered = Match.type<Asked>().pipe(
-    Match.when({ authorized: false }, () => constants.HTTP_STATUS_UNAUTHORIZED),
-    Match.when({ held: Match.undefined }, () => constants.HTTP_STATUS_NOT_FOUND),
-    Match.orElse(() => constants.HTTP_STATUS_OK),
-);
-
-const remote = Effect.fnUntraced(function* (token: string, answer: (asked: Asked) => Option.Option<number>) {
-    const [held, requests] = [new Map<string, Buffer>(), Array.empty<string>()];
-    const server = createServer((request, response) => {
-        const chunks: Buffer[] = [];
-        requests.push(`${request.method} ${request.url}`);
-        request.on('data', (chunk: Buffer) => {
-            chunks.push(chunk);
-        });
-        request.on('end', () => {
-            const body = request.method === 'PUT' ? held.set(String(request.url), Buffer.concat(chunks)).get(String(request.url)) : held.get(String(request.url));
-            Option.match(answer({ authorized: request.headers.authorization === `Bearer ${token}`, held: body }), {
-                onNone: Function.constVoid,
-                onSome: (status) => response.writeHead(status).end(request.method === 'GET' ? body : undefined),
-            });
-        });
-    });
-    yield* Effect.promise(() => once(server.listen(0, '127.0.0.1'), 'listening')).pipe(Effect.as(server), Effect.acquireDisposable);
-    yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()));
-    const { port } = yield* Schema.decodeUnknownEffect(Listening)(server.address());
-    return { address: `http://127.0.0.1:${port}`, requests };
-}, Effect.orDie);
-
 const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options: T | undefined) {
     resetWorkspaceContext();
     const bound: NxPlugin = {
@@ -168,9 +133,13 @@ const targetOptions = <A>(schema: Schema.Decoder<A>, graph: ProjectGraph, projec
         Effect.runPromise,
     );
 
-const listen = (port = 0) => {
-    const server = createServer().listen(port, '127.0.0.1');
-    const close = () => (server.listening ? server[Symbol.asyncDispose]() : Promise.resolve());
+const listen = (port = 0, listener?: RequestListener) => {
+    const server = createServer(listener).listen(port, '127.0.0.1');
+    const close = async () => {
+        const closed = server.listening ? server[Symbol.asyncDispose]() : Promise.resolve();
+        server.closeAllConnections();
+        await closed;
+    };
     onTestFinished(close);
     return Effect.promise(() => once(server, 'listening')).pipe(
         Effect.flatMap(() => Schema.decodeUnknownEffect(Listening)(server.address())),
@@ -314,4 +283,4 @@ const it = test
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { answered, bounded, environment, it, listen, outputs, pathed, refusing, remote, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, Workspace };
+export { bounded, environment, it, listen, outputs, pathed, refusing, remote, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, Workspace };
