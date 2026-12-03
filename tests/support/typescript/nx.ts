@@ -40,8 +40,6 @@ const REPORTING = Duration.seconds(5);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Runnable = Schema.Struct({ executor: Schema.Literal('nx:run-commands') }).annotate({ description: 'A target of the project graph that nx:run-commands runs' });
-
 const Manifest = Schema.Struct({
     name: Schema.String,
     bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
@@ -98,13 +96,6 @@ const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, cre
     const read = yield* Effect.promise(() => retrieveProjectConfigurations({ specifiedPlugins: [loaded], defaultPlugins: defaults }, root, readNxJson(root)));
     const { fileMap, rustReferences } = yield* Effect.promise(() => retrieveWorkspaceFiles(root, read.projectRootMap));
     return yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, files, [loaded], read.sourceMaps));
-});
-
-const ran = Effect.fnUntraced(function* (context: ExecutorContext, graph: ProjectGraph, project: string, target: string) {
-    yield* Schema.decodeUnknownEffect(Runnable)(graph.nodes[project]?.data.targets?.[target]);
-    const task = yield* Effect.promise(() => runCommands(readTargetOptions({ project, target, ...(context.configurationName === undefined ? {} : { configuration: context.configurationName }) }, context), context));
-    const { code, terminalOutput } = yield* Effect.promise(() => task.getResults());
-    return { success: code === 0, terminalOutput };
 });
 
 const taskGraph = (graph: ProjectGraph, projects: readonly string[], targets: readonly string[], configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => createTaskGraph(graph, {}, [...projects], [...targets], configuration, { ...overrides });
@@ -280,22 +271,19 @@ class Workspace {
             nxJsonConfiguration: readNxJson(this.root),
         };
     }
-    execute<R>(execute: (options: unknown, context: ExecutorContext) => R, graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: object = {}) {
+    execute<O, R>(execute: (options: O, context: ExecutorContext) => R, graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: object = {}) {
         const context = this.context(graph, project, target, configuration);
-        return execute({ ...readTargetOptions<object>({ project, target, ...(configuration === undefined ? {} : { configuration }) }, context), ...overrides }, context);
+        return execute({ ...readTargetOptions<O>({ project, target, ...(configuration === undefined ? {} : { configuration }) }, context), ...overrides }, context);
     }
     batch<R>(batch: (tasks: TaskGraph, options: unknown, overrides: unknown, context: ExecutorContext) => AsyncIterable<{ readonly task: string; readonly result: R }>, graph: ProjectGraph, projects: readonly [string, ...string[]], target: string, overrides: object = {}) {
         const [context, tasks] = [this.context(graph, projects[0], target), taskGraph(graph, projects, [target])];
-        const results = batch(
-            tasks,
-            Record.map(tasks.tasks, ({ target: at }) => ({ ...readTargetOptions<object>(at, context), ...overrides })),
-            {},
-            context,
-        );
-        return globalThis.Array.fromAsync(results, ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
+        const options = Record.map(tasks.tasks, ({ target: at }) => ({ ...readTargetOptions<object>(at, context), ...overrides }));
+        return globalThis.Array.fromAsync(batch(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
     }
-    run(graph: ProjectGraph, projectName: string, targetName: string, configurationName?: string) {
-        return ran(this.context(graph, projectName, targetName, configurationName), graph, projectName, targetName).pipe(Effect.runPromise);
+    run(graph: ProjectGraph, project: string, target: string, configuration?: string) {
+        return this.execute(runCommands, graph, project, target, configuration)
+            .then((task) => task.getResults())
+            .then(({ code, terminalOutput }) => ({ success: code === 0, terminalOutput }));
     }
 }
 
