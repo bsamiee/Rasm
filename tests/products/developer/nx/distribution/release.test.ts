@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createNodes } from '@rasm/nx-distribution';
 import { it } from '@rasm/testing/nx';
-import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Effect, Option, Record, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -59,7 +59,7 @@ describe('nx release', () => {
 
         const credentials = Record.getSomes(Record.map(graph.nodes, ({ data: { targets = {} } }) => Option.map(Schema.decodeUnknownOption(Published)(targets['nx-release-publish']?.options), Struct.get('credential'))));
 
-        expect([credentials, Record.values(credentials).filter((variable) => !variables.has(variable))]).toStrictEqual([{ clipper: 'CHROME_WEB_STORE_TOKEN', marker: 'YAK_TOKEN', marker_tools: 'BLENDER_EXTENSIONS_TOKEN' }, Array.empty()]);
+        expect([Record.keys(credentials).toSorted(), Record.values(credentials).filter((variable) => !variables.has(variable))]).toStrictEqual([['clipper', 'marker', 'marker_tools'], []]);
     });
 
     it('reads the credential of a store from the variable storeCredentials names for its technology', async ({ workspace }) => {
