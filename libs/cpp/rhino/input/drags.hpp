@@ -1,6 +1,5 @@
 #pragma once
 
-#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <flat_map>
@@ -13,7 +12,7 @@
 #include <vector>
 
 #include "rhino/display/lists.h"
-#include "rhino/display/lists.hpp"
+#include "rhino/display/state.hpp"
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::input {
@@ -83,6 +82,18 @@ struct Pane {
     bool drawn;
 };
 
+// --- [EVENTS]
+
+struct Event {
+    ON_Xform xform{ON_Xform::IdentityTransformation};
+    ON_3dPoint point{ON_3dPoint::Origin};
+    std::span<const std::uint16_t> text{};
+    std::optional<void*&> replacement{};
+    RasmRhinoObject object{};
+    std::uint32_t edit{};
+    RasmRhinoDisplayEventKind kind;
+};
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 // --- [LOWERING]
@@ -107,32 +118,46 @@ private:
 
 // --- [HOLDING]
 
-struct Hold {
-    Settings settings{};
-    std::optional<display::List> base{};
-    Lowering lowering;
-    std::flat_map<std::uint32_t, double> increments;
-    std::vector<std::uint32_t> order{};
+struct Drag {
+    Settings settings;
+    display::List base;
+    std::vector<std::uint32_t> order;
     std::vector<std::uint32_t> carried{};
     std::optional<Capture> capture{};
-    ON_3dPoint start{};
-    ON_3dPoint sampled{};
-    ON_3dPoint geared{};
-    std::optional<std::uint32_t> part{};
-    std::uint32_t document;
+    ON_3dPoint start;
+    ON_3dPoint sampled;
+    ON_3dPoint geared;
+    std::uint32_t part;
     bool clamped{};
+};
+
+struct Hold {
+    Lowering lowering;
+    std::flat_map<std::uint32_t, double> increments;
+    std::optional<Drag> drag{};
+    std::uint32_t document;
+
+    auto part() const -> std::optional<std::uint32_t> {
+        return drag.transform([](const Drag& held) { return held.part; });
+    }
 };
 
 // --- [GESTURES]
 
+struct Gesture;
+
 class Gestures {
 public:
     Gestures(std::weak_ptr<display::List> list, std::uint32_t document, std::function<void(std::uint32_t part, CRhinoDoc& document)> entered, std::function<void(Hold held)> ended, Now& clock);
+    Gestures(const Gestures&) = delete("one event monitor serves one owner");
+    Gestures(Gestures&&) = delete("one event monitor serves one owner");
+    auto operator=(const Gestures&) -> Gestures& = delete("one event monitor serves one owner");
+    auto operator=(Gestures&&) -> Gestures& = delete("one event monitor serves one owner");
     ~Gestures();
 
 private:
-    struct Monitor;
-    std::unique_ptr<Monitor> monitor_;
+    std::shared_ptr<Gesture> gesture_;
+    Now& clock_;
 };
 
 // --- [GETTERS]
@@ -159,7 +184,7 @@ public:
 
 class DefinedDrag final : public CRhinoGetXform {
 public:
-    DefinedDrag(Subject& subject, const Settings& settings);
+    explicit DefinedDrag(Subject& subject);
 
     auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
 
@@ -171,7 +196,7 @@ public:
 
 private:
     Subject& subject_;
-    std::optional<Pointer> pointer_;
+    std::expected<Pointer, Refusal> pointer_{std::unexpect, Refusal::Missing};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -188,7 +213,7 @@ auto apply_move(display::List& list, Hold& held, const CRhinoViewport& viewport,
 
 auto move(display::List& list, Hold& held, std::uint32_t component, double value, display::Clock::time_point now) -> void;
 
-auto apply_move(display::List& list, Hold& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal>;
+auto apply_move(display::List& list, Hold& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<void, Refusal>;
 
 auto step_value(const display::List& list, std::uint32_t component, double value, double steps) -> double;
 
@@ -204,7 +229,9 @@ auto modifiers() -> std::uint32_t;
 
 auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, display::Clock::time_point now) -> Pointer;
 
-auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, display::Clock::time_point now) -> std::optional<Pointer>;
+auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, display::Clock::time_point now) -> std::expected<Pointer, Refusal>;
+
+auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optional<CRhinoPickContext>;
 
 // --- [GETTERS]
 
@@ -214,11 +241,13 @@ auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> voi
 
 // --- [EVENTS]
 
-auto event_of(RasmRhinoDisplayEventKind kind, RasmRhinoObject object, const ON_3dPoint& point, std::uint32_t edit) -> RasmRhinoDisplayEvent;
+auto raise(const display::List& list, const Event& event) -> std::expected<void, Refusal>;
 
-auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoStatus;
+auto notify(const display::List& list, const Event& event) -> void;
 
-auto drop(display::List& list, std::span<Hold> held, std::optional<void*&> replacement, display::Clock::time_point now) -> RasmRhinoStatus;
+auto result_of(const std::expected<void, Refusal>& outcome) noexcept -> CRhinoCommand::result;
+
+auto drop(display::List& list, Hold held, display::Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, Refusal>;
 
 auto cancel(display::List& list, Hold held, display::Clock::time_point now) -> void;
 

@@ -10,6 +10,7 @@
 #include <expected>
 #include <functional>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -86,11 +87,13 @@ auto elements_of(const Element* _Nullable first [[clang::lifetimebound]], std::s
 #pragma clang unsafe_buffer_usage end
 }
 
-template <typename Element, std::invocable<const Element&> Decode, typename Decoded = std::invoke_result_t<Decode&, const Element&>>
-auto decode_each(std::span<const Element> elements, Decode decode) -> std::expected<std::vector<typename Decoded::value_type>, typename Decoded::error_type> {
+template <std::ranges::sized_range Elements,
+          std::invocable<std::ranges::range_reference_t<const Elements>> Decode,
+          typename Decoded = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Elements>>>
+auto decode_each(const Elements& elements, Decode decode) -> std::expected<std::vector<typename Decoded::value_type>, typename Decoded::error_type> {
     std::vector<typename Decoded::value_type> values;
-    values.reserve(elements.size());
-    for (const Element& element : elements) {
+    values.reserve(static_cast<std::size_t>(std::ranges::size(elements)));
+    for (auto&& element : elements) {
         Decoded decoded = std::invoke(decode, element);
         if (!decoded) {
             return std::unexpected{std::move(decoded).error()};

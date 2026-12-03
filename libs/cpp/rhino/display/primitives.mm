@@ -211,9 +211,8 @@ auto cache_digest_of(const Reader& reader, std::uint32_t primitive) -> ON_SHA1_H
         sha1.AccumulateDouble(reader.evaluation().dpi);
         read(std::span{style_of(reader, reader.row().style).states}[state].font_size);
         std::ranges::for_each(runs, read, &RasmRhinoReadoutRun::value);
-        const std::optional<Press>& press = reader.list().interaction.pressed;
-        const bool displaced = press && std::ranges::contains(runs, RasmRhinoReadoutKindDisplacement, &RasmRhinoReadoutRun::kind);
-        for (const std::uint32_t component : displaced ? std::span<const std::uint32_t>{rows.facts[press->part].writes} : std::span<const std::uint32_t>{}) {
+        const bool displaced = std::ranges::contains(runs, RasmRhinoReadoutKindDisplacement, &RasmRhinoReadoutRun::kind);
+        for (const std::uint32_t component : displaced ? written_by(reader.list()) : std::span<const std::uint32_t>{}) {
             sha1.AccumulateDouble(reader.list().values[component].current);
             sha1.AccumulateDouble(reader.list().values[component].initial);
         }
@@ -362,6 +361,12 @@ auto record_shape(const RasmRhinoShape& shape) -> std::vector<Stroke> {
 
 auto nearer(std::optional<double> nearest, std::optional<double> hit) noexcept -> std::optional<double> { return !hit ? nearest : !nearest ? hit : std::optional{std::min(*nearest, *hit)}; }
 
+template <std::ranges::input_range Elements, std::invocable<std::ranges::range_reference_t<Elements>> Hit>
+auto nearest_of(Elements&& elements, Hit hit) -> std::optional<double> {
+    return std::ranges::fold_left(
+        std::forward<Elements>(elements), std::optional<double>{}, [&hit](std::optional<double> nearest, const auto& element) { return nearer(nearest, std::invoke(hit, element)); });
+}
+
 auto curve_hit(const CRhinoPickContext& context, const ON_Curve& curve) -> std::optional<double> {
     ON_NurbsCurve nurbs;
     double parameter = 0.0;
@@ -403,39 +408,60 @@ auto inside_fill(const CRhinoPickContext& context, const PrimitiveCache& built) 
     return inside(built.strokes.front()) && std::ranges::none_of(built.strokes | std::views::drop(1), inside);
 }
 
-// --- [CLASSES]
+auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry, const PrimitiveCache& built) -> std::optional<double> {
+    double depth = 0.0;
+    double distance = 0.0;
+    const auto hit = [&distance](bool picked) { return picked ? std::optional{distance} : std::nullopt; };
+    const auto edges = [&context](const ON_Brep& brep) { return nearest_of(std::views::iota(0, brep.m_E.Count()), [&context, &brep](int edge) { return curve_hit(context, brep.m_E[edge]); }); };
+    return geometry.visit(Overloaded{
+        [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
+            int index = 0;
+            return hit(context.PickPointCloud(cloud->m_P.Count(), cloud->m_P.Array(), &index, &depth, &distance));
+        },
+        [&](const std::shared_ptr<const ON_Mesh>& mesh) { return hit(context.PickMesh(mesh.get(), 1, nullptr, nullptr, nullptr, &depth, &distance, nullptr, nullptr)); },
+        [&](const std::shared_ptr<const ON_Brep>& brep) { return edges(*brep); },
+        [&](const std::shared_ptr<const ON_Surface>&) { return built.form ? edges(*built.form) : std::nullopt; },
+        [&](const std::shared_ptr<const ON_SubD>& subd) {
+            ON_SimpleArray<ON_SubDComponentPoint> points;
+            const unsigned int count = context.PickSubD(ON_SubDMeshFragmentIterator{*subd}, CRhinoSubDPickSettings::Defaults, points);
+            return nearest_of(std::views::iota(0U, count), [&points](unsigned int at) { return std::optional{points[static_cast<int>(at)].m_pick_point.m_distance}; });
+        },
+        [&](const std::shared_ptr<const ON_Annotation>& annotation) { return hit(context.PickBox(annotation->BoundingBox())); },
+        [&](const std::shared_ptr<const ON_TextDot>& dot) { return point_hit(context, dot->CenterPoint()); },
+        [&](const std::shared_ptr<const ON_Light>& light) {
+            ON_3dPoint point;
+            return hit(context.PickLight(*light, point, &depth, &distance));
+        },
+        [&](const std::shared_ptr<const ON_NurbsCage>& cage) {
+            const std::array<int, 3> counts{cage->CVCount(0), cage->CVCount(1), cage->CVCount(2)};
+            const auto vertex = [&cage](const std::array<int, 3>& index) {
+                ON_3dPoint point;
+                return cage->GetCV(index[0], index[1], index[2], point) ? point : ON_3dPoint::UnsetPoint;
+            };
+            return nearest_of(std::views::iota(0, cage->CVCount() * 3), [&](int edge) {
+                const int at = edge / 3;
+                const auto axis = static_cast<std::size_t>(edge % 3);
+                const std::array<int, 3> from{at / (counts[1] * counts[2]), (at / counts[2]) % counts[1], at % counts[2]};
+                std::array<int, 3> to = from;
+                to[axis] += 1;
+                double parameter = 0.0;
+                return hit(to[axis] < counts[axis] && context.PickLine(ON_Line{vertex(from), vertex(to)}, &parameter, &depth, &distance));
+            });
+        },
+        [](const auto&) { return std::optional<double>{}; },
+    });
+}
 
-struct BuildVisit {
-    Reader reader;
-    std::reference_wrapper<const RasmRhinoPrimitive> row;
+// --- [BUILDS]
 
-    auto operator()(const ON_Curve& curve) const -> PrimitiveCache {
-        std::vector<Stroke> strokes = stroke_of(std::unique_ptr<ON_Curve>{curve.DuplicateCurve()}, {});
-        std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([this](const ON_Hatch& hatch) { return grade(reader, row.get().fill, hatch); });
-        return PrimitiveCache{.strokes = std::move(strokes), .fill = std::move(fill)};
-    }
+auto outlined(const Reader& reader, const RasmRhinoPrimitive& row, std::vector<Stroke> strokes) -> PrimitiveCache {
+    std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([&](const ON_Hatch& hatch) { return grade(reader, row.fill, hatch); });
+    return PrimitiveCache{.strokes = std::move(strokes), .fill = std::move(fill)};
+}
 
-    auto operator()(const ON_Hatch& hatch) const -> PrimitiveCache {
-        std::vector<Stroke> strokes = std::views::iota(0, hatch.LoopCount()) | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch.LoopCurve3d(loop)}}; })
-                                      | std::ranges::to<std::vector>();
-        std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
-        return PrimitiveCache{.strokes = std::move(strokes), .fill = grade(reader, row.get().fill, hatch)};
-    }
-
-    auto operator()(const ON_Mesh&) const -> PrimitiveCache { return build_shaded(nullptr, {}); }
-
-    auto operator()(const ON_Brep&) const -> PrimitiveCache { return build_shaded(nullptr, {}); }
-
-    auto operator()(const ON_Surface& surface) const -> PrimitiveCache { return build_shaded(std::unique_ptr<ON_Brep>{surface.BrepForm()}, {}); }
-
-    auto operator()(const ON_SubD& subd) const -> PrimitiveCache { return build_shaded(nullptr, CRhinoSubDDisplay::Create(subd)); }
-
-    auto operator()(const ON_Annotation& annotation) const -> PrimitiveCache { return PrimitiveCache{.annotation = decltype(PrimitiveCache::annotation){annotation.Duplicate()}}; }
-
-    auto operator()(const auto&) const -> PrimitiveCache { return PrimitiveCache{}; }
-
-    auto build_shaded(std::unique_ptr<ON_Brep> form, CRhinoSubDDisplay subd) const -> PrimitiveCache {
-        const ON_wString& texture = text_of(reader.rows(), row.get().data.geometry.texture);
+auto build_geometry(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache {
+    const auto shaded = [&](std::unique_ptr<ON_Brep> form, CRhinoSubDDisplay subd) {
+        const ON_wString& texture = text_of(reader.rows(), row.data.geometry.texture);
         ON_Material material;
         if (!texture.IsEmpty()) {
             material.SetDiffuse(ON_Color::White);
@@ -443,156 +469,23 @@ struct BuildVisit {
             material.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture);
         }
         return PrimitiveCache{.form = std::move(form), .subd = std::move(subd), .material = CDisplayPipelineMaterial{material}};
-    }
-};
-
-struct DrawVisit {
-    std::reference_wrapper<CRhinoDisplayPipeline> pipeline;
-    std::reference_wrapper<PrimitiveCache> built;
-    std::reference_wrapper<const Look> look;
-    ON_Color fill;
-    ON_Color stroke;
-    ON_Color ink;
-    bool similar;
-
-    auto operator()(const ON_PointCloud& cloud) const -> void {
-        if (const std::expected<ERhinoPointStyle, Refusal> style = point_styles.decode(look.get().row.get().point_style); style && visible(stroke)) {
-            pipeline.get().DrawPointCloud(cloud, static_cast<float>(look.get().extent * look.get().dpi), *style, stroke, &built.get().wires);
-        }
-    }
-
-    auto operator()(const ON_Mesh& mesh) const -> void {
-        if (shades()) {
-            const std::array<const ON_Mesh*, 1> meshes{&mesh};
-            const std::array<CRhinoCacheHandle*, 1> caches{&built.get().filled};
-            pipeline.get().DrawShadedMeshes(meshes.data(), 1, &*built.get().material, caches.data());
-        }
-        if (visible(stroke)) {
-            pipeline.get().DrawWireframeMesh(mesh, stroke, &built.get().wires);
-        }
-    }
-
-    auto operator()(const ON_Brep& brep) const -> void {
-        if (shades()) {
-            pipeline.get().DrawShadedBrep(&brep, &*built.get().material, &built.get().filled);
-        }
-        if (visible(stroke)) {
-            pipeline.get().DrawBrep(&brep, stroke, 1, false, &built.get().wires);
-        }
-    }
-
-    auto operator()(const ON_Surface&) const -> void {
-        if (built.get().form) {
-            (*this)(*built.get().form);
-        }
-    }
-
-    auto operator()(const ON_SubD&) const -> void {
-        CRhinoSubDDisplayAttributes attributes;
-        attributes.m_bDrawEdges = visible(stroke);
-        attributes.m_bDrawSurface = shades();
-        attributes.SetMaterialOverride(&*built.get().material);
-        pipeline.get().PushObjectColor(stroke);
-        pipeline.get().DrawSubD(built.get().subd, attributes);
-        pipeline.get().PopObjectColor();
-    }
-
-    auto operator()(const ON_Annotation&) const -> void {
-        if (built.get().annotation && visible(ink)) {
-            pipeline.get().DrawAnnotation(*built.get().annotation, ink, nullptr, &built.get().filled);
-        }
-    }
-
-    auto operator()(const ON_TextDot& dot) const -> void { pipeline.get().DrawDot(dot, fill, ink, stroke, &built.get().filled); }
-
-    auto operator()(const ON_Light& light) const -> void { pipeline.get().DrawLight(light, stroke); }
-
-    auto operator()(const ON_NurbsCage& cage) const -> void {
-        pipeline.get().PushObjectColor(stroke);
-        pipeline.get().DrawNurbsCage(cage);
-        pipeline.get().PopObjectColor();
-    }
-
-    auto operator()(const auto&) const -> void {}
-
-    auto shades() const -> bool {
-        std::optional<CDisplayPipelineMaterial>& material = built.get().material;
-        const bool textured = material && material->m_FrontMaterial.m_textures.Count() > 0;
-        if (!material || !visible(fill) || (textured && !similar)) {
-            return false;
-        }
-        material->m_FrontMaterial.SetDiffuse(textured ? ON_Color::White : ON_Color{fill.Red(), fill.Green(), fill.Blue()});
-        material->m_FrontMaterial.SetTransparency(fill.FractionAlpha());
-        return true;
-    }
-};
-
-struct PickVisit {
-    std::reference_wrapper<const CRhinoPickContext> context;
-    std::reference_wrapper<const PrimitiveCache> built;
-
-    auto operator()(const ON_PointCloud& cloud) const -> std::optional<double> {
-        int index = 0;
-        double depth = 0.0;
-        double distance = 0.0;
-        return context.get().PickPointCloud(cloud.m_P.Count(), cloud.m_P.Array(), &index, &depth, &distance) ? std::optional{distance} : std::nullopt;
-    }
-
-    auto operator()(const ON_Mesh& mesh) const -> std::optional<double> {
-        double depth = 0.0;
-        double distance = 0.0;
-        return context.get().PickMesh(&mesh, 1, nullptr, nullptr, nullptr, &depth, &distance, nullptr, nullptr) ? std::optional{distance} : std::nullopt;
-    }
-
-    auto operator()(const ON_Brep& brep) const -> std::optional<double> {
-        return std::ranges::fold_left(
-            std::views::iota(0, brep.m_E.Count()), std::optional<double>{}, [this, &brep](std::optional<double> nearest, int edge) { return nearer(nearest, curve_hit(context, brep.m_E[edge])); });
-    }
-
-    auto operator()(const ON_Surface&) const -> std::optional<double> { return built.get().form ? (*this)(*built.get().form) : std::nullopt; }
-
-    auto operator()(const ON_SubD& subd) const -> std::optional<double> {
-        ON_SimpleArray<ON_SubDComponentPoint> points;
-        const unsigned int hits = context.get().PickSubD(ON_SubDMeshFragmentIterator{subd}, CRhinoSubDPickSettings::Defaults, points);
-        return std::ranges::fold_left(std::views::iota(0U, hits), std::optional<double>{}, [&points](std::optional<double> nearest, unsigned int at) {
-            return nearer(nearest, points[static_cast<int>(at)].m_pick_point.m_distance);
-        });
-    }
-
-    auto operator()(const ON_Annotation& annotation) const -> std::optional<double> { return context.get().PickBox(annotation.BoundingBox()) ? std::optional{0.0} : std::nullopt; }
-
-    auto operator()(const ON_TextDot& dot) const -> std::optional<double> { return point_hit(context, dot.CenterPoint()); }
-
-    auto operator()(const ON_Light& light) const -> std::optional<double> {
-        ON_3dPoint point;
-        double depth = 0.0;
-        double distance = 0.0;
-        return context.get().PickLight(light, point, &depth, &distance) ? std::optional{distance} : std::nullopt;
-    }
-
-    auto operator()(const ON_NurbsCage& cage) const -> std::optional<double> {
-        const std::array<int, 3> counts{cage.CVCount(0), cage.CVCount(1), cage.CVCount(2)};
-        const auto vertex = [&cage](const std::array<int, 3>& index) {
-            ON_3dPoint point;
-            return cage.GetCV(index[0], index[1], index[2], point) ? point : ON_3dPoint::UnsetPoint;
-        };
-        return std::ranges::fold_left(std::views::iota(0, cage.CVCount() * 3), std::optional<double>{}, [&](std::optional<double> nearest, int edge) {
-            const int at = edge / 3;
-            const auto axis = static_cast<std::size_t>(edge % 3);
-            const std::array<int, 3> from{at / (counts[1] * counts[2]), (at / counts[2]) % counts[1], at % counts[2]};
-            std::array<int, 3> to = from;
-            to[axis] += 1;
-            double parameter = 0.0;
-            double depth = 0.0;
-            double distance = 0.0;
-            return to[axis] < counts[axis] && context.get().PickLine(ON_Line{vertex(from), vertex(to)}, &parameter, &depth, &distance) ? nearer(nearest, distance) : nearest;
-        });
-    }
-
-    auto operator()(const auto&) const -> std::optional<double> { return std::nullopt; }
-};
-
-// --- [BUILDS]
+    };
+    return reader.rows().geometries[row.data.geometry.geometry].visit(Overloaded{
+        [&](const std::shared_ptr<const ON_Curve>& curve) { return outlined(reader, row, stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()}, {})); },
+        [&](const std::shared_ptr<const ON_Hatch>& hatch) {
+            std::vector<Stroke> strokes = std::views::iota(0, hatch->LoopCount())
+                                          | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch->LoopCurve3d(loop)}}; }) | std::ranges::to<std::vector>();
+            std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
+            return PrimitiveCache{.strokes = std::move(strokes), .fill = grade(reader, row.fill, *hatch)};
+        },
+        [&](const std::shared_ptr<const ON_Mesh>&) { return shaded(nullptr, {}); },
+        [&](const std::shared_ptr<const ON_Brep>&) { return shaded(nullptr, {}); },
+        [&](const std::shared_ptr<const ON_Surface>& surface) { return shaded(std::unique_ptr<ON_Brep>{surface->BrepForm()}, {}); },
+        [&](const std::shared_ptr<const ON_SubD>& subd) { return shaded(nullptr, CRhinoSubDDisplay::Create(*subd)); },
+        [](const std::shared_ptr<const ON_Annotation>& annotation) { return PrimitiveCache{.annotation = decltype(PrimitiveCache::annotation){annotation->Duplicate()}}; },
+        [](const auto&) { return PrimitiveCache{}; },
+    });
+}
 
 auto build_sector(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache {
     const RasmRhinoSector& sector = row.data.sector;
@@ -622,23 +515,18 @@ auto build_sector(const Reader& reader, const RasmRhinoPrimitive& row) -> Primit
             loops.push_back(Stroke{.curve = arc_at(inner)});
         }
     } else {
-        std::unique_ptr<ON_ArcCurve> rim = arc_at(outer);
-        const ON_3dPoint rim_start = rim->PointAtStart();
-        const ON_3dPoint rim_end = rim->PointAtEnd();
         auto boundary = std::make_unique<ON_PolyCurve>();
-        boundary->Append(rim.release());
+        const auto reach = [&boundary](const ON_3dPoint& end) { boundary->Append(std::make_unique<ON_LineCurve>(boundary->PointAtEnd(), end).release()); };
+        boundary->Append(arc_at(outer).release());
         if (inner > 0.0) {
             std::unique_ptr<ON_ArcCurve> hub = arc_at(inner);
-            const ON_3dPoint hub_start = hub->PointAtStart();
-            const ON_3dPoint hub_end = hub->PointAtEnd();
             hub->Reverse();
-            boundary->Append(std::make_unique<ON_LineCurve>(rim_end, hub_end).release());
+            reach(hub->PointAtStart());
             boundary->Append(hub.release());
-            boundary->Append(std::make_unique<ON_LineCurve>(hub_start, rim_start).release());
         } else {
-            boundary->Append(std::make_unique<ON_LineCurve>(rim_end, plane.origin).release());
-            boundary->Append(std::make_unique<ON_LineCurve>(plane.origin, rim_start).release());
+            reach(plane.origin);
         }
+        reach(boundary->PointAtStart());
         loops.push_back(Stroke{.curve = std::move(boundary)});
     }
     std::optional<ON_Hatch> fill = fill_of(plane, loops).transform([&](const ON_Hatch& hatch) { return grade(reader, row.fill, hatch); });
@@ -648,12 +536,8 @@ auto build_sector(const Reader& reader, const RasmRhinoPrimitive& row) -> Primit
 auto build_path(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache {
     const RasmRhinoPath& path = row.data.path;
     std::unique_ptr<ON_Curve> curve = path.places.count > 0U ? curve_of(reader, path.places, path.degree, path.flags) : curve_through(samples_of(reader, path), path.degree, path.flags);
-    std::vector<Stroke> strokes = stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow));
-    std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([&](const ON_Hatch& hatch) { return grade(reader, row.fill, hatch); });
-    return PrimitiveCache{.strokes = std::move(strokes), .fill = std::move(fill)};
+    return outlined(reader, row, stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow)));
 }
-
-auto build_ruler(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache { return PrimitiveCache{.strokes = stroke_of(ruler_curve_of(reader, row.data.ruler), {})}; }
 
 auto build_label(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache {
     const RasmRhinoStyle& style = style_of(reader, reader.row().style);
@@ -670,13 +554,13 @@ auto cache_of(const Reader& reader, std::uint32_t primitive) -> PrimitiveCache {
     const RasmRhinoPrimitive& row = reader.rows().primitives[primitive];
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        return reader.rows().geometries[row.data.geometry.geometry].visit([&](const auto& held) { return BuildVisit{.reader = reader, .row = row}(*held); });
+        return build_geometry(reader, row);
     case RasmRhinoPrimitiveKindSector:
         return build_sector(reader, row);
     case RasmRhinoPrimitiveKindPath:
         return build_path(reader, row);
     case RasmRhinoPrimitiveKindRuler:
-        return build_ruler(reader, row);
+        return PrimitiveCache{.strokes = stroke_of(ruler_curve_of(reader, row.data.ruler), {})};
     case RasmRhinoPrimitiveKindShape:
         return PrimitiveCache{.strokes = record_shape(row.data.shape)};
     case RasmRhinoPrimitiveKindLabel:
@@ -852,6 +736,71 @@ auto draw_cache(const Reader& reader, std::uint32_t primitive, const Look& look,
     }
 }
 
+auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Geometry& geometry, PrimitiveCache& built, const Look& look) -> void {
+    const ON_Color fill = with_opacity(look.fill, look.opacity);
+    const ON_Color stroke = with_opacity(look.stroke, look.opacity);
+    const ON_Color ink = with_opacity(look.ink, look.opacity);
+    const bool textured = built.material && built.material->m_FrontMaterial.m_textures.Count() > 0;
+    const bool shades = built.material && visible(fill) && (!textured || pipeline.ModelTransform().IsSimilarity() != 0);
+    if (shades) {
+        built.material->m_FrontMaterial.SetDiffuse(textured ? ON_Color::White : ON_Color{fill.Red(), fill.Green(), fill.Blue()});
+        built.material->m_FrontMaterial.SetTransparency(fill.FractionAlpha());
+    }
+    const CDisplayPipelineMaterial* const material = shades ? &*built.material : nullptr;
+    const auto draw_brep = [&](const ON_Brep& brep) {
+        if (shades) {
+            pipeline.DrawShadedBrep(&brep, material, &built.filled);
+        }
+        if (visible(stroke)) {
+            pipeline.DrawBrep(&brep, stroke, 1, false, &built.wires);
+        }
+    };
+    const auto colored = [&](std::invocable auto drawn) {
+        pipeline.PushObjectColor(stroke);
+        const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopObjectColor(); }};
+        std::invoke(drawn);
+    };
+    geometry.visit(Overloaded{
+        [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
+            if (const std::expected<ERhinoPointStyle, Refusal> style = point_styles.decode(look.row.get().point_style); style && visible(stroke)) {
+                pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), *style, stroke, &built.wires);
+            }
+        },
+        [&](const std::shared_ptr<const ON_Mesh>& mesh) {
+            if (shades) {
+                const std::array<const ON_Mesh*, 1> meshes{mesh.get()};
+                const std::array<CRhinoCacheHandle*, 1> caches{&built.filled};
+                pipeline.DrawShadedMeshes(meshes.data(), 1, material, caches.data());
+            }
+            if (visible(stroke)) {
+                pipeline.DrawWireframeMesh(*mesh, stroke, &built.wires);
+            }
+        },
+        [&](const std::shared_ptr<const ON_Brep>& brep) { draw_brep(*brep); },
+        [&](const std::shared_ptr<const ON_Surface>&) {
+            if (built.form) {
+                draw_brep(*built.form);
+            }
+        },
+        [&](const std::shared_ptr<const ON_SubD>&) {
+            CRhinoSubDDisplayAttributes attributes;
+            attributes.m_bDrawEdges = visible(stroke);
+            attributes.m_bDrawSurface = shades;
+            attributes.SetMaterialOverride(material);
+            colored([&] { pipeline.DrawSubD(built.subd, attributes); });
+        },
+        [&](const std::shared_ptr<const ON_Annotation>&) {
+            if (built.annotation && visible(ink)) {
+                pipeline.DrawAnnotation(*built.annotation, ink, nullptr, &built.filled);
+            }
+        },
+        [&](const std::shared_ptr<const ON_TextDot>& dot) { pipeline.DrawDot(*dot, fill, ink, stroke, &built.filled); },
+        [&](const std::shared_ptr<const ON_Light>& light) { pipeline.DrawLight(*light, stroke); },
+        [&](const std::shared_ptr<const ON_NurbsCage>& cage) { colored([&] { pipeline.DrawNurbsCage(*cage); }); },
+        [](const auto&) {},
+    });
+}
+
 // --- [CANDIDATES]
 
 auto accepted_labels(const Reader& reader, std::uint32_t primitive) {
@@ -920,17 +869,7 @@ auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitiv
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
         draw_cache(reader, primitive, look, view, pipeline);
-        list.rows.geometries[row.data.geometry.geometry].visit([&](const auto& held) {
-            DrawVisit{
-                .pipeline = pipeline,
-                .built = built,
-                .look = look,
-                .fill = with_opacity(look.fill, look.opacity),
-                .stroke = with_opacity(look.stroke, look.opacity),
-                .ink = with_opacity(look.ink, look.opacity),
-                .similar = pipeline.ModelTransform().IsSimilarity() != 0,
-            }(*held);
-        });
+        draw_geometry(pipeline, list.rows.geometries[row.data.geometry.geometry], built, look);
         return;
     case RasmRhinoPrimitiveKindPoint: {
         const std::array<ON_3dPoint, 1> point{place_of(reader, row.data.point)};
@@ -946,9 +885,9 @@ auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitiv
     case RasmRhinoPrimitiveKindLabel:
         for (const Candidate& candidate : accepted_labels(reader, primitive)) {
             if (std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill.has_value(); })) {
-                write(pipeline, built.runs[candidate.run], candidate.at, candidate.angle, look);
+                write(pipeline, built.runs[candidate.run], candidate.anchor.at, candidate.anchor.angle, look);
             } else {
-                label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == reader.part());
+                label(pipeline, built.runs[candidate.run], candidate.anchor, look, list.interaction.focused == reader.part());
             }
         }
         return;
@@ -1032,19 +971,15 @@ auto distance_of(const Reader& reader, std::uint32_t primitive, const CRhinoView
     const std::optional<CRhinoPickContext> context = pick_context_of(viewport, pointer, pickbox_radius * dpi, reader.placement());
     const auto picked = [&](auto pick) { return context.and_then(pick).transform([pickbox_radius](double normalized) { return normalized * pickbox_radius; }); };
     const auto traced = [&built](const CRhinoPickContext& held) {
-        return std::ranges::fold_left(built.strokes, inside_fill(held, built) ? std::optional{0.0} : std::nullopt, [&held](std::optional<double> nearest, const Stroke& stroke) {
-            return nearer(nearest, curve_hit(held, *stroke.curve));
-        });
+        return inside_fill(held, built) ? std::optional{0.0} : nearest_of(built.strokes, [&held](const Stroke& stroke) { return curve_hit(held, *stroke.curve); });
     };
-    const auto reached = [&](const ON_2dPoint& min, const ON_2dPoint& max) {
-        const double distance = ON_BoundingBox{min, max}.MinimumDistanceTo(ON_3dPoint{pointer}) / dpi;
+    const auto reached = [&](const ON_BoundingBox& box) {
+        const double distance = box.MinimumDistanceTo(ON_3dPoint{pointer}) / dpi;
         return distance <= pickbox_radius ? std::optional{distance} : std::nullopt;
     };
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        return picked([&](const CRhinoPickContext& held) {
-            return nearer(traced(held), reader.rows().geometries[row.data.geometry.geometry].visit([&](const auto& geometry) { return PickVisit{.context = held, .built = built}(*geometry); }));
-        });
+        return picked([&](const CRhinoPickContext& held) { return nearer(traced(held), pick_geometry(held, reader.rows().geometries[row.data.geometry.geometry], built)); });
     case RasmRhinoPrimitiveKindPoint:
         return picked([&](const CRhinoPickContext& held) { return point_hit(held, place_of(reader, row.data.point)); });
     case RasmRhinoPrimitiveKindSector:
@@ -1053,16 +988,15 @@ auto distance_of(const Reader& reader, std::uint32_t primitive, const CRhinoView
     case RasmRhinoPrimitiveKindShape:
         return picked(traced);
     case RasmRhinoPrimitiveKindLabel:
-        return std::ranges::fold_left(accepted_labels(reader, primitive), std::optional<double>{}, [&](std::optional<double> nearest, const Candidate& candidate) {
-            return nearer(nearest, reached(candidate.min, candidate.max));
-        });
+        return nearest_of(accepted_labels(reader, primitive), [&reached](const Candidate& candidate) { return reached(candidate.anchor.box); });
     case RasmRhinoPrimitiveKindImage: {
         ON_Xform screen;
         if (!viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen)) {
             return std::nullopt;
         }
         const ON_4fRect rectangle = image_rectangle_of(reader, row.data.image, screen * reader.placement().sized);
-        return reached(ON_2dPoint{static_cast<double>(rectangle.left), static_cast<double>(rectangle.top)}, ON_2dPoint{static_cast<double>(rectangle.right), static_cast<double>(rectangle.bottom)});
+        return reached(ON_BoundingBox{ON_2dPoint{static_cast<double>(rectangle.left), static_cast<double>(rectangle.top)},
+                                      ON_2dPoint{static_cast<double>(rectangle.right), static_cast<double>(rectangle.bottom)}});
     }
     case RasmRhinoPrimitiveKindObject:
         return picked([&](const CRhinoPickContext& held) {
@@ -1077,9 +1011,7 @@ auto snap(const Reader& reader, std::uint32_t primitive, const CRhinoObject& obj
     const RasmRhinoPrimitive& row = reader.rows().primitives[primitive];
     const PrimitiveCache& built = reader.cache(primitive);
     const ON_Xform& placed = reader.placement().sized;
-    const auto traced = [&] {
-        return std::ranges::fold_left(built.strokes, false, [&](bool snapped, const Stroke& stroke) { return snap_curve(object, context, *stroke.curve, placed, event) || snapped; });
-    };
+    const auto traced = [&] { return std::ranges::count_if(built.strokes, [&](const Stroke& stroke) { return snap_curve(object, context, *stroke.curve, placed, event); }) != 0; };
     switch (row.kind) {
     case RasmRhinoPrimitiveKindShape:
         return RhCheckObjectSnapPoints(snaps_of(row.data.shape), context, event, placed * std::bit_cast<ON_Xform>(row.data.shape.unit));
@@ -1091,9 +1023,7 @@ auto snap(const Reader& reader, std::uint32_t primitive, const CRhinoObject& obj
             [&built](const std::shared_ptr<const ON_Surface>&) { return built.form ? std::optional<const ON_Brep&>{*built.form} : std::nullopt; },
             [](const auto&) { return std::optional<const ON_Brep&>{}; },
         });
-        const bool edged = brep && std::ranges::fold_left(std::views::iota(0, brep->m_E.Count()), false, [&](bool snapped, int edge) {
-                               return snap_curve(object, context, brep->m_E[edge], placed, event) || snapped;
-                           });
+        const bool edged = brep && std::ranges::count_if(std::views::iota(0, brep->m_E.Count()), [&](int edge) { return snap_curve(object, context, brep->m_E[edge], placed, event); }) != 0;
         return traced() || edged;
     }
     case RasmRhinoPrimitiveKindSector:

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cmath>
 #include <concepts>
@@ -19,7 +18,6 @@
 #include "rhino/display/state.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
-#include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::display {
@@ -195,6 +193,13 @@ constexpr auto indices_of(RasmRhinoRange range) noexcept { return std::views::io
 template <std::ranges::contiguous_range Pool>
 constexpr auto slice(Pool& pool [[clang::lifetimebound]], RasmRhinoRange range) noexcept [[clang::nonallocating]] {
     return std::span{pool}.subspan(range.first, range.count);
+}
+
+inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return has_flag(rows.components[component].flags, RasmRhinoComponentFlagBitsLocked); }
+
+inline auto written_by(const List& list [[clang::lifetimebound]]) -> std::span<const std::uint32_t> {
+    const std::optional<std::uint32_t> held = list.interaction.held();
+    return held ? std::span<const std::uint32_t>{list.rows.facts[*held].writes} : std::span<const std::uint32_t>{};
 }
 
 inline auto frame_of(const RasmRhinoPlane& plane) -> ON_Plane {
@@ -380,7 +385,9 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
 
 auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void;
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look, bool focused) -> void;
+auto anchor_of(const Run& run, ON_2dPoint at, double angle, const RasmRhinoStyle& row, double dpi) -> Anchor;
+
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void;
 
 auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 

@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <span>
 #include <utility>

@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -37,6 +36,10 @@ enum class Refusal : std::uint8_t {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
+
+constexpr auto outcome_of(RasmRhinoStatus status) noexcept -> std::expected<void, Refusal> {
+    return status == RasmRhinoStatusDone ? std::expected<void, Refusal>{} : std::unexpected{static_cast<Refusal>(status)};
+}
 
 template <typename Value>
     requires std::is_trivially_copyable_v<Value>

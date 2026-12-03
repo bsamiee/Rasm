@@ -2,6 +2,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <numeric>

@@ -9,6 +9,7 @@
 #import <Foundation/NSString.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -54,6 +55,12 @@ namespace rasm::rhino::ui {
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Stage : std::uint8_t {
+    Idle,
+    Commanded,
+    Held,
+};
 
 enum class Key : std::uint8_t {
     Cancel,
@@ -133,9 +140,7 @@ auto sibling_of(const display::List& list, std::uint32_t part, double steps) -> 
 auto update_interaction(display::List& list, display::Clock::time_point now, auto change) -> void {
     display::Interaction next = list.interaction;
     std::invoke(change, next);
-    const auto pressed = [](const display::Press& press) { return press.part; };
-    if (next.hovered != list.interaction.hovered || next.focused != list.interaction.focused || next.modifiers != list.interaction.modifiers
-        || next.pressed.transform(pressed) != list.interaction.pressed.transform(pressed)) {
+    if (next != list.interaction) {
         display::enter(list, next, now);
         display::redraw(list);
     }
@@ -230,17 +235,15 @@ auto key_action_of(const display::List& list, std::uint32_t part, Key keyed, std
     unreachable_enumerator();
 }
 
-// --- [COMMANDS]
-
-auto result_of(RasmRhinoStatus status) -> CRhinoCommand::result {
-    return status == RasmRhinoStatusDone ? CRhinoCommand::success : status == RasmRhinoStatusDeclined ? CRhinoCommand::cancel : CRhinoCommand::failure;
-}
-
 // --- [GESTURES]
 
-template <typename... Cases>
-auto holds(const Gesture& gesture) noexcept -> bool {
-    return (std::holds_alternative<Cases>(gesture) || ...);
+auto stage_of(const Gesture& gesture) -> Stage {
+    return gesture.visit(Overloaded{
+        [](const std::monostate&) { return Stage::Idle; },
+        [](const Waiting&) { return Stage::Commanded; },
+        [](const Running&) { return Stage::Commanded; },
+        [](const auto&) { return Stage::Held; },
+    });
 }
 
 template <typename Case>
@@ -289,10 +292,10 @@ auto commit_steps(Overlay& overlay, Stepping stepping, display::Clock::time_poin
 auto vacate(Overlay& overlay, display::Clock::time_point now) -> bool {
     if (std::optional<Stepping> stepping = extract<Stepping>(overlay.gesture)) {
         commit_steps(overlay, *std::move(stepping), now);
-    } else if (!holds<Waiting, Running>(overlay.gesture)) {
+    } else if (stage_of(overlay.gesture) != Stage::Commanded) {
         revert(overlay, std::exchange(overlay.gesture, std::monostate{}), now);
     }
-    return !holds<Waiting, Running>(overlay.gesture);
+    return stage_of(overlay.gesture) != Stage::Commanded;
 }
 
 auto commit_pending(const std::weak_ptr<Overlay>& weak, input::Now& clock) -> void {
@@ -303,7 +306,7 @@ auto commit_pending(const std::weak_ptr<Overlay>& weak, input::Now& clock) -> vo
 }
 
 auto escape(Overlay& overlay, const display::List& focused, const CRhinoMouseEventArgs& mouse, display::Clock::time_point now) -> bool {
-    if (holds<Pressing, Solving, Stepping>(overlay.gesture)) {
+    if (stage_of(overlay.gesture) == Stage::Held) {
         revert(overlay, std::exchange(overlay.gesture, std::monostate{}), now);
         return true;
     }
@@ -412,7 +415,7 @@ auto DefinedUserInterfaceObject<Base>::locate(const CRhinoMouseEventArgs& mouse)
 template <typename Base>
 auto DefinedUserInterfaceObject<Base>::IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool {
     const std::shared_ptr<Overlay> overlay = overlay_.lock();
-    return overlay != nullptr && !holds<Waiting, Running>(overlay->gesture) && (Base::IsMouseOver(mouse) || locate(mouse).has_value());
+    return overlay != nullptr && stage_of(overlay->gesture) != Stage::Commanded && (Base::IsMouseOver(mouse) || locate(mouse).has_value());
 }
 
 template <typename Base>
@@ -544,7 +547,9 @@ auto DefinedUserInterfaceObject<Base>::OnMouseDown(const CRhinoMouseEventArgs& m
             dragged();
         } else if (std::expected<input::Hold, Refusal> solving = input::press(list, hit->part, *viewport, input::pointer_of(mouse, mouse.MousePosition3d(), now), document->RuntimeSerialNumber())) {
             auto solver = std::make_unique<CRhinoGripUserInterfaceObject>(mouse.MousePosition3d());
-            input::apply(solving->settings, *solver);
+            if (solving->drag) {
+                input::apply(solving->drag->settings, *solver);
+            }
             overlay->gesture = Solving{.list = hit->list, .held = std::move(*solving), .solver = std::move(solver)};
             this->SetCursor(cursor_of(part.input.kind, true));
             this->SetMouseCapture(document);
@@ -600,10 +605,9 @@ auto DefinedUserInterfaceObject<Base>::OnMouseUp(const CRhinoMouseEventArgs& mou
         return;
     }
     if (std::optional<Solving> solving = extract<Solving>(overlay->gesture)) {
-        if (const std::shared_ptr<display::List> list = overlay->list_of(solving->list)) {
-            input::drop(*list, std::span{&solving->held, 1U}, std::nullopt, now);
-        }
-        if (CRhinoGet* const get = document->InGet(); get != nullptr) {
+        const std::shared_ptr<display::List> list = overlay->list_of(solving->list);
+        CRhinoGet* const get = document->InGet();
+        if (list != nullptr && input::drop(*list, std::move(solving->held), now) && get != nullptr) {
             get->SetImmediateTimeout();
         }
     } else if (const std::optional<Pressing> pressing = extract<Pressing>(overlay->gesture)) {
@@ -612,7 +616,7 @@ auto DefinedUserInterfaceObject<Base>::OnMouseUp(const CRhinoMouseEventArgs& mou
         if (input && input->kind == RasmRhinoInputKindChoose) {
             commit(*overlay, mouse, pressing->part.list, pressing->part.part, input->component, input->choice, now);
         }
-        if (!holds<Waiting, Running>(overlay->gesture)) {
+        if (stage_of(overlay->gesture) != Stage::Commanded) {
             revert(*overlay, *pressing, now);
         }
         if (input && input->kind == RasmRhinoInputKindPress) {
@@ -650,7 +654,7 @@ auto DefinedUserInterfaceObject<Base>::step(const CRhinoMouseEventArgs& mouse, d
     const bool began = (event.phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) != 0U;
     const bool continued = !began
                            && overlay->gesture.visit(Overloaded{
-                               [&overlay](const Stepping& stepping) { return stepping.list == overlay->focus->part.list && stepping.held.part == overlay->focus->part.part; },
+                               [&overlay](const Stepping& stepping) { return stepping.list == overlay->focus->part.list && stepping.held.part() == overlay->focus->part.part; },
                                [](const auto&) { return false; },
                            });
     const std::shared_ptr<display::List> list = continued || vacate(*overlay, now) ? stepped() : nullptr;
@@ -733,11 +737,11 @@ auto DefinedUserInterfaceObject<Base>::OnRunCommand(const CRhinoCommandContext& 
                                              .visit(Overloaded{
                                                  [&](const Dragging& dragging) { return input::drag(*state, list, dragging.part, *document, mouse, display::Clock::now); },
                                                  [&](Committing committing) {
-                                                     const std::optional<ON_wString> readout = committing.held.part.transform([&](std::uint32_t part) {
+                                                     const std::optional<ON_wString> readout = committing.held.part().transform([&](std::uint32_t part) {
                                                          const display::Reader reader{*list, display::viewless(*list, now), part};
                                                          return readout_text_of(reader, reader.row().readout, *document);
                                                      });
-                                                     const CRhinoCommand::result dropped = result_of(input::drop(*list, std::span{&committing.held, 1U}, std::nullopt, now));
+                                                     const CRhinoCommand::result dropped = input::result_of(input::drop(*list, std::move(committing.held), now));
                                                      if (readout && dropped == CRhinoCommand::success) {
                                                          announce(*readout);
                                                      }
@@ -745,13 +749,10 @@ auto DefinedUserInterfaceObject<Base>::OnRunCommand(const CRhinoCommandContext& 
                                                  },
                                                  [&](const Raising& raising) {
                                                      const std::vector<std::uint16_t> text = utf16_of(raising.text);
-                                                     RasmRhinoDisplayEvent event = input::event_of(RasmRhinoDisplayEventKindRan, RasmRhinoObject{}, ON_3dPoint::Origin, raising.edit);
-                                                     event.text = text.empty() ? nullptr : text.data();
-                                                     event.text_count = text.size();
-                                                     return result_of(input::raise(*list, event));
+                                                     return input::result_of(input::raise(*list, {.text = text, .edit = raising.edit, .kind = RasmRhinoDisplayEventKindRan}));
                                                  },
                                              });
-    if (holds<Running>(overlay->gesture)) {
+    if (stage_of(overlay->gesture) == Stage::Commanded) {
         overlay->gesture = std::monostate{};
     }
     return result;
@@ -918,7 +919,7 @@ auto Overlay::detach(RasmRhinoHandle list, display::Clock::time_point now) -> vo
         [list](const Pressing& pressing) { return pressing.part.list == list; },
         [](std::monostate) { return false; },
     });
-    if (concerned && !holds<Waiting, Running>(gesture)) {
+    if (concerned && stage_of(gesture) != Stage::Commanded) {
         revert(*this, std::exchange(gesture, std::monostate{}), now);
     }
     if (focus && focus->part.list == list) {

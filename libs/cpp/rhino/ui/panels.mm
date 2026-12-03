@@ -2,7 +2,6 @@
 #include <cstdint>
 #include <flat_map>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -230,13 +229,13 @@ struct Panels final : public CRhinoMouseCallback {
     auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
         const ProtectedRegion region;
         const std::shared_ptr<Overlay> shown = overlay.lock();
-        const CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
+        CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
         if (shown == nullptr || found == nullptr) {
             return;
         }
         const CRhinoMouseEventArgs mouse{point.x, point.y, button, &found->ActiveViewport()};
-        if (!claims(*shown, mouse)) {
-            dismiss(*shown, mouse, display::Clock::now());
+        if (!claims(*shown, mouse) && dismiss(*shown, mouse, display::Clock::now())) {
+            found->Redraw();
         }
     }
 

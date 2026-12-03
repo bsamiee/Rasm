@@ -107,7 +107,7 @@ auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> light
 }
 
 auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal> {
-    return decode_each(std::span<ON_Geometry* const>{geometry}, [](const ON_Geometry* element) {
+    return decode_each(geometry, [](const ON_Geometry* element) {
         return present(element, Refusal::Invalid).and_then([](const ON_Geometry& held) { return cast<ON_Light>(held); }).transform([](const ON_Light& light) { return light; });
     });
 }

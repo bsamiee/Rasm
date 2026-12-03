@@ -10,10 +10,8 @@
 #include <vector>
 
 #include "rhino/display/lists.h"
-#include "rhino/display/lists.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/input/drags.hpp"
-#include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/status.hpp"

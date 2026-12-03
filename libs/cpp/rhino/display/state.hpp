@@ -151,6 +151,8 @@ struct Value {
 struct Press {
     std::uint32_t part;
     bool faulted;
+
+    friend auto operator==(const Press&, const Press&) -> bool = default;
 };
 
 struct Interaction {
@@ -158,6 +160,12 @@ struct Interaction {
     std::optional<Press> pressed{};
     std::optional<std::uint32_t> focused{};
     std::uint32_t modifiers{};
+
+    auto held() const noexcept -> std::optional<std::uint32_t> {
+        return pressed.transform([](const Press& press) { return press.part; });
+    }
+
+    friend auto operator==(const Interaction&, const Interaction&) -> bool = default;
 };
 
 struct MarkState {
@@ -243,18 +251,21 @@ struct Placement {
     bool visible{};
 };
 
-struct Candidate {
+struct Anchor {
     ON_2dPoint at;
-    ON_2dPoint min;
-    ON_2dPoint max;
     double angle{};
-    double depth;
-    std::uint32_t part;
+    ON_BoundingBox box;
+};
+
+struct Candidate {
+    Anchor anchor;
+    double depth{};
+    std::uint32_t part{};
     std::uint32_t primitive{};
     std::uint32_t run{};
     std::int32_t priority{};
-    Claim claim;
-    Verdict verdict;
+    Claim claim{};
+    Verdict verdict{};
 };
 
 struct Evaluation {
@@ -263,11 +274,11 @@ struct Evaluation {
     std::vector<double> stack;
     std::vector<Placement> placements;
     std::vector<ON_Xform> cell_inverses;
-    std::vector<PrimitiveCache> built;
-    std::vector<PrimitiveCache> ghosted;
-    std::vector<std::optional<Run>> readouts;
-    std::vector<Candidate> candidates;
-    std::vector<ON_3dPoint> points;
+    std::vector<PrimitiveCache> built{};
+    std::vector<PrimitiveCache> ghosted{};
+    std::vector<std::optional<Run>> readouts{};
+    std::vector<Candidate> candidates{};
+    std::vector<ON_3dPoint> points{};
     ON_Xform screen{};
     Clock::time_point at{};
     std::uint64_t revision{};

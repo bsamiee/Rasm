@@ -89,15 +89,6 @@ constexpr auto axis_of(GUMBALL_MODE mode) -> int { return (mode - gb_mode_transl
 
 static_assert(axis_of(gb_mode_scaley) == 1 && axis_of(gb_mode_rotatez) == 2 && axis_of(gb_mode_extrudex) == 0 && axis_of(gb_mode_cutz) == 2);
 
-// --- [PICKING]
-
-auto context_at(const CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<CRhinoPickContext> {
-    CRhinoPickContext context;
-    context.m_view = viewport.ParentView();
-    context.m_pick_line = pointer.ray;
-    return viewport.SetClippingRegionTransformation(ON_Round(pointer.screen.x), ON_Round(pointer.screen.y), context.m_pick_region) ? std::optional{context} : std::nullopt;
-}
-
 // --- [DRAGGING]
 
 class Dragger final : public CRhinoGumballDisplayConduit, public input::Subject {
@@ -136,7 +127,7 @@ public:
     // --- [DRAGGING]
 
     auto on_press(CRhinoGetPoint& getter, CRhinoViewport& viewport, const input::Pointer& pointer) -> void override {
-        const std::optional<CRhinoPickContext> context = context_at(viewport, pointer);
+        const std::optional<CRhinoPickContext> context = input::context_at(viewport, pointer.screen);
         if (!context || !PickGumball(*context, &getter)) {
             m_pick_result.SetToDefaultPickResult();
             return;
@@ -179,11 +170,10 @@ public:
         return along.Unitize() && frame.Translate(number * along) && UpdateGumball(frame);
     }
 
-    auto choose(CRhinoView* view) -> void {
+    auto choose(std::optional<CRhinoView&> view) -> void {
         ON_2iPoint at{};
-        const GUMBALL_POPUP_MENU_ITEM item = view != nullptr && BaseGumball().GetPopUpMenuPoint(view->ActiveViewport(), at)
-                                                 ? CRhinoGumballPopUpMenu::ShowPopUpMenu(view->GetSafeHwnd(), at, gb_menu_relocate | gb_menu_reset)
-                                                 : gb_menu_nothing;
+        const GUMBALL_POPUP_MENU_ITEM item =
+            view && BaseGumball().GetPopUpMenuPoint(view->ActiveViewport(), at) ? CRhinoGumballPopUpMenu::ShowPopUpMenu(view->GetSafeHwnd(), at, gb_menu_relocate | gb_menu_reset) : gb_menu_nothing;
         if (item == gb_menu_reset) {
             SetBaseGumball(start_);
         }
@@ -195,7 +185,7 @@ private:
     // --- [HOVERING]
 
     auto hover(const CRhinoViewport& viewport, const input::Pointer& pointer) -> void {
-        const std::optional<CRhinoPickContext> context = context_at(viewport, pointer);
+        const std::optional<CRhinoPickContext> context = input::context_at(viewport, pointer.screen);
         CRhinoGumballPickResult picked;
         if (!context || !BaseGumball().Pick(*context, picked)) {
             picked.SetToDefaultPickResult();
@@ -353,7 +343,7 @@ auto end_of(Dragger& dragger, const CRhinoGetPoint& getter, CRhinoGet::result re
         return Ended{std::unexpected{Refusal::Declined}};
     }
     if (picked.m_gumball_mode == gb_mode_menu) {
-        dragger.choose(getter.View());
+        dragger.choose(borrowed(getter.View()));
         return std::nullopt;
     }
     if (dragger.m_drag_settings.m_bRelocateGumball) {
@@ -385,7 +375,7 @@ auto drag_gumball(CRhinoDoc& document, CRhinoGumballAppearance appearance, CRhin
             dragger.Enable(document.RuntimeSerialNumber());
             std::optional<Ended> ended;
             while (!ended) {
-                input::DefinedDrag getter{dragger, input::Settings{}};
+                input::DefinedDrag getter{dragger};
                 getter.SetDocument(document.RuntimeSerialNumber());
                 getter.AcceptNothing();
                 ended = end_of(dragger, getter, getter.GetPoint(nullptr, true));

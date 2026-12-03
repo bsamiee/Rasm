@@ -6,14 +6,13 @@
 #include <expected>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
-#include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "rhino/display/display.h"
@@ -221,13 +220,24 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
     }
 }
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look, bool focused) -> void {
-    const ON_4fRect box{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
+auto anchor_of(const Run& run, ON_2dPoint at, double angle, const RasmRhinoStyle& row, double dpi) -> Anchor {
+    const ON_2dVector inset{static_cast<double>(row.inset_x) * dpi, static_cast<double>(row.inset_y) * dpi};
+    const ON_2dPoint low = run.min - inset;
+    const ON_2dPoint high = run.max + inset;
+    ON_BoundingBox box{ON_3dPoint{at.x + low.x, at.y - high.y, 0.0}, ON_3dPoint{at.x + high.x, at.y - low.y, 0.0}};
+    static_cast<void>(box.Transform(ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at})));
+    return {.at = at, .angle = angle, .box = box};
+}
+
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void {
+    const ON_3dPoint& low = anchor.box.m_min;
+    const ON_3dPoint& high = anchor.box.m_max;
+    const ON_4fRect box{static_cast<float>(low.x), static_cast<float>(low.y), static_cast<float>(high.x), static_cast<float>(high.y)};
     fill(pipeline, box, look);
     if (focused) {
         outline(pipeline, box, look);
     }
-    write(pipeline, run, candidate.at, candidate.angle, look);
+    write(pipeline, run, anchor.at, anchor.angle, look);
 }
 
 auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {

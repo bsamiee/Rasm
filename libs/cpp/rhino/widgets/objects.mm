@@ -53,7 +53,7 @@ namespace {
 
 struct PendingDrop {
     ON_UUID source;
-    std::vector<input::Hold> held;
+    input::Hold held;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,9 +82,7 @@ auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassI
 
 auto raise(const ObjectBinding& binding, RasmRhinoDisplayEventKind kind, const ON_Xform& xform) -> void {
     if (const std::optional<display::ListAccess> shown = display::access_of(binding.display, binding.list); shown && binding.hosted) {
-        RasmRhinoDisplayEvent event = input::event_of(kind, {.document = binding.document, .id = std::bit_cast<RasmRhinoUuid>(binding.object)}, ON_3dPoint::Origin, 0U);
-        event.xform = std::bit_cast<RasmRhinoXform>(xform);
-        static_cast<void>(input::raise(*shown->list, event));
+        input::notify(*shown->list, {.xform = xform, .object = {.document = binding.document, .id = std::bit_cast<RasmRhinoUuid>(binding.object)}, .kind = kind});
     }
 }
 
@@ -233,14 +231,14 @@ public:
             return false;
         }
         const std::uint32_t inputs = inputs_of();
-        bool snapped = false;
-        for (const std::uint32_t part : std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size()))) {
-            if (const display::Reader reader{list, *evaluation, part}; reader.placement().visible && takes(list, inputs, part)) {
-                snapped = std::ranges::fold_left(
-                    display::indices_of(reader.row().primitives), snapped, [&](bool held, std::uint32_t primitive) { return snap(reader, primitive, *this, context, event) || held; });
-            }
-        }
-        return snapped;
+        return std::ranges::count_if(
+                   std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())),
+                   [&](std::uint32_t part) {
+                       const display::Reader reader{list, *evaluation, part};
+                       return reader.placement().visible && takes(list, inputs, part)
+                              && std::ranges::count_if(display::indices_of(reader.row().primitives), [&](std::uint32_t primitive) { return snap(reader, primitive, *this, context, event); }) != 0;
+                   })
+               != 0;
     }
 
     // --- [GRIPS]
@@ -255,7 +253,7 @@ public:
             binding_->list,
             binding_->grips,
             input::hold_inputs,
-            [this](display::List&, std::vector<input::Hold> held, display::Clock::time_point) -> std::unique_ptr<CRhinoObject> {
+            [this](display::List&, input::Hold held, display::Clock::time_point) -> std::unique_ptr<CRhinoObject> {
                 std::unique_ptr<ON_Object> copied{this->Duplicate()};
                 if (copied == nullptr || !copied->IsKindOf(&identity_.get())) {
                     return nullptr;
@@ -279,14 +277,12 @@ protected:
         if (!landed || !shown) {
             return;
         }
-        if (this->ModelObjectId() == landed->source) {
-            input::drop(*shown->list, landed->held, std::nullopt, now);
-            return;
+        if (this->ModelObjectId() != landed->source) {
+            input::cancel(*shown->list, std::move(landed->held), now);
+            post([document = this->DocumentRuntimeSerialNumber(), copy = this->ModelObjectId()] { delete_object(document, copy); });
+        } else if (!input::drop(*shown->list, std::move(landed->held), now)) {
+            display::redraw(*shown->list);
         }
-        for (input::Hold& held : landed->held) {
-            input::cancel(*shown->list, std::move(held), now);
-        }
-        post([document = this->DocumentRuntimeSerialNumber(), copy = this->ModelObjectId()] { delete_object(document, copy); });
     }
 
     // --- [RESIDENCE]
@@ -487,14 +483,15 @@ public:
         }
         display::List& list = *shown->list;
         const RasmRhinoPart& part = list.rows.parts[pending->part];
-        std::expected<input::Hold, Refusal> pressed = part.input.kind != RasmRhinoInputKindHold
-                                                          ? input::press(shown->list, std::span{&part.input.component, 1U}, document->RuntimeSerialNumber())
-                                                          : present(document->ActiveView(), Refusal::Missing).and_then([&, index = pending->part, &owner = shown->list](const CRhinoView& view) {
-                                                                const CRhinoViewport& viewport = view.ActiveViewport();
-                                                                const std::optional<input::Pointer> pointer =
-                                                                    input::pointer_at(viewport, display::viewless(list, now).placements[index].origin, std::nullopt, now);
-                                                                return pointer ? input::press(owner, index, viewport, *pointer, document->RuntimeSerialNumber()) : std::unexpected{Refusal::Missing};
-                                                            });
+        std::expected<input::Hold, Refusal> pressed =
+            part.input.kind != RasmRhinoInputKindHold
+                ? input::press(shown->list, std::span{&part.input.component, 1U}, document->RuntimeSerialNumber())
+                : present(document->ActiveView(), Refusal::Missing).and_then([&, index = pending->part, &owner = shown->list](const CRhinoView& view) {
+                      const CRhinoViewport& viewport = view.ActiveViewport();
+                      return input::pointer_at(viewport, display::viewless(list, now).placements[index].origin, std::nullopt, now).and_then([&](const input::Pointer& pointer) {
+                          return input::press(owner, index, viewport, pointer, document->RuntimeSerialNumber());
+                      });
+                  });
         if (!pressed) {
             return CRhinoCommand::failure;
         }
@@ -511,7 +508,7 @@ public:
                 return got == CRhinoCommand::success ? CRhinoCommand::failure : got;
             }
         }
-        return input::drop(list, std::span{&held, 1U}, std::nullopt, now) == RasmRhinoStatusDone ? CRhinoCommand::success : CRhinoCommand::failure;
+        return input::result_of(input::drop(list, std::move(held), now));
     }
 
 private:

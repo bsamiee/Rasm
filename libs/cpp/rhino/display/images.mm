@@ -7,7 +7,6 @@
 #include <ranges>
 #include <span>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "rhino/display/display.h"

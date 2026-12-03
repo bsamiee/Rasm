@@ -1,11 +1,13 @@
 #pragma once
 
 #include <concepts>
+#include <expected>
 #include <memory>
 #include <type_traits>
 
 #include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino {
 
@@ -29,9 +31,16 @@ public:
 
     template <typename Event>
         requires Answering<Callbacks, Event>
-    auto ask(const Event& event) const -> RasmRhinoStatus {
+    auto ask(const Event& event) const -> std::expected<void, Refusal> {
         const ProtectedRegion region;
-        return callbacks_.on(std::shared_ptr{context_}.get(), &event);
+        return outcome_of(callbacks_.on(std::shared_ptr{context_}.get(), &event));
+    }
+
+    template <typename Event>
+        requires Answering<Callbacks, Event>
+    auto notify(const Event& event) const -> void {
+        const ProtectedRegion region;
+        callbacks_.on(std::shared_ptr{context_}.get(), &event);
     }
 
 private:

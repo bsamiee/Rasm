@@ -326,13 +326,18 @@ protected:
     auto kind() const -> RasmRhinoEventKind { return watch_.kind; }
 
     template <typename... Arguments>
-    auto ask(RasmRhinoEventKind kind, std::span<std::int32_t> layers, const Arguments&... arguments) const -> RasmRhinoStatus {
+    auto ask(RasmRhinoEventKind kind, std::span<std::int32_t> layers, const Arguments&... arguments) const -> std::expected<void, Refusal> {
         const std::optional<std::uint64_t> current = epoch_for(kind);
-        if (!current || !::RhinoIsMainThread()) {
-            return RasmRhinoStatusMissing;
+        return require(current && ::RhinoIsMainThread(), Refusal::Missing).and_then([&] { return registration_->ask(Event::of(arguments...).encode(layers)); }).and_then([&] {
+            return require(epoch_.load(std::memory_order_relaxed) == *current, Refusal::Missing);
+        });
+    }
+
+    template <typename... Arguments>
+    auto notify(RasmRhinoEventKind kind, const Arguments&... arguments) const -> void {
+        if (epoch_for(kind) && ::RhinoIsMainThread()) {
+            registration_->notify(Event::of(arguments...).encode({}));
         }
-        const RasmRhinoStatus status = registration_->ask(Event::of(arguments...).encode(layers));
-        return epoch_.load(std::memory_order_relaxed) == *current ? status : RasmRhinoStatusMissing;
     }
 
     template <typename... Arguments>
@@ -340,11 +345,11 @@ protected:
         if (const std::optional<std::uint64_t> current = epoch_for(kind); current && !::RhinoIsMainThread()) {
             post([this, posted = *current, event = Event::of(arguments...)] {
                 if (epoch_.load(std::memory_order_relaxed) == posted) {
-                    registration_->ask(event.encode({}));
+                    registration_->notify(event.encode({}));
                 }
             });
         } else {
-            ask(kind, {}, arguments...);
+            notify(kind, arguments...);
         }
     }
 
@@ -387,7 +392,7 @@ public:
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
         std::vector<std::int32_t> staged = layer_index_list | std::ranges::to<std::vector>();
-        if (ask(RasmRhinoEventKindDeleteLayerCheck, staged, doc, quiet) != RasmRhinoStatusDone) {
+        if (!ask(RasmRhinoEventKindDeleteLayerCheck, staged, doc, quiet)) {
             return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet);
         }
         if (std::ranges::all_of(staged, [](std::int32_t layer) { return layer < 0; })) {
@@ -437,13 +442,13 @@ public:
 
     // --- [CONTENTS]
 
-    void OnContentRenaming(const CRhRdkContent& content) override { ask(RasmRhinoEventKindContentRenaming, {}, content); }
+    void OnContentRenaming(const CRhRdkContent& content) override { notify(RasmRhinoEventKindContentRenaming, content); }
 
-    void OnContentNotesChanging(const CRhRdkContent& content) override { ask(RasmRhinoEventKindContentNotesChanging, {}, content); }
+    void OnContentNotesChanging(const CRhRdkContent& content) override { notify(RasmRhinoEventKindContentNotesChanging, content); }
 
     void OnContentNotesChanged(const CRhRdkContent& content) override { deliver(RasmRhinoEventKindContentNotesChanged, content); }
 
-    void OnContentTagsChanging(const CRhRdkContent& content) override { ask(RasmRhinoEventKindContentTagsChanging, {}, content); }
+    void OnContentTagsChanging(const CRhRdkContent& content) override { notify(RasmRhinoEventKindContentTagsChanging, content); }
 
     void OnContentTagsChanged(const CRhRdkContent& content) override { deliver(RasmRhinoEventKindContentTagsChanged, content); }
 
@@ -461,7 +466,7 @@ public:
 
     void OnContentFilterChanged(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection& excluded) override { deliver(RasmRhinoEventKindContentFilterChanged, rdk_document, excluded); }
 
-    void OnContentBlossomBegin(const CRhRdkBasicMaterial& material) override { ask(RasmRhinoEventKindContentBlossomBegin, {}, material); }
+    void OnContentBlossomBegin(const CRhRdkBasicMaterial& material) override { notify(RasmRhinoEventKindContentBlossomBegin, material); }
 
     void OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) override {
         if (blossom != nullptr) {
@@ -479,7 +484,7 @@ public:
 
     void OnAllFactoriesAdded() override { deliver(RasmRhinoEventKindAllFactoriesAdded); }
 
-    void OnFactoryDeleting(const CRhRdkContentFactory& factory) override { ask(RasmRhinoEventKindFactoryDeleting, {}, factory); }
+    void OnFactoryDeleting(const CRhRdkContentFactory& factory) override { notify(RasmRhinoEventKindFactoryDeleting, factory); }
 
     void OnFactoryDeleted(CRhRdkContent::Kinds deleted) override {
         if (const std::optional<RasmRhinoContentKind> encoded = content_kinds.encode(deleted)) {
@@ -532,7 +537,7 @@ public:
 
 template <>
 void NotificationWatcher<CRhinoOnBeforePostReadViewUpdate>::Notify(const CParameters& parameters) {
-    ask(kind(), {}, parameters);
+    notify(kind(), parameters);
 }
 
 template <>

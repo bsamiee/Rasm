@@ -45,15 +45,17 @@ public:
     auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection_state, bool ignore_layer_locking, bool ignore_layer_visibility) -> bool override {
         std::uint32_t accepted{};
         const bool answered = registration_ && object != nullptr
-                              && registration_->ask(RasmRhinoPickFilterEvent{
-                                     .accepted = &accepted,
-                                     .object = object->RuntimeSerialNumber(),
-                                     .object_type = std::to_underlying(object->ObjectType()),
-                                     .view = CRhinoView::RuntimeSerialNumber(context.m_view),
-                                     .style = std::to_underlying(context.m_pick_style),
-                                     .mode = std::to_underlying(context.m_pick_mode),
-                                     .flags = flag_of(context.m_bSubSelect, RasmRhinoPickFlagBitsSubObjectSelection) | flag_of(context.m_bPickGroups, RasmRhinoPickFlagBitsPickGroups),
-                                 }) == RasmRhinoStatusDone;
+                              && registration_
+                                     ->ask(RasmRhinoPickFilterEvent{
+                                         .accepted = &accepted,
+                                         .object = object->RuntimeSerialNumber(),
+                                         .object_type = std::to_underlying(object->ObjectType()),
+                                         .view = CRhinoView::RuntimeSerialNumber(context.m_view),
+                                         .style = std::to_underlying(context.m_pick_style),
+                                         .mode = std::to_underlying(context.m_pick_mode),
+                                         .flags = flag_of(context.m_bSubSelect, RasmRhinoPickFlagBitsSubObjectSelection) | flag_of(context.m_bPickGroups, RasmRhinoPickFlagBitsPickGroups),
+                                     })
+                                     .has_value();
         return answered && registration_ ? accepted != 0U : CRhinoPickFilter::IsAcceptableCandidate(context, object, ignore_selection_state, ignore_layer_locking, ignore_layer_visibility);
     }
 
