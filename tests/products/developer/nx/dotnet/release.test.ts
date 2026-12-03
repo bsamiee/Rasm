@@ -8,10 +8,8 @@ import DotnetVersionActions from '@rasm/nx-dotnet/release/version-actions';
 import type { Workspace } from '@rasm/testing/nx';
 import type { ReleaseGroupWithName } from 'nx/src/command-line/release/config/filter-release-groups';
 import type { FinalConfigForProject } from 'nx/src/command-line/release/utils/release-graph';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { it } from '#/analyzer';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -1,7 +1,8 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ProjectGraph } from '@nx/devkit';
+import { type ProjectGraph, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import type { PackageJson } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { environment, taskGraph } from '@rasm/testing/nx';
 import { Option } from 'effect';
@@ -11,8 +12,6 @@ import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tas
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 import { mode, node, report, reported as it } from '#/analyzer';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -52,7 +51,10 @@ const hasher = (root: string, graph: ProjectGraph, target: string, project = 'Li
     };
 };
 
-const stated = (folder: string, target: string) => ({ [`${folder}/package.json`]: JSON.stringify({ ...JSON.parse(readFileSync(join(import.meta.dirname, '../../../../..', folder, 'package.json'), 'utf-8')), scripts: { [target]: 'true' } }) });
+const stated = (folder: string, target: string, inferred: Readonly<Record<string, TargetConfiguration>> = {}) => {
+    const manifest = readJsonFile<PackageJson>(join(import.meta.dirname, '../../../../..', folder, 'package.json'));
+    return { [`${folder}/package.json`]: JSON.stringify({ ...manifest, scripts: { [target]: 'true' }, nx: { ...manifest.nx, targets: { ...manifest.nx?.targets, ...inferred } } }) };
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -109,7 +111,7 @@ describe('task hashes', () => {
 });
 
 describe('compile check', () => {
-    it('checks through the compile and allows concurrent format checks while serializing fixes that can write shared source', async ({ workspace }) => {
+    it('checks the project through the build--dotnet compile, whose MSBuild run fails on each finding TreatWarningsAsErrors raises, running no task of its own, and runs format fixes one at a time beside concurrent format checks', async ({ workspace }) => {
         const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj')]) }).graph({ createNodes, createDependencies });
 
         const { tasks } = taskGraph(graph, ['Lib'], ['check', 'fix--dotnet-format']);
@@ -149,36 +151,39 @@ describe('analyzer binary', () => {
     });
 
     it.for([
-        { edited: `${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`, text: 'rebuilt', bootstrap: false, pack: true, suite: true },
-        { edited: `${PLUGIN}/analyzer/Program.cs`, text: 'return 1;\n', bootstrap: true, pack: false, suite: true },
-        { edited: `${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n', bootstrap: true, pack: false, suite: true },
-        { edited: `${PLUGIN}/analyzer/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n', bootstrap: true, pack: false, suite: true },
-        { edited: 'products/developer/roslyn/Rasm.Analyzers/Names.cs', text: 'namespace Rasm.Analyzers;\n\ninternal static class Edited;\n', bootstrap: false, pack: false, suite: false },
-    ])('selects the analyzer producer and hashes the package and test inputs after changing $edited', async ({ edited, text, bootstrap, pack, suite }, { workspace }) => {
-        const tasks = [
-            ['@rasm/nx-dotnet', 'pack--pnpm'],
-            ['@rasm/test-nx-dotnet', 'test--vitest'],
-        ] as const;
-        const before = await workspace
-            .write({
-                '.gitignore': 'dist/\n',
-                'package.json': JSON.stringify({ name: '@fixture/root', workspaces: [PLUGIN, SUITE] }),
-                ...stated(PLUGIN, 'pack--pnpm'),
-                ...stated(SUITE, 'test--vitest'),
-                [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: PROJECT,
-                [`${PLUGIN}/analyzer/Program.cs`]: 'return 0;\n',
-                [`${PLUGIN}/analyzer/packages.lock.json`]: '{ "version": 2 }\n',
-                'products/developer/roslyn/Rasm.Analyzers/Names.cs': 'namespace Rasm.Analyzers;\n',
-                [`${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`]: 'built',
-                ...report([node(`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`)]),
-            })
-            .graph({ createNodes, createDependencies });
-        const first = await Promise.all(tasks.map(([project, target]) => hasher(workspace.root, before, target, project)({})));
+        { edited: `${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`, text: 'rebuilt', published: false, pack: true, suite: true },
+        { edited: `${PLUGIN}/analyzer/Program.cs`, text: 'return 1;\n', published: true, pack: false, suite: true },
+        { edited: `${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n', published: true, pack: false, suite: true },
+        { edited: `${PLUGIN}/analyzer/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n', published: true, pack: false, suite: true },
+        { edited: 'products/developer/roslyn/Rasm.Analyzers/Names.cs', text: 'namespace Rasm.Analyzers;\n\ninternal static class Edited;\n', published: true, pack: false, suite: false },
+    ])(
+        'selects build--mise ($published) after editing $edited, and hashes the analyzer dll mise publishes into the package pack, and the dll and the sources mise publishes it from into the plugin suite, so the edit reruns the pack ($pack) and the suite ($suite)',
+        async ({ edited, text, published, pack, suite }, { workspace }) => {
+            const tasks = [
+                ['@rasm/nx-dotnet', 'pack--pnpm'],
+                ['@rasm/test-nx-dotnet', 'test--vitest'],
+            ] as const;
+            const before = await workspace
+                .write({
+                    '.gitignore': 'dist/\n',
+                    'package.json': JSON.stringify({ name: '@fixture/root', workspaces: [PLUGIN, SUITE] }),
+                    ...stated(PLUGIN, 'pack--pnpm', { 'pack--pnpm': { dependsOn: ['build--*'], inputs: ['default', { dependentTasksOutputFiles: '**/*' }] } }),
+                    ...stated(SUITE, 'test--vitest'),
+                    [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: PROJECT,
+                    [`${PLUGIN}/analyzer/Program.cs`]: 'return 0;\n',
+                    [`${PLUGIN}/analyzer/packages.lock.json`]: '{ "version": 2 }\n',
+                    'products/developer/roslyn/Rasm.Analyzers/Names.cs': 'namespace Rasm.Analyzers;\n',
+                    [`${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`]: 'built',
+                    ...report([node(`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`)]),
+                })
+                .graph({ createNodes, createDependencies });
+            const first = await Promise.all(tasks.map(([project, target]) => hasher(workspace.root, before, target, project)({})));
 
-        const after = await workspace.write({ [edited]: text }).graph({ createNodes, createDependencies });
-        const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: after, nxJson: readNxJson(workspace.root), targets: ['bootstrap--msbuild-analyzer'], touchedFiles: calculateFileChanges([edited]) });
+            const after = await workspace.write({ [edited]: text }).graph({ createNodes, createDependencies });
+            const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: after, nxJson: readNxJson(workspace.root), targets: ['build--mise'], touchedFiles: calculateFileChanges([edited]) });
 
-        expect(affectedTaskIds.has('@rasm/nx-dotnet:bootstrap--msbuild-analyzer')).toBe(bootstrap);
-        await expect(Promise.all(tasks.map(async ([project, target], index) => (await hasher(workspace.root, after, target, project)({})) !== first[index]))).resolves.toStrictEqual([pack, suite]);
-    });
+            expect(affectedTaskIds.has('@rasm/nx-dotnet:build--mise')).toBe(published);
+            await expect(Promise.all(tasks.map(async ([project, target], index) => (await hasher(workspace.root, after, target, project)({})) !== first[index]))).resolves.toStrictEqual([pack, suite]);
+        },
+    );
 });

@@ -8,8 +8,6 @@ import { Array, Option, Predicate } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/analyzer';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n';
@@ -104,7 +102,7 @@ describe('files outside the workspace', () => {
         const graph = await workspace.write({ 'apps/App/App.csproj': referencing(dll) }).graph({ createNodes, createDependencies });
         const command = Option.getOrThrow(runtime(graph.nodes['App']?.data.targets?.['build--dotnet']?.inputs));
         const first = hashed(workspace, command);
-        rmSync(join(workspace.root, 'tmp/project-graph-cache/dotnet-external'), { recursive: true });
+        rmSync(join(workspace.root, '.nx/workspace-data/dotnet-external'), { recursive: true });
 
         await workspace.graph({ createNodes, createDependencies });
 

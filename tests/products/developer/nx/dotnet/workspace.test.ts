@@ -6,10 +6,8 @@ import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { Build } from '@rasm/nx-dotnet/executors/build';
 import { outputs, unportable, type Workspace } from '@rasm/testing/nx';
 import { Option, Record, Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { describe, expect } from 'vitest';
 import { it as base } from '#/analyzer';
-
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

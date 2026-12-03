@@ -13,7 +13,6 @@ const { analyzer, targets } = await vi.hoisted(async () => {
     return { analyzer: fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-package-')), targets: url.fileURLToPath(new URL('targets.ts', import.meta.resolve('@rasm/nx-dotnet/package.json'))) };
 });
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 vi.mock(targets, async (actual) => ({ ...(await actual<Record<string, unknown>>()), ANALYZER: join(analyzer, 'analyzer', 'dist', 'MsbuildAnalyzer.dll') }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

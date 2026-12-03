@@ -138,7 +138,6 @@ sources = [
     "packages.lock.json",
     "../../../../../.config/.globalconfig",
     "../../../../../.config/ClangSharp.targets",
-    "../../../../../.config/mise.lock",
     "../../../../../.editorconfig",
     "../../../../../Directory.Build.props",
     "../../../../../Directory.Build.targets",

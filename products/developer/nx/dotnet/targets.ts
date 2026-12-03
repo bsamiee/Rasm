@@ -129,7 +129,10 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
                 inputs: compiled,
                 metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
             },
-            'dotnet-format': { ...formatted([['format', 'style', '--verify-no-changes']], `Fails if dotnet format style finds code style changes to apply in ${node.name} at warning severity or higher by default`), cache: true },
+            'dotnet-format': {
+                ...formatted([['format', 'style', '--verify-no-changes']], `Fails on each IDE code style finding of warning severity or higher in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes run once per target framework, as no build runs IDE rules`),
+                cache: true,
+            },
         },
         test: {
             ...(node.test && {
@@ -155,7 +158,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
                         ['format', 'style'],
                         ['format', 'analyzers'],
                     ],
-                    `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers`,
+                    `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers, one task at a time, as concurrent runs editing a source file two projects compile keep the edits of one run alone`,
                 ),
                 parallelism: false,
             },

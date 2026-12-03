@@ -2,11 +2,12 @@ import { hash } from 'node:crypto';
 import { basename, dirname, extname, format, join, parse, posix, relative } from 'node:path';
 import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, workspaceDataDirectory } from '@nx/devkit/internal';
+import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI } from '@nx/devkit/internal';
 import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, line, linking, manifested, Named, type Stated, within } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, Tuple } from 'effect';
 import { CommandLine } from 'effect/process';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
 import { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets } from '#/targets';
@@ -117,7 +118,7 @@ const related = ({ nodes }: Report, projects: Readonly<Record<string, ProjectCon
 
 const releasable = (node: Node) => node.versioned && (node.packable || node.publishable);
 
-const listing = (node: Node) => join(workspaceDataDirectory, 'dotnet-external', `${hashArray([node.file])}.txt`);
+const listing = (workspaceRoot: string, node: Node) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'dotnet-external', `${hashArray([node.file])}.txt`);
 
 const solution = (closure: readonly Node[]) => (configuration: string) => {
     const assigned = closure.map((each) => [each.file, [each.evaluated, ...each.declared].find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase())?.configuration ?? each.evaluated.configuration, each.platform] as const);
@@ -139,7 +140,7 @@ const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor:
     return Array.zip(nodes, manifests).map(([node, manifest]): [string, CreateNodesResult] => {
         const closure = reached(referenced, node);
         const tags = [...(releasable(node) ? ['release'] : []), ...Option.match(limited(node), { onNone: () => [], onSome: (supported) => supported.map((held) => `os:${held}`) }), ...node.tags];
-        const listed = Option.liftPredicate(relative(anchor.workspaceRoot, listing(node)), () => node.external.length > 0);
+        const listed = Option.liftPredicate(relative(anchor.workspaceRoot, listing(anchor.workspaceRoot, node)), () => node.external.length > 0);
         const project = {
             root: dirname(node.file),
             name: node.name,
@@ -193,7 +194,10 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
     yield* link(workspaceRoot, ({ projects }) => related(report, projects));
     yield* Effect.forEach(
         report.nodes.filter((node) => node.external.length > 0),
-        (node) => Effect.flatMap(Effect.option(fs.readFileString(listing(node))), (held) => (Option.contains(held, node.external.join('\n')) ? Effect.void : Effect.andThen(fs.makeDirectory(dirname(listing(node)), { recursive: true }), fs.writeFileString(listing(node), node.external.join('\n'))))),
+        (node) => {
+            const at = listing(workspaceRoot, node);
+            return Effect.flatMap(Effect.option(fs.readFileString(at)), (held) => (Option.contains(held, node.external.join('\n')) ? Effect.void : Effect.andThen(fs.makeDirectory(dirname(at), { recursive: true }), fs.writeFileString(at, node.external.join('\n')))));
+        },
         { discard: true },
     );
     const manifests = yield* Effect.forEach(report.nodes, (node) => manifested(workspaceRoot, dirname(node.file)));

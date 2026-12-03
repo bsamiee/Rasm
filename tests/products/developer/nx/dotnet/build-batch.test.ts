@@ -135,7 +135,7 @@ describe('format project', () => {
         const options = { project: 'a/a.csproj', commands: style, frameworks: ['net10.0', 'net11.0'] };
 
         const all = await format(options, context(workspace.root));
-        const first = await format({ ...options, __unparsed__: ['--framework=net10.0'] }, context(workspace.root));
+        const first = await format({ ...options, frameworks: ['net10.0'] }, context(workspace.root));
 
         expect([all, first]).toStrictEqual([{ success: false }, { success: true }]);
     });

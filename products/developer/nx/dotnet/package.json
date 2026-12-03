@@ -67,16 +67,13 @@
     "executors": "./executors.json",
     "nx": {
         "targets": {
-            "bootstrap--msbuild-analyzer": {
+            "build--mise": {
                 "command": "mise deps install msbuild-analyzer",
-                "cache": false,
                 "inputs": [
-                    {
-                        "input": "default",
-                        "projects": [
-                            "MsbuildAnalyzer"
-                        ]
-                    },
+                    "{workspaceRoot}/products/developer/nx/dotnet/analyzer/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}",
+                    "{workspaceRoot}/{.config/.globalconfig,.config/ClangSharp.targets,.editorconfig,Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.config,global.json}",
+                    "{workspaceRoot}/products/developer/roslyn/{Directory.Build.props,Rasm.Analyzers/build/Rasm.Analyzers.props}",
+                    "{workspaceRoot}/products/developer/roslyn/Rasm.Analyzers*/*.{cs,csproj,json,md}",
                     {
                         "externalDependencies": []
                     }
@@ -85,22 +82,8 @@
                     "{projectRoot}/analyzer/dist"
                 ],
                 "metadata": {
-                    "description": "Publishes the MSBuild analyzer with mise when the bundle is missing or stale"
+                    "description": "Publishes the MSBuild analyzer the plugin spawns into analyzer/dist through its mise deps row, which runs dotnet publish only where a source the row lists changed or an output is missing"
                 }
-            },
-            "pack--pnpm": {
-                "dependsOn": [
-                    "...",
-                    "bootstrap--msbuild-analyzer",
-                    "^build--*"
-                ],
-                "inputs": [
-                    "...",
-                    {
-                        "fileset": "{projectRoot}/analyzer/dist/*",
-                        "includeIgnored": true
-                    }
-                ]
             }
         }
     }
