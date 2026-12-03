@@ -75,7 +75,7 @@ extension Pasteboard {
         }
     }
 
-    package static func write(_ text: String, to name: NSPasteboard.Name) throws(ApplicationFailure) {
+    static func write(_ text: String, to name: NSPasteboard.Name) throws(ApplicationFailure) {
         let server: ProcessInstance? = try Self.server(of: name)
         let board = NSPasteboard(name: name)
         let changeCount: Int = board.prepareForNewContents(with: .currentHostOnly)
@@ -91,7 +91,7 @@ extension Pasteboard {
         let own: Bool = written.map { (write: (server: ProcessInstance, changeCount: Int)) -> Bool in !write.server.hasExited && write.changeCount == current } ?? false
         let selected = { () throws(ApplicationFailure) -> String? in
             do throws(ApplicationFailure) {
-                return try AXUIElementCreateApplication(process).elements(.focusedUIElement).first?.fact(.selectedText)?.text
+                return try AXUIElementCreateApplication(process).elements(.focusedUIElement).first?.value(.selectedText)?.text
             } catch  where error.reason.is(\.notOpen) {
                 return nil
             }

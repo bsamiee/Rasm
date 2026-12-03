@@ -10,12 +10,21 @@ import Testing
 struct InterfaceTests {
     @Test
     func applicationRootDoesNotBecomeAWindow() {
-        let application = Element(id: 1, facts: [.role: .text(value: NSAccessibility.Role.application.rawValue)], actions: [], window: nil)
-        let window = Element(id: 2, facts: [.role: .text(value: NSAccessibility.Role.window.rawValue)], actions: [], window: nil)
-        let hierarchy = Hierarchy(elements: [application, window], roots: [application.id, window.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], extras: nil)
+        let application = Element(id: 1, values: [.role: .text(value: NSAccessibility.Role.application.rawValue)], actions: [], window: nil)
+        let window = Element(id: 2, values: [.role: .text(value: NSAccessibility.Role.window.rawValue)], actions: [], window: nil)
+        let snapshot = AccessibilitySnapshot(
+            elements: [application, window],
+            roots: [application.id, window.id],
+            windows: [],
+            documents: [],
+            regular: true,
+            focused: nil,
+            truncated: [],
+            extras: nil,
+        )
 
-        let appKind: Container.Kind? = Container.Kind(application, root: true, in: hierarchy)
-        let windowKind: Container.Kind? = Container.Kind(window, root: true, in: hierarchy)
+        let appKind: Container.Kind? = Container.Kind(application, root: true, in: snapshot)
+        let windowKind: Container.Kind? = Container.Kind(window, root: true, in: snapshot)
         expectNoDifference(appKind, nil)
         expectNoDifference(windowKind, .window)
     }
@@ -30,7 +39,7 @@ struct InterfaceTests {
             RecognizedLine(text: "Copy", frame: CGRect(x: 310, y: 150, width: 60, height: 18), keyEquivalentTranscript: "⌘C", isTitle: false, enabled: true),
             RecognizedLine(text: "Paste Style", frame: CGRect(x: 310, y: 175, width: 90, height: 18), keyEquivalentTranscript: nil, isTitle: false, enabled: false),
         ]
-        let hierarchy = Hierarchy(
+        let snapshot = AccessibilitySnapshot(
             elements: [],
             roots: [],
             windows: [menu],
@@ -42,11 +51,11 @@ struct InterfaceTests {
             recognized: [menu.number: lines],
         )
         var interned: [Locator] = []
-        let model = InterfaceModel(hierarchy, sequence: 0) { (locator: Locator) -> Int in
+        let tree = InterfaceTree(snapshot, sequence: 0) { locator in
             interned.append(locator)
             return interned.count - 1
         }
-        let items: [Control] = model.containers.flatMap(\.controls).filter { (control: Control) -> Bool in control.kind == .item }
+        let items: [Control] = tree.containers.flatMap(\.controls).filter { control in control.kind == .item }
         expectNoDifference(items.map(\.label), [Control.Label(text: "Copy", source: .recognized), Control.Label(text: "Paste Style", source: .recognized)])
         expectNoDifference(items.map(\.keyEquivalent), ["⌘C", nil])
         expectNoDifference(items.map(\.section), ["Edit", "Edit"])

@@ -35,7 +35,7 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         let usage: Result<ResourceUsage.Interval, Errno>?
         var statusItems: Result<Int, ApplicationFailure>?
 
-        var asking: [Window] { windows.filter(\.asking) }
+        var prompting: [Window] { windows.filter(\.prompting) }
     }
 
     struct Window: Encodable, Equatable, Sendable {
@@ -47,7 +47,7 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         }
 
         private enum CodingKeys: CodingKey {
-            case number, title, frame, onScreen, hidden, container, kind, document, asking, presented
+            case number, title, frame, onScreen, hidden, container, kind, document, prompting, presented
         }
 
         let owner: pid_t
@@ -64,7 +64,7 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         var container: Int?
         var kind: Container.Kind?
         var document: URL?
-        var asking: Bool = false
+        var prompting: Bool = false
         var presented: Bool
     }
 
@@ -130,7 +130,7 @@ extension InstanceState.Window {
         described.container = container?.ref
         described.kind = container?.kind
         described.document = container?.document
-        described.asking = container?.asking ?? blocking
+        described.prompting = container?.prompting ?? blocking
         described.presented = container != nil || onScreen
         return described
     }
@@ -190,7 +190,7 @@ extension InstanceState.Activity: Encodable {
         try fields.encode(status, forKey: .status)
         let used: EncodedResult<ResourceUsage.Interval>? = usage.map { read in EncodedResult(read) }
         try fields.encodeIfPresent(used, forKey: .usage)
-        try fields.encode(asking + windows.filter { window in !window.asking }, forKey: .windows)
+        try fields.encode(prompting + windows.filter { window in !window.prompting }, forKey: .windows)
         let items: EncodedResult<Int>? = statusItems.map { read in EncodedResult(read) }
         try fields.encodeIfPresent(items, forKey: .statusItems)
     }

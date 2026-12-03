@@ -24,32 +24,29 @@ enum AutomationRequest: Decodable, Sendable {
         let keyFrameLimit: KeyFrameLimit
     }
 
-    enum Mode: Decodable, Sendable {
-        case still(marks: [Mark])
-        case recording(keyFrameLimit: KeyFrameLimit, duration: Duration, movie: URL?)
-
-        private enum CodingKeys: CodingKey {
+    enum Mode: TaggedDecoding, Sendable {
+        enum Tag: String, Decodable, Sendable {
             case still, recording
         }
 
-        private enum Field: String, CodingKey {
-            case tag = "_tag"
-            case marks, keyFrameLimit, duration, movie
+        private enum CodingKeys: CodingKey {
+            case annotations, keyFrameLimit, duration, movie
         }
 
-        init(from decoder: any Decoder) throws {
-            let fields = try decoder.container(keyedBy: Field.self)
-            let tag: String = try fields.decode(String.self, forKey: .tag)
+        case still(annotations: [Annotation])
+        case recording(keyFrameLimit: KeyFrameLimit, duration: Duration, movie: URL?)
+
+        init(tag: Tag, from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
             self =
-                switch CodingKeys(stringValue: tag) {
-                    case .still: try .still(marks: fields.decode([Mark].self, forKey: .marks))
+                switch tag {
+                    case .still: try .still(annotations: fields.decode([Annotation].self, forKey: .annotations))
                     case .recording:
                         try .recording(
                             keyFrameLimit: fields.decode(KeyFrameLimit.self, forKey: .keyFrameLimit),
                             duration: .milliseconds(fields.decode(Double.self, forKey: .duration)),
                             movie: fields.decodeIfPresent(URL.self, forKey: .movie),
                         )
-                    case nil: throw DecodingError.dataCorruptedError(forKey: .tag, in: fields, debugDescription: "\(tag) names no \(Self.self)")
                 }
         }
     }
@@ -58,15 +55,15 @@ enum AutomationRequest: Decodable, Sendable {
     case installations(name: String)
     case installation(url: URL)
     case pasteboard(content: Bool)
-    case watch(instance: ProcessInstance, depth: InstanceObserver.Depth)
+    case watch(instance: ProcessInstance, mode: ApplicationSession.ObservationMode)
     case release(instance: ProcessInstance)
-    case model(instance: ProcessInstance, scope: InterfaceModel.Scope, known: InterfaceModel.Known?)
+    case model(instance: ProcessInstance, scope: InterfaceTree.ReadScope, known: InterfaceTree.KnownContainers?)
     case intern(instance: ProcessInstance, locators: [Locator])
     case installationsOpening(document: URL)
     case launch(url: URL, documents: [URL], arguments: [String], environment: [String: String], new: Bool, opening: [String: AppleEventValue])
-    case act(instance: ProcessInstance, steps: [ActStep], record: Record?)
+    case act(instance: ProcessInstance, steps: [ActionStep], record: Record?)
     case activate(instance: ProcessInstance)
-    case quit(instance: ProcessInstance, mode: InstanceObserver.QuitMode)
+    case quit(instance: ProcessInstance, mode: ApplicationSession.QuitMode)
     case dictionary(url: URL)
     case execute(instance: ProcessInstance, arguments: [String: AppleEventValue])
     case capture(instance: ProcessInstance, source: CaptureSource, longestSide: LongestSide?, mode: Mode)
@@ -78,7 +75,7 @@ private enum Pushed: CaseTagged, Sendable {
     case installations(Installation.Listing)
     case instances(read: EncodedResult<[InstanceSnapshot]>)
     case changed(read: EncodedResult<InstanceEvent>)
-    case observed(InstanceObserver.Report)
+    case observed(ApplicationSession.ObservedSnapshot)
     case session(read: EncodedResult<LoginSession>)
     case pressure(read: EncodedResult<SystemPressure>)
 }
@@ -90,7 +87,7 @@ private struct ActResult: Encodable, Sendable {
         let faults: EncodedResult<[LogEntry]>
     }
 
-    let outcomes: [EncodedResult<ActStep.Delivery>]
+    let outcomes: [EncodedResult<ActionStep.ActionOutcome>]
     let state: InstanceState
     let diagnosis: Diagnosis?
     let written: EncodedResult<[URL]>
@@ -141,7 +138,7 @@ private struct Diagnostics: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationRequest {
-    func perform(matching: @escaping @Sendable () -> NSPredicate, dictionaries: ScriptingDictionaries, watches: InstanceObservers) async throws -> RPCResponse {
+    func perform(matching: @escaping @Sendable () -> NSPredicate, dictionaries: ScriptingDictionaries, sessions: SessionRegistry) async throws -> RPCResponse {
         let predicate = matching()
         switch self {
             case .subscribe:
@@ -149,22 +146,22 @@ extension AutomationRequest {
                     matching().evaluate(bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
                 }
                 let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map(Pushed.installations)
-                let followed = watches.follow(claimed)
-                let instances = watches.states(of: claimed, following: followed).map { states in
+                let followed = sessions.updates(for: claimed)
+                let instances = sessions.states(of: claimed, following: followed).map { states in
                     Pushed.instances(
-                        read: EncodedResult(states.map { states in states.compactMap { instance, listed in try? InstanceSnapshot(instance, state: listed.state, language: listed.language) } })
+                        read: EncodedResult(states.map { states in states.compactMap { instance, tracked in try? InstanceSnapshot(instance, state: tracked.state, language: tracked.language) } })
                     )
                 }
-                let changes = watches.events(from: followed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
+                let changes = sessions.events(from: followed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
                     switch event.map(\.isPushed) {
                         case .success(false): nil
                         case .success(true), .failure: .changed(read: EncodedResult(event))
                     }
                 }
-                let reads = watches.observations(from: followed).map(Pushed.observed)
-                let sessions = LoginSession.changes(from: watches).map { session in Pushed.session(read: EncodedResult(session)) }
+                let reads = sessions.observations(from: followed).map(Pushed.observed)
+                let loginSessions = LoginSession.changes(from: sessions).map { session in Pushed.session(read: EncodedResult(session)) }
                 let pressures = SystemPressure.changes().map { pressure in Pushed.pressure(read: EncodedResult(pressure)) }
-                return .stream(merge(merge(listings, instances, changes), merge(reads, sessions, pressures)).map(\.self))
+                return .stream(merge(merge(listings, instances, changes), merge(reads, loginSessions, pressures)).map(\.self))
             case .installations(let name):
                 let named = NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
                 let found = await Installation.search(NSCompoundPredicate(andPredicateWithSubpredicates: [predicate, named]), in: []).first { _ in true }
@@ -173,22 +170,22 @@ extension AutomationRequest {
                 return try .value(Installation(at: url, matching: predicate))
             case .pasteboard(let content):
                 return try await .value(Pasteboard(.general, reading: content))
-            case .watch(let process, let depth):
-                let instance = try await watches.instance(process, matching: matching)
-                let watch = await watches.watch(instance)
-                switch depth {
-                    case .attended: await watch.attend()
-                    case .driven: await watch.drive()
+            case .watch(let process, let mode):
+                let instance = try await sessions.instance(process, matching: matching)
+                let session = await sessions.session(for: instance)
+                switch mode {
+                    case .passive: await session.setPassive()
+                    case .active: await session.setActive()
                 }
                 let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
-                return try await .value(InstanceSnapshot(instance, state: watch.current, language: watch.language, usage: usage))
+                return try await .value(InstanceSnapshot(instance, state: session.current, language: session.language, usage: usage))
             case .release(let process):
-                await watches.release(process)
+                await sessions.release(process)
                 return .value(nil)
             case .model(let process, let scope, let known):
-                return try await .value(watches.watch(watches.instance(process, matching: matching)).model(scope, known: known))
+                return try await .value(sessions.session(for: sessions.instance(process, matching: matching)).model(scope, known: known))
             case .intern(let process, let locators):
-                return try await .value(watches.watch(watches.instance(process, matching: matching)).intern(locators))
+                return try await .value(sessions.session(for: sessions.instance(process, matching: matching)).intern(locators))
             case .installationsOpening(let document):
                 return try await .value(Installation.opening(document, matching: predicate))
             case .launch(let url, let documents, let arguments, let environment, let new, let opening):
@@ -196,7 +193,7 @@ extension AutomationRequest {
                     NSWorkspace.shared.launchEvents(
                         Installation(at: url, matching: predicate),
                         in: dictionaries,
-                        watches: watches,
+                        sessions: sessions,
                         opening: documents,
                         with: opening,
                         arguments: arguments,
@@ -206,19 +203,19 @@ extension AutomationRequest {
                     .map(\.self)
                 )
             case .act(let process, let steps, let record):
-                let instance = try await watches.instance(process, matching: matching)
+                let instance = try await sessions.instance(process, matching: matching)
                 try LoginSession.require("Acting")
-                let watch = await watches.watch(instance)
+                let session = await sessions.session(for: instance)
                 let changeCount: Int = NSPasteboard.general.changeCount
-                let (hold, written) = try await FileEvent.written(await watch.documentFiles) { () async throws(ApplicationFailure) in
+                let (hold, written) = try await FileEvent.written(await session.documentFiles) { () async throws(ApplicationFailure) in
                     try await PermittedFrontList.shared.holding(
                         excluding: { application in application.processIdentifier == process.pid },
                         { () async in
                             guard let record else {
-                                return (await Result { () async throws(ApplicationFailure) in try await watch.act(steps) }, Result<[KeyFrame], ApplicationFailure>?.none, ApplicationFailure?.none)
+                                return (await Result { () async throws(ApplicationFailure) in try await session.act(steps) }, Result<[KeyFrame], ApplicationFailure>?.none, ApplicationFailure?.none)
                             }
-                            return await watch.record(record.source, keyFrames: record.keyFrameLimit, longestSide: record.longestSide) {
-                                (began: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) in try await watch.act(steps, stepping: began)
+                            return await session.record(record.source, keyFrames: record.keyFrameLimit, longestSide: record.longestSide) {
+                                (began: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) in try await session.act(steps, stepping: began)
                             } as (Result<_, ApplicationFailure>, Result<[KeyFrame], ApplicationFailure>?, ApplicationFailure?)
                         },
                     )
@@ -246,53 +243,51 @@ extension AutomationRequest {
                     )
                 )
             case .activate(let process):
-                return try await .value(watches.watch(watches.instance(process, matching: matching)).forward())
+                return try await .value(sessions.session(for: sessions.instance(process, matching: matching)).activate())
             case .quit(let process, let mode):
-                let instance = try await watches.instance(process, matching: matching)
+                let instance = try await sessions.instance(process, matching: matching)
                 let installation = try [.saving, .discarding].contains(mode) ? instance.application.bundleURL.map { url throws(ApplicationFailure) in try Installation(at: url) } : nil
                 let dictionary: ScriptingDictionary? = if let installation, try installation.scriptable { try await dictionaries.dictionary(of: installation) } else { nil }
-                let watch = await watches.watch(instance)
+                let session = await sessions.session(for: instance)
                 let hold = try await PermittedFrontList.shared.holding(
                     excluding: { application in application.processIdentifier == process.pid },
-                    { () async throws(ApplicationFailure) in try await watch.quit(mode, in: dictionary) },
+                    { () async throws(ApplicationFailure) in try await session.quit(mode, in: dictionary) },
                 )
                 return try .value(QuitResult(state: hold.value.get(), released: hold.released))
             case .dictionary(let url):
                 return try await .value(dictionaries.dictionary(of: Installation(at: url, matching: predicate)))
             case .execute(let process, let arguments):
-                let instance = try await watches.instance(process, matching: matching)
-                guard let url = instance.application.bundleURL else { throw ApplicationFailure(subject: "process \(process.pid)", reason: .noPath) }
-                let watch = await watches.watch(instance)
-                await watch.consent()
+                let instance = try await sessions.instance(process, matching: matching)
+                guard let url = instance.application.bundleURL else { throw ApplicationFailure(subject: "process \(process.pid)", reason: .absent) }
+                let session = await sessions.session(for: instance)
+                await session.consent()
                 let dictionary = try await dictionaries.dictionary(of: Installation(at: url))
-                let (hold, written) = try await FileEvent.written(await watch.documentFiles) { () async throws(ApplicationFailure) in
+                let (hold, written) = try await FileEvent.written(await session.documentFiles) { () async throws(ApplicationFailure) in
                     try await PermittedFrontList.shared.holding(
                         excluding: { application in application.processIdentifier == process.pid },
                         { () async throws(AggregateError<AppleEventFailure>) in try await dictionary.send(nil, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: process.pid)) },
                     )
                 }
                 return try .value(ExecuteResult(reply: hold.value.get(), written: EncodedResult(written), released: hold.released))
-            case .capture(let process, let source, let longestSide, .still(let marks)):
-                let instance = try await watches.instance(process, matching: matching)
+            case .capture(let process, let source, let longestSide, .still(let annotations)):
+                let instance = try await sessions.instance(process, matching: matching)
                 try LoginSession.require("Capture")
-                return try await .value(watches.watch(instance).capture(source, longestSide: longestSide, marks: marks).map(EncodedResult.init))
+                return try await .value(sessions.session(for: instance).capture(source, longestSide: longestSide, annotations: annotations).map(EncodedResult.init))
             case .capture(let process, let source, let longestSide, .recording(let keyFrameLimit, let duration, let movie)):
-                let instance = try await watches.instance(process, matching: matching)
+                let instance = try await sessions.instance(process, matching: matching)
                 try LoginSession.require("Recording")
-                let recorded = await watches.watch(instance).record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
+                let recorded = await sessions.session(for: instance).record(source, keyFrames: keyFrameLimit, longestSide: longestSide, movie: movie) {
                     (_: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) in
                     do { try await Task.sleep(for: duration) } catch { throw ApplicationFailure(subject: "the recording", reason: .cancelled) }
                 }
                 try recorded.value.get()
-                let unrestored: [Result<KeyFrame, ApplicationFailure>] = [recorded.restored].compactMap { (failure: ApplicationFailure?) -> Result<KeyFrame, ApplicationFailure>? in
-                    failure.map(Result.failure)
-                }
+                let unrestored: [Result<KeyFrame, ApplicationFailure>] = [recorded.restored].compactMap { failure in failure.map(Result.failure) }
                 return try .value((recorded.frames.get().map(Result<KeyFrame, ApplicationFailure>.success) + unrestored).map(EncodedResult.init))
             case .scale(let image, let longestSide):
                 let scaled = try image.scale(longestSide: longestSide)
                 return try .value(Scaled(png: scaled.png(), width: scaled.width, height: scaled.height))
             case .diagnostics(let application, let folders, let since, let limit, let find):
-                let instance: Instance? = if let process = application?.instance { try await watches.instance(process, matching: matching) } else { nil }
+                let instance: Instance? = if let process = application?.instance { try await sessions.instance(process, matching: matching) } else { nil }
                 let bundle: Bundle? =
                     try instance == nil
                     ? application.map { application throws(ApplicationFailure) in Bundle(url: try Installation(at: application.url, matching: predicate).url) } ?? Bundle.main : nil
@@ -311,7 +306,7 @@ extension AutomationRequest {
                     }
                 let logs = LogLine.newest(in: folders, since: earliest, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
                 let unified = await Result { () async throws(any Error) -> [LogEntry] in
-                    guard let source else { throw ApplicationFailure(subject: (application?.url ?? Bundle.main.bundleURL).path(percentEncoded: false), reason: .noExecutable) }
+                    guard let source else { throw ApplicationFailure(subject: (application?.url ?? Bundle.main.bundleURL).path(percentEncoded: false), reason: .absent) }
                     return try await LogEntry.history(of: source, since: earliest, limit: limit, containing: find)
                 }
                 let unreadable: [[any ModuleError]] = [reports.failures, logs.failures, unsampled]

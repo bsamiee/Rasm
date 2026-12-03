@@ -21,7 +21,7 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case notOpen(nearest: [String])
         case disabled
         case secureField
-        case readBack(Fact.Scalar?)
+        case readBack(AttributeValue.Scalar?)
         case noChangeSeen
         case refused
         case undelivered(routes: [InputRoute.Kind: Self])
@@ -30,19 +30,13 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case keyFocusElsewhere(String?)
         case covered(by: String?)
         case closedToCapture
-        case notText(Fact.Scalar)
+        case invalidValue(AttributeValue.Scalar)
         case pastReplyDeadline(Duration)
         case frontListHeld(entries: Int)
-        case noIdentifier
-        case noPath
-        case noExecutable
-        case noWindow
         case outsideWindow
-        case noDisplay
         case absent
         case noBackingStore
         case spansDisplays
-        case noImage
         case noEncoder(extensions: [String])
         case notOnConsole
         case screenLocked
@@ -81,10 +75,8 @@ package struct ApplicationFailure: ModuleError, Equatable {
             case .unmatched(let miss): [NSUnderlyingErrorKey: miss]
             case .privacy(let failure): [NSUnderlyingErrorKey: failure]
             case .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused, .undelivered,
-                .systemShortcut, .frontElsewhere,
-                .keyFocusElsewhere, .covered, .closedToCapture, .notText, .pastReplyDeadline, .frontListHeld, .noIdentifier, .noPath, .noExecutable, .noWindow, .outsideWindow, .noDisplay, .absent,
-                .noBackingStore, .spansDisplays, .noImage,
-                .noEncoder, .notOnConsole, .screenLocked, .displayAsleep, .accessibility, .windowServer, .cancelled:
+                .systemShortcut, .frontElsewhere, .keyFocusElsewhere, .covered, .closedToCapture, .invalidValue, .pastReplyDeadline, .frontListHeld, .outsideWindow, .absent,
+                .noBackingStore, .spansDisplays, .noEncoder, .notOnConsole, .screenLocked, .displayAsleep, .accessibility, .windowServer, .cancelled:
                 [:]
         }
     }

@@ -54,7 +54,7 @@ package struct LongestSide: RawRepresentable, Decodable, Sendable {
     }
 }
 
-package struct Mark: Decodable, Sendable {
+package struct Annotation: Decodable, Sendable {
     let frame: CGRect
     let label: String
 }
@@ -63,7 +63,7 @@ package struct Screenshot: Encodable, Sendable {
     // --- [ENCODING]
 
     private enum CodingKeys: CodingKey {
-        case png, width, height, frame, windows, backingStore, document, presentation
+        case png, width, height, frame, windows, backingStore, document, activation
     }
 
     let image: CGImage
@@ -71,7 +71,7 @@ package struct Screenshot: Encodable, Sendable {
     let windows: [CGWindowID]
     let backingStore: Bool
     let document: URL?
-    var presentation: InstanceObserver.Presentation?
+    var activation: ApplicationSession.ActivationState?
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -82,11 +82,11 @@ package struct Screenshot: Encodable, Sendable {
         try fields.encode(windows, forKey: .windows)
         try fields.encode(backingStore, forKey: .backingStore)
         try fields.encodeIfPresent(document, forKey: .document)
-        try fields.encodeIfPresent(presentation, forKey: .presentation)
+        try fields.encodeIfPresent(activation, forKey: .activation)
     }
 }
 
-struct Framing {
+struct CapturePlan {
     // --- [CONTENT]
 
     enum Content {
@@ -134,7 +134,7 @@ struct Framing {
                     } catch {
                         throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
                     }
-                    guard let image = output.sdrImage else { throw ApplicationFailure(subject: subject, reason: .noImage) }
+                    guard let image = output.sdrImage else { throw ApplicationFailure(subject: "image of \(subject)", reason: .absent) }
                     return image
                 }
             case .composite(let filter, let windows, let displays) where filter.style == .window && !displays.isEmpty:
@@ -172,7 +172,7 @@ struct Framing {
                     highQualityDownsample: true,
                 )
                 guard let scaled = rendering.createCGImage(placed, from: CGRect(x: 0, y: 0, width: size.width, height: size.height), format: .RGBA8, colorSpace: stored?.colorSpace) else {
-                    throw ApplicationFailure(subject: subject, reason: .noImage)
+                    throw ApplicationFailure(subject: "image of \(subject)", reason: .absent)
                 }
                 return scaled
         }
@@ -187,14 +187,15 @@ struct Framing {
             configuration.width = Int((part.width * across).rounded())
             configuration.height = Int((part.height * down).rounded())
             configuration.sourceRect = part.offsetBy(dx: -filter.contentRect.minX, dy: -filter.contentRect.minY)
-            let image: CGImage = try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> CGImage in
+            let image: CGImage = try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) {
+                () async throws(ApplicationFailure) -> CGImage in
                 let output: SCScreenshotOutput
                 do { output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration) } catch is CancellationError {
                     throw ApplicationFailure(subject: subject, reason: .cancelled)
                 } catch {
                     throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
                 }
-                guard let image = output.sdrImage else { throw ApplicationFailure(subject: subject, reason: .noImage) }
+                guard let image = output.sdrImage else { throw ApplicationFailure(subject: "image of \(subject)", reason: .absent) }
                 return image
             }
             shots.append((image, part))
@@ -205,14 +206,14 @@ struct Framing {
             return CIImage(cgImage: shot.image).transformed(by: offset).composited(over: joint)
         }
         guard let joined = rendering.createCGImage(placed, from: CGRect(x: 0, y: 0, width: size.width, height: size.height), format: .RGBA8, colorSpace: shots.first?.image.colorSpace) else {
-            throw ApplicationFailure(subject: subject, reason: .noImage)
+            throw ApplicationFailure(subject: "image of \(subject)", reason: .absent)
         }
         return joined
     }
 }
 
 extension InstanceState.Window: CustomStringConvertible {
-    var description: String { title.map { title in "window \(Fact.Scalar.text(title))" } ?? "untitled window at \(SIMD2(frame.minX, frame.minY).coordinates)" }
+    var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "untitled window at \(SIMD2(frame.minX, frame.minY).coordinates)" }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -224,14 +225,14 @@ extension CGImage {
             throw ApplicationFailure(subject: UTType.png.identifier, reason: .noEncoder(extensions: []))
         }
         CGImageDestinationAddImage(destination, self, [kCGImageDestinationOptimizeColorForSharing: true] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw ApplicationFailure(subject: "\(UTType.png.identifier) encoding of a \(width)×\(height) image", reason: .noImage) }
+        guard CGImageDestinationFinalize(destination) else { throw ApplicationFailure(subject: "PNG image of \(width)×\(height)", reason: .absent) }
         return encoded as Data
     }
 
-    func draw(_ marks: [Mark], in area: CGRect) throws(ApplicationFailure) -> CGImage {
-        let meeting: [Mark] = marks.filter { mark in mark.frame.intersects(area) }
+    func draw(_ annotations: [Annotation], in area: CGRect) throws(ApplicationFailure) -> CGImage {
+        let meeting: [Annotation] = annotations.filter { annotation in annotation.frame.intersects(area) }
         guard !meeting.isEmpty else { return self }
-        let subject = "\(meeting.count) marks on a \(width)×\(height) image"
+        let subject = "\(meeting.count) annotations on \(width)×\(height) image"
         guard let space = colorSpace,
             let context = unsafe CGContext(
                 data: nil,
@@ -243,7 +244,7 @@ extension CGImage {
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             )
         else {
-            throw ApplicationFailure(subject: subject, reason: .noImage)
+            throw ApplicationFailure(subject: subject, reason: .absent)
         }
         let scale: (x: CGFloat, y: CGFloat) = (CGFloat(width) / area.width, CGFloat(height) / area.height)
         let pixel: CGFloat = min(scale.x, scale.y)
@@ -259,23 +260,23 @@ extension CGImage {
         context.addRects(frames)
         context.strokePath()
         var placed: [CGRect] = []
-        for mark in meeting {
+        for annotation in meeting {
             let line = CTLineCreateWithAttributedString(
-                NSAttributedString(string: mark.label, attributes: [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
+                NSAttributedString(string: annotation.label, attributes: [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
             )
             let metrics = typographicBounds(of: line)
             let size = CGSize(width: CGFloat(metrics.advance) + metrics.ascent / 2, height: metrics.ascent + metrics.descent)
             let beside: [CGRect] = [
-                CGRect(origin: CGPoint(x: mark.frame.minX, y: mark.frame.minY - size.height), size: size),
-                CGRect(origin: CGPoint(x: mark.frame.minX, y: mark.frame.maxY), size: size),
-                CGRect(origin: CGPoint(x: mark.frame.maxX, y: mark.frame.minY), size: size),
-                CGRect(origin: CGPoint(x: mark.frame.minX - size.width, y: mark.frame.minY), size: size),
+                CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.minY - size.height), size: size),
+                CGRect(origin: CGPoint(x: annotation.frame.minX, y: annotation.frame.maxY), size: size),
+                CGRect(origin: CGPoint(x: annotation.frame.maxX, y: annotation.frame.minY), size: size),
+                CGRect(origin: CGPoint(x: annotation.frame.minX - size.width, y: annotation.frame.minY), size: size),
             ]
-            let corner = CGPoint(x: min(max(mark.frame.minX, area.minX), area.maxX - size.width), y: min(max(mark.frame.minY, area.minY), area.maxY - size.height))
+            let corner = CGPoint(x: min(max(annotation.frame.minX, area.minX), area.maxX - size.width), y: min(max(annotation.frame.minY, area.minY), area.maxY - size.height))
             let label: CGRect =
                 beside.first { spot in
                     area.contains(spot) && placed.allSatisfy { held in !spot.intersects(held) }
-                        && frames.allSatisfy { other in other.contains(mark.frame) || !spot.intersects(other) }
+                        && frames.allSatisfy { other in other.contains(annotation.frame) || !spot.intersects(other) }
                 } ?? CGRect(origin: corner, size: size)
             placed.append(label)
             context.setFillColor(NSColor.systemRed.cgColor)
@@ -284,7 +285,7 @@ extension CGImage {
             context.textPosition = CGPoint(x: label.minX + metrics.ascent / 4, y: label.minY + metrics.ascent)
             CTLineDraw(line, context)
         }
-        guard let marked = context.makeImage() else { throw ApplicationFailure(subject: subject, reason: .noImage) }
+        guard let marked = context.makeImage() else { throw ApplicationFailure(subject: subject, reason: .absent) }
         return marked
     }
 
@@ -303,7 +304,7 @@ extension CGImage {
                 for column in 0..<rowLength {
                     let index = offset + column
                     let b1 = s1.load(fromByteOffset: index, as: UInt8.self)
-                    if s0.load(fromByteOffset: index, as: UInt8.self) == b1 && b1 != s2.load(fromByteOffset: index, as: UInt8.self) {
+                    if s0.load(fromByteOffset: index, as: UInt8.self) == b1, b1 != s2.load(fromByteOffset: index, as: UInt8.self) {
                         return true
                     }
                 }
@@ -332,15 +333,15 @@ extension Data {
     package func scale(longestSide: LongestSide) throws(ApplicationFailure) -> CGImage {
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: longestSide.rawValue] as CFDictionary
         guard let image = CGImageSourceCreateWithData(self as CFData, nil).flatMap({ source in CGImageSourceCreateThumbnailAtIndex(source, 0, options) }) else {
-            throw ApplicationFailure(subject: "\(count) bytes", reason: .noImage)
+            throw ApplicationFailure(subject: "image from \(count) bytes", reason: .absent)
         }
         return image
     }
 }
 
-extension InstanceObserver {
+extension ApplicationSession {
     nonisolated func shareable() async throws(ApplicationFailure) -> SCShareableContent {
-        let subject = "listing of windows by ScreenCaptureKit"
+        let subject = "ScreenCaptureKit window list"
         await NSApplication.loadApplication()
         return try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> SCShareableContent in
             do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) } catch is CancellationError {
@@ -353,14 +354,14 @@ extension InstanceObserver {
 
     nonisolated func still(_ ref: Int) async throws(ApplicationFailure) -> CGImage {
         do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Screenshot", reason: .privacy(error)) }
-        guard let framing = try await frame(.element(ref: ref), showing: []).first else { throw ApplicationFailure(subject: "capture of reference \(ref)", reason: .noWindow) }
-        return try await framing.get().capture(longestSide: nil)
+        guard let plan = try await capturePlan(.element(ref: ref), showing: []).first else { throw ApplicationFailure(subject: "window for ref \(ref)", reason: .absent) }
+        return try await plan.get().capture(longestSide: nil)
     }
 
-    nonisolated func frame(_ source: CaptureSource, showing menus: [Container]) async throws(ApplicationFailure) -> [Result<Framing, ApplicationFailure>] {
+    nonisolated func capturePlan(_ source: CaptureSource, showing menus: [Container]) async throws(ApplicationFailure) -> [Result<CapturePlan, ApplicationFailure>] {
         let process: pid_t = instance.process.pid
         let rows: [CGWindowID: InstanceState.Window] = Dictionary(InstanceState.Window.all(.optionAll, of: process, options: [.spaces]).map { row in (row.number, row) }) { first, _ in first }
-        let closed = ApplicationFailure(subject: "the window to capture", reason: .absent)
+        let closed = ApplicationFailure(subject: "window", reason: .absent)
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), ApplicationFailure>] =
             switch (source, menus.isEmpty) {
                 case (.windows(let numbers), _): numbers.map { number in rows[number].map { row in .success((row: row, crop: nil, subject: "\(row)")) } ?? .failure(closed) }
@@ -368,18 +369,18 @@ extension InstanceObserver {
                     [try await frame(of: ref)].map { element in
                         let row: InstanceState.Window? = element.window.flatMap { number in rows[number] }
                         return switch (element.window, row) {
-                            case (_, .some(let row)): .success((row: row, crop: element.frame, subject: "the element of \(row)"))
-                            case (.none, _): .success((row: nil, crop: element.frame, subject: "the element at \(SIMD2(element.frame.minX, element.frame.minY).coordinates)"))
+                            case (_, .some(let row)): .success((row: row, crop: element.frame, subject: "element of \(row)"))
+                            case (.none, _): .success((row: nil, crop: element.frame, subject: "element at \(SIMD2(element.frame.minX, element.frame.minY).coordinates)"))
                             case (.some, .none): .failure(closed)
                         }
                     }
                 case (.element, false):
                     menus.map { menu in
-                        let named: String = menu.title.map { title in "menu \(Fact.Scalar.text(title))" } ?? "the open menu"
+                        let named: String = menu.title.map { title in "menu \(AttributeValue.Scalar.text(title))" } ?? "open menu"
                         return menu.window.flatMap { window in rows[window] }.map { row in .success((row: row, crop: menu.frame, subject: named)) }
-                            ?? .failure(ApplicationFailure(subject: named, reason: menu.window == nil ? .noWindow : .absent))
+                            ?? .failure(ApplicationFailure(subject: "window of \(named)", reason: .absent))
                     }
-                case (.region(let frame), _): [.success((row: nil, crop: frame, subject: "the region at \(SIMD2(frame.minX, frame.minY).coordinates)"))]
+                case (.region(let frame), _): [.success((row: nil, crop: frame, subject: "region at \(SIMD2(frame.minX, frame.minY).coordinates)"))]
             }
         let parents: [CGWindowID: CGWindowID] = rows.compactMapValues(\.parent)
         let listed: Result<(windows: [SCWindow], displays: [SCDisplay]), ApplicationFailure> = await Result { () async throws(ApplicationFailure) in
@@ -388,7 +389,7 @@ extension InstanceObserver {
             return (content.windows.filter { window in window.owningApplication?.processID == process }, content.displays)
         }
         return targets.map { target in
-            Result { () throws(ApplicationFailure) -> Framing in
+            Result { () throws(ApplicationFailure) -> CapturePlan in
                 let (row, crop, subject) = try target.get()
                 let bounds: CGRect = [row?.frame, crop].compactMap(\.self).reduce(CGRect.infinite) { area, bound in area.intersection(bound) }
                 guard !bounds.isEmpty else { throw ApplicationFailure(subject: "capture of \(subject)", reason: .outsideWindow) }
@@ -403,10 +404,10 @@ extension InstanceObserver {
                 let area: CGRect = crop == nil ? joined.map(\.frame).reduce(bounds) { area, next in area.union(next) } : bounds
                 let displays: [SCDisplay] = shown.displays.filter { display in display.frame.intersects(area) }
                 if windows.isEmpty, row == nil {
-                    let visible: CGRect = displays.map { area.intersection($0.frame) }.filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
-                    guard !visible.isEmpty else { throw ApplicationFailure(subject: "capture of \(subject)", reason: .noDisplay) }
+                    let visible: CGRect = displays.map { display in area.intersection(display.frame) }.filter { rect in !rect.isEmpty }.reduce(CGRect.null) { acc, next in acc.union(next) }
+                    guard !visible.isEmpty else { throw ApplicationFailure(subject: "display for \(subject)", reason: .absent) }
                     let density: Float = displays.map { display in SCContentFilter(display: display, excludingWindows: []).pointPixelScale }.max() ?? 1
-                    return Framing(content: .region(scale: density), frame: visible, subject: subject)
+                    return CapturePlan(content: .region(scale: density), frame: visible, subject: subject)
                 }
                 let filters: [SCContentFilter] =
                     switch (windows.first, row) {
@@ -414,31 +415,35 @@ extension InstanceObserver {
                         case (.some, _): displays.map { display in SCContentFilter(display: display, including: windows) }
                         case (.none, _): []
                     }
-                let parts: [(filter: SCContentFilter, frame: CGRect)] = filters.map { filter in (filter, area.intersection(filter.contentRect)) }.filter { !$0.frame.isEmpty }
+                let parts: [(filter: SCContentFilter, frame: CGRect)] = filters.map { filter in (filter, area.intersection(filter.contentRect)) }.filter { part in !part.frame.isEmpty }
                 return switch (parts.first, row) {
                     case (.some(let part), _) where parts.count == 1:
-                        Framing(content: .composite(part.filter, windows: windows, displays: displays), frame: part.frame, subject: subject)
+                        CapturePlan(content: .composite(part.filter, windows: windows, displays: displays), frame: part.frame, subject: subject)
                     case (.some, _):
-                        Framing(content: .displays(parts, windows: windows), frame: parts.reduce(CGRect.null) { joint, part in joint.union(part.frame) }, subject: subject)
-                    case (.none, .some(let row)) where row.shared: Framing(content: .backingStore(row), frame: bounds, subject: subject)
+                        CapturePlan(content: .displays(parts, windows: windows), frame: parts.reduce(CGRect.null) { joint, part in joint.union(part.frame) }, subject: subject)
+                    case (.none, .some(let row)) where row.shared: CapturePlan(content: .backingStore(row), frame: bounds, subject: subject)
                     case (.none, .some(let row)): throw ApplicationFailure(subject: "\(row)", reason: .closedToCapture)
-                    case (.none, .none): throw ApplicationFailure(subject: "capture of \(subject)", reason: .noDisplay)
+                    case (.none, .none): throw ApplicationFailure(subject: "display for \(subject)", reason: .absent)
                 }
             }
         }
     }
 
-    package nonisolated func capture(_ source: CaptureSource, longestSide: LongestSide? = nil, marks: [Mark] = []) async throws(ApplicationFailure) -> [Result<Screenshot, ApplicationFailure>] {
+    package nonisolated func capture(
+        _ source: CaptureSource,
+        longestSide: LongestSide? = nil,
+        annotations: [Annotation] = [],
+    ) async throws(ApplicationFailure) -> [Result<Screenshot, ApplicationFailure>] {
         do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Screenshot", reason: .privacy(error)) }
         async let documents: [CGWindowID: URL] = self.documents()
-        let (taken, presentation, restored) = try await presenting(source.ref) {
-            (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, framing: Framing), ApplicationFailure>] in
-            var captured: [Result<(image: CGImage, framing: Framing), ApplicationFailure>] = []
-            for framing in try await frame(source, showing: menus) {
+        let (taken, activation, restored) = try await presenting(source.ref) {
+            (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, plan: CapturePlan), ApplicationFailure>] in
+            var captured: [Result<(image: CGImage, plan: CapturePlan), ApplicationFailure>] = []
+            for plan in try await capturePlan(source, showing: menus) {
                 captured.append(
-                    await Result { () async throws(ApplicationFailure) -> (image: CGImage, framing: Framing) in
-                        let framed: Framing = try framing.get()
-                        return (try await framed.capture(longestSide: longestSide).draw(marks, in: framed.frame), framed)
+                    await Result { () async throws(ApplicationFailure) -> (image: CGImage, plan: CapturePlan) in
+                        let planned: CapturePlan = try plan.get()
+                        return (try await planned.capture(longestSide: longestSide).draw(annotations, in: planned.frame), planned)
                     }
                 )
             }
@@ -449,11 +454,11 @@ extension InstanceObserver {
             result.map { shot in
                 Screenshot(
                     image: shot.image,
-                    frame: shot.framing.frame,
-                    windows: shot.framing.windows,
-                    backingStore: shot.framing.backingStore,
-                    document: shot.framing.windows.lazy.compactMap { number in shown[number] }.first,
-                    presentation: presentation,
+                    frame: shot.plan.frame,
+                    windows: shot.plan.windows,
+                    backingStore: shot.plan.backingStore,
+                    document: shot.plan.windows.lazy.compactMap { number in shown[number] }.first,
+                    activation: activation,
                 )
             }
         }

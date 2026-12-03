@@ -100,7 +100,7 @@ extension Screenshot {
     }
 }
 
-extension InstanceObserver {
+extension ApplicationSession {
     nonisolated func recognizeText(
         in windows: [CGWindowID],
         labels: Set<String>,

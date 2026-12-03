@@ -106,9 +106,9 @@ extension Installation {
                     let item = query.result(at: index) as? NSMetadataItem
                     let path: String? = item?.value(forAttribute: NSMetadataItemPathKey) as? String
                     let name: String? = item?.value(forAttribute: NSMetadataItemDisplayNameKey) as? String
-                    let subject: String = name.map { (name: String) -> String in "Spotlight item \(name)" } ?? "Spotlight item"
-                    let located: Result<URL, ApplicationFailure>? = path.map { (path: String) -> Result<URL, ApplicationFailure> in .success(URL(filePath: path, directoryHint: .isDirectory)) }
-                    return located ?? .failure(ApplicationFailure(subject: subject, reason: .noPath))
+                    let subject: String = name.map { name in "Spotlight path of \(name)" } ?? "Spotlight item path"
+                    let located: Result<URL, ApplicationFailure>? = path.map { path in .success(URL(filePath: path, directoryHint: .isDirectory)) }
+                    return located ?? .failure(ApplicationFailure(subject: subject, reason: .absent))
                 }
                 query.enableUpdates()
                 let bundles: [URL] = indexed.compactMap { result in result[case: \.success] }

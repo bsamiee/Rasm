@@ -34,7 +34,7 @@ package struct InstanceEvent: Encodable, Sendable {
         case started(identifier: String?, name: String?, url: URL?)
         case opened(container: Int, kind: Container.Kind, title: String?)
         case closed(container: Int, kind: Container.Kind, title: String?, front: String?)
-        case asking(
+        case prompting(
             container: Int,
             kind: Container.Kind,
             title: String?,
@@ -44,11 +44,11 @@ package struct InstanceEvent: Encodable, Sendable {
             cancel: Int?,
             close: Int?,
             secure: Answer?,
-            presentation: InstanceObserver.Presentation?,
+            activation: ApplicationSession.ActivationState?,
         )
         case consenting(granted: Bool?)
         case focused(control: Int, kind: Control.Kind)
-        case value(control: Int, kind: Control.Kind, fact: Fact)
+        case value(control: Int, kind: Control.Kind, value: AttributeValue)
         case selection(control: Int, kind: Control.Kind, evidence: Control.Evidence)
         case title(control: Int)
         case expanded(control: Int)
@@ -71,17 +71,17 @@ package struct InstanceEvent: Encodable, Sendable {
     package var isPushed: Bool {
         switch change {
             case .title, .expanded, .moved, .window, .frontmost: false
-            case .started, .opened, .closed, .asking, .consenting, .focused, .value, .selection, .hidden, .status, .announced, .reported, .sampled, .exited: true
+            case .started, .opened, .closed, .prompting, .consenting, .focused, .value, .selection, .hidden, .status, .announced, .reported, .sampled, .exited: true
         }
     }
 }
 
 extension InstanceEvent.Change {
-    init(asking container: Container, secure: InstanceEvent.Answer?, presentation: InstanceObserver.Presentation?) {
+    init(prompting container: Container, secure: InstanceEvent.Answer?, activation: ApplicationSession.ActivationState?) {
         let labels: [Int: String] = Dictionary(container.controls.compactMap { control in control.label.map { label in (control.ref, label.text) } }) { first, _ in first }
         let marked: OrderedSet<Int> = OrderedSet([container.default, container.cancel].compactMap(\.self))
         let staticText: [String] = container.controls.filter { control in control.kind == .label }.compactMap { control in control.label?.text ?? control.value?.text }
-        self = .asking(
+        self = .prompting(
             container: container.ref,
             kind: container.kind,
             title: container.title,
@@ -91,7 +91,7 @@ extension InstanceEvent.Change {
             cancel: container.cancel,
             close: container.close,
             secure: secure,
-            presentation: presentation,
+            activation: activation,
         )
     }
 }

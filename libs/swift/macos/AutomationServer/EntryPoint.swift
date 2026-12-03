@@ -91,7 +91,7 @@ package enum AutomationServer {
                 do { try PermittedFrontList.recover() } catch { logger.error("Permitted front list recovery failed", error: error) }
                 let updater = Updater()
                 let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
-                let watches = InstanceObservers()
+                let sessions = SessionRegistry()
                 defer { extendLifetime(updater) }
                 let calls = DispatchQueue(label: "\(AutomationRequest.self).calls", attributes: .concurrent)
                 let output = DispatchSerialQueue(label: "\(AutomationRequest.self).output")
@@ -101,10 +101,11 @@ package enum AutomationServer {
                         reading: lines,
                         writing: { line in _ = try await withTaskExecutorPreference(output) { try FileDescriptor.standardOutput.writeAll(line) } },
                         onDrop: { failure in logger.debug("Dropped request", error: failure) },
-                        { (request: AutomationRequest) in try await withTaskExecutorPreference(calls) { try await request.perform(matching: matching, dictionaries: dictionaries, watches: watches) } },
+                        { (request: AutomationRequest) in try await withTaskExecutorPreference(calls) { try await request.perform(matching: matching, dictionaries: dictionaries, sessions: sessions) }
+                        },
                     )
                 }
-                await withTaskCancellationShield { await watches.finish() }
+                await withTaskCancellationShield { await sessions.finish() }
                 try served.get()
             } catch let failure as RPCFailure where failure.reason.is(\.cancelled) {
                 logger.info("Request serving canceled")

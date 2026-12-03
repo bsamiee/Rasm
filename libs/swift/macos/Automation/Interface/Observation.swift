@@ -1,12 +1,13 @@
 import AppKit
 import CoreGraphics
+import Encoding
 import Foundation
 import OrderedCollections
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Observation: Encodable, Sendable {
-    struct Shape: Encodable, Equatable, Sendable {
+    struct ControlDescriptor: Encodable, Equatable, Sendable {
         let kind: Control.Kind
         let role: String
         let label: Control.Label?
@@ -49,31 +50,10 @@ struct Observation: Encodable, Sendable {
         let control: Locator
     }
 
-    enum Condition: Encodable, Sendable {
-        case value(at: Locator, value: Fact.Scalar)
+    enum Condition: CaseTagged, Sendable {
+        case value(at: Locator, value: AttributeValue.Scalar)
         case documents(held: Bool)
         case modal(at: Locator?)
-
-        private enum CodingKeys: String, CodingKey {
-            case tag = "_tag"
-            case at, value, held
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            switch self {
-                case .value(let at, let value):
-                    try fields.encode("Value", forKey: .tag)
-                    try fields.encode(at, forKey: .at)
-                    try fields.encode(value, forKey: .value)
-                case .documents(let held):
-                    try fields.encode("Documents", forKey: .tag)
-                    try fields.encode(held, forKey: .held)
-                case .modal(let at):
-                    try fields.encode("Modal", forKey: .tag)
-                    try fields.encode(at, forKey: .at)
-            }
-        }
     }
 
     let build: String?
@@ -92,9 +72,9 @@ struct Observation: Encodable, Sendable {
     let opener: Opener?
     let documents: OrderedSet<String>
     let conditions: [Condition]
-    let controls: [String: Shape]
+    let controls: [String: ControlDescriptor]
     let layout: [String: CGRect]
-    let values: [String: Fact.Scalar]
+    let values: [String: AttributeValue.Scalar]
 
     init?(
         _ container: Container,
@@ -116,7 +96,7 @@ struct Observation: Encodable, Sendable {
         self.default = container.default.map(locator)
         cancel = container.cancel.map(locator)
         close = container.close.map(locator)
-        controls = keyed.mapValues { control in Shape(control, locator: locator) }
+        controls = keyed.mapValues { control in ControlDescriptor(control, locator: locator) }
         if let last, (last.kind, last.title, last.modal, last.layer) == (kind, title, modal, layer),
             (last.default, last.cancel, last.close, last.controls) == (self.default, cancel, close, controls)
         {
@@ -124,7 +104,7 @@ struct Observation: Encodable, Sendable {
         }
         let held: [URL] = open.values.compactMap(\.document)
         let chosen: [Condition] = sequence(first: container) { scope in scope.parent.flatMap { parent in open[parent] } }.prefix(open.count + 1).flatMap(\.controls)
-            .compactMap { (control: Control) -> Condition? in
+            .compactMap { control in
                 [Control.Kind.choice, .toggle].contains(control.kind) ? control.value?.scalar.map { value in Condition.value(at: control.locator, value: value) } : nil
             }
         size = container.frame?.size
@@ -132,8 +112,8 @@ struct Observation: Encodable, Sendable {
         self.at = at
         truncated = container.truncated
         self.opener = opener.map { opener in Opener(container: locator(opener.container), control: opener.control.locator) }
-        documents = OrderedSet(held.flatMap { (url: URL) -> [String] in url.isFileURL ? [url.path(percentEncoded: false), url.absoluteString] : [url.absoluteString] })
-        conditions = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.asking }?.locator)]
+        documents = OrderedSet(held.flatMap { url in url.isFileURL ? [url.path(percentEncoded: false), url.absoluteString] : [url.absoluteString] })
+        conditions = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.prompting }?.locator)]
         layout = (container.frame?.origin).map { origin in keyed.compactMapValues { control in control.frame?.offsetBy(dx: -origin.x, dy: -origin.y) } } ?? [:]
         values = keyed.compactMapValues { control in control.kind.valued ? control.value?.scalar : nil }
     }

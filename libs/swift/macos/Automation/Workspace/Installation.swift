@@ -277,7 +277,7 @@ extension Installation {
         } catch {
             throw ApplicationFailure(subject: path, reason: .foundation(error as NSError))
         }
-        guard let info, let identifier = info.identifier else { throw ApplicationFailure(subject: path, reason: .noIdentifier) }
+        guard let info, let identifier = info.identifier else { throw ApplicationFailure(subject: "bundle identifier of \(path)", reason: .absent) }
         let declared: [String: [String]] = Dictionary(
             info.typeDeclarations.map { (declaration: BundleInfo.TypeDeclaration) -> (String, [String]) in (declaration.identifier, declaration.extensions) },
             uniquingKeysWith: { (first: [String], _: [String]) -> [String] in first },
@@ -289,7 +289,7 @@ extension Installation {
         let documentTypes: [DocumentType]? = info.documentTypes.map { (types: [BundleInfo.DocumentType]) -> [DocumentType] in
             OrderedDictionary<String?, [BundleInfo.DocumentType]>(grouping: types, by: \.role).map { (role: String?, entries: [BundleInfo.DocumentType]) -> DocumentType in
                 let tags: [String] = entries.flatMap { (type: BundleInfo.DocumentType) -> [String] in (type.extensions ?? []) + (type.contentTypes ?? []).flatMap(extensions) }
-                return DocumentType(role: role, extensions: Array(tags.map { $0.lowercased() }.uniqued()))
+                return DocumentType(role: role, extensions: Array(tags.map { tag in tag.lowercased() }.uniqued()))
             }
         }
         let activationPolicy: NSApplication.ActivationPolicy =
@@ -318,7 +318,7 @@ extension Installation {
             scriptingDefinitionIsDynamic: info.scriptingDefinitionIsDynamic?.value == true,
             activationPolicy: activationPolicy,
             documentTypes: documentTypes,
-            urlSchemes: info.urlTypes.map { types in Array(types.flatMap { $0.schemes ?? [] }.uniqued()) },
+            urlSchemes: info.urlTypes.map { types in Array(types.flatMap { type in type.schemes ?? [] }.uniqued()) },
             multipleInstancesProhibited: info.multipleInstancesProhibited?.value,
             claim: info.claim,
             resources: resources,

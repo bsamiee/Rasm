@@ -27,8 +27,8 @@ package struct InstanceSnapshot: Encodable, Sendable {
 
     package init(_ instance: Instance, state: InstanceState, language: Locale.Language? = nil, usage: Result<ResourceUsage, Errno>? = nil) throws(ApplicationFailure) {
         let subject: String = "process \(instance.process.pid)"
-        guard let bundle = instance.application.bundleURL, bundle != instance.application.executableURL else { throw ApplicationFailure(subject: subject, reason: .noPath) }
-        guard let identifier = instance.application.bundleIdentifier else { throw ApplicationFailure(subject: subject, reason: .noIdentifier) }
+        guard let bundle = instance.application.bundleURL, bundle != instance.application.executableURL else { throw ApplicationFailure(subject: "bundle path of \(subject)", reason: .absent) }
+        guard let identifier = instance.application.bundleIdentifier else { throw ApplicationFailure(subject: "bundle identifier of \(subject)", reason: .absent) }
         self.instance = instance
         self.identifier = identifier
         url = bundle.resolvedDirectory

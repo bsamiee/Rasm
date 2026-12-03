@@ -22,28 +22,28 @@ private func read<Value: Decodable>(_: Value.Type, _ text: String) throws -> Val
 @Suite
 struct WireTests {
     @Test
-    func writesEachAccessibilityFactWithItsTypeAsTag() throws {
-        let facts: [Fact] = [.bool(value: false), .range(location: 2, length: 5), .list(values: [.element(id: 9), .text(value: "Untitled")]), .refused(error: Lenient(rawValue: -25_204))]
+    func writesEachAccessibilityValueWithItsTypeAsTag() throws {
+        let values: [AttributeValue] = [.bool(value: false), .range(location: 2, length: 5), .list(values: [.element(id: 9), .text(value: "Untitled")]), .refused(error: Lenient(rawValue: -25_204))]
         expectNoDifference(
-            try written(facts),
+            try written(values),
             #"[{"_tag":"bool","value":false},{"_tag":"range","length":5,"location":2},{"_tag":"list","values":[{"_tag":"element","id":9},{"_tag":"text","value":"Untitled"}]},{"_tag":"refused","error":-25204}]"#,
         )
     }
 
     @Test
     func readsEachValueTheTypeScriptSideWritesAsItsJSONType() throws {
-        expectNoDifference(try read([Fact.Scalar].self, #"[true,1,1.5,"1.5"]"#), [.bool(true), .number(1), .number(1.5), .text("1.5")])
+        expectNoDifference(try read([AttributeValue.Scalar].self, #"[true,1,1.5,"1.5"]"#), [.bool(true), .number(1), .number(1.5), .text("1.5")])
     }
 
     @Test(arguments: ["null", "[true]", #"{"value":true}"#])
     func refusesAValueThatIsNotABooleanNumberOrString(text: String) {
-        #expect(throws: DecodingError.self) { try read(Fact.Scalar.self, text) }
+        #expect(throws: DecodingError.self) { try read(AttributeValue.Scalar.self, text) }
     }
 
     @Test
-    func writesRoutesPresentationsAndPasteboardContentWithTheirCaseAsTag() throws {
+    func writesRoutesActivationsAndPasteboardContentWithTheirCaseAsTag() throws {
         expectNoDifference(try written([InputRoute.window(number: 41), .system]), #"[{"_tag":"window","number":41},{"_tag":"system"}]"#)
-        expectNoDifference(try written([InstanceObserver.Presentation.forward, .behind]), #"[{"_tag":"forward"},{"_tag":"behind"}]"#)
+        expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
         expectNoDifference(try written([Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
     }
 
@@ -51,12 +51,12 @@ struct WireTests {
     func writesEachInstanceChangeWithItsLabelsBesideItsTag() throws {
         let changes: [InstanceEvent.Change] = [
             .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping)), .status(status: .launching),
-            .asking(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, presentation: nil),
+            .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
             .announced(text: "Exported", priority: .high),
         ]
         expectNoDifference(
             try written(changes),
-            #"[{"_tag":"frontmost","active":false},{"_tag":"hidden","hidden":true},{"_tag":"started","name":"Finder"},{"_tag":"status","status":{"_tag":"unresponsive","thread":"sleeping"}},{"_tag":"status","status":{"_tag":"launching"}},{"_tag":"asking","answers":[],"cancel":8,"container":4,"default":7,"kind":"dialog","text":["Save changes?"],"title":"Save"},{"_tag":"announced","priority":"high","text":"Exported"}]"#,
+            #"[{"_tag":"frontmost","active":false},{"_tag":"hidden","hidden":true},{"_tag":"started","name":"Finder"},{"_tag":"status","status":{"_tag":"unresponsive","thread":"sleeping"}},{"_tag":"status","status":{"_tag":"launching"}},{"_tag":"prompting","answers":[],"cancel":8,"container":4,"default":7,"kind":"dialog","text":["Save changes?"],"title":"Save"},{"_tag":"announced","priority":"high","text":"Exported"}]"#,
         )
     }
 
@@ -71,8 +71,8 @@ struct WireTests {
 
     @Test
     func readsEachScopeTheTypeScriptSideWritesByItsTag() throws {
-        let scopes: [InterfaceModel.Scope] = try read(
-            [InterfaceModel.Scope].self,
+        let scopes: [InterfaceTree.ReadScope] = try read(
+            [InterfaceTree.ReadScope].self,
             #"[{"_tag":"application"},{"_tag":"container","ref":4},{"_tag":"menu","ref":6},{"_tag":"rows","ref":8,"from":20,"count":10},{"_tag":"text","ref":5},{"_tag":"menus"}]"#,
         )
         expectNoDifference(
@@ -118,6 +118,6 @@ struct WireTests {
 
     @Test(arguments: [#"{"_tag":"window","ref":4}"#, #"{"container":{"ref":4}}"#])
     func refusesAScopeWithNoTagNamingOneOfItsCases(text: String) {
-        #expect(throws: DecodingError.self) { try read(InterfaceModel.Scope.self, text) }
+        #expect(throws: DecodingError.self) { try read(InterfaceTree.ReadScope.self, text) }
     }
 }

@@ -25,7 +25,7 @@ extension LoginSession {
         return Self(onConsole: onConsole, locked: locked, asleep: asleep, secureInput: IsSecureEventInputEnabled())
     }
 
-    package static func changes(from watches: InstanceObservers) -> some AsyncSequence<Result<Self, ApplicationFailure>, Never> & Sendable {
+    package static func changes(from sessions: SessionRegistry) -> some AsyncSequence<Result<Self, ApplicationFailure>, Never> & Sendable {
         let (activations, activation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
         let distributed: DistributedNotificationCenter = .default()
@@ -46,7 +46,7 @@ extension LoginSession {
             activations,
         )
         let secureNotices: Set<WindowNotification> = [WindowNotification.secureInputEnabled, WindowNotification.secureInputDisabled]
-        let secureInput: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>> = watches.notices(of: secureNotices)
+        let secureInput: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>> = sessions.notices(of: secureNotices)
         let secureChanges = secureInput.map { (delivered: Result<WindowServerConnection.Notice, ApplicationFailure>) -> Result<Void, ApplicationFailure> in
             delivered.map { (_: WindowServerConnection.Notice) -> Void in () }
         }

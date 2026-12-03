@@ -17,7 +17,7 @@ private let nameAttributes: [NSAccessibility.Attribute] = [.roleDescription, .ro
 
 @CasePathable
 @dynamicMemberLookup
-package enum Fact: CaseTagged, Hashable, Sendable {
+package enum AttributeValue: CaseTagged, Hashable, Sendable {
     package enum Scalar: Codable, Hashable, Sendable {
         case bool(Bool)
         case number(Double)
@@ -79,7 +79,7 @@ package enum Fact: CaseTagged, Hashable, Sendable {
 
 struct Element: Hashable, Sendable {
     let id: Int
-    var facts: [NSAccessibility.Attribute: Fact]
+    var values: [NSAccessibility.Attribute: AttributeValue]
     let actions: [NSAccessibility.Action]
     var window: CGWindowID?
     var descriptions: [NSAccessibility.Action: String] = [:]
@@ -87,23 +87,23 @@ struct Element: Hashable, Sendable {
     var rows: Int?
     var recognized: RecognizedLine?
 
-    func text(_ attribute: NSAccessibility.Attribute) -> String? { facts[attribute]?.text.flatMap { text in text.isEmpty ? nil : text } }
+    func text(_ attribute: NSAccessibility.Attribute) -> String? { values[attribute]?.text.flatMap { text in text.isEmpty ? nil : text } }
 
     var role: NSAccessibility.Role? { text(.role).map(NSAccessibility.Role.init(rawValue:)) }
 
     var subrole: NSAccessibility.Subrole? { text(.subrole).map(NSAccessibility.Subrole.init(rawValue:)) }
 
-    var frame: CGRect? { facts[.position]?.point.flatMap { origin in facts[.size]?.size.map { size in CGRect(origin: origin, size: size) } } }
+    var frame: CGRect? { values[.position]?.point.flatMap { origin in values[.size]?.size.map { size in CGRect(origin: origin, size: size) } } }
 
-    var activation: CGPoint? { facts[.activationPoint]?.point }
+    var activation: CGPoint? { values[.activationPoint]?.point }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Fact {
+extension AttributeValue {
     init?(_ value: Any, interning intern: (AXUIElement) -> Int) {
         let object = value as AnyObject
-        let fact: Self? =
+        let decoded: Self? =
             switch CFGetTypeID(object) {
                 case CFBooleanGetTypeID(): (object as? Bool).map(Self.bool(value:))
                 case CFNumberGetTypeID():
@@ -123,37 +123,37 @@ extension Fact {
                 case AXValueGetTypeID(): castAXValue(object).flatMap(Self.init)
                 default: nil
             }
-        guard let fact else { return nil }
-        self = fact
+        guard let decoded else { return nil }
+        self = decoded
     }
 
     init?(_ boxed: AXValue) {
-        let fact: Self?
+        let decoded: Self?
         switch AXValueGetType(boxed) {
             case .cgPoint:
                 let result = axPoint(from: boxed)
-                fact = result.ok ? .point(value: result.value) : nil
+                decoded = result.ok ? .point(value: result.value) : nil
             case .cgSize:
                 let result = axSize(from: boxed)
-                fact = result.ok ? .size(value: result.value) : nil
+                decoded = result.ok ? .size(value: result.value) : nil
             case .cgRect:
                 let result = axRect(from: boxed)
-                fact = result.ok ? .rect(value: result.value) : nil
+                decoded = result.ok ? .rect(value: result.value) : nil
             case .cfRange:
                 let result = axRange(from: boxed)
-                fact = result.ok ? .range(location: result.value.location, length: result.value.length) : nil
+                decoded = result.ok ? .range(location: result.value.location, length: result.value.length) : nil
             case .axError:
                 let result = axError(from: boxed)
-                fact = result.ok && ![.noValue, .attributeUnsupported].contains(result.value) ? .refused(error: Lenient(rawValue: result.value.rawValue)) : nil
-            case .illegal: fact = nil
-            @unknown default: fact = nil
+                decoded = result.ok && ![.noValue, .attributeUnsupported].contains(result.value) ? .refused(error: Lenient(rawValue: result.value.rawValue)) : nil
+            case .illegal: decoded = nil
+            @unknown default: decoded = nil
         }
-        guard let fact else { return nil }
-        self = fact
+        guard let decoded else { return nil }
+        self = decoded
     }
 }
 
-extension Fact.Scalar: CustomStringConvertible {
+extension AttributeValue.Scalar: CustomStringConvertible {
     package var description: String {
         switch self {
             case .bool(let flag): String(flag)
@@ -185,7 +185,7 @@ extension Fact.Scalar: CustomStringConvertible {
             case .bool(let flag): flag as NSNumber
             case .number(let number): number as NSNumber
             case .text(let text): text as NSString
-            case .date(let date): date as NSDate
+            case .date(let date): date
             case .rect(let frame): axValue(rect: frame)
         }
     }
@@ -219,22 +219,22 @@ extension AXUIElement {
 
     // --- [READS]
 
-    private func copy(interning intern: (AXUIElement) -> Int) -> (answer: AXError, facts: [NSAccessibility.Attribute: Fact]) {
+    private func copy(interning intern: (AXUIElement) -> Int) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
         var names: [String] = []
         let listed: AXError = axCopyAttributeNames(self) { names = $0 }
         guard listed == .success else { return (listed, [:]) }
         let attributes: [NSAccessibility.Attribute] = names.map(NSAccessibility.Attribute.init(rawValue:)).filter { attribute in attribute != .rows }
         var values: [Any] = []
         let answer: AXError = axCopyMultipleAttributeValues(self, attributes: attributes.map(\.rawValue), options: []) { values = $0 }
-        let facts = zip(attributes, values).compactMap { attribute, slot in Fact(slot, interning: intern).map { fact in (attribute, fact) } }
-        return (answer, Dictionary(facts) { first, _ in first })
+        let pairs = zip(attributes, values).compactMap { attribute, slot in AttributeValue(slot, interning: intern).map { value in (attribute, value) } }
+        return (answer, Dictionary(pairs) { first, _ in first })
     }
 
-    func attributes(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> Int = { _ in 0 }) -> (answer: AXError, facts: [NSAccessibility.Attribute: Fact]) {
+    func attributes(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> Int = { _ in 0 }) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
         var values: [Any] = []
         let answer: AXError = axCopyMultipleAttributeValues(self, attributes: requested.map(\.rawValue), options: []) { values = $0 }
-        let facts = zip(requested, values).compactMap { attribute, slot in Fact(slot, interning: intern).map { fact in (attribute, fact) } }
-        return (answer, Dictionary(facts) { first, _ in first })
+        let pairs = zip(requested, values).compactMap { attribute, slot in AttributeValue(slot, interning: intern).map { value in (attribute, value) } }
+        return (answer, Dictionary(pairs) { first, _ in first })
     }
 
     func attribute(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, value: Any?) {
@@ -254,8 +254,8 @@ extension AXUIElement {
     var subrole: NSAccessibility.Subrole? { (attribute(.subrole).value as? String).map(NSAccessibility.Subrole.init(rawValue:)) }
 
     var frame: CGRect? {
-        let facts = attributes([.position, .size]).facts
-        return facts[.position]?.point.flatMap { origin in facts[.size]?.size.map { size in CGRect(origin: origin, size: size) } }
+        let values = attributes([.position, .size]).values
+        return values[.position]?.point.flatMap { origin in values[.size]?.size.map { size in CGRect(origin: origin, size: size) } }
     }
 
     var parent: AXUIElement? { attribute(.parent).value.flatMap(castAXUIElement) }
@@ -266,9 +266,9 @@ extension AXUIElement {
 
     func element(_ id: Int, interning intern: (AXUIElement) -> Int) -> (answer: AXError, element: Element) {
         let answered: [AXError] = [.success, .failure, .attributeUnsupported, .actionUnsupported]
-        let (answer, facts) = copy(interning: intern)
+        let (answer, values) = copy(interning: intern)
         let actionRead: (answer: AXError, actions: [NSAccessibility.Action]) = answer == .success ? actions() : (answer, [])
-        var read = Element(id: id, facts: facts, actions: actionRead.actions, window: nil)
+        var read = Element(id: id, values: values, actions: actionRead.actions, window: nil)
         let reading: Bool = answered.contains(actionRead.answer)
         let descriptions: [(answer: AXError, row: (NSAccessibility.Action, String)?)] = (reading ? read.actions : []).filter { action in action.description == nil }.map { action in
             var text: String?
@@ -276,7 +276,7 @@ extension AXUIElement {
             return (answer, answer == .success ? text.map { text in (action, text) } : nil)
         }
         let settableResult: AXBoolResult? = reading && Control.Kind(read, measured: false) == .text ? axIsAttributeSettable(self, attribute: .value) : nil
-        let countResult: AXCountResult? = reading && Control.Kind(read, measured: false) == .multi ? axAttributeValueCount(self, attribute: .rows) : nil
+        let countResult: AXCountResult? = reading && Control.Kind(read, measured: false) == .collection ? axAttributeValueCount(self, attribute: .rows) : nil
         let unanswered: AXError? = (descriptions.map(\.answer) + [settableResult?.error, countResult?.error].compactMap(\.self)).first { error in error == .cannotComplete }
         read.window = answer == .success && read.role.map(windowRoles.contains) == true ? window : nil
         read.descriptions = Dictionary(descriptions.compactMap(\.row)) { first, _ in first }
@@ -295,10 +295,10 @@ extension AXUIElement {
         return (read, handles)
     }
 
-    func fact(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> Fact? {
+    func value(_ attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> AttributeValue? {
         let (answer, value) = self.attribute(attribute)
         return switch answer {
-            case .success, .noValue, .attributeUnsupported: value.flatMap { value in Fact(value) { _ in 0 } }
+            case .success, .noValue, .attributeUnsupported: value.flatMap { value in AttributeValue(value) { _ in 0 } }
             case let error: throw failure(error, reading: attribute.rawValue)
         }
     }
@@ -321,7 +321,7 @@ extension AXUIElement {
     }
 
     func runs(of read: Element, interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> [Control.Run] {
-        guard case .range(let start, let length) = read.facts[.visibleCharacterRange] else { return [] }
+        guard case .range(let start, let length) = read.values[.visibleCharacterRange] else { return [] }
         guard let span = axValue(range: CFRange(location: start, length: length)), let styled = try parameterized(.attributedStringForRange, span) as? NSAttributedString else { return [] }
         var spans: [(range: NSRange, attributes: [NSAttributedString.Key: Any])] = []
         enumerateAttributedString(styled) { attributes, range in spans.append((range, attributes)) }
@@ -331,8 +331,8 @@ extension AXUIElement {
             return Control.Run(
                 range: Control.TextRange(location: bounds.location, length: bounds.length),
                 text: styled.attributedSubstring(from: range).string,
-                attributes: Dictionary(uniqueKeysWithValues: attributes.compactMap { key, value in Fact(value, interning: intern).map { fact in (key.rawValue, fact) } }),
-                frame: frame.flatMap { value in Fact(value, interning: intern)?.rect },
+                attributes: Dictionary(uniqueKeysWithValues: attributes.compactMap { key, value in AttributeValue(value, interning: intern).map { value in (key.rawValue, value) } }),
+                frame: frame.flatMap { value in AttributeValue(value, interning: intern)?.rect },
             )
         }
     }
@@ -352,14 +352,14 @@ extension AXUIElement {
     }
 
     var name: String {
-        let facts = attributes(nameAttributes).facts
-        let role: String = facts[.roleDescription]?.text.flatMap { $0.isEmpty ? nil : $0 } ?? facts[.role]?.text ?? NSAccessibility.Role.unknown.rawValue
-        let label: String? = facts[.title]?.text.flatMap { $0.isEmpty ? nil : $0 } ?? facts[.description]?.text.flatMap { $0.isEmpty ? nil : $0 }
+        let values = attributes(nameAttributes).values
+        let role: String = values[.roleDescription]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.role]?.text ?? NSAccessibility.Role.unknown.rawValue
+        let label: String? = values[.title]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.description]?.text.flatMap { text in text.isEmpty ? nil : text }
         return label.map { label in "\(role) \(String(reflecting: label))" } ?? role
     }
 
     func failure(_ error: AXError, reading attribute: String) -> ApplicationFailure {
-        let application: String = process.flatMap(NSRunningApplication.init(processIdentifier:))?.name ?? "the application"
+        let application: String = process.flatMap(NSRunningApplication.init(processIdentifier:))?.name ?? "application"
         return ApplicationFailure(error, subject: "\(attribute) of \(application)", process: process) {
             ApplicationFailure(subject: "\(attribute) of \(self.name)", reason: .accessibility(error))
         }

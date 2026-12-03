@@ -14,43 +14,43 @@ import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package actor InstanceObservers {
-    package struct Followed: Sendable {
+package actor SessionRegistry {
+    package struct Update: Sendable {
         let instance: Instance
-        let message: InstanceObserver.Message?
+        let message: ApplicationSession.Message?
         let language: Locale.Language
     }
 
-    package struct Listed: Equatable, Sendable {
+    package struct TrackedState: Equatable, Sendable {
         package var state: InstanceState
         package let language: Locale.Language?
     }
 
     private enum Change: Sendable {
         case listed(Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>)
-        case watched(instance: Instance, listed: Listed)
+        case watched(instance: Instance, state: TrackedState)
         case released(Instance)
     }
 
-    private var held: [ProcessInstance: InstanceObserver] = [:]
+    private var held: [ProcessInstance: ApplicationSession] = [:]
     private var reporting: Task<Void, Never>?
-    private let followers: Mutex<[UUID: AsyncStream<InstanceObserver>.Continuation]> = Mutex([:])
+    private let followers: Mutex<[UUID: AsyncStream<ApplicationSession>.Continuation]> = Mutex([:])
     private let windowServer: Result<WindowServerConnection, ApplicationFailure>
     private let staleTableRemoval: ApplicationFailure?
 
     package init() {
         let timed: AXError = axSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds: Float(messagingTimeout / .seconds(1)))
         windowServer = Result { () throws(ApplicationFailure) in
-            guard timed == .success else { throw ApplicationFailure(timed, subject: "Messaging timeout of the system-wide element", process: nil) }
+            guard timed == .success else { throw ApplicationFailure(timed, subject: "system-wide AX messaging timeout", process: nil) }
             return try WindowServerConnection()
         }
         do {
             let tables: [URL] =
-                try InstanceObserver.tables.ifPresent { () throws -> [URL] in try FileManager.default.contentsOfDirectory(at: InstanceObserver.tables, includingPropertiesForKeys: nil) } ?? []
+                try ApplicationSession.tables.ifPresent { () throws -> [URL] in try FileManager.default.contentsOfDirectory(at: ApplicationSession.tables, includingPropertiesForKeys: nil) } ?? []
             for table in tables where ProcessInstance(rawValue: table.lastPathComponent)?.hasExited != false { try FileManager.default.removeItem(at: table) }
             staleTableRemoval = nil
         } catch {
-            staleTableRemoval = ApplicationFailure(subject: InstanceObserver.tables.path(percentEncoded: false), cause: error)
+            staleTableRemoval = ApplicationFailure(subject: ApplicationSession.tables.path(percentEncoded: false), cause: error)
         }
     }
 
@@ -99,9 +99,9 @@ package actor InstanceObservers {
         return found
     }
 
-    package func watch(_ instance: Instance) async -> InstanceObserver {
-        if let watching = held[instance.process] { return watching }
-        let started = InstanceObserver(instance)
+    package func session(for instance: Instance) async -> ApplicationSession {
+        if let existing = held[instance.process] { return existing }
+        let started = ApplicationSession(instance)
         held[instance.process] = started
         if reporting == nil { reporting = Task { await self.report() } }
         let windowed: Set<WindowNotification> = Set(WindowNotification.allCases).subtracting([.secureInputEnabled, .secureInputDisabled])
@@ -114,9 +114,9 @@ package actor InstanceObservers {
 
     package func finish() async {
         reporting?.cancel()
-        let watching: [InstanceObserver] = Array(held.values)
+        let active: [ApplicationSession] = Array(held.values)
         await withDiscardingTaskGroup { group in
-            for watch in watching { group.addTask { await watch.finish() } }
+            for session in active { group.addTask { await session.finish() } }
         }
     }
 
@@ -125,7 +125,7 @@ package actor InstanceObservers {
         await released.finish()
     }
 
-    private func remove(_ process: ProcessInstance, _ watch: InstanceObserver) { if held[process] === watch { held[process] = nil } }
+    private func remove(_ process: ProcessInstance, _ session: ApplicationSession) { if held[process] === session { held[process] = nil } }
 
     private func report() async {
         let began: Date = .now
@@ -139,32 +139,32 @@ package actor InstanceObservers {
     }
 
     private func deliver(_ found: Result<DiagnosticReport, ProcessFailure>) async {
-        let reached: [InstanceObserver] = held.filter { process, _ in
+        let reached: [ApplicationSession] = held.filter { process, _ in
             found[case: \.success].map { report in report.kind != .crash && report.isWritten(by: process) } ?? true
         }
         .map(\.value)
-        for watch in reached { await watch.report(found) }
+        for session in reached { await session.report(found) }
     }
 
-    private func watched() -> AsyncStream<InstanceObserver> {
-        let (stream, continuation) = AsyncStream<InstanceObserver>.makeStream()
+    private func sessions() -> AsyncStream<ApplicationSession> {
+        let (stream, continuation) = AsyncStream<ApplicationSession>.makeStream()
         let id = UUID()
         continuation.onTermination = { _ in self.followers.withLock { following in following[id] = nil } }
         followers.withLock { following in following[id] = continuation }
-        for watched in held.values { continuation.yield(watched) }
+        for session in held.values { continuation.yield(session) }
         return stream
     }
 
-    package nonisolated func follow(_ matching: @escaping @Sendable (NSRunningApplication) -> Bool) -> some AsyncSequence<Followed, Never> & Sendable {
-        let (output, delivery) = AsyncStream<Followed>.makeStream()
+    package nonisolated func updates(for matching: @escaping @Sendable (NSRunningApplication) -> Bool) -> some AsyncSequence<Update, Never> & Sendable {
+        let (output, delivery) = AsyncStream<Update>.makeStream()
         let following = Task {
-            let requested = await self.watched().filter { watch in matching(watch.instance.application) }
+            let requested = await self.sessions().filter { session in matching(session.instance.application) }
             await withDiscardingTaskGroup { group in
-                var followed: [ProcessInstance: InstanceObserver] = [:]
-                for await watch in requested where followed.updateValue(watch, forKey: watch.instance.process) !== watch {
+                var followed: [ProcessInstance: ApplicationSession] = [:]
+                for await session in requested where followed.updateValue(session, forKey: session.instance.process) !== session {
                     group.addTask {
-                        for await message in await watch.messages() { delivery.yield(Followed(instance: watch.instance, message: message, language: await watch.language)) }
-                        delivery.yield(Followed(instance: watch.instance, message: nil, language: await watch.language))
+                        for await message in await session.messages() { delivery.yield(Update(instance: session.instance, message: message, language: await session.language)) }
+                        delivery.yield(Update(instance: session.instance, message: nil, language: await session.language))
                     }
                 }
             }
@@ -175,9 +175,9 @@ package actor InstanceObservers {
 
     package nonisolated func states(
         of matching: @escaping @Sendable (NSRunningApplication) -> Bool,
-        following followed: some AsyncSequence<Followed, Never> & Sendable,
-    ) -> some AsyncSequence<Result<OrderedDictionary<Instance, Listed>, ApplicationFailure>, Never> & Sendable {
-        let (output, delivery) = AsyncStream<Result<OrderedDictionary<Instance, Listed>, ApplicationFailure>>.makeStream()
+        following updates: some AsyncSequence<Update, Never> & Sendable,
+    ) -> some AsyncSequence<Result<OrderedDictionary<Instance, TrackedState>, ApplicationFailure>, Never> & Sendable {
+        let (output, delivery) = AsyncStream<Result<OrderedDictionary<Instance, TrackedState>, ApplicationFailure>>.makeStream()
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observations: [NSKeyValueObservation] = [
@@ -189,7 +189,7 @@ package actor InstanceObservers {
             for await notice in windowed where notice.is(\.success) { relist.yield() }
         }
         let hosts: [Result<AXNotificationObserver, ApplicationFailure>] = Set(InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).map(\.owner)).map { host in
-            let subject = "Status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "the menu bar")"
+            let subject = "status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "menu bar")"
             let observer = AXNotificationObserver(pid: host) { _, _, _ in recount.yield() }
             guard observer.status == .success else { return .failure(ApplicationFailure(observer.status, subject: subject, process: host)) }
             let application: AXUIElement = AXUIElementCreateApplication(host)
@@ -238,26 +238,26 @@ package actor InstanceObservers {
             )
         }
         .map(\.change)
-        let driven = followed.compactMap { followed -> Change? in
-            guard let message = followed.message else { return .released(followed.instance) }
-            return message[case: \.state].map { state in .watched(instance: followed.instance, listed: Listed(state: state, language: followed.language)) }
+        let activeUpdates = updates.compactMap { update -> Change? in
+            guard let message = update.message else { return .released(update.instance) }
+            return message[case: \.state].map { state in .watched(instance: update.instance, state: TrackedState(state: state, language: update.language)) }
         }
-        let seed: (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, Listed>) = (.success([:]), [:])
-        let held = merge(listed, driven).reductions(into: seed) { held, change in
+        let seed: (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, TrackedState>) = (.success([:]), [:])
+        let held = merge(listed, activeUpdates).reductions(into: seed) { held, change in
             held.watched.removeAll { _, watched in watched.state.is(\.exited) }
             switch change {
                 case .listed(let listing): held.listed = listing
-                case .watched(let instance, let listed): held.watched[instance] = listed
+                case .watched(let instance, let state): held.watched[instance] = state
                 case .released(let instance): held.watched[instance] = nil
             }
         }
         let projected = held.map { held in
             held.listed.map { listing in
-                listing.mapValues { state in Listed(state: state, language: nil) }
+                listing.mapValues { state in TrackedState(state: state, language: nil) }
                     .merging(held.watched) { listed, watched in
                         guard var activity = watched.state[case: \.running] else { return watched }
                         activity.statusItems = listed.state[case: \.running]?.statusItems
-                        return Listed(state: .running(activity), language: watched.language)
+                        return TrackedState(state: .running(activity), language: watched.language)
                     }
             }
         }
@@ -277,9 +277,9 @@ package actor InstanceObservers {
         return output
     }
 
-    package nonisolated func events(from followed: some AsyncSequence<Followed, Never> & Sendable) -> some AsyncSequence<Result<InstanceEvent, ApplicationFailure>, Never> & Sendable {
-        followed.compactMap { followed in
-            switch followed.message {
+    package nonisolated func events(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<Result<InstanceEvent, ApplicationFailure>, Never> & Sendable {
+        updates.compactMap { update in
+            switch update.message {
                 case .event(let event): .success(event)
                 case .failure(let failure): .failure(failure)
                 case .state, .observation, nil: nil
@@ -287,7 +287,7 @@ package actor InstanceObservers {
         }
     }
 
-    package nonisolated func observations(from followed: some AsyncSequence<Followed, Never> & Sendable) -> some AsyncSequence<InstanceObserver.Report, Never> & Sendable {
-        followed.compactMap { followed in followed.message?[case: \.observation] }
+    package nonisolated func observations(from updates: some AsyncSequence<Update, Never> & Sendable) -> some AsyncSequence<ApplicationSession.ObservedSnapshot, Never> & Sendable {
+        updates.compactMap { update in update.message?[case: \.observation] }
     }
 }
