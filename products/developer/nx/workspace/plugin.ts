@@ -191,10 +191,15 @@ const preTasksExecution: PreTasksExecution = (options, { id, argv, nxJsonConfigu
                 HttpClient.filterStatus((status) => status === 200 || status === 404),
                 HttpClient.transformResponse(Effect.timeout(remoteCacheTimeout)),
             );
-            const reached = Option.toArray(server).filter((url) => String.isNonEmpty(url) && Option.isNone(nested) && !Record.keys(UNCACHED).some((option) => nxArgs[option] === true));
-            const [, refused] = yield* Effect.partition(reached, (url) => Effect.mapError(reader.get(`${url}/v1/cache/${id}`, { accept: 'application/octet-stream' }), (error) => `Remote cache ${url} serves no read, so this run uses the local cache alone: ${Formatter.format(error)}`));
-            yield* Effect.forEach(refused, (text) => Effect.all([Effect.sync(() => Object.assign(process.env, { [SERVER]: '' })), Effect.sync(() => emitPluginWorkerLog('warn', annotated ? `::warning title=Nx remote cache::${text}` : text))]), { discard: true });
-        }).pipe(Effect.provide(FetchHttpClient.layer)),
+            const url = yield* Effect.fromOption(Option.filter(server, (held) => String.isNonEmpty(held) && Option.isNone(nested) && !Record.keys(UNCACHED).some((option) => nxArgs[option] === true)));
+            yield* Effect.catch(reader.get(`${url}/v1/cache/${id}`, { accept: 'application/octet-stream' }), (error) =>
+                Effect.sync(() => {
+                    const text = `Remote cache ${url} serves no read, so this run uses the local cache alone: ${Formatter.format(error)}`;
+                    process.env[SERVER] = '';
+                    emitPluginWorkerLog('warn', annotated ? `::warning title=Nx remote cache::${text}` : text);
+                }),
+            );
+        }).pipe(Effect.catchNoSuchElement, Effect.asVoid, Effect.provide(FetchHttpClient.layer)),
     );
 
 const postTasksExecution: PostTasksExecution = (_, context) =>
