@@ -56,7 +56,6 @@ const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
                     cache: true,
                     inputs: [...['mise*.toml', 'mise*.lock', 'mise/locks/**/*'].map((files) => posix.join('{workspaceRoot}', dir, files)), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }, { externalDependencies: [] }],
                     metadata: {
-                        technologies: ['mise'],
                         description: `Reports a tool row of ${MISE} or of an environment config beside it that its lock lacks for a locked platform, with mise lock --check under no environment and under each environment holding a lock`,
                         help: { command: 'mise lock --help', example: { args: ['--check'] } },
                     },
@@ -68,7 +67,6 @@ const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
                     options: { cwd: '.', commands: locking(), parallel: false },
                     inputs: [{ externalDependencies: [] }],
                     metadata: {
-                        technologies: ['mise'],
                         description: `Writes the lock rows check--mise reports missing, every locked platform of each tool row of ${MISE} and of the environment configs beside it, with mise lock under no environment and under each environment holding a lock, moving no pinned version`,
                         help: { command: 'mise lock --help', example: { args: ['--platform', 'linux-x64'] } },
                     },
