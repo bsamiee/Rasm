@@ -13,7 +13,6 @@ import { ANALYSIS, FOLDERS, Linked, Project, zipped } from '#/host-packages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MARK = /^\u{FEFF}/u;
 const INSTALL = { variable: 'UNREAL_ENGINE_ROOT', argument: '--prefix', identity: 'CMAKE_SYSTEM_ENVIRONMENT_ID', configure: 'typegen--cmake' } as const;
 const STORE = {
     path: 170,
@@ -114,7 +113,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         const left = Array.difference(yield* crashes, before);
         const evidenced = (failure: unknown) => new Cause.UnknownError(failure, Array.match(left, { onEmpty: () => `${host} logged its ${name} automation run to ${log}`, onNonEmpty: (folders) => `${host} logged its ${name} automation run to ${log} and left crash folders ${folders.join(', ')}` }));
         const { tests } = yield* Effect.mapError(
-            Effect.flatMap(fs.readFileString(path.join(report, 'index.json')), (text) => Schema.decodeEffect(Report)(text.replace(MARK, ''))),
+            Effect.flatMap(fs.readFileString(path.join(report, 'index.json')), Schema.decodeEffect(Report)),
             (unread) => evidenced(Result.match(exited, { onFailure: Function.identity, onSuccess: () => new Cause.UnknownError(unread, `${report} holds no automation test named ${name}`) })),
         );
         yield* Array.match(
