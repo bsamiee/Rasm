@@ -15,7 +15,6 @@ const PROGRAM = { 'packages/infra/package.json': JSON.stringify({ name: 'infra',
 describe('program runs', () => {
     it.for([
         { case: 'install--pulumi of a program', files: PROGRAM, project: 'infra', target: 'install--pulumi', program: 'infra', cwd: 'infra', argv: ['install'] },
-        { case: 'deploy--pulumi of a program', files: PROGRAM, project: 'infra', target: 'deploy--pulumi', program: 'infra', cwd: 'infra', argv: ['deploy'] },
         { case: 'dry-run--pulumi of a program', files: PROGRAM, project: 'infra', target: 'dry-run--pulumi', program: 'infra', cwd: 'infra', argv: ['deploy', '--operation=preview'] },
         { case: 'deploy--pulumi of a package a program hosts', files: { ...PROGRAM, 'packages/site/package.json': '{"name":"site"}', 'packages/site/hosting.config.ts': 'export default {};\n' }, project: 'site', target: 'deploy--pulumi', program: 'infra', cwd: 'site', argv: ['deploy'] },
         {

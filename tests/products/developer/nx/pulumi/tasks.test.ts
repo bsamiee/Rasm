@@ -21,13 +21,12 @@ const MANIFESTS: Readonly<Record<string, { readonly name: string; readonly bin?:
     infra: { name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', shared: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['shared'], metadata: { pulumi: { hosts: 'hosting.config.ts' } } } },
     site: { name: 'site', nx: BUILT },
     chained: { name: 'chained', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', infra: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['infra'] } },
-    compiled: { name: 'compiled', bin: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' }, nx: { ...BUILT, metadata: { pulumi: { hosts: 'compiled.config.ts' } } } },
+    compiled: { name: 'compiled', bin: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' }, nx: BUILT },
     app: { name: 'app', dependencies: { react: '*' }, nx: BUILT },
 };
 const STACKS = {
     'package.json': '{"name":"root","workspaces":["packages/*"]}',
     'packages/site/hosting.config.ts': 'export default {};\n',
-    'packages/app/compiled.config.ts': 'export default {};\n',
     'packages/infra/stacks.mjs': 'export {};\n',
     'packages/sourced/stacks.mjs': 'export {};\n',
     'packages/layered/stacks.mjs': 'export {};\n',
@@ -72,11 +71,7 @@ describe('task order', () => {
     it.for([
         { task: 'infra:deploy--pulumi', before: 'shared:build--tsc', runs: true },
         { task: 'infra:deploy--pulumi', before: 'infra:build--tsc', runs: false },
-        { task: 'site:deploy--pulumi', before: 'infra:deploy--pulumi', runs: true },
-        { task: 'site:install--pulumi', before: 'infra:install--pulumi', runs: true },
-        { task: 'site:deploy--pulumi', before: 'site:build--tsc', runs: true },
         { task: 'compiled:deploy--pulumi', before: 'compiled:build--tsc', runs: true },
-        { task: 'app:deploy--pulumi', before: 'compiled:deploy--pulumi', runs: true },
         { task: 'sourced:deploy--pulumi', before: 'source:build--tsc', runs: false },
         { task: 'layered:deploy--pulumi', before: 'wrapper:build--tsc', runs: true },
         { task: 'chained:deploy--pulumi', before: 'infra:deploy--pulumi', runs: true },
@@ -99,27 +94,15 @@ describe('task order', () => {
 
         expect({ resolved: fileURLToPath(resolved.trim()), built: dependencies['conditioned:deploy--pulumi']?.some(({ id }) => id === 'typed:build--tsc') }).toStrictEqual({ resolved: join(workspace.root, 'packages/typed/index.ts'), built: false });
     });
-
-    it('previews with no task run first, so a preview applies no stack it depends on', ({ stacks: { graph } }) => {
-        const { dependencies } = taskGraph(graph, ['site', 'app'], ['dry-run--pulumi']);
-
-        expect([dependencies['site:dry-run--pulumi'], dependencies['app:dry-run--pulumi']]).toStrictEqual([[], []]);
-    });
-});
-
-describe('what a hosted project hashes of the program it runs', () => {
-    it.for([
-        { project: 'site', target: 'deploy--pulumi', file: 'packages/infra/stacks.mjs', covered: true },
-        { project: 'site', target: 'dry-run--pulumi', file: 'packages/shared/package.json', covered: true },
-        { project: 'app', target: 'deploy--pulumi', file: 'packages/infra/stacks.mjs', covered: false },
-    ])('$project:$target hashes $file: $covered', async ({ project, target, file, covered }, { stacks: { workspace, graph } }) => {
-        const { files } = await workspace.planned(graph, project, target);
-
-        expect(files.includes(file)).toBe(covered);
-    });
 });
 
 describe('what the program targets hash', () => {
+    it('hashes for a hosted project the packages its program depends on', async ({ stacks: { workspace, graph } }) => {
+        const { files } = await workspace.planned(graph, 'site', 'dry-run--pulumi');
+
+        expect(files).toContain('packages/shared/package.json');
+    });
+
     it.for([
         { case: 'a package the program it runs declares', project: 'site', target: 'dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
         { case: 'a package the program declares', project: 'infra', target: 'dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },

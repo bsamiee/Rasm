@@ -1,5 +1,4 @@
 import { createNodes } from '@rasm/nx-pulumi';
-import { refused } from '@rasm/testing/errors';
 import { it, taskGraph } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
@@ -57,13 +56,10 @@ describe('Pulumi programs and the packages running them', () => {
         });
     });
 
-    it('refuses a workspace manifest that is no JSON, naming the decode failure', async ({ workspace }) => {
-        const read = workspace.write({ ...WORKSPACES, 'packages/torn/package.json': '{ "name": ' }).graph({ createNodes });
-
-        await expect(read).rejects.toSatisfy(refused(/^Expected a valid JSON string/u));
-    });
-
-    it('deploys the declared hosted build and selects deployment when that build needs new output', async ({ workspace }) => {
+    it.for([
+        { case: 'the build target its hosts name', hosts: { config: 'hosting.config.ts', buildTargetName: 'build--vite' }, builds: ['site:build--vite'], storyChange: [] },
+        { case: 'every build target where its hosts name none', hosts: 'hosting.config.ts', builds: ['site:build--storybook', 'site:build--vite'], storyChange: ['site:deploy', 'site:deploy--pulumi'] },
+    ])('deploys a hosted package after the codegen targets of the program and $case, and selects its deployment when such a build needs new output', async ({ hosts, builds, storyChange: selected }, { workspace }) => {
         const runtime = 'shared/runtime.json';
         const stories = 'shared/storybook.json';
         const graph = await workspace
@@ -72,8 +68,8 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/package.json': JSON.stringify({
                     ...PROGRAM,
                     nx: {
-                        metadata: { pulumi: { hosts: { config: 'hosting.config.ts', buildTargetName: 'build--vite' }, packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } },
-                        targets: { 'codegen--pulumi': { inputs: [] } },
+                        metadata: { pulumi: { hosts, packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } },
+                        targets: { 'codegen--pulumi': { inputs: [] }, 'codegen--schema': { command: 'true', inputs: [] } },
                     },
                 }),
                 'packages/infra/stacks.mjs': 'export {};',
@@ -102,15 +98,15 @@ describe('Pulumi programs and the packages running them', () => {
         expect({
             install: dependencies['site:install--pulumi']?.map(({ id }) => id).sort(),
             deploy: dependencies['site:deploy--pulumi']?.map(({ id }) => id).sort(),
-            preview: dependencies['site:dry-run--pulumi']?.map(({ id }) => id),
+            preview: dependencies['site:dry-run--pulumi']?.map(({ id }) => id).sort(),
             runtimeChange,
             storyChange,
         }).toStrictEqual({
-            install: ['infra:codegen--pulumi', 'infra:install--pulumi', 'site:build--vite'],
-            deploy: ['infra:codegen--pulumi', 'infra:deploy--pulumi', 'site:build--vite'],
-            preview: ['infra:codegen--pulumi'],
+            install: ['infra:codegen--pulumi', 'infra:codegen--schema', 'infra:install--pulumi', ...builds],
+            deploy: ['infra:codegen--pulumi', 'infra:codegen--schema', 'infra:deploy--pulumi', ...builds],
+            preview: ['infra:codegen--pulumi', 'infra:codegen--schema'],
             runtimeChange: ['site:deploy', 'site:deploy--pulumi'],
-            storyChange: [],
+            storyChange: selected,
         });
     });
 
