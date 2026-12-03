@@ -11,10 +11,8 @@ import type { resolveConfig, Vite } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Task = Schema.Struct({ file: Schema.String, entry: Schema.String, name: Schema.String, suite: Schema.Boolean, attachmentsDir: Schema.optionalKey(Schema.String) }).annotate({
-    description: 'A Vite or Vitest config by its workspace and absolute path, the name of the plugin its root hook runs under, whether its file name marks a Vitest config, and the attachmentsDir the run writes under outputPath',
-});
-const Reported = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey(Schema.String), outputDir: Schema.OptionFromOptionalKey(Schema.String) }).annotate({ description: 'The file and folder options of a resolved [reporter, options] Vitest entry' });
+const Task = Schema.Struct({ file: Schema.String, entry: Schema.String, name: Schema.String, suite: Schema.Boolean, attachmentsDir: Schema.optionalKey(Schema.String) });
+const Reported = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey(Schema.String), outputDir: Schema.OptionFromOptionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

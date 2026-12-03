@@ -28,13 +28,9 @@ class Test extends Schema.Opaque<Test>()(
             "Runs vitest run in a child process of its own once over the projects of every batched task sharing a configuration and its options, one Vite server and one worker pool the configuration's maxWorkers sizes, side by side with the runs of other option groups, and decides each task from the test modules of its own projects",
     }),
 ) {}
-const Traced = Schema.Struct({ VITEST_TEST_PATH: Schema.String }).annotate({ description: 'The test file path Vitest stamps on an unhandled error a test module raised' });
-const Grouped = Schema.Struct({ root: Schema.String, group: Schema.NonEmptyArray(Schema.Struct({ task: Schema.String, options: Test, home: Schema.String })) }).annotate({
-    description: 'The workspace root and the tasks one vitest run decides, each with its options and the root of its project, which the executor sends the child process running them',
-});
-const Settled = Schema.Array(Schema.Struct({ task: Schema.String, result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.optionalKey(Schema.Finite), endTime: Schema.optionalKey(Schema.Finite) }) })).annotate({
-    description: 'The result of each task of one vitest run, which the child process running it sends back in the shape Nx reads from a batch',
-});
+const Traced = Schema.Struct({ VITEST_TEST_PATH: Schema.String });
+const Grouped = Schema.Struct({ root: Schema.String, group: Schema.NonEmptyArray(Schema.Struct({ task: Schema.String, options: Test, home: Schema.String })) });
+const Settled = Schema.Array(Schema.Struct({ task: Schema.String, result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.optionalKey(Schema.Finite), endTime: Schema.optionalKey(Schema.Finite) }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

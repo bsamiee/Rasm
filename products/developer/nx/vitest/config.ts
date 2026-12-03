@@ -32,9 +32,6 @@ const Loaded = Schema.TaggedUnion({
         dependencies: Schema.Array(Schema.String),
         projects: Schema.Array(Schema.Struct({ project: Schema.String, base: Schema.String, setup: Schema.Array(Schema.String), written: Schema.Array(Schema.String), providers: Schema.Array(Schema.String) })),
     },
-}).annotate({
-    description:
-        'What the worker read from a Vite or Vitest config under the TEST, VITEST, and NODE_ENV values vitest sets: the files a Vite config stating no test block loaded, or the resolved Vitest root, attachments folder, reporter outputs, added rerun triggers, whether it lists projects and declares all resolved projects, the files its load read, and each project it declares with its root, setup files, browser output folders, and browser providers',
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
