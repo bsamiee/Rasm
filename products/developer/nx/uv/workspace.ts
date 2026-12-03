@@ -38,9 +38,7 @@ const Patterns = Schema.Struct({
         Schema.Union([Schema.Array(Schema.String), Schema.String.pipe(Schema.decodeTo(Schema.Array(Schema.String), SchemaTransformation.transform({ decode: (text): readonly string[] => text.split(/\s+/u).filter(String.isNonEmpty), encode: (files: readonly string[]) => files.join(' ') })))]),
     ),
 });
-const Patterned = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) })).annotate({
-    description: 'The python_files setting of a pytest configuration table, of its ini_options table in a pyproject.toml, or of the pytest section of an INI file read whole',
-});
+const Patterned = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const GroupEntries = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey);
 const Node = Schema.Struct({
     name: Schema.optionalKey(Schema.String),

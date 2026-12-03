@@ -27,7 +27,7 @@ const Project = Schema.Struct({
     'dependency-groups': Schema.Record(Schema.String, Schema.Array(Schema.Unknown)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 const Raw = Schema.Struct({ project: Table });
-const Pylock = Schema.Struct({ packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String) })) }).annotate({ description: 'The packages of a PEP 751 pylock.toml, each with the version it locks' });
+const Pylock = Schema.Struct({ packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String) })) });
 const Semantic = Schema.Struct({
     epoch: Schema.Literal(0),
     release: Schema.Tuple([Schema.Int, Schema.optionalKey(Schema.Int), Schema.optionalKey(Schema.Int)]),
