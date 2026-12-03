@@ -1,49 +1,34 @@
-import { formatFiles, getProjects, readJson, type Tree, writeJson } from '@nx/devkit';
-import { loadTsFile, resolveImplementation, type SyncGeneratorResult } from '@nx/devkit/internal';
-import { Array, Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { type ExecutorsJson, formatFiles, getProjects, readJson, type Tree, updateJson, writeJson } from '@nx/devkit';
+import type { PackageJson, SyncGeneratorResult } from '@nx/devkit/internal';
+import { Cause, Effect, Equal, JsonSchema, Option, Path, Predicate, Record, Schema, Struct } from 'effect';
+import { getImplementationFactory } from 'nx/src/config/schema-utils';
 import { run } from '#/runtime';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Manifest = Schema.Struct({ name: Schema.String, executors: Schema.String });
-const Collection = Schema.Struct({ executors: Schema.Record(Schema.String, Schema.Struct({ implementation: Schema.String, schema: Schema.String })) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const generate = Effect.fnUntraced(function* (tree: Tree) {
     const path = yield* Path.Path;
     const projects = Object.fromEntries(getProjects(tree));
-    const manifests = Object.values(projects)
-        .map(({ root }) => path.join(root, 'package.json'))
-        .filter((manifest) => tree.exists(manifest));
-    const packages = Array.filterMap(manifests, (manifest) => Result.map(Schema.decodeUnknownResult(Manifest)(readJson(tree, manifest)), ({ name, executors }) => ({ name, collection: path.join(path.dirname(manifest), executors) })));
-    const listed = yield* Effect.forEach(packages, ({ collection }) => Schema.decodeUnknownEffect(Collection)(readJson(tree, collection)));
-    const rows = Array.zip(packages, listed).flatMap(([owner, { executors }]) => Record.collect(executors, (executor, row) => ({ ...row, ...owner, executor })));
+    const roots = Object.values(projects).flatMap(({ root }) => (tree.exists(path.join(root, 'package.json')) ? [root] : []));
+    const packages = roots.flatMap((root) => {
+        const { name, executors } = readJson<PackageJson>(tree, path.join(root, 'package.json'));
+        return executors === undefined ? [] : [{ name, collection: path.join(root, executors) }];
+    });
+    const rows = packages.flatMap(({ name, collection }) => Object.entries(readJson<ExecutorsJson>(tree, collection).executors ?? {}).flatMap(([executor, row]) => (Predicate.isString(row) ? [] : [{ name, collection, folder: path.dirname(collection), executor, row }])));
     const derived = yield* Effect.forEach(
         rows,
-        Effect.fnUntraced(function* ({ name, collection, executor, implementation, schema: at }) {
-            const [file = implementation, exported = 'default'] = implementation.split('#');
-            const options = pipe(
-                Option.liftPredicate(loadTsFile<unknown>(resolveImplementation(file, path.join(tree.root, path.dirname(collection)), name, projects)), Predicate.hasProperty(exported)),
-                Option.map(Struct.get(exported)),
-                Option.filter(Predicate.hasProperty('options')),
-                Option.map(Struct.get('options')),
-                Option.filter(Schema.isSchema),
-            );
-            const found = yield* Effect.fromOption(options, () => new Cause.NoSuchElementError(`${collection} ${executor}: ${implementation} exports no function holding an options schema`));
+        Effect.fnUntraced(function* ({ name, collection, folder, executor, row }) {
+            const options = Option.liftPredicate(getImplementationFactory<unknown>(row.implementation, path.join(tree.root, folder), name, projects)(), Predicate.hasProperty('options')).pipe(Option.map(Struct.get('options')), Option.filter(Schema.isSchema));
+            const found = yield* Effect.fromOption(options, () => new Cause.NoSuchElementError(`${collection} ${executor}: ${row.implementation} exports no function holding an options schema`));
             const { schema, definitions } = JsonSchema.toDocumentDraft07(Schema.toJsonSchemaDocument(found, { includeAnnotationKey: (key) => key.startsWith('$') || key.startsWith('x-') || key === 'hidden' }));
             const document: object = { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, version: 2, ...schema, ...(Record.isEmptyRecord(definitions) ? {} : { definitions }) };
-            return { collection, executor, stated: { description: schema['description'], ...(schema['hidden'] === true && { hidden: true }) }, document: [path.join(path.dirname(collection), at), document] as const };
+            return { collection, executor, row, stated: { ...row, description: schema['description'], ...(schema['hidden'] === true && { hidden: true }) }, at: path.join(folder, row.schema), document };
         }),
     );
-    const collections = Record.map(Array.groupBy(derived, Struct.get('collection')), (members, collection): object => {
-        const collected = readJson<{ readonly executors: Readonly<Record<string, object>> }>(tree, collection);
-        return { ...collected, executors: Record.fromEntries(members.map(({ executor, stated }) => [executor, { ...collected.executors[executor], ...stated }])) };
-    });
-    const written = Record.toEntries({ ...Record.fromEntries(derived.map(Struct.get('document'))), ...collections }).filter(([at, value]) => !(tree.exists(at) && Equal.equals(readJson(tree, at), value)));
-    written.forEach(([at, value]) => writeJson(tree, at, value));
+    derived.filter(({ at, document }) => !(tree.exists(at) && Equal.equals(readJson(tree, at), document))).forEach(({ at, document }) => writeJson(tree, at, document));
+    derived.filter(({ row, stated }) => !Equal.equals(row, stated)).forEach(({ collection, executor, stated }) => updateJson(tree, collection, (held: ExecutorsJson) => ({ ...held, executors: { ...held.executors, [executor]: stated } })));
     yield* Effect.promise(() => formatFiles(tree));
-    return { outOfSyncMessage: 'Executor schema.json files and executors.json rows differ from the options schemas the rows name', outOfSyncDetails: written.map(([at]) => at) } satisfies SyncGeneratorResult;
+    return { outOfSyncMessage: 'Executor schema.json files and executors.json rows differ from the options schemas the rows name', outOfSyncDetails: tree.listChanges().map((change) => change.path) } satisfies SyncGeneratorResult;
 }, run);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
