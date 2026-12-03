@@ -27,10 +27,9 @@ const execute = executor(
         yield* Effect.forEach(commands, (command) => spawned(Array.appendAll(command, words), { cwd: path.join(root, cwd) }), { discard: true });
         const declared = Array.dedupe(targets.flatMap((target) => [{}, ...Object.values<Record<string, unknown>>(project.data.targets?.[target]?.configurations ?? {})].flatMap((options) => getOutputsForTargetAndConfiguration({ project: project.name, target }, options, project))));
         const outputs = declared.filter((output) => !output.startsWith('!'));
-        const globs = [...outputs, ...patterns];
         const tracked = yield* globbed(
             root,
-            globs.flatMap((glob) => [glob, posix.join(glob, '**')]),
+            [...outputs, ...patterns].flatMap((glob) => [glob, posix.join(glob, '**')]),
         );
         yield* Effect.forEach(tracked, (at) => Console.log(`Kept ${at}, which the workspace tracks`), { discard: true });
         const held = new Set(tracked.flatMap((at) => [at, ...ancestorDirectories(at)]));
