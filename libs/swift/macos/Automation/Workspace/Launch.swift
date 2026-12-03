@@ -6,7 +6,6 @@ import Concurrency
 package import Encoding
 import Files
 package import Processes
-import SPI
 import System
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -46,10 +45,17 @@ extension NSWorkspace {
         configuration.promptsUserIfNeeded = false
         configuration.allowsRunningApplicationSubstitution = false
         configuration.createsNewApplicationInstance = newInstance
-        let trailingFlags: Int = arguments.lastIndex { argument in !argument.hasPrefix("-") }.map { index in index + 1 } ?? arguments.startIndex
         configuration.arguments = arguments
-        configuration.arguments.insert(contentsOf: [kApplePersistenceIgnoreStateArgument as String, "YES"], at: trailingFlags)
         configuration.environment = environment
+        let fresh = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEOpenApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID),
+        )
+        fresh.setParam(NSAppleEventDescriptor(enumCode: OSType(kAENo)), forKeyword: AEKeyword(keyAERestoreAppState))
+        configuration.appleEvent = creates ? fresh : nil
         let ends = clock.now.advanced(by: deadline)
         let hold = try await PermittedFrontList.shared.holding(
             excluding: { application in installation.runs(application) && !(creates && before.contains(application.processIdentifier)) },

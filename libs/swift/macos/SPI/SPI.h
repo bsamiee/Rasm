@@ -40,7 +40,6 @@ typedef struct SLSEventRecord SLSEventRecord;
 #define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
 #define kNSApplicationProcessSerialNumberHighKey CFSTR("NSApplicationProcessSerialNumberHigh")
 #define kNSApplicationProcessSerialNumberLowKey CFSTR("NSApplicationProcessSerialNumberLow")
-#define kApplePersistenceIgnoreStateArgument CFSTR("-ApplePersistenceIgnoreState")
 #define kPasteboardServerPath "/usr/libexec/pboard"
 
 extern const CFStringRef _kLSPermittedFrontASNsArrayKey CF_SWIFT_NAME(permittedFrontKey);
