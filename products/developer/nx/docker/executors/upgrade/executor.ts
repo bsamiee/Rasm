@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { Dry } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, FileSystem, Option, Order, Record, Schema, String } from 'effect';
-import { Composer, CST, Parser, Scalar, YAMLMap } from 'yaml';
+import { Array, Effect, FileSystem, Option, Order, Record, Schema, String } from 'effect';
+import { applyEdits, modify } from 'jsonc-parser';
 import { Imaged } from '#/plugin';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -34,15 +34,6 @@ const parsed = (reference: string) => {
     return at > reference.lastIndexOf('/') ? Option.map(shaped(reference.slice(at + 1)), (current) => ({ repository: reference.slice(0, at), current })) : Option.none();
 };
 
-const scalar = (root: unknown, path: readonly string[]) =>
-    Option.flatMapNullishOr(
-        Option.liftPredicate(
-            path.reduce<unknown>((node, key) => (node instanceof YAMLMap ? node.get(key) : undefined), root),
-            (node: unknown): node is Scalar => node instanceof Scalar,
-        ),
-        ({ srcToken }) => srcToken,
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Upgrade, function* ({ dryRun }, context) {
@@ -56,16 +47,8 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const moves = Array.getSomes(listed.map(({ name, repository, current, tags }) => Option.map(newest(current, tags), (to) => ({ name, from: `${repository}:${current.tag}`, to: `${repository}:${to.tag}` }))));
     yield* Effect.forEach(moves, ({ name, from, to }) => Effect.logInfo(`${name} ${from} -> ${to} in ${file}`), { discard: true });
     yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
-    const tokens = Array.fromIterable(new Parser().parse(text));
-    const document = yield* Effect.fromOption(Array.head(Array.fromIterable(new Composer({ keepSourceTokens: true }).compose(tokens))));
-    const edits = yield* Effect.forEach(moves, ({ name, to }) =>
-        Effect.map(
-            Effect.fromOption(scalar(document.value, [...IMAGES, name]), () => new Cause.NoSuchElementError(`${file} holds no image ${name} at ${IMAGES.join('.')}`)),
-            (token) => [token, to] as const,
-        ),
-    );
-    const written = Effect.forEach(edits, ([token, value]) => Effect.sync(() => CST.setScalarValue(token, value)), { discard: true }).pipe(Effect.andThen(() => fs.writeFileString(join(context.root, file), tokens.map((token) => CST.stringify(token)).join(''))));
-    yield* Effect.when(written, Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dry));
+    const edits = moves.flatMap(({ name, to }) => modify(text, [...IMAGES, name], to, {}));
+    yield* Effect.when(fs.writeFileString(join(context.root, file), applyEdits(text, edits)), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dry));
     return { success: Array.isReadonlyArrayEmpty(failures) };
 });
 

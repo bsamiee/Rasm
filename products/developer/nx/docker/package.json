@@ -42,7 +42,7 @@
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
         "effect": "catalog:",
-        "yaml": "catalog:"
+        "jsonc-parser": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",
