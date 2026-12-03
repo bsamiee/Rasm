@@ -20,7 +20,7 @@ edition = "2024"
 backon           = "1.7.0"                                                                                                                       # Retry schedules with backoff, jitter, and a transient-failure predicate around one async operation
 blocking         = "1.7.0"                                                                                                                       # Blocking and CPU-bound work on a thread pool any executor awaits
 futures          = "0.3.34"                                                                                                                      # Future joins, stream combinators with ordered results, and a stream read as an iterator on a blocking thread
-pin-project-lite = "0.2.18"                                                                                                                      # Pinned fields of hand-written futures and tower response types without unsafe
+pin-project-lite = "0.2.19"                                                                                                                      # Pinned fields of hand-written futures and tower response types without unsafe
 tokio            = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "process", "net", "sync", "io-util", "time", "fs"] } # Async runtime every service, client, and store driver runs on
 tokio-stream     = { version = "0.1.19", features = ["sync", "signal", "io-util", "rt", "net", "fs"] }                                           # Stream adapters over tokio channels, watches, intervals, line readers, join sets, listeners, and directory reads
 tokio-util       = { version = "0.7.20", features = ["codec", "rt"] }                                                                            # Stream framing, cancellation tokens, task trackers, and scoped drop guards
@@ -244,7 +244,7 @@ rcgen                    = { version = "0.14.10", default-features = false, feat
 rsa                      = { version = "0.10.0", features = ["pkcs1v15"] }                                     # PKCS#1 v1.5 signing `pdf_oxide` calls under `signatures` while requesting `rsa` default features, which leave `pkcs1v15` out
 rustls                   = "0.24.0-dev.3"                                                                      # TLS stack with process-wide aws-lc-rs provider each binary installs
 rustls-platform-verifier = "0.7.1"                                                                             # Certificate verification through OS trust store
-sha2                     = "0.11.2"                                                                            # SHA-2 digests in pure Rust
+sha2                     = "0.11.3"                                                                            # SHA-2 digests in pure Rust
 md-5                     = "0.11.0"                                                                            # MD5 digests in pure Rust
 sigstore                 = { version = "0.15.1", default-features = false, features = ["full", "rustls-tls"] } # Keyless signing and transparency-log verification, default `native-tls` links platform TLS beside rustls
 x509-parser              = { version = "0.18.1", features = ["verify-aws"] }                                   # X.509 certificate parsing and signature checks
