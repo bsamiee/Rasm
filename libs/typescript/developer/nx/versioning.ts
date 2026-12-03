@@ -28,9 +28,8 @@ const COMMIT = /^g?[\da-f]{7,40}$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ManifestOptions = Schema.Struct({ manifest: Schema.String }).annotate({ description: 'The versionActionsOptions of a project whose version one manifest file states, relative to the project root' });
-const LockOptions = Schema.Struct({ lock: Schema.String, workspace: Schema.optionalKey(Schema.String) }).annotate({ description: "The versionActionsOptions naming a project's lock and the manifest of the workspace its lock command runs beside, the lock's own folder where absent" });
-const RootOptions = Schema.Struct({ skipLockFileUpdate: Schema.optionalKey(Schema.Boolean) });
+const ManifestOptions = Schema.Struct({ manifest: Schema.String });
+const LockOptions = Schema.Struct({ lock: Schema.String, workspace: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,9 +59,9 @@ const versionActions = (module: string, ecosystem: Ecosystem) =>
         static readonly afterAllProjectsVersioned: AfterAllProjectsVersioned = (cwd, { dryRun, rootVersionActionsOptions }) =>
             run(
                 Effect.gen(function* () {
-                    const [fs, owner, { skipLockFileUpdate }] = yield* Effect.all([FileSystem.FileSystem, Effect.fromNullishOr(findPackageJSON(module)), Schema.decodeEffect(RootOptions)(rootVersionActionsOptions ?? {})]);
+                    const [fs, owner] = yield* Effect.all([FileSystem.FileSystem, Effect.fromNullishOr(findPackageJSON(module))]);
                     const actions = `${readJsonFile<PackageJson>(owner).name}/release/version-actions`;
-                    const nodes = dryRun === true || skipLockFileUpdate === true ? [] : Object.values((yield* Effect.sync(readCachedProjectGraph)).nodes).filter(({ data }) => data.release?.version?.versionActions === actions);
+                    const nodes = dryRun === true || rootVersionActionsOptions?.['skipLockFileUpdate'] === true ? [] : Object.values((yield* Effect.sync(readCachedProjectGraph)).nodes).filter(({ data }) => data.release?.version?.versionActions === actions);
                     const locks = Array.filterMap(nodes, ({ data }) => Schema.decodeUnknownResult(LockOptions)(data.release?.version?.versionActionsOptions));
                     const pairs = Array.cartesian(Array.fromNullishOr(ecosystem.lock), Record.values(Record.fromIterableBy(locks, Struct.get('lock'))));
                     const changed = yield* Effect.filter(pairs, ([argv, { lock, workspace = lock }]) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawn(argv, { cwd: join(cwd, dirname(workspace)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
