@@ -1,10 +1,11 @@
 import { basename, join, posix, relative, resolve } from 'node:path';
-import { DependencyType, normalizePath, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
 import { Root } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,7 +41,7 @@ const Package = Schema.Struct({
     manifest_path: WorkspacePath,
     readme: Schema.NullOr(Schema.String),
     publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
-    dependencies: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.optionalKey(WorkspacePath), rename: Schema.NullOr(Schema.String) })),
+    dependencies: Schema.Array(Schema.Struct({ path: Schema.optionalKey(WorkspacePath) })),
     targets: Schema.Array(Target),
     features: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     metadata: Schema.NullOr(
@@ -122,7 +123,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     const pinned = Effect.forEach(Array.take(nearest(files, metadata.workspace_root, TOOLCHAIN), 1), () => Effect.map(spawned(['rustup', 'show', 'active-toolchain'], { cwd }), (stdout) => `+${Array.headNonEmpty(String.split(stdout, ' '))}`)).pipe(
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
     );
-    const [{ profile, workspace }, host, toolchain, layers, { exported, resolving, gated, directed, relocated }] = yield* Effect.all(
+    const [{ profile }, host, toolchain, layers, { exported, resolving, gated, directed, relocated }] = yield* Effect.all(
         [decoded(Manifest, join(cwd, MANIFEST)), Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd }), String.trim), pinned, Effect.forEach(settings, (file) => decoded(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }), Environment],
         { concurrency: 'unbounded' },
     );
@@ -147,7 +148,6 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     return {
         metadata,
         profile,
-        inheritable: Record.keys(Record.filter(workspace?.dependencies ?? {}, (row) => !Predicate.isString(row) && row.path !== undefined)),
         host,
         toolchain,
         configs: nearest(files, metadata.workspace_root, CONFIG),
@@ -164,15 +164,14 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
 
 const variable = (key: string) => key.toUpperCase().replaceAll(/[-.]/gu, '_');
 
-const resolved = ({ metadata, profile, inheritable, host, toolchain, configs, lock, clippy, unstable, unification, layouts }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
+const resolved = ({ metadata, profile, host, toolchain, configs, lock, clippy, unstable, unification, layouts }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
     const root = metadata.workspace_root;
     const rustc = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS'] as const;
     const profiles = Record.keys(Record.filter(profile, ({ inherits }) => inherits !== undefined));
     const strategy = (name: string): string => profile[name]?.panic ?? UndefinedOr.map(profile[name]?.inherits, strategy) ?? 'unwind';
     const strategies = Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev'));
     const crates = metadata.packages.map((crate) => ({ crate, root: posix.dirname(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null, registry: Option.filter(Array.head(crate.publish ?? []), () => crate.publish?.length === 1) }));
-    const positions = new Map(crates.map(({ crate }, index) => [crate.name, index] as const));
-    const edges = crates.flatMap(({ crate }, source) => crate.dependencies.filter(({ path }) => path !== undefined).flatMap(({ name }) => Array.fromNullishOr(positions.get(name)).map((target) => ({ source, target, data: undefined }))));
+    const edges = crates.flatMap(({ crate }, source) => crates.flatMap((other, target) => (crate.dependencies.some(({ path }) => path === other.root) ? [{ source, target, data: undefined }] : [])));
     const graph = Graph.fromSnapshot({ type: 'directed', nodes: crates.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, index })) });
     return {
         root,
@@ -187,11 +186,6 @@ const resolved = ({ metadata, profile, inheritable, host, toolchain, configs, lo
                 strategies: panicking.has(member.root) ? strategies : [],
             };
         }),
-        dependencies: crates.flatMap(({ crate, root: source }) =>
-            Array.filterMap(crate.dependencies, ({ path, rename, name }) =>
-                Result.map(Result.fromNullishOr(path, Function.constVoid), (target): RawProjectGraphDependency => ({ source, target, type: DependencyType.static, sourceFile: inheritable.includes(rename ?? name) ? posix.join(root, MANIFEST) : crate.manifest_path })),
-            ),
-        ),
         libraries: Array.filterMap(metadata.metadata?.dylint?.libraries ?? [], ({ path: at }) => Result.map(Result.fromNullishOr(at, Function.constVoid), (folder) => posix.join(root, folder))).flatMap((folder) => {
             const owned = crates.filter((member) => member.root === folder).flatMap(({ crate }) => crate.targets.map((target) => [target, posix.dirname(target.src_path)] as const));
             const [sources, others] = Array.partition(owned, ([target, at]) => (Target.library(target) ? Result.succeed(at) : Result.fail(at)));
@@ -223,7 +217,7 @@ const resolved = ({ metadata, profile, inheritable, host, toolchain, configs, lo
         nextest: Option.liftPredicate(posix.join(root, NEXTEST), (file) => files.has(file)),
         profiles,
         deny: Option.map(Array.head(nearest(files, root, DENY.config)), (file) => [file, ...Array.take(nearest(files, root, DENY.exceptions), 1)]),
-        targetDirectory: Option.liftPredicate(metadata.target_directory, inside('.')),
+        targetDirectory: Option.liftPredicate(metadata.target_directory, isContainedRelativePath),
         uplifted: (target: Target) => layouts.flatMap(({ folder, uplifted }) => Array.filterMap(target.crate_types, (type) => Result.map(Result.fromNullishOr(uplifted[type], Function.constVoid), (file) => ({ folder, file: file.replace(CRATE, target.name) })))),
     };
 };

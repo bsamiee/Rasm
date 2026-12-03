@@ -33,13 +33,13 @@ describe('Windows path separators', () => {
         expect(graph.nodes['cli']?.data.release?.version?.versionActionsOptions).toStrictEqual({ workspace: 'rust/Cargo.toml', lock: 'rust/Cargo.lock' });
     });
 
-    it('links each path dependency as a static edge from its manifest, the root crate and a parent-relative path included', async ({ workspace }) => {
+    it('links each path dependency to the project at its folder, the root crate and a parent-relative path included', async ({ workspace }) => {
         const graph = await workspace.write(crates).graph(cargo);
 
         expect(['root', 'cli', 'api_checker_core'].flatMap((project) => graph.dependencies[project] ?? [])).toStrictEqual([
-            { source: 'root', target: 'core_kit', type: 'static' },
-            { source: 'cli', target: 'core_kit', type: 'static' },
-            { source: 'api_checker_core', target: 'core_kit', type: 'static' },
+            { source: 'root', target: 'core_kit', type: 'implicit' },
+            { source: 'cli', target: 'core_kit', type: 'implicit' },
+            { source: 'api_checker_core', target: 'core_kit', type: 'implicit' },
         ]);
     });
 });

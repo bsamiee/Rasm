@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
-import { createDependencies, createNodes } from '@rasm/nx-cargo';
+import { createNodes } from '@rasm/nx-cargo';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const cargo = { createNodes, createDependencies };
+const cargo = { createNodes };
 const toolchain = { 'rust-toolchain.toml': readFileSync(join(workspaceRoot, 'rust-toolchain.toml'), 'utf-8') };
 const shared = {
     ...toolchain,

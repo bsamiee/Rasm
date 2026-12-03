@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import type { TargetConfiguration } from '@nx/devkit';
+import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { mergeTargetConfigurations } from '@nx/devkit/internal';
 import { Array, Option, Record, String } from 'effect';
 import type { execute } from '#/executors/cargo/executor';
@@ -176,13 +176,19 @@ const workspaceTargets = (workspace: Workspace): Record<string, TargetConfigurat
     };
 };
 
-const inferProject = (workspace: Workspace, member: Option.Option<Member>, stated: TargetConfiguration['inputs']) => {
+const inferProject = (workspace: Workspace, member: Option.Option<Member>, roots: readonly string[], stated: TargetConfiguration['inputs']) => {
     const crate = Option.map(member, (held) => {
-        const { implicitDependencies, tags = [], targets = {} } = held.crate.metadata?.nx ?? {};
+        const { implicitDependencies = [], tags = [], targets = {} } = held.crate.metadata?.nx ?? {};
         return {
             name: String.kebabToSnake(held.crate.name),
             namedInputs: { default: crateInputs(workspace, held, stated) },
-            ...(implicitDependencies !== undefined && { implicitDependencies: [...implicitDependencies] }),
+            implicitDependencies: [
+                ...implicitDependencies,
+                ...Array.intersection(
+                    roots,
+                    held.crate.dependencies.flatMap(({ path }) => Array.fromNullishOr(path)),
+                ).map((root) => `directory:${escapeGlob(root)}`),
+            ],
             ...(held.versioned && { release: { version: { versionActionsOptions: { workspace: posix.join(workspace.root, MANIFEST), lock: workspace.lock, ...Record.getSomes({ registry: held.registry }) } } } }),
             tags: ['technology:rust', ...tags],
             targets: Record.union({ ...crateTargets(workspace, held), ...(held.root === workspace.root && workspaceTargets(workspace)) }, targets, (row, own) => mergeTargetConfigurations(own, row)),
