@@ -1,18 +1,10 @@
 name: Base commit
-description: Selects the closest successful push in the checkout's first-parent history
-
-inputs:
-    first-attempt-only:
-        description: Excludes re-runs where the caller checks out a commit other than its triggering SHA
-        default: 'false'
+description: Selects the closest first-parent ancestor of the checkout with a successful push run of the calling workflow on its branch
 
 outputs:
     base:
-        description: Commit to compare with the checkout, empty for a full run
+        description: Commit to compare with the checkout, empty where no ancestor passed
         value: ${{ steps.selected.outputs.base }}
-    head:
-        description: Commit checked out by the caller
-        value: ${{ steps.selected.outputs.head }}
 
 runs:
     using: composite
@@ -21,16 +13,8 @@ runs:
           shell: bash
           env:
               GH_TOKEN: ${{ github.token }}
-              FIRST_ATTEMPT_ONLY: ${{ inputs.first-attempt-only }}
           run: |-
-              head="$(git rev-parse HEAD)"
-              base=''
-              if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
-                  workflow="${GITHUB_WORKFLOW_REF%%@*}"
-                  successful="$(gh run list --workflow "${workflow##*/}" --branch "${GITHUB_REF_NAME}" --event push --status success --limit 1000 --json headSha,attempt)"
-                  base="$(git rev-list --first-parent "${head}" | jq -Rnr --argjson successful "${successful}" --arg first_attempt_only "${FIRST_ATTEMPT_ONLY}" '
-                      [inputs] as $history
-                      | INDEX($successful[] | select($first_attempt_only != "true" or .attempt == 1); .headSha) as $passed
-                      | first($history[1:][] | select($passed[.] != null)) // empty')"
-              fi
-              printf "base=%s\nhead=%s\n" "${base}" "${head}" >> "${GITHUB_OUTPUT}"
+              workflow="${GITHUB_WORKFLOW_REF%%@*}"
+              runs="$(gh run list --workflow "${workflow##*/}" --branch "${GITHUB_REF_NAME}" --event push --status success --limit 1000 --json headSha)"
+              base="$(git rev-list --first-parent HEAD~1 | jq -Rnr --argjson runs "${runs}" 'INDEX($runs[]; .headSha) as $passed | first(inputs | select($passed[.])) // empty')"
+              printf "base=%s\n" "${base}" >> "${GITHUB_OUTPUT}"

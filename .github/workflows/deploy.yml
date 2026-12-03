@@ -40,8 +40,6 @@ jobs:
             - id: base
               if: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
               uses: $/.github/actions/base
-              with:
-                  first-attempt-only: true
             - id: graph
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -59,7 +57,6 @@ jobs:
               if: ${{ steps.base.outputs.base != '' }}
               env:
                   NX_BASE: ${{ steps.base.outputs.base }}
-                  NX_HEAD: ${{ steps.base.outputs.head }}
               run: |-
                   projects="$(nx show projects --affected --withTarget=deploy--pulumi --exclude='*,!@rasm/infra' --json)"
                   infra="$(jq 'length > 0' <<< "${projects}")"

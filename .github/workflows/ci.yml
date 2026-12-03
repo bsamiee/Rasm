@@ -43,7 +43,6 @@ jobs:
         timeout-minutes: 15
         outputs:
             base: ${{ steps.shas.outputs.base || steps.base.outputs.base }}
-            head: ${{ steps.shas.outputs.head || steps.base.outputs.head }}
             engines: ${{ steps.images.outputs.engines }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,7 +50,7 @@ jobs:
                   fetch-depth: 0
                   filter: tree:0
             - id: base
-              if: ${{ github.event_name != 'pull_request' }}
+              if: ${{ github.event_name == 'push' }}
               uses: $/.github/actions/base
             - id: shas
               if: ${{ github.event_name == 'pull_request' }}
@@ -124,7 +123,7 @@ jobs:
         timeout-minutes: 120
         env:
             NX_BASE: ${{ needs.shas.outputs.base }}
-            NX_HEAD: ${{ needs.shas.outputs.head }}
+            NX_HEAD: ${{ github.sha }}
             NX_RUN: &nx_run ${{ case(needs.shas.outputs.base != '', 'affected', 'run-many') }}
             NX_BATCH_MODE: ${{ matrix.batch }}
             TARGETS: ${{ matrix.targets }}
@@ -146,6 +145,14 @@ jobs:
                       !.cache/nx/workspace-data/xcode-packages
                       !.cache/nx/workspace-data/file-map.json
                   key: nx-${{ runner.os }}-${{ matrix.name }}-
+            - id: vcpkg
+              if: ${{ matrix.cmake }}
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: &vcpkg |-
+                      .cache/vcpkg/archives
+                      .cache/vcpkg/registries
+                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-
             - if: ${{ runner.os == 'macOS' }}
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
@@ -154,7 +161,6 @@ jobs:
               with:
                   mise-env: ${{ matrix.mise }}
                   save: ${{ matrix.saves == true }}
-                  cmake: ${{ matrix.cmake == true }}
             - if: ${{ runner.os == 'macOS' && env.APPLE_DEVELOPMENT_P12 != '' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
@@ -241,6 +247,11 @@ jobs:
               with:
                   path: *graph
                   key: nx-${{ runner.os }}-${{ matrix.name }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
+            - if: ${{ !cancelled() && matrix.cmake && github.event_name == 'push' && github.ref == 'refs/heads/main' && !endsWith(steps.vcpkg.outputs.cache-matched-key, hashFiles('.cache/vcpkg/archives/**')) }}
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: *vcpkg
+                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.cache/vcpkg/archives/**') }}
             - if: ${{ failure() && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
               run: find .artifacts/dotnet -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
             - if: ${{ always() && runner.os == 'macOS' }}
@@ -282,7 +293,7 @@ jobs:
             options: --memory=20g
         env:
             NX_BASE: ${{ needs.shas.outputs.base }}
-            NX_HEAD: ${{ needs.shas.outputs.head }}
+            NX_HEAD: ${{ github.sha }}
             NX_RUN: *nx_run
             HOME: /home/ue4
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'

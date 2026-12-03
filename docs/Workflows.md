@@ -22,9 +22,9 @@ Workflow `CI` concurrency, bases, and checkouts:
 - Pull request runs share one concurrency group per ref and cancel the older run, and pushes and manual runs each take a group of their own
 - Job `shas` resolves one comparison range for all matrix rows and Unreal jobs
 - Job `shas` runs on `ubuntu-slim` with `filter: tree:0`, as its steps read commit history and files at `HEAD`
-- Pull requests use `nrwl/nx-set-shas` to select their base and head
-- Action `base` lists up to 1000 successful push runs for the current workflow and branch
-- Push runs compare against the closest matching first-parent ancestor of their checked-out commit
+- Pull requests compare with their merge base on the target branch through `nrwl/nx-set-shas`
+- Pushes compare with the closest first-parent ancestor of `HEAD` holding a successful push run of their workflow
+- Action `base` finds that ancestor in one listing of 1000 runs, as `nx-set-shas` `per-commit` spends one of a token's 1000 hourly requests per commit
 - Manual runs and pushes without a matching ancestor use `nx run-many` and `hk check --all`, covering files unchanged since the first commit
 - Jobs use `--exclude` to select projects by tag in both affected and full runs
 - `nx affected` compares file names between base and head, and reads lockfiles and root manifests changed between them at base
@@ -105,13 +105,12 @@ Actions caches and cargo state of each workflow:
 - Tool cache keys leave out `mise.toml` and the OS and machine mise files, as `mise.lock` pins every tool and those files change with hooks and rows no tool reads
 - GitHub-hosted jobs hold rustup and cargo homes inside the mise folder `jdx/mise-action` caches, and a restored cache holds the Rust toolchain
 - Hosted jobs restore both analyzers and mise freshness state as one entry, as an entry per analyzer overwrote the other's freshness rows
-- Analyzer cache keys cover both mise providers' source sets, including imported MSBuild files, NuGet settings, and Roslyn analyzer projects
-- Analyzer entries save from pushes to `main` on rows setting `save` that restored no exact entry
-- Analyzer cache keys include mise configuration files, as mise rebuilds where restored state names another command
+- Analyzer entries key on a hash of both providers' freshness rows, the source hashes mise compares, so a changed source or `sources` list keys a new entry
+- Analyzer entries save from pushes to `main` on rows setting `save` where that hash differs from the restored entry's
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves
 - GitHub-hosted Linux jobs with the uv dependency provider enabled restore `.cache/uv` before mise bootstrap
-- Action `tools` restores vcpkg binary archives and registry data before mise bootstrap on jobs setting `cmake`
-- Cache keys for vcpkg hash manifests, presets, toolchain settings, and mise locks under an OS and architecture restore prefix
+- CI rows setting `cmake` restore vcpkg binary archives and registry data before tool setup, as mise provider `vcpkg` writes the registry data
+- Cache entries of vcpkg save from pushes to `main` keyed by a hash of their archives, which vcpkg names by ABI hash
 - CI rows setting `cmake` run `typegen--cmake` before selecting tasks
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
 - Rust rows keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would evict the mise entries every row restores
@@ -125,8 +124,8 @@ Actions caches and cargo state of each workflow:
 
 Workflow `Deploy` triggers and steps:
 - `Deploy` runs on each push to `main` apart from `CI`, as fixes apply past a failing test
-- First attempts apply when a change reaches `@rasm/infra:deploy--pulumi` or first-parent history has no successful first-attempt push
-- Action `base` excludes Deploy re-runs because their checked-out commit can differ from the run's triggering SHA
+- First attempts apply when a change reaches `@rasm/infra:deploy--pulumi` or first-parent history has no successful push
+- Successful re-runs serve as a later push's base, as a re-run applies the tip of `main`, which holds the run's commit
 - `deploy--pulumi` hashes every file of `@rasm/infra` and of each project it depends on, and an edit to any of them starts an apply
 - First-attempt pushes with a comparison base and no affected deploy task skip machine bootstrap and apply
 - One concurrency group queues push, scheduled, and dispatched runs, as applies of the same stacks must not overlap

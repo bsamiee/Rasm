@@ -1,5 +1,5 @@
 name: Tools
-description: Installs the mise tools and project dependencies of its mise environments and, on macOS where the repository tracks a Metal source, the selected Xcode's Metal toolchain, restoring cached analyzers and, where the job configures CMake trees, vcpkg binary archives on GitHub-hosted runners, and exports mise env
+description: Installs the mise tools and project dependencies of its mise environments and, on macOS where the repository tracks a Metal source, the selected Xcode's Metal toolchain, restoring cached analyzers on GitHub-hosted runners, and exports mise env
 
 inputs:
     mise-env:
@@ -7,9 +7,6 @@ inputs:
         required: true
     save:
         description: Saves the mise and analyzer caches on a push to main, set on one row per platform whose environments add no tool to that platform's shared entry
-        default: 'false'
-    cmake:
-        description: Restores vcpkg binary archives, and saves them on a push to main, set by jobs running typegen--cmake, whose configures install the packages each preset states
         default: 'false'
 
 runs:
@@ -31,52 +28,18 @@ runs:
                   products/developer/nx/apple/analyzer/dist/out/Products/Release/nx-apple-analyzer.hash
                   products/developer/nx/dotnet/analyzer/dist
                   ~/.local/state/mise/deps
-              VCPKG_PATHS: |-
-                  .cache/vcpkg/archives
-                  .cache/vcpkg/registries
-              VCPKG_PREFIX: vcpkg-${{ runner.os }}-${{ runner.arch }}-
-              VCPKG_HASH: ${{ inputs.cmake == 'true' && hashFiles('**/vcpkg.json', '**/vcpkg-configuration.json', '**/CMakePresets.json', '.config/cmake/**', '.config/xcode.xcconfig', '.config/mise.lock', '.config/mise.ci-llvm.lock') || '' }}
           run: |-
               [[ "${RUNNER_OS}" != Windows ]] || TOOLS="${GITHUB_WORKSPACE:0:2}/mise"
               [[ -z "${TOOLS}" ]] || printf "%s\n" "MISE_DATA_DIR=${TOOLS}" >> "${GITHUB_ENV}"
               tools="${TOOLS:-${HOME}/.local/share/mise}"
               printf "%s\n" "TMPDIR=${RUNNER_TEMP}" "RUSTUP_HOME=${tools}/rustup" "CARGO_HOME=${tools}/cargo" "RUSTUP_INIT_SKIP_PATH_CHECK=yes" >> "${GITHUB_ENV}"
               printf "%s\n" "analyzers<<PATHS" "${ANALYZERS}" PATHS >> "${GITHUB_OUTPUT}"
-              printf "%s\n" "vcpkg-paths<<PATHS" "${VCPKG_PATHS}" PATHS "vcpkg-prefix=${VCPKG_PREFIX}" "vcpkg-key=${VCPKG_PREFIX}${VCPKG_HASH}" >> "${GITHUB_OUTPUT}"
         - id: analyzers
           if: ${{ runner.environment == 'github-hosted' }}
           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ${{ steps.setup.outputs.analyzers }}
-              key: >-
-                  analyzers-${{ runner.os }}-${{ hashFiles(
-                      'products/developer/nx/apple/analyzer/Package.swift',
-                      'products/developer/nx/apple/analyzer/Package.resolved',
-                      'products/developer/nx/apple/analyzer/Sources/**/*',
-                      'products/developer/nx/dotnet/analyzer/*.cs',
-                      'products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj',
-                      'products/developer/nx/dotnet/analyzer/packages.lock.json',
-                      'products/developer/roslyn/Directory.Build.props',
-                      'products/developer/roslyn/Rasm.Analyzers*/*.cs',
-                      'products/developer/roslyn/Rasm.Analyzers*/*.csproj',
-                      'products/developer/roslyn/Rasm.Analyzers*/*.json',
-                      'products/developer/roslyn/Rasm.Analyzers*/*.md',
-                      'products/developer/roslyn/Rasm.Analyzers/build/Rasm.Analyzers.props',
-                      '.config/.globalconfig',
-                      '.config/ClangSharp.targets',
-                      '.editorconfig',
-                      'Directory.Build.props',
-                      'Directory.Build.targets',
-                      'Directory.Packages.props',
-                      'NuGet.config',
-                      'global.json',
-                      '.config/mise.lock',
-                      '.config/mise.toml',
-                      '.config/mise.macos.toml',
-                      '.config/mise.linux.toml',
-                      '.config/mise.windows.toml'
-                  ) }}
-              restore-keys: analyzers-${{ runner.os }}-
+              key: analyzers-${{ runner.os }}-
         - id: uv
           if: >-
               ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' &&
@@ -86,18 +49,6 @@ runs:
               path: .cache/uv
               key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', '.config/pixi.lock') }}
               restore-keys: uv-${{ runner.os }}-${{ runner.arch }}-
-        - if: ${{ runner.environment == 'github-hosted' && inputs.cmake == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: ${{ steps.setup.outputs.vcpkg-paths }}
-              key: ${{ steps.setup.outputs.vcpkg-key }}
-              restore-keys: ${{ steps.setup.outputs.vcpkg-prefix }}
-        - if: ${{ runner.environment == 'github-hosted' && inputs.cmake == 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-          with:
-              path: ${{ steps.setup.outputs.vcpkg-paths }}
-              key: ${{ steps.setup.outputs.vcpkg-key }}
-              restore-keys: ${{ steps.setup.outputs.vcpkg-prefix }}
         - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
           with:
               mise_env: ${{ inputs.mise-env }}
@@ -115,11 +66,17 @@ runs:
               [[ -n "${metal}" ]] || exit 0
               status="$(xcodebuild -showComponent MetalToolchain -json | jq --raw-output '.status')"
               [[ "${status}" == installed ]] || xcodebuild -downloadComponent MetalToolchain
-        - if: ${{ inputs.save == 'true' && steps.analyzers.outcome == 'success' && steps.analyzers.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        - id: freshness
+          if: ${{ inputs.save == 'true' && steps.analyzers.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          shell: bash
+          run: |-
+              sources="$(yq -p toml -o json '.providers | pick(["msbuild-analyzer", "nx-apple"])' ~/.local/state/mise/deps/*.toml | sha256sum)"
+              printf "sources=%s\n" "${sources%% *}" >> "${GITHUB_OUTPUT}"
+        - if: ${{ steps.freshness.outcome == 'success' && !endsWith(steps.analyzers.outputs.cache-matched-key, steps.freshness.outputs.sources) }}
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ${{ steps.setup.outputs.analyzers }}
-              key: ${{ steps.analyzers.outputs.cache-primary-key }}
+              key: analyzers-${{ runner.os }}-${{ steps.freshness.outputs.sources }}
         - id: built
           if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.uv.outcome == 'success' && steps.uv.outputs.cache-hit != 'true' && hashFiles('.venv/pyvenv.cfg') != '' }}
           shell: bash
