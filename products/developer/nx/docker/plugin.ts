@@ -3,7 +3,7 @@ import { type CreateNodes, type CreateNodesResultArray, detectPackageManager, ha
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { aggregated, anchored, caching, executors, inferring, within } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Config, Effect, FileSystem, Filter, Option, Record, Schema } from 'effect';
+import { Array, Config, Effect, FileSystem, Filter, Option, Record, Schema, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -33,17 +33,17 @@ const Imaged = Schema.fromJsonString(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const nodes = inferring(Options, run, function* (files, { clients, memory, disk }, { workspaceRoot }) {
+const nodes = inferring(Options, run, function* (files, { clients, ...sizes }, { workspaceRoot }) {
     const [fs, anchor] = [yield* FileSystem.FileSystem, anchored(workspaceRoot)];
-    const sized = [...Option.toArray(Option.fromUndefinedOr(memory)).map((size) => `--memory ${size}`), ...Option.toArray(Option.fromUndefinedOr(disk)).map((size) => `--disk ${size}`)];
+    const sized = Object.entries(sizes).map(([flag, size]) => `--${flag} ${size} `).join('');
     const engines = new Set(clients);
     const colima = {
         install: {
             [ENGINE]: {
-                command: `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${sized.map((flag) => `${flag} `).join('')}--cpus "$(($(getconf _NPROCESSORS_ONLN) / 2))" && colima update; }; } && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'`,
+                command: `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${sized}--cpus "$(($(getconf _NPROCESSORS_ONLN) / 2))" && colima update; }; } && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'`,
                 inputs: [{ externalDependencies: [] }],
                 metadata: {
-                    description: `Starts the Colima VM of profile COLIMA_PROFILE holding the Docker Engine DOCKER_HOST names on half the cores of this machine${Option.match(Option.fromUndefinedOr(disk), { onNone: () => '', onSome: (size) => ` with a data disk capped at ${size} GiB` })}, in the COLIMA_HOME folder it creates first as Colima reads that variable only once the folder exists, returning once the engine answers and leaving the VM up after the run, with colima start where colima status finds no VM running followed by colima update, which moves the guest's container runtime to its newest release, as the Colima core image pins an older Docker Engine, then stores discard as a default mount option of the disk holding /var/lib/docker with tune2fs and remounts it with it, so blocks the VM frees return to this machine as it frees them`,
+                    description: `Starts the Colima VM of profile COLIMA_PROFILE holding the Docker Engine DOCKER_HOST names on half the cores of this machine${UndefinedOr.match(sizes.disk, { onUndefined: () => '', onDefined: (size) => ` with a data disk capped at ${size} GiB` })}, in the COLIMA_HOME folder it creates first as Colima reads that variable only once the folder exists, returning once the engine answers and leaving the VM up after the run, with colima start where colima status finds no VM running followed by colima update, which moves the guest's container runtime to its newest release, as the Colima core image pins an older Docker Engine, then stores discard as a default mount option of the disk holding /var/lib/docker with tune2fs and remounts it with it, so blocks the VM frees return to this machine as it frees them`,
                     help: { command: 'colima start --help', example: { args: ['--verbose'] } },
                 },
             },
