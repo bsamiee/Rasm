@@ -1,3 +1,4 @@
+import Algorithms
 import AppKit
 import AsyncAlgorithms
 import CasePathsCore
@@ -139,7 +140,8 @@ extension Installation {
         if document.isFileURL {
             do { _ = try document.checkResourceIsReachable() } catch { throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError)) }
         }
-        let (listing, _) = await read(OrderedSet([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document)).elements)
+        let candidates = Array(([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document)).uniqued())
+        let (listing, _) = await read(candidates)
         let matched = listing.installations.filter { installation in predicate.evaluate(bundleIdentifier: installation.identifier, displayName: installation.name, bundle: installation.url) }
         guard !matched.isEmpty else {
             throw ApplicationFailure(
@@ -176,6 +178,6 @@ extension Installation {
         }
         let reads = finished.withLock { finished in finished }
         let ordered: [Result<Self, ApplicationFailure>] = bundles.compactMap { url in reads[url]?.read }
-        return (Listing(installations: OrderedSet(ordered.compactMap { read in read[case: \.success] }).elements, unreadable: ordered.compactMap { read in read[case: \.failure] }), reads)
+        return (Listing(installations: Array(ordered.compactMap { $0[case: \.success] }.uniqued()), unreadable: ordered.compactMap { $0[case: \.failure] }), reads)
     }
 }

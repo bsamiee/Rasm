@@ -1,6 +1,5 @@
 import AVFoundation
 import AsyncAlgorithms
-import CasePaths
 import CasePathsCore
 import Concurrency
 import CoreImage
@@ -227,14 +226,11 @@ extension InstanceObserver {
                 switch joint.content {
                     case .composite(_, let windows, let displays) where displays.count == 1: (windows, displays[0])
                     case .composite, .displays: throw ApplicationFailure(subject: subject, reason: .spansDisplays)
-                    case .backingStore: throw unshown
+                    case .region, .backingStore: throw unshown
                 }
             guard let application = windows.first?.owningApplication else { throw unshown }
             let bound: Duration = messagingTimeout * 2
             let (expired, cancelled) = (ApplicationFailure(subject: subject, reason: .unanswered), ApplicationFailure(subject: subject, reason: .cancelled))
-            let answer = { @Sendable (error: (any Error)?) -> Result<Void, ApplicationFailure> in
-                error.map { (cause: any Error) -> Result<Void, ApplicationFailure> in .failure(ApplicationFailure(subject: subject, reason: .foundation(cause as NSError))) } ?? .success(())
-            }
             let others: [SCRunningApplication] = try await shareable().applications.filter { (running: SCRunningApplication) -> Bool in running.processID != application.processID }
             let filter = SCContentFilter(display: display, excludingApplications: others, exceptingWindows: [])
             let shown: CGRect = joint.frame.intersection(display.frame)
@@ -269,8 +265,10 @@ extension InstanceObserver {
                 throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
             }
             let ran: Result<Value, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> Value in
-                try await Task.withTimeout(bound, expired: expired, cancelled: cancelled) { (started: @escaping @Sendable (Result<Void, ApplicationFailure>) -> Void) in
-                    stream.startCapture { (error: (any Error)?) in started(answer(error)) }
+                try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) in
+                    do { try await stream.startCapture() } catch is CancellationError { throw cancelled } catch {
+                        throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+                    }
                 }
                 let start: StreamOutput.Frame = try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) -> StreamOutput.Frame in
                     let first: Result<StreamOutput.Frame, ApplicationFailure> = await output.first.stream.first { _ in true } ?? .failure(cancelled)
@@ -280,8 +278,10 @@ extension InstanceObserver {
             }
             let stopping: Result<Void, ApplicationFailure> = await withTaskCancellationShield {
                 await Result { () async throws(ApplicationFailure) in
-                    try await Task.withTimeout(bound, expired: expired, cancelled: cancelled) { (stopped: @escaping @Sendable (Result<Void, ApplicationFailure>) -> Void) in
-                        stream.stopCapture { (error: (any Error)?) in stopped(answer(error)) }
+                    try await Task.withTimeout(bound, expired: expired) { () async throws(ApplicationFailure) in
+                        do { try await stream.stopCapture() } catch is CancellationError { throw cancelled } catch {
+                            throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+                        }
                     }
                 }
             }

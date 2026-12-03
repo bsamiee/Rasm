@@ -1,9 +1,9 @@
+import Algorithms
 import AppKit
 import CasePathsCore
 import Files
 package import Foundation
 import OrderedCollections
-import Synchronization
 import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -182,31 +182,10 @@ package struct Installation: Encodable, Hashable, Sendable {
         let parameters: [Parameter]
     }
 
-    private struct Resources: Sendable {
+    private struct Resources: Hashable, Sendable {
         let name: String?
         let scriptable: Bool
         let quarantine: Quarantine?
-    }
-
-    private final class Deferred: Hashable, Sendable {
-        struct Held {
-            var resources: Result<Resources, ApplicationFailure>?
-            var appIntents: Result<[AppIntent], ApplicationFailure>?
-        }
-
-        private let held = Mutex(Held())
-
-        static func == (_: Deferred, _: Deferred) -> Bool { true }
-
-        func hash(into _: inout Hasher) {}
-
-        func read<Value: Sendable>(_ fact: WritableKeyPath<Held, Value?>, by reading: () -> Value) -> Value {
-            held.withLock { held in
-                let value = held[keyPath: fact] ?? reading()
-                held[keyPath: fact] = value
-                return value
-            }
-        }
     }
 
     private enum CodingKeys: CodingKey {
@@ -227,32 +206,24 @@ package struct Installation: Encodable, Hashable, Sendable {
     let urlSchemes: [String]?
     let multipleInstancesProhibited: Bool?
     package let claim: Claim?
-    private let deferred = Deferred()
+    private let resources: Result<Resources, ApplicationFailure>
 
-    package var name: String {
-        let resolved: Resources? = resources[case: \.success]
-        return resolved?.name ?? url.deletingPathExtension().lastPathComponent
+    package var name: String { resources[case: \.success]?.name ?? url.deletingPathExtension().lastPathComponent }
+
+    package func hash(into hasher: inout Hasher) {
+        hasher.combine(url)
+        hasher.combine(identifier)
+        hasher.combine(version)
+        hasher.combine(build)
+        hasher.combine(resources[case: \.success])
     }
 
     package var scriptable: Bool { get throws(ApplicationFailure) { try resources.get().scriptable } }
 
     var quarantine: Quarantine? { get throws(ApplicationFailure) { try resources.get().quarantine } }
 
-    private var resources: Result<Resources, ApplicationFailure> {
-        deferred.read(\.resources) { () -> Result<Resources, ApplicationFailure> in
-            let values: URLResourceValues
-            do {
-                values = try url.resourceValues(forKeys: [.localizedNameKey, .applicationIsScriptableKey, .quarantinePropertiesKey])
-            } catch {
-                return .failure(ApplicationFailure(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError)))
-            }
-            let quarantine: Quarantine? = values.quarantineProperties.map(Quarantine.init)
-            return .success(Resources(name: values.localizedName, scriptable: values.applicationIsScriptable == true, quarantine: quarantine))
-        }
-    }
-
     var appIntents: [AppIntent] {
-        get throws(ApplicationFailure) { try deferred.read(\.appIntents) { Result { () throws(ApplicationFailure) in try AppIntent.declared(by: url) } }.get() }
+        get throws(ApplicationFailure) { try AppIntent.declared(by: url) }
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -318,7 +289,7 @@ extension Installation {
         let documentTypes: [DocumentType]? = info.documentTypes.map { (types: [BundleInfo.DocumentType]) -> [DocumentType] in
             OrderedDictionary<String?, [BundleInfo.DocumentType]>(grouping: types, by: \.role).map { (role: String?, entries: [BundleInfo.DocumentType]) -> DocumentType in
                 let tags: [String] = entries.flatMap { (type: BundleInfo.DocumentType) -> [String] in (type.extensions ?? []) + (type.contentTypes ?? []).flatMap(extensions) }
-                return DocumentType(role: role, extensions: OrderedSet(tags.map { tag in tag.lowercased() }).elements)
+                return DocumentType(role: role, extensions: Array(tags.map { $0.lowercased() }.uniqued()))
             }
         }
         let activationPolicy: NSApplication.ActivationPolicy =
@@ -327,6 +298,15 @@ extension Installation {
                 case (_, true): .accessory
                 default: .regular
             }
+        let resources: Result<Resources, ApplicationFailure> = Result { () throws(ApplicationFailure) in
+            let values: URLResourceValues
+            do {
+                values = try bundle.resourceValues(forKeys: [.localizedNameKey, .applicationIsScriptableKey, .quarantinePropertiesKey])
+            } catch {
+                throw ApplicationFailure(subject: path, reason: .foundation(error as NSError))
+            }
+            return Resources(name: values.localizedName, scriptable: values.applicationIsScriptable == true, quarantine: values.quarantineProperties.map(Quarantine.init))
+        }
         self.init(
             url: bundle,
             executable: info.executable.map { name in bundle.appending(components: "Contents", "MacOS", name) },
@@ -338,9 +318,10 @@ extension Installation {
             scriptingDefinitionIsDynamic: info.scriptingDefinitionIsDynamic?.value == true,
             activationPolicy: activationPolicy,
             documentTypes: documentTypes,
-            urlSchemes: info.urlTypes.map { (types: [BundleInfo.URLType]) -> [String] in OrderedSet(types.flatMap { type in type.schemes ?? [] }).elements },
+            urlSchemes: info.urlTypes.map { types in Array(types.flatMap { $0.schemes ?? [] }.uniqued()) },
             multipleInstancesProhibited: info.multipleInstancesProhibited?.value,
             claim: info.claim,
+            resources: resources,
         )
     }
 

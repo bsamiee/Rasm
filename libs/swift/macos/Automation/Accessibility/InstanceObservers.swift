@@ -2,7 +2,7 @@ package import AppKit
 import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
-import CasePaths
+import CAutomation
 import CasePathsCore
 import Concurrency
 import Diagnostics
@@ -39,7 +39,7 @@ package actor InstanceObservers {
     private let staleTableRemoval: ApplicationFailure?
 
     package init() {
-        let timed: AXError = AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(messagingTimeout / .seconds(1)))
+        let timed: AXError = axSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds: Float(messagingTimeout / .seconds(1)))
         windowServer = Result { () throws(ApplicationFailure) in
             guard timed == .success else { throw ApplicationFailure(timed, subject: "Messaging timeout of the system-wide element", process: nil) }
             return try WindowServerConnection()
@@ -67,8 +67,8 @@ package actor InstanceObservers {
 
     package func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) async throws(ApplicationFailure) -> Instance {
         let listed = { @Sendable () throws(ApplicationFailure) -> Instance? in
-            try NSWorkspace.shared.instances { (application: NSRunningApplication) -> Bool in application.processIdentifier == process.pid }
-                .first { (listed: Instance) -> Bool in listed.process == process }
+            try NSWorkspace.shared.instances { application in application.processIdentifier == process.pid }
+                .first { listed in listed.process == process }
         }
         var found: Instance? = held[process]?.instance
         if found == nil { found = try listed() }
@@ -139,8 +139,8 @@ package actor InstanceObservers {
     }
 
     private func deliver(_ found: Result<DiagnosticReport, ProcessFailure>) async {
-        let reached: [InstanceObserver] = held.filter { (process: ProcessInstance, _: InstanceObserver) -> Bool in
-            found[case: \.success].map { (report: DiagnosticReport) -> Bool in report.kind != .crash && report.isWritten(by: process) } ?? true
+        let reached: [InstanceObserver] = held.filter { process, _ in
+            found[case: \.success].map { report in report.kind != .crash && report.isWritten(by: process) } ?? true
         }
         .map(\.value)
         for watch in reached { await watch.report(found) }
@@ -177,6 +177,7 @@ package actor InstanceObservers {
         of matching: @escaping @Sendable (NSRunningApplication) -> Bool,
         following followed: some AsyncSequence<Followed, Never> & Sendable,
     ) -> some AsyncSequence<Result<OrderedDictionary<Instance, Listed>, ApplicationFailure>, Never> & Sendable {
+        let (output, delivery) = AsyncStream<Result<OrderedDictionary<Instance, Listed>, ApplicationFailure>>.makeStream()
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observations: [NSKeyValueObservation] = [
@@ -187,56 +188,42 @@ package actor InstanceObservers {
         let relisting = Task {
             for await notice in windowed where notice.is(\.success) { relist.yield() }
         }
-        nonisolated(unsafe) let refcon: Unmanaged<AnyObject> = unsafe Unmanaged.passRetained(recount as AnyObject)
-        let hosts: [Result<AXObserver, ApplicationFailure>] = Set(InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).map(\.owner)).map { host in
-            var created: AXObserver?
+        let hosts: [Result<AXNotificationObserver, ApplicationFailure>] = Set(InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).map(\.owner)).map { host in
             let subject = "Status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "the menu bar")"
-            let answer: AXError = unsafe AXObserverCreate(
-                host,
-                { _, _, _, refcon in unsafe (refcon.map { refcon in unsafe Unmanaged<AnyObject>.fromOpaque(refcon).takeUnretainedValue() } as? AsyncStream<Void>.Continuation)?.yield() },
-                &created,
-            )
-            guard answer == .success, let observer = created else { return .failure(ApplicationFailure(answer, subject: subject, process: host)) }
+            let observer = AXNotificationObserver(pid: host) { _, _, _ in recount.yield() }
+            guard observer.status == .success else { return .failure(ApplicationFailure(observer.status, subject: subject, process: host)) }
             let application: AXUIElement = AXUIElementCreateApplication(host)
-            let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed].map { notification in
-                unsafe AXObserverAddNotification(observer, application, notification.rawValue as CFString, refcon.toOpaque())
-            }
-            .first { registered in registered != .success }
+            let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed]
+                .map { notification in observer.addNotification(notification, for: application) }
+                .first { registered in registered != .success }
             guard let refused else {
-                CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+                observer.startOnMainRunLoop()
                 return .success(observer)
             }
+            observer.invalidate()
             return .failure(ApplicationFailure(refused, subject: subject, process: host))
         }
-        recount.onTermination = { _ in
-            relisting.cancel()
-            for observation in observations { observation.invalidate() }
-            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-                for observer in hosts.compactMap({ host in host[case: \.success] }) { CFRunLoopSourceInvalidate(AXObserverGetRunLoopSource(observer)) }
-                unsafe refcon.release()
-            }
-            CFRunLoopWakeUp(CFRunLoopGetMain())
-        }
-        let refused: [ApplicationFailure] = hosts.compactMap { (host: Result<AXObserver, ApplicationFailure>) -> ApplicationFailure? in host[case: \.failure] } + [staleTableRemoval].compactMap(\.self)
+        let activeObservers: [AXNotificationObserver] = hosts.compactMap { $0[case: \.success] }
+        let refused: [ApplicationFailure] = hosts.compactMap { $0[case: \.failure] } + [staleTableRemoval].compactMap(\.self)
         let refusals = refused.map(Result<Bool, ApplicationFailure>.failure).async
         let recounted = chain(refusals, recounts.map { () -> Result<Bool, ApplicationFailure> in .success(true) })
         let triggers = merge(recounted, relists.map { () -> Result<Bool, ApplicationFailure> in .success(false) })
         let counted: (counts: Result<[pid_t: Int], ApplicationFailure>, change: Change) = (.success([:]), .listed(.success([:])))
-        let listed = triggers.reductions(into: counted) { (held: inout (counts: Result<[pid_t: Int], ApplicationFailure>, change: Change), trigger: Result<Bool, ApplicationFailure>) in
+        let listed = triggers.reductions(into: counted) { held, trigger in
             guard case .success(let recount) = trigger else {
                 held.change = .listed(trigger.map { _ in [:] })
                 return
             }
-            let windows: [InstanceState.Window] = InstanceState.Window.all(.optionAll)
+            let windows: [InstanceState.Window] = InstanceState.Window.all(.optionAll, options: [.spaces])
             if recount { held.counts = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusItems(hostedIn: windows) } }
             let counts: Result<[pid_t: Int], ApplicationFailure> = held.counts
             let running: Result<[Instance], ApplicationFailure> = Result { () throws(ApplicationFailure) in
                 try NSWorkspace.shared.instances { application in application.activationPolicy != .prohibited && matching(application) }
             }
             held.change = .listed(
-                running.map { (instances: [Instance]) -> OrderedDictionary<Instance, InstanceState> in
+                running.map { instances in
                     OrderedDictionary(
-                        uniqueKeysWithValues: instances.map { (instance: Instance) -> (Instance, InstanceState) in
+                        uniqueKeysWithValues: instances.map { instance in
                             let activity = InstanceState.Activity(
                                 status: instance.application.isFinishedLaunching ? .responding : .launching,
                                 active: instance.application.isActive,
@@ -251,13 +238,12 @@ package actor InstanceObservers {
             )
         }
         .map(\.change)
-        let driven = followed.compactMap { (followed: Followed) -> Change? in
+        let driven = followed.compactMap { followed -> Change? in
             guard let message = followed.message else { return .released(followed.instance) }
             return message[case: \.state].map { state in .watched(instance: followed.instance, listed: Listed(state: state, language: followed.language)) }
         }
         let seed: (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, Listed>) = (.success([:]), [:])
-        let held = merge(listed, driven).reductions(into: seed) {
-            (held: inout (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, Listed>), change: Change) in
+        let held = merge(listed, driven).reductions(into: seed) { held, change in
             held.watched.removeAll { _, watched in watched.state.is(\.exited) }
             switch change {
                 case .listed(let listing): held.listed = listing
@@ -265,7 +251,7 @@ package actor InstanceObservers {
                 case .released(let instance): held.watched[instance] = nil
             }
         }
-        return held.map { held in
+        let projected = held.map { held in
             held.listed.map { listing in
                 listing.mapValues { state in Listed(state: state, language: nil) }
                     .merging(held.watched) { listed, watched in
@@ -276,10 +262,23 @@ package actor InstanceObservers {
             }
         }
         .removeDuplicates()
+        let runner = Task {
+            defer {
+                relisting.cancel()
+                recount.finish()
+                relist.finish()
+                for observation in observations { observation.invalidate() }
+                for observer in activeObservers { observer.invalidate() }
+                delivery.finish()
+            }
+            for await snapshot in projected { delivery.yield(snapshot) }
+        }
+        delivery.onTermination = { _ in runner.cancel() }
+        return output
     }
 
     package nonisolated func events(from followed: some AsyncSequence<Followed, Never> & Sendable) -> some AsyncSequence<Result<InstanceEvent, ApplicationFailure>, Never> & Sendable {
-        followed.compactMap { (followed: Followed) -> Result<InstanceEvent, ApplicationFailure>? in
+        followed.compactMap { followed in
             switch followed.message {
                 case .event(let event): .success(event)
                 case .failure(let failure): .failure(failure)
@@ -289,6 +288,6 @@ package actor InstanceObservers {
     }
 
     package nonisolated func observations(from followed: some AsyncSequence<Followed, Never> & Sendable) -> some AsyncSequence<InstanceObserver.Report, Never> & Sendable {
-        followed.compactMap { (followed: Followed) -> InstanceObserver.Report? in followed.message?[case: \.observation] }
+        followed.compactMap { followed in followed.message?[case: \.observation] }
     }
 }

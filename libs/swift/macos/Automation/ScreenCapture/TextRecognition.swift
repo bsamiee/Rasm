@@ -3,6 +3,7 @@ import CasePathsCore
 import CoreGraphics
 import CoreImage.CIFilterBuiltins
 import Foundation
+import Synchronization
 import Vision
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -18,15 +19,29 @@ struct RecognizedLine: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Screenshot {
+    private static let languageCache: Mutex<[Locale.Language: Locale.Language?]> = Mutex([:])
+
+    private static func recognitionLanguage(for language: Locale.Language, from request: RecognizeTextRequest) -> Locale.Language? {
+        languageCache.withLock { cache in
+            if let matched = cache[language] { return matched }
+            let languages: [Locale.Language] = request.supportedRecognitionLanguages
+            let supported: [String] = languages.map(\.minimalIdentifier)
+            let listed: [String: Locale.Language] = Dictionary(zip(supported, languages)) { first, _ in first }
+            let matched: Locale.Language? = Bundle.preferredLocalizations(from: supported, forPreferences: [language.minimalIdentifier]).first
+                .flatMap { identifier in listed[identifier] }
+                .flatMap { match in match.languageCode == language.languageCode ? match : nil }
+            cache[language] = matched
+            return matched
+        }
+    }
+
     func recognizeText(in language: Locale.Language, labels: Set<String>) async throws(ApplicationFailure) -> [RecognizedLine] {
         var request = RecognizeTextRequest()
-        let languages: [Locale.Language] = request.supportedRecognitionLanguages
-        let supported: [String] = languages.map(\.minimalIdentifier)
-        let listed: [String: Locale.Language] = Dictionary(zip(supported, languages)) { first, _ in first }
-        let matched: Locale.Language? = Bundle.preferredLocalizations(from: supported, forPreferences: [language.minimalIdentifier]).first
-            .flatMap { identifier in listed[identifier] }
-            .flatMap { match in match.languageCode == language.languageCode ? match : nil }
-        if let matched { request.recognitionLanguages = [matched] } else { request.automaticallyDetectsLanguage = true }
+        if let matched = Self.recognitionLanguage(for: language, from: request) {
+            request.recognitionLanguages = [matched]
+        } else {
+            request.automaticallyDetectsLanguage = true
+        }
         request.minimumTextHeightFraction = 0
         let subject = "text recognition in the window at \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
         let observations: [RecognizedTextObservation]
@@ -91,14 +106,31 @@ extension InstanceObserver {
         labels: Set<String>,
     ) async throws(ApplicationFailure) -> [CGWindowID: [RecognizedLine]] {
         guard !windows.isEmpty else { return [:] }
-        var found: [CGWindowID: [RecognizedLine]] = [:]
-        for (window, captured) in zip(windows, try await capture(.windows(numbers: windows))) {
-            switch captured {
-                case .success(let screenshot): found[window] = try await screenshot.recognizeText(in: language, labels: labels)
+        let captured = try await capture(.windows(numbers: windows))
+        var shots: [(window: CGWindowID, screenshot: Screenshot)] = []
+        for (window, result) in zip(windows, captured) {
+            switch result {
+                case .success(let screenshot): shots.append((window, screenshot))
                 case .failure(let failure) where failure.reason.is(\.absent) || failure.reason.is(\.noBackingStore): continue
                 case .failure(let failure): throw failure
             }
         }
-        return found
+        let targetLanguage = await language
+        return try await withTaskGroup(of: (CGWindowID, Result<[RecognizedLine], ApplicationFailure>).self) { group -> Result<[CGWindowID: [RecognizedLine]], ApplicationFailure> in
+            for (window, screenshot) in shots {
+                group.addTask { (window, await Result { () async throws(ApplicationFailure) in try await screenshot.recognizeText(in: targetLanguage, labels: labels) }) }
+            }
+            var found: [CGWindowID: [RecognizedLine]] = [:]
+            for await (window, result) in group {
+                switch result {
+                    case .success(let lines): found[window] = lines
+                    case .failure(let failure):
+                        group.cancelAll()
+                        return .failure(failure)
+                }
+            }
+            return .success(found)
+        }
+        .get()
     }
 }

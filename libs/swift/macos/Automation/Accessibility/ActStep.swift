@@ -1,6 +1,7 @@
 import AppKit
 import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
+import CAutomation
 import CasePaths
 import CasePathsCore
 import Concurrency
@@ -582,7 +583,7 @@ extension ActStep {
         if case .text(let sought) = range, parameterized.contains(.selectTextWithCriteria) {
             let replacing: [String: Any] = text.map { (text: String) -> [String: Any] in [kAXSelectTextActivity: kAXSelectTextActivityFindAndReplace, kAXSelectTextReplacementString: text] } ?? [:]
             let criteria: [String: Any] = replacing.merging([kAXSelectTextSearchStrings: [sought]]) { (first: Any, _: Any) -> Any in first }
-            let chosen: CFTypeRef? = try element.parameterized(.selectTextWithCriteria, criteria as CFDictionary)
+            let chosen: Any? = try element.parameterized(.selectTextWithCriteria, criteria)
             guard (chosen as? String).map({ (chosen: String) -> Bool in !chosen.isEmpty }) == true else { throw unmatched }
             return (read.element.window, .proven(.value), [])
         }
@@ -606,34 +607,26 @@ extension ActStep {
             main != .success || read.element.facts[.focused]?.bool == true
             ? main : AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, kCFBooleanTrue)
         let marked: Bool = parameterized.contains(.textMarkerRangeForUIElement)
-        let whole: CFTypeRef? = try marked ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
-        let start: AXTextMarker? = whole.flatMap { (whole: CFTypeRef) -> AXTextMarker? in
-            CFGetTypeID(whole) == AXTextMarkerRangeGetTypeID() ? AXTextMarkerRangeCopyStartMarker(unsafe unsafeDowncast(whole, to: AXTextMarkerRange.self)) : nil
-        }
+        let whole: Any? = try marked ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
+        let start: AXTextMarker? = whole.flatMap(castAXTextMarkerRange).map(AXTextMarkerRangeCopyStartMarker)
         let base: Int? = try start.flatMap { (start: AXTextMarker) throws(ApplicationFailure) -> Int? in
             (try element.parameterized(.indexForTextMarker, start) as? NSNumber)?.intValue
         }
         let offsets: [Int] = base.map { (base: Int) -> [Int] in [base + span.location, base + span.location + span.length] } ?? []
-        let markers: [AXTextMarker] = try offsets.map { (index: Int) throws(ApplicationFailure) -> CFTypeRef? in
-            try element.parameterized(NSAccessibility.ParameterizedAttribute(rawValue: kAXTextMarkerForIndexParameterizedAttribute), index as NSNumber)
+        let markers: [AXTextMarker] = try offsets.map { (index: Int) throws(ApplicationFailure) -> Any? in
+            try element.parameterized(.textMarkerForIndex, index as NSNumber)
         }
-        .compactMap { (marker: CFTypeRef?) -> AXTextMarker? in
-            guard let marker, CFGetTypeID(marker) == AXTextMarkerGetTypeID() else { return nil }
-            return unsafe unsafeDowncast(marker, to: AXTextMarker.self)
-        }
+        .compactMap { marker in marker.flatMap(castAXTextMarker) }
         let marking: AXTextMarkerRange? = markers.count == 2 ? AXTextMarkerRangeCreate(nil, markers[0], markers[1]) : nil
         let selected: AXError =
             switch (focused, marked, marking) {
-                case (.success, false, _): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextRange.rawValue as CFString, boxed)
-                case (.success, true, .some(let marking)): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextMarkerRange.rawValue as CFString, marking)
+                case (.success, false, _): axSetAttributeValue(element, attribute: .selectedTextRange, value: boxed)
+                case (.success, true, .some(let marking)): axSetAttributeValue(element, attribute: .selectedTextMarkerRange, value: marking)
                 case (.success, true, .none): .noValue
                 case (let refused, _, _): refused
             }
-        var current: CFTypeRef?
-        let copied: AXError = unsafe marked ? AXUIElementCopyAttributeValue(element, NSAccessibility.Attribute.selectedTextMarkerRange.rawValue as CFString, &current) : .attributeUnsupported
-        let selection: AXTextMarkerRange? = current.flatMap { (current: CFTypeRef) -> AXTextMarkerRange? in
-            copied == .success && CFGetTypeID(current) == AXTextMarkerRangeGetTypeID() ? unsafe unsafeDowncast(current, to: AXTextMarkerRange.self) : nil
-        }
+        let currentRead = marked ? element.attribute(.selectedTextMarkerRange) : (.attributeUnsupported, nil)
+        let selection: AXTextMarkerRange? = currentRead.answer == .success ? currentRead.value.flatMap(castAXTextMarkerRange) : nil
         let ends: [AXTextMarker] = selection.map { (selection: AXTextMarkerRange) -> [AXTextMarker] in [AXTextMarkerRangeCopyStartMarker(selection), AXTextMarkerRangeCopyEndMarker(selection)] } ?? []
         let indexes: [Int] = try ends.map { (marker: AXTextMarker) throws(ApplicationFailure) -> Int? in
             (try element.parameterized(.indexForTextMarker, marker) as? NSNumber)?.intValue
@@ -815,7 +808,7 @@ extension ActStep {
         switch (settable, target.text, accessible && (!menus.isEmpty || opening != nil), stepping) {
             case (true, _, _, _):
                 guard let boxed = value.accessibility else { throw ApplicationFailure(subject: "making the value \(value)", reason: .refused) }
-                let answer = AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, boxed)
+                let answer = axSetAttributeValue(element, attribute: attribute, value: boxed)
                 let after: Fact.Scalar? = try answer == .success ? current() : nil
                 let attempt = Delivery.Attempt(
                     route: .accessibility,

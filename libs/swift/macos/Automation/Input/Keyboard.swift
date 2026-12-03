@@ -1,3 +1,4 @@
+import CAutomation
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
@@ -134,7 +135,7 @@ enum Key: Codable, Hashable, Sendable {
             case .character(let character):
                 let shown: [Character] = (modifiers.isDisjoint(with: [.command, .control]) ? [] : Array(character.lowercased())) + [character]
                 let tables: [[Character: [Stroke]]] = layout.strokes.filter { held, _ in held.isSubset(of: modifiers) }.sorted { first, second in first.key.count > second.key.count }.map(\.value)
-                let found: [Stroke]? = shown.lazy.compactMap { (name: Character) -> [Stroke]? in tables.lazy.compactMap { (table: [Character: [Stroke]]) -> [Stroke]? in table[name] }.first }.first
+                let found: [Stroke]? = shown.lazy.compactMap { name in tables.lazy.compactMap { table in table[name] }.first }.first
                 typed = found ?? [Stroke(code: 0, flags: [], text: String(character))]
         }
         let held = CGEventFlags(modifiers.map(\.key.flag))
@@ -154,58 +155,40 @@ struct KeyboardLayout: Sendable {
 
     @MainActor
     static func current(keyboardType: CGEventSourceKeyboardType) -> Self {
-        let source = unsafe TISCopyCurrentKeyboardLayoutInputSource().takeRetainedValue()
-        let identifier: String? = unsafe TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map { name in unsafe Unmanaged<CFString>.fromOpaque(name).takeUnretainedValue() as String }
+        let native = CKeyboardLayout.current(forKeyboardType: keyboardType)
+        let identifier: String? = native.sourceID
         if let kept, kept.source == identifier, kept.keyboardType == keyboardType { return kept.layout }
-        let data: CFData? = unsafe TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData).map { data in unsafe Unmanaged<CFData>.fromOpaque(data).takeUnretainedValue() }
-        defer { extendLifetime(data) }
-        let uchr: UnsafePointer<UCKeyboardLayout>? = unsafe data.flatMap(CFDataGetBytePtr).map { bytes in unsafe UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self) }
-        let size: CGKeyCode =
-            unsafe uchr.flatMap { (layout: UnsafePointer<UCKeyboardLayout>) -> CGKeyCode? in
-                let types = unsafe UnsafeBufferPointer(start: layout.pointer(to: \.keyboardTypeList), count: Int(layout.pointee.keyboardTypeCount))
-                let found: UCKeyboardTypeHeader? = unsafe types.first { (header: UCKeyboardTypeHeader) -> Bool in header.keyboardTypeFirst <= keyboardType && keyboardType <= header.keyboardTypeLast }
-                let matched: UCKeyboardTypeHeader? = unsafe found ?? types.first
-                return matched.map { (header: UCKeyboardTypeHeader) -> CGKeyCode in
-                    unsafe UnsafeRawPointer(layout).loadUnaligned(fromByteOffset: Int(header.keyToCharTableIndexOffset), as: UCKeyToCharTableIndex.self).keyToCharTableSize
-                }
-            } ?? 0
         typealias Press = (held: Set<Modifier>, code: CGKeyCode, flags: CGEventFlags, state: UInt32)
         typealias Output = (text: String, dead: UInt32)
         typealias Row = (held: Set<Modifier>, character: Character, strokes: [Stroke])
-        var characters = [UniChar](repeating: 0, count: Int(UInt8.max))
         let translate = { (code: CGKeyCode, state: UInt32, dead: UInt32) -> Output? in
-            var next: UInt32 = dead
-            var length: Int = 0
-            let status: OSStatus = unsafe UCKeyTranslate(uchr, code, UInt16(kUCKeyActionDown), state, keyboardType, 0, &next, characters.count, &length, &characters)
-            return status == noErr ? (String(decoding: characters.prefix(length), as: UTF16.self), next) : nil
+            var output: Output?
+            guard native.translateKeyCode(code, modifierState: state, deadKeyState: dead, handler: { text, next in output = (text, next) }) else { return nil }
+            return output
         }
         let typing: [Set<Modifier>] = [[], [.shift], [.option], [.shift, .option]]
         let presses: [Press] = [[], [.command]].flatMap { (held: Set<Modifier>) -> [Press] in
             typing.flatMap { (set: Set<Modifier>) -> [Press] in
                 let flags = CGEventFlags(set.map(\.key.flag))
                 let state: UInt32 = held.union(set).reduce(UInt32.zero) { state, modifier in state | modifier.key.state }
-                return (0..<size).map { (code: CGKeyCode) -> Press in (held, code, flags, state) }
+                return (0..<native.keyTableSize).map { (code: CGKeyCode) -> Press in (held, code, flags, state) }
             }
         }
-        let translated: [(press: Press, output: Output)] = presses.compactMap { (press: Press) -> (press: Press, output: Output)? in
-            translate(press.code, press.state, 0).map { (output: Output) -> (press: Press, output: Output) in (press, output) }
-        }
-        let sharing: [Set<Modifier>: [Press]] = Dictionary(grouping: presses) { (press: Press) -> Set<Modifier> in press.held }
+        let translated: [(press: Press, output: Output)] = presses.compactMap { press in translate(press.code, press.state, 0).map { output in (press, output) } }
+        let sharing: [Set<Modifier>: [Press]] = Dictionary(grouping: presses, by: \.held)
         let rows: [Row] = translated.flatMap { (lead: Press, output: Output) -> [Row] in
             let follows: [(strokes: [Stroke], press: Press, output: Output?)] =
                 if output.text.isEmpty, output.dead != 0 {
-                    sharing[lead.held, default: []].map { (press: Press) -> (strokes: [Stroke], press: Press, output: Output?) in
-                        ([Stroke(code: lead.code, flags: lead.flags, text: "")], press, translate(press.code, press.state, output.dead))
-                    }
+                    sharing[lead.held, default: []].map { press in ([Stroke(code: lead.code, flags: lead.flags, text: "")], press, translate(press.code, press.state, output.dead)) }
                 } else {
                     [([], lead, output)]
                 }
-            return follows.compactMap { (strokes: [Stroke], press: Press, output: Output?) -> Row? in
+            return follows.compactMap { strokes, press, output in
                 guard let output, output.text.count == 1 else { return nil }
                 return (press.held, Character(output.text), strokes + [Stroke(code: press.code, flags: press.flags, text: output.text)])
             }
         }
-        let tables: [Set<Modifier>: [Character: [Stroke]]] = rows.reduce(into: [:]) { (built: inout [Set<Modifier>: [Character: [Stroke]]], row: Row) in
+        let tables: [Set<Modifier>: [Character: [Stroke]]] = rows.reduce(into: [:]) { built, row in
             let shortest: [Stroke] = built[row.held]?[row.character] ?? row.strokes
             built[row.held, default: [:]][row.character] = row.strokes.count < shortest.count ? row.strokes : shortest
         }
@@ -219,13 +202,12 @@ struct KeyboardLayout: Sendable {
     @MainActor
     static var symbolicHotKeys: Set<SIMD2<Int>> {
         get throws(ApplicationFailure) {
-            var listed: Unmanaged<CFArray>?
-            let status: OSStatus = unsafe CopySymbolicHotKeys(&listed)
+            var rows: [[String: Any]] = []
+            let status: OSStatus = copySymbolicHotKeys { rows = $0 }
             guard status == noErr else { throw ApplicationFailure(subject: "Symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
-            let rows: [[String: Any]] = unsafe listed?.takeRetainedValue() as? [[String: Any]] ?? []
-            let carbon: Int = Modifier.allCases.reduce(kEventKeyModifierFnMask) { (mask: Int, modifier: Modifier) -> Int in mask | Int(modifier.key.state) << 8 }
+            let carbon: Int = Modifier.allCases.reduce(kEventKeyModifierFnMask) { mask, modifier in mask | Int(modifier.key.state) << 8 }
             return Set(
-                rows.compactMap { (row: [String: Any]) -> SIMD2<Int>? in
+                rows.compactMap { row in
                     switch (row[kHISymbolicHotKeyEnabled as String] as? Bool, row[kHISymbolicHotKeyCode as String] as? Int, row[kHISymbolicHotKeyModifiers as String] as? Int) {
                         case (true?, let code?, let state?): SIMD2(code, state & carbon)
                         case (_, _, _): nil

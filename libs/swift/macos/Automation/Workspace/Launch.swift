@@ -109,11 +109,7 @@ extension NSWorkspace {
                 }
                 finishing.invalidate()
                 if creates, let requested = await watch.reveal() {
-                    let (shown, showing) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-                    let observation = instance.application.observe(\.isHidden, options: [.initial, .new]) { _, change in showing.yield(change.newValue == false) }
-                    let expired = AsyncTimerSequence(interval: clock.now.duration(to: ends), clock: clock).prefix(1).map { _ in false }
-                    let unhidden: Bool = await merge(shown.filter(\.self), expired).first { _ in true } ?? false
-                    observation.invalidate()
+                    let unhidden: Bool = await instance.application.wait(for: \.isHidden, equals: false, until: ends, clock: clock)
                     if !unhidden { output.yield(.failed(failure: ApplicationFailure(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused))) }
                 }
                 return (watch, settled)
@@ -184,5 +180,22 @@ extension NSWorkspace {
         }
         output.onTermination = { _ in launching.cancel() }
         return events
+    }
+}
+
+extension NSRunningApplication {
+    func wait<Value: Equatable & Sendable, C: Clock<Duration> & Sendable>(
+        for property: KeyPath<NSRunningApplication, Value>,
+        equals target: Value,
+        until deadline: C.Instant,
+        clock: C,
+    ) async -> Bool {
+        let (matched, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observation = observe(property, options: [.initial, .new]) { _, change in
+            if change.newValue == target { continuation.yield(true) }
+        }
+        defer { observation.invalidate() }
+        let expired = AsyncTimerSequence(interval: clock.now.duration(to: deadline), clock: clock).prefix(1).map { _ in false }
+        return await merge(matched, expired).first { _ in true } ?? false
     }
 }

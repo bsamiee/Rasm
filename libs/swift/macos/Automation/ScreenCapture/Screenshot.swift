@@ -1,4 +1,5 @@
 import AppKit
+import CAutomation
 import CasePathsCore
 import Concurrency
 package import CoreGraphics
@@ -18,33 +19,28 @@ let rendering = CIContext(options: [.workingColorSpace: NSNull()])
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package enum CaptureSource: Decodable, Hashable, Sendable {
+package enum CaptureSource: TaggedDecoding, Hashable, Sendable {
     case windows(numbers: [CGWindowID])
     case element(ref: Int)
     case region(frame: CGRect)
 
-    private enum CodingKeys: CodingKey {
-        case windows
-        case element
-        case region
+    package enum Tag: String {
+        case windows, element, region
     }
 
-    private enum Field: String, CodingKey {
-        case tag = "_tag"
+    private enum Field: CodingKey {
         case numbers, ref, frame
     }
 
     var ref: Int? { if case .element(let ref) = self { ref } else { nil } }
 
-    package init(from decoder: any Decoder) throws {
+    package init(tag: Tag, from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Field.self)
-        let tag: String = try fields.decode(String.self, forKey: .tag)
         self =
-            switch CodingKeys(stringValue: tag) {
-                case .windows: try .windows(numbers: fields.decode([CGWindowID].self, forKey: .numbers))
-                case .element: try .element(ref: fields.decode(Int.self, forKey: .ref))
-                case .region: try .region(frame: fields.decode(CGRect.self, forKey: .frame))
-                case nil: throw DecodingError.dataCorruptedError(forKey: .tag, in: fields, debugDescription: "\(tag) names no \(Self.self)")
+            switch tag {
+                case .windows: .windows(numbers: try fields.decode([CGWindowID].self, forKey: .numbers))
+                case .element: .element(ref: try fields.decode(Int.self, forKey: .ref))
+                case .region: .region(frame: try fields.decode(CGRect.self, forKey: .frame))
             }
     }
 }
@@ -96,6 +92,7 @@ struct Framing {
     enum Content {
         case composite(SCContentFilter, windows: [SCWindow], displays: [SCDisplay])
         case displays([(filter: SCContentFilter, frame: CGRect)], windows: [SCWindow])
+        case region(scale: Float)
         case backingStore(InstanceState.Window)
     }
 
@@ -106,6 +103,7 @@ struct Framing {
     var windows: [CGWindowID] {
         switch content {
             case .composite(_, let windows, _), .displays(_, let windows): windows.map(\.windowID)
+            case .region: []
             case .backingStore(let row): [row.number]
         }
     }
@@ -123,9 +121,25 @@ struct Framing {
         let subject = "capture of \(self.subject)"
         let parts: [(filter: SCContentFilter, frame: CGRect)]
         switch content {
+            case .region(let density):
+                let size: (width: Int, height: Int) = fit(at: CGFloat(density), longestSide: longestSide)
+                let configuration = SCScreenshotConfiguration()
+                configuration.showsCursor = false
+                configuration.width = size.width
+                configuration.height = size.height
+                return try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> CGImage in
+                    let output: SCScreenshotOutput
+                    do { output = try await SCScreenshotManager.captureScreenshot(rect: frame, configuration: configuration) } catch is CancellationError {
+                        throw ApplicationFailure(subject: subject, reason: .cancelled)
+                    } catch {
+                        throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
+                    }
+                    guard let image = output.sdrImage else { throw ApplicationFailure(subject: subject, reason: .noImage) }
+                    return image
+                }
             case .composite(let filter, let windows, let displays) where filter.style == .window && !displays.isEmpty:
-                let shown: [SCDisplay] = displays.filter { (display: SCDisplay) -> Bool in display.frame.intersects(frame) }
-                let regions: [(filter: SCContentFilter, frame: CGRect)] = shown.map { (display: SCDisplay) -> (filter: SCContentFilter, frame: CGRect) in
+                let shown: [SCDisplay] = displays.filter { display in display.frame.intersects(frame) }
+                let regions: [(filter: SCContentFilter, frame: CGRect)] = shown.map { display in
                     (SCContentFilter(display: display, including: windows), frame.intersection(display.frame))
                 }
                 do throws(ApplicationFailure) {
@@ -173,20 +187,20 @@ struct Framing {
             configuration.width = Int((part.width * across).rounded())
             configuration.height = Int((part.height * down).rounded())
             configuration.sourceRect = part.offsetBy(dx: -filter.contentRect.minX, dy: -filter.contentRect.minY)
-            let image: CGImage = try await Task.withTimeout(
-                messagingTimeout * 2,
-                expired: ApplicationFailure(subject: subject, reason: .unanswered),
-                cancelled: ApplicationFailure(subject: subject, reason: .cancelled),
-            ) { (answer: @escaping @Sendable (Result<CGImage, ApplicationFailure>) -> Void) in
-                SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration) { (output: SCScreenshotOutput?, error: (any Error)?) in
-                    let reason: ApplicationFailure.Reason = error.map { error in .foundation(error as NSError) } ?? .noImage
-                    answer(output?.sdrImage.map(Result.success) ?? .failure(ApplicationFailure(subject: subject, reason: reason)))
+            let image: CGImage = try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> CGImage in
+                let output: SCScreenshotOutput
+                do { output = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration) } catch is CancellationError {
+                    throw ApplicationFailure(subject: subject, reason: .cancelled)
+                } catch {
+                    throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
                 }
+                guard let image = output.sdrImage else { throw ApplicationFailure(subject: subject, reason: .noImage) }
+                return image
             }
             shots.append((image, part))
         }
         if let only = shots.first, shots.count == 1, only.frame == frame { return only.image }
-        let placed: CIImage = shots.reduce(CIImage.empty()) { (joint: CIImage, shot: (image: CGImage, frame: CGRect)) -> CIImage in
+        let placed: CIImage = shots.reduce(CIImage.empty()) { joint, shot in
             let offset = CGAffineTransform(translationX: (shot.frame.minX - frame.minX) * across, y: (frame.maxY - shot.frame.maxY) * down)
             return CIImage(cgImage: shot.image).transformed(by: offset).composited(over: joint)
         }
@@ -249,10 +263,8 @@ extension CGImage {
             let line = CTLineCreateWithAttributedString(
                 NSAttributedString(string: mark.label, attributes: [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
             )
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            let advance = CGFloat(unsafe CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-            let size = CGSize(width: advance + ascent / 2, height: ascent + descent)
+            let metrics = typographicBounds(of: line)
+            let size = CGSize(width: CGFloat(metrics.advance) + metrics.ascent / 2, height: metrics.ascent + metrics.descent)
             let beside: [CGRect] = [
                 CGRect(origin: CGPoint(x: mark.frame.minX, y: mark.frame.minY - size.height), size: size),
                 CGRect(origin: CGPoint(x: mark.frame.minX, y: mark.frame.maxY), size: size),
@@ -261,15 +273,15 @@ extension CGImage {
             ]
             let corner = CGPoint(x: min(max(mark.frame.minX, area.minX), area.maxX - size.width), y: min(max(mark.frame.minY, area.minY), area.maxY - size.height))
             let label: CGRect =
-                beside.first { (spot: CGRect) -> Bool in
-                    area.contains(spot) && placed.allSatisfy { (held: CGRect) -> Bool in !spot.intersects(held) }
-                        && frames.allSatisfy { (other: CGRect) -> Bool in other.contains(mark.frame) || !spot.intersects(other) }
+                beside.first { spot in
+                    area.contains(spot) && placed.allSatisfy { held in !spot.intersects(held) }
+                        && frames.allSatisfy { other in other.contains(mark.frame) || !spot.intersects(other) }
                 } ?? CGRect(origin: corner, size: size)
             placed.append(label)
             context.setFillColor(NSColor.systemRed.cgColor)
             context.fill(label)
             context.setFillColor(NSColor.white.cgColor)
-            context.textPosition = CGPoint(x: label.minX + ascent / 4, y: label.minY + ascent)
+            context.textPosition = CGPoint(x: label.minX + metrics.ascent / 4, y: label.minY + metrics.ascent)
             CTLineDraw(line, context)
         }
         guard let marked = context.makeImage() else { throw ApplicationFailure(subject: subject, reason: .noImage) }
@@ -277,6 +289,27 @@ extension CGImage {
     }
 
     func drew(after first: CGImage, _ second: CGImage) -> Bool {
+        guard first.width == width, first.height == height, second.width == width, second.height == height else { return true }
+        if first.bytesPerRow == bytesPerRow, second.bytesPerRow == bytesPerRow,
+            first.bitsPerPixel == bitsPerPixel, second.bitsPerPixel == bitsPerPixel,
+            first.bitmapInfo == bitmapInfo, second.bitmapInfo == bitmapInfo,
+            let d0 = first.dataProvider?.data as Data?, let d1 = second.dataProvider?.data as Data?, let d2 = dataProvider?.data as Data?,
+            d0.count == d2.count, d1.count == d2.count
+        {
+            let (s0, s1, s2) = (d0.bytes, d1.bytes, d2.bytes)
+            let rowLength = width * (bitsPerPixel / 8)
+            for row in 0..<height {
+                let offset = row * bytesPerRow
+                for column in 0..<rowLength {
+                    let index = offset + column
+                    let b1 = s1.load(fromByteOffset: index, as: UInt8.self)
+                    if s0.load(fromByteOffset: index, as: UInt8.self) == b1 && b1 != s2.load(fromByteOffset: index, as: UInt8.self) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
         let bitmaps: [[UInt8]] = [first, second, self].map { image -> [UInt8] in
             var bytes: [UInt8] = Array(repeating: 0, count: image.width * image.height * 4)
             unsafe rendering.render(
@@ -289,11 +322,9 @@ extension CGImage {
             )
             return bytes
         }
-        let earlier: [UInt8] = bitmaps[0]
-        let later: [UInt8] = bitmaps[1]
-        let after: [UInt8] = bitmaps[2]
+        let (earlier, later, after) = (bitmaps[0], bitmaps[1], bitmaps[2])
         guard earlier.count == after.count, later.count == after.count else { return true }
-        return after.indices.contains { (index: Int) -> Bool in earlier[index] == later[index] && later[index] != after[index] }
+        return after.indices.contains { index in earlier[index] == later[index] && later[index] != after[index] }
     }
 }
 
@@ -311,14 +342,11 @@ extension InstanceObserver {
     nonisolated func shareable() async throws(ApplicationFailure) -> SCShareableContent {
         let subject = "listing of windows by ScreenCaptureKit"
         await NSApplication.loadApplication()
-        return try await Task.withTimeout(
-            messagingTimeout * 2,
-            expired: ApplicationFailure(subject: subject, reason: .unanswered),
-            cancelled: ApplicationFailure(subject: subject, reason: .cancelled),
-        ) { (answer: @escaping @Sendable (Result<SCShareableContent, ApplicationFailure>) -> Void) in
-            SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { (content: SCShareableContent?, error: (any Error)?) in
-                let reason: ApplicationFailure.Reason = error.map { error in .foundation(error as NSError) } ?? .unanswered
-                answer(content.map(Result.success) ?? .failure(ApplicationFailure(subject: subject, reason: reason)))
+        return try await Task.withTimeout(messagingTimeout * 2, expired: ApplicationFailure(subject: subject, reason: .unanswered)) { () async throws(ApplicationFailure) -> SCShareableContent in
+            do { return try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) } catch is CancellationError {
+                throw ApplicationFailure(subject: subject, reason: .cancelled)
+            } catch {
+                throw ApplicationFailure(subject: subject, reason: .foundation(error as NSError))
             }
         }
     }
@@ -331,14 +359,14 @@ extension InstanceObserver {
 
     nonisolated func frame(_ source: CaptureSource, showing menus: [Container]) async throws(ApplicationFailure) -> [Result<Framing, ApplicationFailure>] {
         let process: pid_t = instance.process.pid
-        let rows: [CGWindowID: InstanceState.Window] = Dictionary(InstanceState.Window.all(.optionAll, of: process).map { row in (row.number, row) }) { first, _ in first }
+        let rows: [CGWindowID: InstanceState.Window] = Dictionary(InstanceState.Window.all(.optionAll, of: process, options: [.spaces]).map { row in (row.number, row) }) { first, _ in first }
         let closed = ApplicationFailure(subject: "the window to capture", reason: .absent)
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), ApplicationFailure>] =
             switch (source, menus.isEmpty) {
                 case (.windows(let numbers), _): numbers.map { number in rows[number].map { row in .success((row: row, crop: nil, subject: "\(row)")) } ?? .failure(closed) }
                 case (.element(let ref), true):
-                    [try await frame(of: ref)].map { (element: (window: CGWindowID?, frame: CGRect)) -> Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), ApplicationFailure> in
-                        let row: InstanceState.Window? = element.window.flatMap { (number: CGWindowID) -> InstanceState.Window? in rows[number] }
+                    [try await frame(of: ref)].map { element in
+                        let row: InstanceState.Window? = element.window.flatMap { number in rows[number] }
                         return switch (element.window, row) {
                             case (_, .some(let row)): .success((row: row, crop: element.frame, subject: "the element of \(row)"))
                             case (.none, _): .success((row: nil, crop: element.frame, subject: "the element at \(SIMD2(element.frame.minX, element.frame.minY).coordinates)"))
@@ -354,7 +382,7 @@ extension InstanceObserver {
                 case (.region(let frame), _): [.success((row: nil, crop: frame, subject: "the region at \(SIMD2(frame.minX, frame.minY).coordinates)"))]
             }
         let parents: [CGWindowID: CGWindowID] = rows.compactMapValues(\.parent)
-        let listed: Result<(windows: [SCWindow], displays: [SCDisplay]), ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> (windows: [SCWindow], displays: [SCDisplay]) in
+        let listed: Result<(windows: [SCWindow], displays: [SCDisplay]), ApplicationFailure> = await Result { () async throws(ApplicationFailure) in
             guard targets.contains(where: { target in target.map { held in held.row?.onScreen ?? true } == .success(true) }) else { return ([], []) }
             let content: SCShareableContent = try await shareable()
             return (content.windows.filter { window in window.owningApplication?.processID == process }, content.displays)
@@ -367,35 +395,31 @@ extension InstanceObserver {
                 let shown: (windows: [SCWindow], displays: [SCDisplay]) = try row?.onScreen == false ? ([], []) : listed.get()
                 let named: SCWindow? = row.flatMap { row in shown.windows.first { window in window.windowID == row.number } }
                 let floor: Int = named?.windowLayer ?? .min
-                let joined: [SCWindow] = shown.windows.filter { (window: SCWindow) -> Bool in
-                    let descends: Bool = sequence(first: window.windowID) { (number: CGWindowID) -> CGWindowID? in parents[number] }.dropFirst().prefix(parents.count).contains { number in
-                        number == row?.number
-                    }
+                let joined: [SCWindow] = shown.windows.filter { window in
+                    let descends: Bool = sequence(first: window.windowID) { number in parents[number] }.dropFirst().prefix(parents.count).contains { number in number == row?.number }
                     return descends || (window.windowLayer > floor && crop?.intersects(window.frame) == true)
                 }
                 let windows: [SCWindow] = row == nil ? joined : named.map { named in [named] + joined } ?? []
                 let area: CGRect = crop == nil ? joined.map(\.frame).reduce(bounds) { area, next in area.union(next) } : bounds
                 let displays: [SCDisplay] = shown.displays.filter { display in display.frame.intersects(area) }
+                if windows.isEmpty, row == nil {
+                    let visible: CGRect = displays.map { area.intersection($0.frame) }.filter { !$0.isEmpty }.reduce(CGRect.null) { $0.union($1) }
+                    guard !visible.isEmpty else { throw ApplicationFailure(subject: "capture of \(subject)", reason: .noDisplay) }
+                    let density: Float = displays.map { display in SCContentFilter(display: display, excludingWindows: []).pointPixelScale }.max() ?? 1
+                    return Framing(content: .region(scale: density), frame: visible, subject: subject)
+                }
                 let filters: [SCContentFilter] =
                     switch (windows.first, row) {
                         case (.some(let only), _) where windows.count == 1: [SCContentFilter(desktopIndependentWindow: only)]
                         case (.some, _): displays.map { display in SCContentFilter(display: display, including: windows) }
-                        case (.none, .none): displays.map { display in SCContentFilter(display: display, excludingWindows: []) }
-                        case (.none, .some): []
+                        case (.none, _): []
                     }
-                let framed: [(filter: SCContentFilter, frame: CGRect)] = filters.map { (filter: SCContentFilter) -> (filter: SCContentFilter, frame: CGRect) in
-                    (filter, area.intersection(filter.contentRect))
-                }
-                let parts: [(filter: SCContentFilter, frame: CGRect)] = framed.filter { (part: (filter: SCContentFilter, frame: CGRect)) -> Bool in !part.frame.isEmpty }
+                let parts: [(filter: SCContentFilter, frame: CGRect)] = filters.map { filter in (filter, area.intersection(filter.contentRect)) }.filter { !$0.frame.isEmpty }
                 return switch (parts.first, row) {
                     case (.some(let part), _) where parts.count == 1:
                         Framing(content: .composite(part.filter, windows: windows, displays: displays), frame: part.frame, subject: subject)
                     case (.some, _):
-                        Framing(
-                            content: .displays(parts, windows: windows),
-                            frame: parts.reduce(CGRect.null) { (joint: CGRect, part: (filter: SCContentFilter, frame: CGRect)) -> CGRect in joint.union(part.frame) },
-                            subject: subject,
-                        )
+                        Framing(content: .displays(parts, windows: windows), frame: parts.reduce(CGRect.null) { joint, part in joint.union(part.frame) }, subject: subject)
                     case (.none, .some(let row)) where row.shared: Framing(content: .backingStore(row), frame: bounds, subject: subject)
                     case (.none, .some(let row)): throw ApplicationFailure(subject: "\(row)", reason: .closedToCapture)
                     case (.none, .none): throw ApplicationFailure(subject: "capture of \(subject)", reason: .noDisplay)
@@ -433,6 +457,6 @@ extension InstanceObserver {
                 )
             }
         }
-        return shots + [restored].compactMap { (failure: ApplicationFailure?) -> Result<Screenshot, ApplicationFailure>? in failure.map(Result.failure) }
+        return shots + [restored].compactMap { failure in failure.map(Result.failure) }
     }
 }

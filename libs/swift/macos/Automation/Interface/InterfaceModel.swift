@@ -1,11 +1,13 @@
 package import AppKit
 @unsafe @preconcurrency import ApplicationServices
+import CAutomation
 import CasePathsCore
 import CoreGraphics
 import Foundation
 import OrderedCollections
 import RegexBuilder
 import SPI
+import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -100,7 +102,7 @@ struct Control: Encodable, Equatable, Sendable {
             .menuBarItem: .item, .menuItem: .item, .checkBox: .toggle, .radioButton: .toggle, .disclosureTriangle: .toggle, .textField: .text, .textArea: .text, .popUpButton: .choice,
             .comboBox: .choice, .radioGroup: .choice, .tabGroup: .choice, .table: .multi, .outline: .multi, .list: .multi, .browser: .multi, .grid: .multi, .row: .row, .slider: .number,
             .incrementor: .number, .valueIndicator: .number, .levelIndicator: .number, .progressIndicator: .number, .busyIndicator: .number, .relevanceIndicator: .number,
-            .splitter: .number, .colorWell: .color, NSAccessibility.Role(rawValue: kAXDateFieldRole): .date, NSAccessibility.Role(rawValue: kAXTimeFieldRole): .date,
+            .splitter: .number, .colorWell: .color, .dateField: .date, .timeField: .date,
             .dateTimeAreaRole: .date, .menuButton: .action,
         ]
 
@@ -291,8 +293,8 @@ struct Container: Encodable, Equatable, Sendable {
         ]
 
         private static let subroles: [NSAccessibility.Subrole: Self] = [
-            .dialog: .dialog, .systemDialog: .dialog, NSAccessibility.Subrole(rawValue: kAXApplicationDialogSubrole): .dialog,
-            NSAccessibility.Subrole(rawValue: kAXApplicationAlertDialogSubrole): .dialog, .floatingWindow: .panel, .systemFloatingWindow: .panel,
+            .dialog: .dialog, .systemDialog: .dialog, .applicationDialog: .dialog,
+            .applicationAlertDialog: .dialog, .floatingWindow: .panel, .systemFloatingWindow: .panel,
         ]
 
         init?(_ element: Element, root: Bool, in hierarchy: Hierarchy) {
@@ -520,7 +522,7 @@ extension Element {
     fileprivate func identify(by label: Control.Label?, redacting withheld: [(name: String, url: URL)]) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
         let document: Locator.Step.Key? = text(.document).flatMap(URL.init(string:)).map(Locator.Step.Key.document(at:))
         let keys: [Locator.Step.Key?] = [
-            (text(.identifier) ?? text(NSAccessibility.Attribute(rawValue: kAXDOMIdentifierAttribute))).map(Locator.Step.Key.identifier),
+            (text(.identifier) ?? text(.domIdentifier)).map(Locator.Step.Key.identifier),
             document,
             document == nil ? label.flatMap { label in .label(folding: label.text) } : nil,
         ]
@@ -639,12 +641,7 @@ extension InterfaceModel {
             return (element, kind, chain.dropFirst(named == nil ? 0 : 1).compactMap { scope in placed[scope] }.reduce(named ?? Locator(steps: [])) { locator, step in locator.appending(step) })
         }
         let locators: [Int: Locator] = Dictionary(uniqueKeysWithValues: scopes.map { scope in (scope.element.id, scope.locator) })
-        let unit = Regex {
-            ZeroOrMore(.whitespace)
-            FloatingPointFormatStyle<Double>(locale: locale)
-            ZeroOrMore(.whitespace)
-            CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
-        }
+        let unit = Self.unitRegex(for: locale)
         let measured: Set<Int> = Set(hierarchy.elements.compactMap { element in element.text(.value)?.prefixMatch(of: unit).map { _ in element.id } })
         let titles: Set<Int> = Set(hierarchy.elements.compactMap { element in element.facts[.titleUIElement]?.element.flatMap { title in title == parents[element.id] ? nil : title } })
         let truncated: Set<Int> = Set(hierarchy.truncated)
@@ -820,7 +817,7 @@ extension InterfaceModel {
                     return stated ? Control.TextRange(location: range.location, length: range.length) : nil
                 }
             }
-            let rowCount: Int? = element.facts[NSAccessibility.Attribute(rawValue: kAXARIARowCountAttribute)]?.integer.flatMap { (count: Int) -> Int? in count >= 0 ? count : nil }
+            let rowCount: Int? = element.facts[.ariaRowCount]?.integer.flatMap { (count: Int) -> Int? in count >= 0 ? count : nil }
             let options: [Control.Option] = zip(listed, optionRefs).compactMap { option, ref in
                 option.optionText.map { text in Control.Option(label: text, ref: ref, help: option.text(.help)) }
             }
@@ -853,13 +850,13 @@ extension InterfaceModel {
                 minimum: element.facts[.minValue]?.number,
                 maximum: element.facts[.maxValue]?.number,
                 step: element.facts[.valueIncrement]?.number,
-                wraps: element.flag(NSAccessibility.Attribute(rawValue: kAXValueWrapsAttribute)),
+                wraps: element.flag(.valueWraps),
             )
-            let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: element.facts[NSAccessibility.Attribute(rawValue: kAXMenuItemCmdModifiersAttribute)]?.integer ?? 0))
+            let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: element.facts[.menuItemCmdModifiers]?.integer ?? 0))
             let key: Key? =
-                element.facts[NSAccessibility.Attribute(rawValue: kAXMenuItemCmdGlyphAttribute)]?.integer.flatMap(Key.Special.init(glyph:)).map(Key.special)
-                ?? element.facts[NSAccessibility.Attribute(rawValue: kAXMenuItemCmdVirtualKeyAttribute)]?.integer.flatMap { code in CGKeyCode(exactly: code) }.map(Key.code)
-                ?? element.text(NSAccessibility.Attribute(rawValue: kAXMenuItemCmdCharAttribute)).flatMap(\.first).map(Key.character)
+                element.facts[.menuItemCmdGlyph]?.integer.flatMap(Key.Special.init(glyph:)).map(Key.special)
+                ?? element.facts[.menuItemCmdVirtualKey]?.integer.flatMap { code in CGKeyCode(exactly: code) }.map(Key.code)
+                ?? element.text(.menuItemCmdChar).flatMap(\.first).map(Key.character)
             let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + masks.filter { pair in mask.contains(pair.mask) }.map(\.modifier)
             let frames: [CGRect] = (set ?? [element]).compactMap { (shown: Element) -> CGRect? in
                 let ancestors: [Int] = Array(Swift.sequence(first: shown.id) { (id: Int) -> Int? in parents[id] }.dropFirst().prefix(held.count))
@@ -868,7 +865,7 @@ extension InterfaceModel {
                 return visible.flatMap { (frame: CGRect) -> CGRect? in frame.isEmpty ? nil : frame }
             }
             let inputs: [String] = element.inputLabels.filter { text in text != label?.text }
-            let primary: Int? = element.facts[NSAccessibility.Attribute(rawValue: kAXMenuItemPrimaryUIElementAttribute)]?.element.flatMap { (item: Int) -> Int? in
+            let primary: Int? = element.facts[.menuItemPrimaryUIElement]?.element.flatMap { (item: Int) -> Int? in
                 item == element.id ? nil : refs[item]
             }
             let control = Control(
@@ -892,7 +889,7 @@ extension InterfaceModel {
                 positional: locator.positional,
                 options: options.isEmpty ? nil : options,
                 range: range.minimum == nil && range.maximum == nil && range.step == nil && range.wraps == nil ? nil : range,
-                mark: kind == .item ? element.text(NSAccessibility.Attribute(rawValue: kAXMenuItemMarkCharAttribute)) : nil,
+                mark: kind == .item ? element.text(.menuItemMarkChar) : nil,
                 shortcut: kind == .item ? key.map { key in Control.Shortcut(key: key, modifiers: modifiers) } : nil,
                 keyEquivalent: element.recognized?.keyEquivalentTranscript,
                 opens: opens,
@@ -914,9 +911,9 @@ extension InterfaceModel {
                 numberOfCharacters: element.facts[.numberOfCharacters]?.integer,
                 insertionPointLineNumber: element.facts[.insertionPointLineNumber]?.integer.flatMap { line in line == NSNotFound ? nil : line },
                 runs: hierarchy.runs[element.id],
-                invalid: element.text(NSAccessibility.Attribute(rawValue: kAXInvalidAttribute)).flatMap(Control.Invalid.init(rawValue:)),
+                invalid: element.text(.invalid).flatMap(Control.Invalid.init(rawValue:)),
                 required: element.flag(.required),
-                current: element.text(NSAccessibility.Attribute(rawValue: kAXARIACurrentAttribute)).flatMap(Control.Current.init(rawValue:)),
+                current: element.text(.ariaCurrent).flatMap(Control.Current.init(rawValue:)),
             )
             return (
                 owner: owner, control: control,
@@ -961,8 +958,8 @@ extension InterfaceModel {
                 document: element.text(.document).flatMap(URL.init(string:)),
                 edited: edited,
                 fullScreen: element.flag(.fullScreen),
-                loaded: element.flag(NSAccessibility.Attribute(rawValue: kAXLoadedAttribute)),
-                loadingProgress: element.facts[NSAccessibility.Attribute(rawValue: kAXLoadingProgressAttribute)]?.number,
+                loaded: element.flag(.loaded),
+                loadingProgress: element.facts[.loadingProgress]?.number,
                 window: window,
                 frame: frame,
                 layer: row?.layer,
@@ -997,5 +994,21 @@ extension InterfaceModel {
                 }
             ) { first, _ in first },
         )
+    }
+
+    private static let unitRegexCache: Mutex<[String: Regex<Substring>]> = Mutex([:])
+
+    private static func unitRegex(for locale: Locale) -> Regex<Substring> {
+        unitRegexCache.withLock { cache in
+            if let existing = cache[locale.identifier] { return existing }
+            let built = Regex {
+                ZeroOrMore(.whitespace)
+                FloatingPointFormatStyle<Double>(locale: locale)
+                ZeroOrMore(.whitespace)
+                CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
+            }
+            cache[locale.identifier] = built
+            return built
+        }
     }
 }

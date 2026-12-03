@@ -60,11 +60,17 @@ package struct Pasteboard: Encodable, Sendable {
 extension Pasteboard {
     private static let reads: Mutex<[NSPasteboard.Name: (server: ProcessInstance, reading: Bool, read: Pasteboard)]> = Mutex([:])
     private static let writes: Mutex<[NSPasteboard.Name: (server: ProcessInstance, changeCount: Int)]> = Mutex([:])
+    private static let cachedServer: Mutex<ProcessInstance?> = Mutex(nil)
 
     static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))]) }
 
     private static func server(of name: NSPasteboard.Name) throws(ApplicationFailure) -> ProcessInstance? {
-        do throws(Errno) { return try ProcessInstance.all { executable in executable == FilePath(kPasteboardServerPath) }.first } catch {
+        if let kept = cachedServer.withLock({ $0 }), !kept.hasExited { return kept }
+        do throws(Errno) {
+            let found = try ProcessInstance.all { executable in executable == FilePath(kPasteboardServerPath) }.first
+            cachedServer.withLock { $0 = found }
+            return found
+        } catch {
             throw ApplicationFailure(subject: "pasteboard server of \(name.rawValue)", reason: .system(error))
         }
     }
@@ -85,7 +91,7 @@ extension Pasteboard {
         let own: Bool = written.map { (write: (server: ProcessInstance, changeCount: Int)) -> Bool in !write.server.hasExited && write.changeCount == current } ?? false
         let selected = { () throws(ApplicationFailure) -> String? in
             do throws(ApplicationFailure) {
-                return try AXUIElementCreateApplication(process).elements(.focusedUIElement).first?.element().element.text(.selectedText)
+                return try AXUIElementCreateApplication(process).elements(.focusedUIElement).first?.fact(.selectedText)?.text
             } catch  where error.reason.is(\.notOpen) {
                 return nil
             }

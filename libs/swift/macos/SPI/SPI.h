@@ -115,17 +115,17 @@ typedef struct {
 #define kCGSessionScreenIsLockedKey CFSTR("CGSSessionScreenIsLocked")
 #define kScreenIsLockedNotification CFSTR("com.apple.screenIsLocked")
 #define kScreenIsUnlockedNotification CFSTR("com.apple.screenIsUnlocked")
-#define kAXSelectTextWithCriteriaParameterizedAttribute CFSTR("AXSelectTextWithCriteria")
 #define kAXSelectTextActivity CFSTR("AXSelectTextActivity")
 #define kAXSelectTextActivityFindAndReplace CFSTR("AXSelectTextActivityFindAndReplace")
 #define kAXSelectTextReplacementString CFSTR("AXSelectTextReplacementString")
 #define kAXSelectTextSearchStrings CFSTR("AXSelectTextSearchStrings")
-#define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
 #define kNSApplicationProcessSerialNumberHighKey CFSTR("NSApplicationProcessSerialNumberHigh")
 #define kNSApplicationProcessSerialNumberLowKey CFSTR("NSApplicationProcessSerialNumberLow")
 #define kPasteboardServerPath "/usr/libexec/pboard"
 
 extern const CFStringRef _kLSPermittedFrontASNsArrayKey CF_SWIFT_NAME(permittedFrontKey);
+static const NSAccessibilityAttributeName kSPIAXManualAccessibilityAttribute NS_SWIFT_NAME(manualAccessibility) = @"AXManualAccessibility";
+static const NSAccessibilityParameterizedAttributeName kSPIAXSelectTextWithCriteriaParameterizedAttribute NS_SWIFT_NAME(selectTextWithCriteria) = @"AXSelectTextWithCriteria";
 APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityContentSizeAttribute NS_SWIFT_NAME(contentSize);
 APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityFullScreenAttribute NS_SWIFT_NAME(fullScreen);
 APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityPreferredLanguageAttribute NS_SWIFT_NAME(preferredLanguage);
@@ -134,7 +134,7 @@ APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityUserInputLabelsA
 APPKIT_EXTERN const NSAccessibilitySubrole NSAccessibilitySegmentSubrole NS_SWIFT_NAME(segment);
 APPKIT_EXTERN const NSAccessibilityNotificationName NSAccessibilityRemoteApplicationElementsAddedNotification NS_SWIFT_NAME(remoteApplicationElementsAdded);
 APPKIT_EXTERN const NSAccessibilityNotificationName NSAccessibilityRemoteApplicationElementsRemovedNotification NS_SWIFT_NAME(remoteApplicationElementsRemoved);
-APPKIT_EXTERN NSString* const NSAccessibilityRemoteApplicationElementsKey NS_SWIFT_NAME(remoteApplicationElementsKey);
+APPKIT_EXTERN NSAccessibilityNotificationUserInfoKey const NSAccessibilityRemoteApplicationElementsKey NS_SWIFT_NAME(remoteApplicationElements);
 APPKIT_EXTERN NSString* const NSAccessibilitySectionDescriptionKey NS_SWIFT_NAME(sectionDescriptionKey);
 APPKIT_EXTERN NSString* const NSAccessibilitySectionObjectKey NS_SWIFT_NAME(sectionObjectKey);
 static const CGEventType kCGSEventAppKitDefined CF_SWIFT_NAME(appKitDefinedEventType) = (CGEventType)NX_KITDEFINED;
@@ -143,20 +143,6 @@ static const CGEventField kCGSEventCompoundSubtype CF_SWIFT_NAME(compoundSubtype
 static const AXMenuItemModifiers kAXMenuItemModifierFunction CF_SWIFT_NAME(functionModifier) = (AXMenuItemModifiers)(1U << 4);
 static const int kLSDefaultSessionID CF_SWIFT_NAME(defaultSession) = -2;
 static const AEEventID kASGetScriptingDefinitionEvent CF_SWIFT_NAME(getScriptingDefinitionEvent) = 'gsdf';
-static const uint32_t kSLSWindowCreatedNotification CF_SWIFT_NAME(windowCreatedNotification) = 811;
-static const uint32_t kSLSWindowDestroyedNotification CF_SWIFT_NAME(windowDestroyedNotification) = 804;
-static const uint32_t kSLSWindowMovedNotification CF_SWIFT_NAME(windowMovedNotification) = 806;
-static const uint32_t kSLSWindowResizedNotification CF_SWIFT_NAME(windowResizedNotification) = 807;
-static const uint32_t kSLSWindowReorderedNotification CF_SWIFT_NAME(windowReorderedNotification) = 808;
-static const uint32_t kSLSWindowShownNotification CF_SWIFT_NAME(windowShownNotification) = 815;
-static const uint32_t kSLSWindowHiddenNotification CF_SWIFT_NAME(windowHiddenNotification) = 816;
-static const uint32_t kSLSWindowAddedToSpaceNotification CF_SWIFT_NAME(windowAddedToSpaceNotification) = 1325;
-static const uint32_t kSLSWindowRemovedFromSpaceNotification CF_SWIFT_NAME(windowRemovedFromSpaceNotification) = 1326;
-static const uint32_t kSLSActiveSpaceChangedNotification CF_SWIFT_NAME(activeSpaceChangedNotification) = 1401;
-static const uint32_t kSLSApplicationUnresponsiveNotification CF_SWIFT_NAME(applicationUnresponsiveNotification) = 750;
-static const uint32_t kSLSApplicationResponsiveNotification CF_SWIFT_NAME(applicationResponsiveNotification) = 751;
-static const uint32_t kSLSSecureInputEnabledNotification CF_SWIFT_NAME(secureInputEnabledNotification) = 752;
-static const uint32_t kSLSSecureInputDisabledNotification CF_SWIFT_NAME(secureInputDisabledNotification) = 753;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -177,13 +163,13 @@ int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t _Nullable* _Nonnull 
 
 // --- [PROCESSES]
 
-bool CPSFindProcessByPID(pid_t process, ProcessSerialNumber* serial) CF_SWIFT_NAME(findProcess(_:_:));
-CGError CPSGetFrontProcess(ProcessSerialNumber* serial) CF_SWIFT_NAME(frontSerial(_:));
-CGError CPSGetKeyFocusProcess(ProcessSerialNumber* serial, uint8_t* flag) CF_SWIFT_NAME(keyFocusSerial(_:_:));
-CGError SLPSAddToPermittedFrontPSNList(const ProcessSerialNumber* serial) CF_SWIFT_NAME(addToPermittedFrontList(_:));
-CGError SLPSRemoveFromPermittedFrontPSNList(const ProcessSerialNumber* serial) CF_SWIFT_NAME(removeFromPermittedFrontList(_:));
+bool CPSFindProcessByPID(pid_t process, ProcessSerialNumber* serial) CF_SWIFT_UNAVAILABLE("Use findProcessSerial(pid:)");
+CGError CPSGetFrontProcess(ProcessSerialNumber* serial) CF_SWIFT_UNAVAILABLE("Use frontProcessSerial()");
+CGError CPSGetKeyFocusProcess(ProcessSerialNumber* serial, uint8_t* flag) CF_SWIFT_UNAVAILABLE("Use keyFocusProcessSerial()");
+CGError SLPSAddToPermittedFrontPSNList(const ProcessSerialNumber* serial) CF_SWIFT_UNAVAILABLE("Use addPermittedFront(_:)");
+CGError SLPSRemoveFromPermittedFrontPSNList(const ProcessSerialNumber* serial) CF_SWIFT_UNAVAILABLE("Use removePermittedFront(_:)");
 CFTypeRef _Nullable _LSCopyMetaApplicationInformationItem(int session, CFStringRef key) CF_RETURNS_RETAINED CF_SWIFT_NAME(metaInformation(_:_:));
-AXError _AXUIElementGetActualPid(AXUIElementRef element, pid_t* process) CF_SWIFT_NAME(actualProcess(_:_:));
+AXError _AXUIElementGetActualPid(AXUIElementRef element, pid_t* process) CF_SWIFT_UNAVAILABLE("Use actualPID(of:)");
 
 static inline SPIProcessSerialResult SPIFindProcessByPID(pid_t process) CF_SWIFT_NAME(findProcessSerial(pid:)) {
     ProcessSerialNumber serial = {0, 0};
@@ -221,10 +207,10 @@ static inline SPIAXPIDResult SPIActualPID(AXUIElementRef element) CF_SWIFT_NAME(
 // --- [CONNECTIONS]
 
 int CGSMainConnectionID(void) CF_SWIFT_NAME(mainConnection());
-CGError CGSGetConnectionIDForPSN(int connection, const ProcessSerialNumber* serial, int* owner) CF_SWIFT_NAME(connectionOfSerial(_:_:_:));
-CGError CGSConnectionGetPID(int connection, pid_t* process) CF_SWIFT_NAME(processOfConnection(_:_:));
-CGError SLSConnectionGetPIDAndVersion(int connection, pid_t* process, uint32_t* version) CF_SWIFT_NAME(processAndVersionOfConnection(_:_:_:));
-CGError SLSNewConnection(int zero, int* connection) CF_SWIFT_NAME(newConnection(_:_:));
+CGError CGSGetConnectionIDForPSN(int connection, const ProcessSerialNumber* serial, int* owner) CF_SWIFT_UNAVAILABLE("Use connection(on:for:)");
+CGError CGSConnectionGetPID(int connection, pid_t* process) CF_SWIFT_UNAVAILABLE("Use pid(of:)");
+CGError SLSConnectionGetPIDAndVersion(int connection, pid_t* process, uint32_t* version) CF_SWIFT_UNAVAILABLE("Use pidAndVersion(of:)");
+CGError SLSNewConnection(int zero, int* connection) CF_SWIFT_UNAVAILABLE("Use createConnection()");
 CGError SLSReleaseConnection(int connection) CF_SWIFT_NAME(releaseConnection(_:));
 
 static inline SPIConnectionResult SPICreateConnection(void) CF_SWIFT_NAME(createConnection()) {
@@ -254,15 +240,15 @@ static inline SPIPIDVersionResult SPIConnectionPIDAndVersion(int connection) CF_
 
 // --- [EVENTS]
 
-CGError SLSGetEventPort(int connection, mach_port_t* port) CF_SWIFT_NAME(eventPort(_:_:));
+CGError SLSGetEventPort(int connection, mach_port_t* port) CF_SWIFT_UNAVAILABLE("Use eventPort(of:)");
 CGEventRef _Nullable SLEventCreateNextEvent(int connection) CF_RETURNS_RETAINED CF_SWIFT_NAME(nextEvent(_:));
 CGError
 SLSRegisterConnectionNotifyProc(int connection, void (*callback)(uint32_t notification, void* _Nullable data, size_t length, void* _Nullable context), uint32_t notification, void* _Nullable context)
     CF_SWIFT_NAME(registerNotifyProc(_:_:_:_:));
-CGError SLPSPostEventRecordTo(const ProcessSerialNumber* serial, const SLSEventRecord* record) CF_SWIFT_NAME(postEventRecord(_:_:));
-const SLSEventRecord* SLEventRecordPointer(CGEventRef event) CF_SWIFT_NAME(recordPointer(_:));
-CGError SLSEventAppUnresponsiveStatus(int connection, const ProcessSerialNumber* serial, double* _Nullable seconds, uint32_t* _Nullable flags) CF_SWIFT_NAME(unresponsiveStatus(_:_:_:_:));
-void SLEventSetAuthenticationMessage(CGEventRef event, SLSEventAuthenticationMessage* message) CF_SWIFT_NAME(setAuthenticationMessage(_:_:));
+CGError SLPSPostEventRecordTo(const ProcessSerialNumber* serial, const SLSEventRecord* record) CF_SWIFT_UNAVAILABLE("Use postEvent(_:to:)");
+const SLSEventRecord* SLEventRecordPointer(CGEventRef event) CF_SWIFT_UNAVAILABLE("Use postEvent(_:to:) or authenticateEvent(_:pid:version:)");
+CGError SLSEventAppUnresponsiveStatus(int connection, const ProcessSerialNumber* serial, double* _Nullable seconds, uint32_t* _Nullable flags) CF_SWIFT_UNAVAILABLE("Use unresponsiveStatus(on:for:)");
+void SLEventSetAuthenticationMessage(CGEventRef event, SLSEventAuthenticationMessage* message) CF_SWIFT_UNAVAILABLE("Use authenticateEvent(_:pid:version:)");
 void CGEventSetWindowLocation(CGEventRef event, CGPoint location) CF_SWIFT_NAME(setWindowLocation(_:_:));
 
 static inline SPIEventPortResult SPIGetEventPort(int connection) CF_SWIFT_NAME(eventPort(of:)) {
@@ -271,7 +257,7 @@ static inline SPIEventPortResult SPIGetEventPort(int connection) CF_SWIFT_NAME(e
     return (SPIEventPortResult){ .error = error, .port = port };
 }
 
-static inline CGError SPIPostEventToPSN(ProcessSerialNumber serial, CGEventRef event) CF_SWIFT_NAME(postEvent(_:to:)) {
+static inline CGError SPIPostEventToPSN(CGEventRef event, ProcessSerialNumber serial) CF_SWIFT_NAME(postEvent(_:to:)) {
     return SLPSPostEventRecordTo(&serial, SLEventRecordPointer(event));
 }
 
@@ -291,7 +277,7 @@ static inline SPIUnresponsiveResult SPIUnresponsiveStatus(int connection, Proces
 
 // --- [WINDOWS]
 
-AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID* window) CF_SWIFT_NAME(windowNumber(_:_:));
+AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID* window) CF_SWIFT_UNAVAILABLE("Use windowNumber(of:)");
 CGError SLSRequestNotificationsForWindows(int connection, CF_NOESCAPE const CGWindowID* __counted_by(count) windows, int count) CF_SWIFT_NAME(requestNotifications(_:_:_:));
 SLSWindowQueryRef _Nullable SLSWindowQueryWindows(int connection, CFArrayRef windows, SLSWindowQueryOptions options) CF_RETURNS_RETAINED CF_SWIFT_NAME(queryWindows(_:_:_:));
 SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryRef query) CF_RETURNS_RETAINED CF_SWIFT_NAME(WindowIterator.init(_:));
@@ -302,7 +288,7 @@ SLSSpaceAttributes SLSWindowIteratorGetSpaceAttributes(SLSWindowIteratorRef iter
 SLSSpaceIteratorRef _Nullable SLSWindowIteratorCopySpaces(SLSWindowIteratorRef iterator) CF_RETURNS_RETAINED CF_SWIFT_NAME(getter:WindowIterator.spaces(self:));
 bool SLSSpaceIteratorAdvance(SLSSpaceIteratorRef iterator) CF_SWIFT_NAME(SpaceIterator.advance(self:));
 uint64_t SLSSpaceIteratorGetSpaceID(SLSSpaceIteratorRef iterator) CF_SWIFT_NAME(getter:SpaceIterator.space(self:));
-CGError SLSFindWindowAndOwner(int connection, int zero, int one, int other, CGPoint* screen, CGPoint* local, CGWindowID* window, int* owner) CF_SWIFT_NAME(findWindowAndOwner(_:_:_:_:_:_:_:_:));
+CGError SLSFindWindowAndOwner(int connection, int zero, int one, int other, CGPoint* screen, CGPoint* local, CGWindowID* window, int* owner) CF_SWIFT_UNAVAILABLE("Use findWindow(on:at:)");
 CFArrayRef _Nullable SLSHWCaptureWindowList(int connection, CF_NOESCAPE const CGWindowID* __counted_by(count) windows, int count, SLSWindowCaptureOptions options) CF_RETURNS_RETAINED
     CF_SWIFT_NAME(captureWindowList(_:_:_:_:));
 
@@ -324,16 +310,16 @@ static inline SPIWindowHitResult SPIFindWindowAtPoint(int connection, CGPoint sc
 // --- [CURSOR]
 
 int CGSCurrentCursorSeed(void) CF_SWIFT_NAME(currentCursorSeed());
-CGError CGSGetCursorScale(int connection, float* scale) CF_SWIFT_NAME(cursorScale(_:_:));
-const char* _Nullable CGSCursorNameForSystemCursor(int cursor) CF_SWIFT_NAME(systemCursorName(_:));
-CGError CGSGetGlobalCursorDataSize(int connection, size_t* length) CF_SWIFT_NAME(globalCursorDataSize(_:_:));
+CGError CGSGetCursorScale(int connection, float* scale) CF_SWIFT_UNAVAILABLE("Use cursorScale(on:)");
+const char* _Nullable CGSCursorNameForSystemCursor(int cursor) CF_SWIFT_UNAVAILABLE("Use systemCursorName(for:)");
+CGError CGSGetGlobalCursorDataSize(int connection, size_t* length) CF_SWIFT_UNAVAILABLE("Use readCursorData(on:kind:identifier:handler:)");
 CGError CGSGetGlobalCursorData(int connection, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits)
-    CF_SWIFT_NAME(globalCursorData(_:_:_:_:_:_:_:_:_:));
-CGError CGSGetSystemDefinedCursorDataSize(int connection, int cursor, size_t* length) CF_SWIFT_NAME(systemDefinedCursorDataSize(_:_:_:));
+    CF_SWIFT_UNAVAILABLE("Use readCursorData(on:kind:identifier:handler:)");
+CGError CGSGetSystemDefinedCursorDataSize(int connection, int cursor, size_t* length) CF_SWIFT_UNAVAILABLE("Use readCursorData(on:kind:identifier:handler:)");
 CGError
 CGSGetSystemDefinedCursorData(int connection, int cursor, void* _Nullable data, size_t* length, size_t* rowBytes, CGRect* bounds, CGPoint* hotSpot, size_t* depth, size_t* components, size_t* bits)
-    CF_SWIFT_NAME(systemDefinedCursorData(_:_:_:_:_:_:_:_:_:_:));
-CGError CoreCursorGetDataSize(int connection, int cursor, size_t* length) CF_SWIFT_NAME(coreCursorDataSize(_:_:_:));
+    CF_SWIFT_UNAVAILABLE("Use readCursorData(on:kind:identifier:handler:)");
+CGError CoreCursorGetDataSize(int connection, int cursor, size_t* length) CF_SWIFT_UNAVAILABLE("Use readCursorData(on:kind:identifier:handler:)");
 CGError CoreCursorGetData(int connection,
                           int cursor,
                           void* _Nullable data,
@@ -345,7 +331,7 @@ CGError CoreCursorGetData(int connection,
                           size_t* components,
                           size_t* bits,
                           size_t* frames,
-                          size_t* duration) CF_SWIFT_NAME(coreCursorData(_:_:_:_:_:_:_:_:_:_:_:_:));
+                          size_t* duration) CF_SWIFT_UNAVAILABLE("Use readCursorData(on:kind:identifier:handler:)");
 
 static inline SPICursorScaleResult SPICursorScale(int connection) CF_SWIFT_NAME(cursorScale(on:)) {
     float scale = 0;

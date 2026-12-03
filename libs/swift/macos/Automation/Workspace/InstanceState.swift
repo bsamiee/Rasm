@@ -39,6 +39,13 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
     }
 
     struct Window: Encodable, Equatable, Sendable {
+        struct QueryOptions: OptionSet, Sendable {
+            let rawValue: UInt8
+
+            static let spaces = Self(rawValue: 1 << 0)
+            static let remote = Self(rawValue: 1 << 1)
+        }
+
         private enum CodingKeys: CodingKey {
             case number, title, frame, onScreen, hidden, container, kind, document, asking, presented
         }
@@ -90,8 +97,20 @@ extension InstanceState.Window {
         )
     }
 
-    static func all(_ listed: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil) -> [Self] {
+    static func all(_ listed: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, options: QueryOptions = []) -> [Self] {
         let listing: [Self] = (CGWindowListCopyWindowInfo(listed, window) as? [[String: Any]] ?? []).compactMap(Self.init(row:)).filter { row in row.layer >= 0 && !row.frame.isEmpty }
+        var rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
+        if options.contains(.spaces), !rows.isEmpty {
+            let placed: [CGWindowID: Int] = Dictionary(rows.indices.map { index in (rows[index].number, index) }) { first, _ in first }
+            let iterator: WindowIterator? = queryWindows(mainConnection(), rows.map(\.number) as CFArray, .spaces).flatMap(WindowIterator.init)
+            for current in sequence(state: iterator, next: { (iterator: inout WindowIterator?) -> WindowIterator? in iterator?.advance() == true ? iterator : nil }) {
+                guard let index = placed[current.window] else { continue }
+                rows[index].parent = current.parent == kCGNullWindowID ? nil : current.parent
+                rows[index].spaces = Array(sequence(state: current.spaces) { (spaces: inout SpaceIterator?) -> UInt64? in spaces?.advance() == true ? spaces?.space : nil })
+                rows[index].hidden = !rows[index].onScreen && current.spaceAttributes.contains(.orderedIn)
+            }
+        }
+        guard options.contains(.remote) else { return rows }
         let servers: [pid_t: pid_t] = Dictionary(
             uniqueKeysWithValues: Set(listing.map(\.owner)).compactMap { (server: pid_t) -> (pid_t, pid_t)? in
                 let responsible: pid_t = responsiblePID(server)
@@ -99,15 +118,6 @@ extension InstanceState.Window {
             }
         )
         let served: [CGRect: [Self]] = Dictionary(grouping: listing.filter { row in servers[row.owner] != nil }, by: \.frame)
-        var rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
-        let placed: [CGWindowID: Int] = Dictionary(rows.indices.map { index in (rows[index].number, index) }) { first, _ in first }
-        let iterator: WindowIterator? = queryWindows(mainConnection(), rows.map(\.number) as CFArray, .spaces).flatMap(WindowIterator.init)
-        for current in sequence(state: iterator, next: { (iterator: inout WindowIterator?) -> WindowIterator? in iterator?.advance() == true ? iterator : nil }) {
-            guard let index = placed[current.window] else { continue }
-            rows[index].parent = current.parent == kCGNullWindowID ? nil : current.parent
-            rows[index].spaces = Array(sequence(state: current.spaces) { (spaces: inout SpaceIterator?) -> UInt64? in spaces?.advance() == true ? spaces?.space : nil })
-            rows[index].hidden = !rows[index].onScreen && current.spaceAttributes.contains(.orderedIn)
-        }
         return rows.map { row in
             var twinned: Self = row
             twinned.remote = served[row.frame]?.first { twin in servers[twin.owner] == row.owner && twin.title == row.title }?.number
