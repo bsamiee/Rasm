@@ -52,7 +52,7 @@ const memberProject = ({ tree, presets, planned, configures, configurations }: E
     const building = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayEmpty(configuration.tidy) && (Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts))));
     const configured = (row: Row) => ({ tree, configure: row.configuration.configure });
     const built = (row: Row) => ({ ...configured(row), ...(Array.isReadonlyArrayNonEmpty(row.member.targets) && { build: row.configuration.build === undefined ? {} : { preset: row.configuration.build } }) });
-    const linted = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayNonEmpty(member.targets) && Array.isReadonlyArrayNonEmpty(configuration.tidy)));
+    const linted = preferred(contained.filter(({ member, configuration }) => configuration.tidy.some(({ language }) => member.languages.includes(language))));
     const manifests = Array.dedupe(configurations.flatMap(({ manifest, owner }) => Array.fromNullishOr(owner === root ? manifest : undefined)));
     const packing = Array.dedupeWith(
         building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))),
@@ -201,7 +201,7 @@ const memberProject = ({ tree, presets, planned, configures, configurations }: E
     return Option.liftPredicate(
         projected(root, 'cmake', tools, declared, anchor, {
             ...(name !== undefined && { name }),
-            tags: [...(Array.isReadonlyArrayNonEmpty(building) ? ['technology:cmake'] : []), ...(released ? tagged(context.nxJsonConfiguration) : [])],
+            tags: [...(Array.isReadonlyArrayNonEmpty([...building, ...linted]) ? ['technology:cmake'] : []), ...(released ? tagged(context.nxJsonConfiguration) : [])],
             ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
             namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map(templated('.')), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM] },
         }),

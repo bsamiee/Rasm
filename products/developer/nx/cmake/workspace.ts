@@ -74,6 +74,7 @@ const Target = Schema.fromJsonString(
         backtrace: Schema.optionalKey(Schema.Int),
         backtraceGraph: Backtraced,
         artifacts: Schema.Struct({ path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+        compileGroups: Schema.Struct({ language: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
         linkLibraries: Referenced,
         interfaceLinkLibraries: Referenced,
         compileDependencies: Referenced,
@@ -179,7 +180,7 @@ const cached = Effect.fnUntraced(function* (reply: string, kinds: typeof Kinds.T
     const [toolchains, cache] = yield* Effect.all([loaded(Toolchains, join(reply, kinds['toolchains-v1'].jsonFile)), loaded(Cache, join(reply, kinds['cache-v2'].jsonFile))], { concurrency: 'unbounded' });
     const variables = new Map(cache.entries.map(({ name, value }) => [name, value] as const));
     const variable = (name: string) => Option.filter(Option.fromUndefinedOr(variables.get(name)), String.isNonEmpty);
-    const tidy = toolchains.toolchains.map(({ language }) => `CMAKE_${language}_CLANG_TIDY`).flatMap((name) => Option.toArray(variable(name)).map((value) => ({ variable: name, launcher: value.split(';') })));
+    const tidy = toolchains.toolchains.map(({ language }) => ({ language, variable: `CMAKE_${language}_CLANG_TIDY` })).flatMap((row) => Option.toArray(variable(row.variable)).map((value) => ({ ...row, launcher: value.split(';') })));
     return { variable, tidy };
 });
 
@@ -365,6 +366,7 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
                 root,
                 directory,
                 targets: Array.dedupe(own.filter(({ id }) => buildable.has(id)).map(Struct.get('name'))),
+                languages: Array.dedupe(made.flatMap(({ target }) => (target.compileGroups ?? []).map(Struct.get('language')))),
                 hasAbstractTargets: made.some(({ listed }) => abstract.includes(listed)),
                 artifacts: Array.dedupe(produced(scope, buildable)),
                 install: project.directoryIndexes.some((at) => scope.first.directories[at]?.hasInstallRule === true),
@@ -380,7 +382,11 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
 const targeted = Effect.fnUntraced(function* (workspaceRoot: string, folder: string, root: string) {
     const { reply, kinds } = yield* answered(folder);
     const scope = scoped(workspaceRoot, yield* modeled(reply, kinds));
-    return Array.findFirst(scope.first.projects, (project, index) => Option.filter(member(scope, new Set())(project, index), (found) => found.root === root)).pipe(Option.map(Struct.get('targets')), Option.getOrElse(Array.empty<string>));
+    return yield* Array.findFirst(scope.first.projects, (project, index) => Option.filter(member(scope, new Set())(project, index), (found) => found.root === root && Array.isReadonlyArrayNonEmpty(found.targets))).pipe(
+        Option.map(Struct.get('targets')),
+        Effect.fromOption,
+        Effect.mapError((cause) => new Cause.UnknownError(cause, `${folder} holds no target of ${root}, as its configure adds none`)),
+    );
 });
 
 const tokens = (text: string) => {
@@ -439,6 +445,7 @@ const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { r
             root: scope.source(root),
             directory: scope.source(installed),
             targets: Array.empty<string>(),
+            languages: Array.empty<string>(),
             hasAbstractTargets: false,
             artifacts: artifacts.map(scope.source),
             install: false,
