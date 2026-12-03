@@ -1,8 +1,7 @@
 import { posix, resolve } from 'node:path';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getNamedInputs } from '@nx/devkit/internal';
+import { findProjectForPath, getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
 import { PLATFORM, type Workspace } from '@rasm/nx/inference';
-import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Option, Record, Struct } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -94,7 +93,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     ...linting,
                     options: linters,
                     cache: true,
-                    inputs: [...SOURCES, ...Array.dedupe(configs).map(workspacePath), ...programs.map((program) => ({ runtime: joinShellArgs([program, '--version']) }))],
+                    inputs: [...SOURCES, ...Array.dedupe(configs).map(workspacePath), ...programs.map((program) => ({ runtime: `${quoteShellArg(program)} --version` }))],
                     metadata: {
                         description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`,
                         help: { command: 'cmake --build', example: { args: ['--verbose'] } },

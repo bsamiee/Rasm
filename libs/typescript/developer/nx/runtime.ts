@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
-import { type BatchExecutorTaskResult, createTaskId, emitPluginWorkerLog, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
+import { type BatchExecutorTaskResult, createTaskId, emitPluginWorkerLog, killChildOnHostExit } from '@nx/devkit/internal';
 import { Array, Cause, Config, ConfigProvider, Console, Effect, Formatter, Function, Inspectable, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Pull, Record, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import type { GitTagAndVersion } from 'nx/src/command-line/release/utils/git';
@@ -132,8 +132,6 @@ const batchExecutor = <S extends Parameters<typeof decodeOptions>[0]>(options: S
     return Object.assign(execute, { options });
 };
 
-const joinShellArgs = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
-
 const spawn = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { tee, ...options }: ChildProcess.CommandOptions & { readonly tee?: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError> | undefined } = {}) {
     const handle = yield* ChildProcess.make(Array.headNonEmpty(argv), Array.tailNonEmpty(argv), { extendEnv: true, stdin: 'ignore', detached: false, ...options });
     const printed = tee === undefined ? handle.stdout : Stream.tapSink(handle.stdout, tee);
@@ -143,4 +141,4 @@ const spawn = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batchExecutor, executor, Folder, joinShellArgs, run, spawn };
+export { batchExecutor, executor, Folder, run, spawn };

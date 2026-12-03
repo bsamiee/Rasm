@@ -3,7 +3,6 @@ import process from 'node:process';
 import { type CreateNodesResultArray, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import { aggregates, infer } from '@rasm/nx/inference';
-import { joinShellArgs } from '@rasm/nx/runtime';
 import { Config, Effect, Formatter, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
@@ -38,7 +37,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
         const [found = [], miseLocks = []] = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, [`{${MISE},.github/workflows/*,${pixiLock}}`, '.config/mise.*.lock']));
         const environments = miseLocks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
         const lock = ['mise', ...(environments.length > 0 ? ['--env', environments.join(',')] : []), 'lock'];
-        const locking = (...mode: readonly string[]) => ({ executor: 'nx:run-commands', options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => joinShellArgs(['mise', ...env, 'lock', ...mode])), parallel: false } });
+        const locking = (...mode: readonly string[]) => ({ executor: 'nx:run-commands', options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => ['mise', ...env, 'lock', ...mode]), parallel: false } });
         const targets: Readonly<Record<string, TargetConfiguration>> = {
             ...(found.includes(MISE) && {
                 'check--mise': {

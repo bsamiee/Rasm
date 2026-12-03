@@ -2,7 +2,6 @@ import { posix } from 'node:path';
 import { type CreateNodesResultArray, escapeGlob, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { type PackageJson, quoteShellArg } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, Graph, Predicate, Record, Result, Schema, String, UndefinedOr } from 'effect';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { exports as resolveExports } from 'resolve.exports';
@@ -49,14 +48,14 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             const targets: Readonly<Record<string, TargetConfiguration>> = {
                 'clean--pulumi': {
                     configurations: { cache: { commands: [removal] } },
-                    metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${joinShellArgs(removal)}, keeping the stacks, backups, and history of its local backend, which are state`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
+                    metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${removal.join(' ')}, keeping the stacks, backups, and history of its local backend, which are state`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
                 },
                 ...(!Record.isEmptyRecord(packages) && {
                     'codegen--pulumi': {
                         executor: 'nx:run-commands',
                         options: {
                             commands: Record.toEntries(packages).flatMap(([name, { source, version, parameters }]) => [
-                                joinShellArgs(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', 'nodejs', '--local', '--out', posix.join('sdks', name), '--', ...parameters]),
+                                ['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', 'nodejs', '--local', '--out', posix.join('sdks', name), '--', ...parameters],
                                 `cd ${quoteShellArg(posix.join('sdks', name, 'nodejs'))} && node scripts/postinstall.js`,
                             ]),
                             cwd: root,
@@ -86,18 +85,18 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             const inputs = [named, `^${named}`, ...(hosted ? [program, { ...program, dependencies: true as const }] : [])];
             const builds = hosted ? [hosts?.buildTargetName ?? 'build--*'] : [...(tracked.has(entry) ? [] : ['build--*']), ...(untracked.isDisjointFrom(globs) ? [] : ['^build--*'])];
             const order = (verb: string) => [...builds, `^${verb}--*`, ...(hosted ? [{ projects, target: `${verb}--*` }] : [])];
-            const run = (args: string, dependsOn: ReturnType<typeof order> = []): TargetConfiguration => {
-                const command = `${joinShellArgs(['node', posix.relative(root, entry)])} ${args}`;
+            const run = (args: readonly string[], dependsOn: ReturnType<typeof order> = []): TargetConfiguration => {
+                const command = ['node', posix.relative(root, entry), ...args];
                 return {
-                    command,
-                    options: { cwd: root },
+                    executor: 'nx:run-commands',
+                    options: { command, cwd: root },
                     dependsOn: [hosted ? { projects, target: 'codegen--*' } : 'codegen--*', ...dependsOn],
                     parallelism: false,
                     inputs: [...inputs, ...(hosted && dependsOn.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : [])],
-                    metadata: { description: `Runs the Pulumi Automation API program ${hosted ? `${name} for the project` : 'of the project'} with ${command}` },
+                    metadata: { description: `Runs the Pulumi Automation API program ${hosted ? `${name} for the project` : 'of the project'} with ${command.join(' ')}` },
                 };
             };
-            const runs = { 'install--pulumi': run('install', order('install')), 'deploy--pulumi': { ...run('deploy', order('deploy')), configurations }, 'dry-run--pulumi': { ...run('deploy --operation=preview'), configurations } };
+            const runs = { 'install--pulumi': run(['install'], order('install')), 'deploy--pulumi': { ...run(['deploy'], order('deploy')), configurations }, 'dry-run--pulumi': { ...run(['deploy', '--operation=preview']), configurations } };
             return [file, { projects: { [root]: { metadata: { technologies: ['pulumi'] }, targets: { ...(hosted ? {} : targets), ...runs } } } }];
         }),
     );

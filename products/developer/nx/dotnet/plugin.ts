@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { type CreateNodesResultArray, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
 import { globWithWorkspaceContext, isCI, type PackageJson } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { joinShellArgs, spawn } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Duration, Effect, Equal, FileSystem, Function, Graph, Option, Record, Schema, Stream, String, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -46,7 +46,7 @@ const findPlatforms = ({ platforms }: Node) =>
         Option.filter(({ length }) => length > 0 && length < new Set(Object.values(PLATFORMS)).size),
     );
 
-const describePublish = (workspaceRoot: string) => `${joinShellArgs(['dotnet', 'publish', relative(workspaceRoot, SOURCE), '--output', relative(workspaceRoot, dirname(ANALYZER))])} builds it`;
+const describePublish = (workspaceRoot: string) => `${CommandLine.display(['dotnet', 'publish', relative(workspaceRoot, SOURCE), '--output', relative(workspaceRoot, dirname(ANALYZER))])} builds it`;
 
 const locateHost = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
@@ -171,7 +171,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
         const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => posix.join('{workspaceRoot}', at));
         const move = ['dotnet', relative(join(workspaceRoot, root), ANALYZER), 'upgrade', solution] as const;
         const restore = ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
-        const command = joinShellArgs(['dotnet', 'restore', solution, '--locked-mode']);
+        const command = ['dotnet', 'restore', solution, '--locked-mode'] as const;
         const purge = ['dotnet', 'nuget', 'locals', 'all', '--clear'] as const;
         return [
             file,
@@ -185,23 +185,23 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
                                 options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: restore }] },
                                 inputs: Array.dedupe([...declared, ...upgrade.map((at) => posix.join('{workspaceRoot}', at))]),
                                 metadata: {
-                                    description: `Moves each central package version ${solution} projects read to the newest release its version range admits and its consumers' frameworks support with ${joinShellArgs(move)}, then rewrites lock files with ${joinShellArgs(restore)}`,
+                                    description: `Moves each central package version ${solution} projects read to the newest release its version range admits and its consumers' frameworks support with ${CommandLine.display(move)}, then rewrites lock files with ${CommandLine.display(restore)}`,
                                     help: { command: 'dotnet restore --help', example: { options: { dryRun: true } } },
                                 },
                             },
                             'check--dotnet-restore': {
-                                command,
-                                options: { cwd: root },
+                                executor: 'nx:run-commands',
+                                options: { command, cwd: root },
                                 cache: true,
                                 inputs: [...declared, { runtime: 'dotnet --version' }],
                                 metadata: {
-                                    description: `Fails where a lock file of ${solution} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${command}, as task hashes reach a version change through lock files alone`,
+                                    description: `Fails where a lock file of ${solution} disagrees with the central package versions, project files, or NuGet settings its projects read, with ${CommandLine.display(command)}, as task hashes reach a version change through lock files alone`,
                                     help: { command: 'dotnet restore --help', example: { args: ['--verbosity', 'detailed'] } },
                                 },
                             },
                             'clean--nuget': {
                                 configurations: { cache: { commands: [purge], cwd: root } },
-                                metadata: { description: `Under configuration cache, empties every NuGet local folder ${solution} reads, the global packages, HTTP cache, temp, and plugin cache, with ${joinShellArgs(purge)}`, help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
+                                metadata: { description: `Under configuration cache, empties every NuGet local folder ${solution} reads, the global packages, HTTP cache, temp, and plugin cache, with ${purge.join(' ')}`, help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
                             },
                         },
                     },

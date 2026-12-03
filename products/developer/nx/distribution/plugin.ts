@@ -1,9 +1,9 @@
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesResultArray, DependencyType, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, findProjectForPath, globWithWorkspaceContext, type PackageJson } from '@nx/devkit/internal';
+import { combineGlobPatterns, findProjectForPath, globWithWorkspaceContext, type PackageJson, quoteShellArg } from '@nx/devkit/internal';
 import { infer, PLATFORM } from '@rasm/nx/inference';
-import { Folder, joinShellArgs } from '@rasm/nx/runtime';
+import { Folder } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { UNREAL } from '#/engine';
@@ -42,7 +42,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         }),
     ).filter(({ contained, referenced }) => contained || referenced);
     const graph = Graph.fromSnapshot({ type: 'directed', nodes: items.map((data, index) => ({ index, data })), edges: uses.map(({ plugin, user }, index) => ({ index, source: items.indexOf(plugin), target: items.indexOf(user), data: undefined })) });
-    const engine = ['node', relativize(fileURLToPath(import.meta.resolve('#/engine')))];
+    const engine = quoteShellArg(relativize(fileURLToPath(import.meta.resolve('#/engine'))));
     const edges = items.flatMap(({ root, packages = {} }) => Record.values(packages).map(({ project }): RawProjectGraphDependency => ({ source: root, target: project, type: DependencyType.implicit })));
     yield* link(() => edges);
     return items.map((item, index): CreateNodesResultArray[number] => {
@@ -67,8 +67,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             ...(packages === undefined ? [] : [PLATFORM, posix.join('{workspaceRoot}', root, '**/*')]),
             ...Array.fromNullishOr(UndefinedOr.map(host.lock, (lock) => findProjectForPath(posix.join(root, lock), locks))).map((at) => `{workspaceRoot}/${at}`),
             ...Array.fromNullishOr(host.runtime).map((runtime) => ({ runtime })),
-            ...nativeSdks.map(({ variable, segments = [] }) => ({ runtime: joinShellArgs(['node', '--print', "process.env[process.argv[1]] && fs.readFileSync(path.join(process.env[process.argv[1]], ...process.argv.slice(2)), 'utf-8')", variable, ...segments]) })),
-            ...loaders.map((other) => ({ runtime: joinShellArgs([...engine, other.file]) })),
+            ...nativeSdks.map(({ variable, segments = [] }) => ({ runtime: `node --print ${quoteShellArg("process.env[process.argv[1]] && fs.readFileSync(path.join(process.env[process.argv[1]], process.argv[2]), 'utf-8')")} ${variable} ${quoteShellArg(posix.join(...segments))}` })),
+            ...loaders.map((other) => ({ runtime: `node ${engine} ${quoteShellArg(other.file)}` })),
         ];
         const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: 'install' }] }) };
         const editor = { descriptor: file, hosts: loaders.map((other) => other.file) };
@@ -82,7 +82,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
                 ...variants,
                 options: { outputPath, ...options?.(file), ...(nativeSdks.length > 0 && { nativeSdks }) },
             })),
-            check: UndefinedOr.map(host.check, ({ argv, ...operation }) => ({ ...cached, executor: 'nx:run-commands', ...operation, outputs: [], options: { command: joinShellArgs([...argv, root]) } })),
+            check: UndefinedOr.map(host.check, ({ argv, ...operation }) => ({ ...cached, executor: 'nx:run-commands', ...operation, outputs: [], options: { command: [...argv, root] } })),
             ...(folders !== undefined && {
                 build: { ...cached, command: 'UnrealBuildTool', outputs: ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))].map((output) => posix.join('{workspaceRoot}', root, output)), options: { ...editor, arguments: ['Development'] } },
                 typegen: { command: 'UnrealBuildTool -Mode=GenerateClangDatabase', inputs: ['default', '^default'], options: { ...editor, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders } },

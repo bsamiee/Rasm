@@ -6,8 +6,9 @@ import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
+import { quoteShellArg } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/install';
-import { type executor, type Folder, joinShellArgs, spawn } from '@rasm/nx/runtime';
+import { type executor, type Folder, spawn } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Order, pipe, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, Struct } from 'effect';
@@ -163,7 +164,7 @@ const HOSTS: readonly Host[] = [
         technology: 'blender',
         archive: '.zip',
         lock: 'uv.lock',
-        runtime: joinShellArgs(['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${BLENDER_EXT_PATH}, 'rb'), 'sha256').hexdigest())`]),
+        runtime: `uv ${PYTHON.join(' ')} ${quoteShellArg(`import hashlib, os, shutil; print(hashlib.file_digest(open(${BLENDER_EXT_PATH}, 'rb'), 'sha256').hexdigest())`)}`,
         read: (text) =>
             Effect.fromResult(Toml.parse(text)).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(Extension)),
@@ -173,8 +174,8 @@ const HOSTS: readonly Host[] = [
                 }),
             ),
         write: (text, version) => Effect.map(Effect.fromResult(Toml.parse(text)), (document) => patch(text, { ...document, version })),
-        build: { executor: 'extension-build', command: 'blender_ext.py build', help: joinShellArgs(['uv', ...BUILDER, 'build', '--help']), options: (manifest) => ({ manifest, builder: BUILDER }) },
-        check: { command: 'blender_ext.py validate', help: joinShellArgs(['uv', ...BUILDER, 'validate', '--help']), argv: ['uv', ...BUILDER, 'validate'] },
+        build: { executor: 'extension-build', command: 'blender_ext.py build', help: `uv ${BUILDER.map(quoteShellArg).join(' ')} build --help`, options: (manifest) => ({ manifest, builder: BUILDER }) },
+        check: { command: 'blender_ext.py validate', help: `uv ${BUILDER.map(quoteShellArg).join(' ')} validate --help`, argv: ['uv', ...BUILDER, 'validate'] },
         install: {
             command: 'blender --command extension install-file',
             help: 'blender --command extension install-file --help',

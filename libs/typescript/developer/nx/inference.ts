@@ -22,7 +22,21 @@ import {
     readJsonFile,
     type TargetConfiguration,
 } from '@nx/devkit';
-import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, createProjectRootMappingsFromProjectConfigurations, getDaemonClientEnvGeneration, getNamedInputs, hashFile, hashObject, mergeTargetConfigurations, type PackageJson, PluginCache, parseExecutor, readModulePackageJson } from '@nx/devkit/internal';
+import {
+    buildPackageJsonPatterns,
+    buildPackageJsonWorkspacesMatcher,
+    createProjectRootMappingsFromProjectConfigurations,
+    getDaemonClientEnvGeneration,
+    getNamedInputs,
+    hashFile,
+    hashObject,
+    mergeTargetConfigurations,
+    type PackageJson,
+    PluginCache,
+    parseExecutor,
+    quoteShellArg,
+    readModulePackageJson,
+} from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
 import { Array, Cause, Clock, Effect, type FileSystem, flow, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
@@ -230,6 +244,13 @@ const findExecutorModules = ({ workspaceRoot, isProject, relativize }: Workspace
         });
 };
 
+const quoteCommand = (command: unknown): unknown => {
+    const words = Array.isArray(command) && command.every(Predicate.isString) ? command.map(quoteShellArg).join(' ') : command;
+    return Predicate.hasProperty(words, 'command') ? Struct.evolve(words, { command: quoteCommand }) : words;
+};
+
+const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map(quoteCommand) });
+
 const completeProject =
     ({ exec, nxJsonConfiguration }: Workspace, findModules: ReturnType<typeof findExecutorModules>, { name: owner, exports }: PackageJson, executors: Readonly<Record<string, { readonly executor: string; readonly description: string }>>) =>
     ({ targets: inferred = {}, release, ...project }: NonNullable<CreateNodesResult['projects']>[string]) => {
@@ -245,7 +266,7 @@ const completeProject =
             const modules = UndefinedOr.match(row.executor, { onUndefined: Array.empty<string>, onDefined: findModules });
             const inputs = row.inputs === undefined || row.inputs.some(Predicate.hasProperty('externalDependencies')) ? row.inputs : [...row.inputs, { externalDependencies: [] }];
             return {
-                ...row,
+                ...(row.executor === 'nx:run-commands' ? Struct.evolve(row, { options: quoteCommands, configurations: (stated = {}) => Record.map(stated, quoteCommands) }) : row),
                 ...(name.startsWith('nx-') && { dependsOn: [...(row.dependsOn ?? []), `^${name}`] }),
                 ...((inputs !== undefined || modules.length > 0) && { inputs: [...(inputs ?? ['default', '^default']), ...modules] }),
                 metadata: { ...(technology !== undefined && { technologies: [technology] }), ...row.metadata },

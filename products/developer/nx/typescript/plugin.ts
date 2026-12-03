@@ -6,9 +6,10 @@ import type { loadConfig } from '@cloudflare/config';
 import { DependencyType, detectPackageManager, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, getLockFileName, globWithWorkspaceContext, hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal';
 import { infer, type Workspace } from '@rasm/nx/inference';
-import { joinShellArgs, spawn } from '@rasm/nx/runtime';
+import { spawn } from '@rasm/nx/runtime';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { CommandLine } from 'effect/process';
 import npa from 'npm-package-arg';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -118,7 +119,7 @@ const resolveProgram = ({ relativize }: Workspace, entry: Entry, members: readon
         commands: checked.map(({ file, parsed: { projectReferences = [] } }) => {
             const named = relative(dirname(entry.file), file);
             const built = projectReferences.length > 0;
-            return joinShellArgs(['tsc', ...(built ? ['--build'] : []), ...(named === TSCONFIG ? [] : [...(built ? [] : ['-p']), named])]);
+            return ['tsc', ...(built ? ['--build'] : []), ...(named === TSCONFIG ? [] : [...(built ? [] : ['-p']), named])];
         }),
         outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
         informed: Array.dedupe(placed.flatMap(Struct.get('informed'))),
@@ -215,11 +216,12 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
     return (root: string, { dependsOn, inputs }: Required<Pick<TargetConfiguration, 'dependsOn' | 'inputs'>>) => {
         const held = governing.filter(({ config }) => ancestorDirectories(posix.join(root, TSCONFIG)).includes(posix.dirname(config)) || ancestorDirectories(config).includes(root));
         const nested = root === '.' ? [] : members.flatMap((at) => (ancestorDirectories(at).includes(root) ? ['--ignore-pattern', posix.join(posix.relative(root, at), '**')] : []));
-        const command = joinShellArgs(['oxlint', ...nested, ...(root === '.' ? unowned : ['.'])]);
+        const command = ['oxlint', ...nested, ...(root === '.' ? unowned : ['.'])];
         const scope = root === '.' ? 'the files no other project folder holding a TypeScript program contains' : 'the files of the project folder';
         const help = { command: `${exec} oxlint --help`, example: { args: ['--type-check'] } };
         const row = {
-            options: { cwd: root },
+            executor: 'nx:run-commands',
+            options: { command, cwd: root },
             dependsOn,
             inputs: [
                 ...inputs,
@@ -230,12 +232,11 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
         };
         return {
             'check--oxlint': {
-                command,
                 ...row,
                 cache: true,
                 metadata: { technologies: ['oxlint'], description: `Lints ${scope} with oxlint under the rules and options its configuration states, typeAware reading the programs of each file's tsconfig.json and denyWarnings failing on a warning`, help },
             },
-            'fix--oxlint': { command: `${command} --fix`, ...row, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } },
+            'fix--oxlint': { ...row, options: { ...row.options, command: [...command, '--fix'] }, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } },
         };
     };
 });
@@ -296,7 +297,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
         const tsc = {
             executor: 'nx:run-commands',
             options: {
-                commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: joinShellArgs(['node', '--eval', 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })', ...stale.map((at) => posix.relative(root, at))]), forwardAllArgs: false }, ...commands] }),
+                commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: ['node', '--eval', 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })', ...stale.map((at) => posix.relative(root, at))], forwardAllArgs: false }, ...commands] }),
                 cwd: root,
                 parallel: false,
             },
@@ -345,8 +346,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                         commands: UndefinedOr.match(
                             UndefinedOr.map(workspace.options.outputPath, (at) => posix.relative(root, at)),
                             {
-                                onUndefined: () => [joinShellArgs(argv)],
-                                onDefined: (folder) => [{ command: joinShellArgs(['node', '--eval', 'fs.mkdirSync(process.argv[1], { recursive: true })', folder]), forwardAllArgs: false }, joinShellArgs([...argv, flag, posix.join(folder, ...template)])],
+                                onUndefined: () => [argv],
+                                onDefined: (folder) => [{ command: ['node', '--eval', 'fs.mkdirSync(process.argv[1], { recursive: true })', folder], forwardAllArgs: false }, [...argv, flag, posix.join(folder, ...template)]],
                             },
                         ),
                         cwd: root,
@@ -379,7 +380,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const config = yield* Effect.findFirst(scanned, (at) => fs.exists(join(workspaceRoot, at)));
             const jscpd = yield* Effect.transposeOption(Option.map(config, (at) => workspace.memoize(at, readJscpd(workspaceRoot, at))));
             const knip = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(findManifest('knip', base)), (at) => workspace.memoize(at, readKnip(at))));
-            const command = joinShellArgs(['knip', ...(knipConfig === undefined ? [] : ['--config', knipConfig])]);
+            const command = ['knip', ...(knipConfig === undefined ? [] : ['--config', knipConfig])];
             const targets = Record.getSomes<string, TargetConfiguration>({
                 [`upgrade--${manager}`]: Option.some({
                     options: { supported, lock: lock.map((step) => [manager, step]) },
@@ -399,10 +400,11 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                     metadata: { technologies: ['jscpd'], description: `Reports code duplicated across the workspace files ${at} selects with jscpd`, help: { command: 'jscpd --help', example: { args: ['--changed'] } } },
                 })),
                 'check--knip': Option.map(knip, ({ inputs }) => ({
-                    command,
+                    executor: 'nx:run-commands',
+                    options: { command },
                     cache: true,
                     inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...inputs, posix.join('{workspaceRoot}', getLockFileName(manager)), { externalDependencies: ['knip'] }],
-                    metadata: { technologies: ['knip'], description: `Reports unused files, exports, and dependencies of every workspace package with ${command}`, help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
+                    metadata: { technologies: ['knip'], description: `Reports unused files, exports, and dependencies of every workspace package with ${CommandLine.display(command)}`, help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
                 })),
             });
             return { projects: { '.': { metadata: { technologies: [manager] }, targets } } };

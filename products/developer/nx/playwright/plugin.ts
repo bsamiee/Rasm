@@ -2,7 +2,6 @@ import { posix } from 'node:path';
 import { env } from 'node:process';
 import { hashObject } from '@nx/devkit/internal';
 import { infer, PLATFORM } from '@rasm/nx/inference';
-import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, Order, Record, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -29,8 +28,9 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
             const packed = suites.filter(({ found, outputDir }) => found && outputPath !== undefined && apart(outputPath)(outputDir));
             const reached = new Set(packed.flatMap(Struct.get('closure')));
             const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, found }) => selectable && found && !reached.has(name)) : suites;
-            const test = (chosen: typeof suites, ...flags: readonly string[]) => `playwright test --forbid-only {args} ${joinShellArgs([...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags])}`.trimEnd();
+            const test = (chosen: typeof suites, ...flags: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags];
             const needs = {
+                executor: 'nx:run-commands',
                 dependsOn: ['codegen--*', '^codegen--*', '^build--vite', ...Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: rows.map(Struct.get('project')), target, waitFor: 'ready' as const }))],
                 cache: true,
                 inputs: ['default', '^{projectRoot}/tsconfig*.json', ...(yield* workspace.configInputs(home, { packages, loaded: Array.dedupe([...loaded, ...scanned]) })), ...environment.filter((name) => name !== 'CI').map((name) => ({ env: name }))],
@@ -39,8 +39,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
             const targets = {
                 ...(tested.length > 0 && {
                     'test--playwright': {
-                        command: test(tested, ...(outputPath === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`])),
-                        options: { cwd: home, ...(routes.length > 0 && { env: Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }) },
+                        options: { command: test(tested, ...(outputPath === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`])), cwd: home, ...(routes.length > 0 && { env: Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }) },
                         ...needs,
                         outputs: Array.dedupe([...folders, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter(apart('**'))]).map((at) => posix.join('{workspaceRoot}', at)),
                         metadata: {
@@ -52,8 +51,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                 }),
                 ...(packed.length > 0 && {
                     'pack--playwright': {
-                        command: test(packed, '--reporter=list'),
-                        options: { cwd: home },
+                        options: { command: test(packed, '--reporter=list'), cwd: home },
                         ...needs,
                         inputs: [...needs.inputs, PLATFORM],
                         dependsOn: [...needs.dependsOn, ...(tested.length > 0 ? ['test--playwright'] : [])],

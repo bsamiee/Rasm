@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { quoteShellArg } from '@nx/devkit/internal';
 import { PLATFORM } from '@rasm/nx/inference';
-import { joinShellArgs } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Glob, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -106,15 +106,15 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                 const outside = isContainedRelativePath(posix.relative(workspace.root, cwd)) ? [] : ['--project', posix.relative(cwd, workspace.root)];
                 const run = ['uv', 'run', '--frozen', '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
                 const target: TargetConfiguration = {
-                    command: joinShellArgs([...run, ...command, ...leading, ...paths.map((at) => posix.relative(cwd, at) || '.'), ...trailing]),
-                    options: { cwd, ...(environment !== undefined && { env: { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) } }) },
+                    executor: 'nx:run-commands',
+                    options: { command: [...run, ...command, ...leading, ...paths.map((at) => posix.relative(cwd, at) || '.'), ...trailing], cwd, ...(environment !== undefined && { env: { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) } }) },
                     cache: true,
                     inputs: [
                         ...Array.cartesianWith(paths, sources, (at, glob) => input(at, '**', glob)),
                         ...exclusions,
                         ...Array.cartesianWith(Array.dedupe([cwd, ...paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), configs, (at, file) => input(at, file)),
                         ...variables.map((env) => ({ env })),
-                        { runtime: joinShellArgs(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', workspace.root]) },
+                        { runtime: `uv --color never python find --show-version --directory ${quoteShellArg(workspace.root)}` },
                         ...resolution,
                         ...(resolves
                             ? [
@@ -129,7 +129,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                               ]
                             : []),
                     ],
-                    metadata: { description, help: { command: `uv run ${joinShellArgs(command)} --help`, example: {} } },
+                    metadata: { description, help: { command: `uv run ${command.join(' ')} --help`, example: {} } },
                 };
                 return { target, patterns: Array.cartesianWith(paths, matches, (at, file) => posix.join(escapeGlob(at), '**', file)) };
             }),
@@ -151,8 +151,8 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
         }),
         ...(packaged && {
             'build--uv': {
-                command: joinShellArgs(['uv', 'build', '--package', name, '--no-sources', ...(outputPath === undefined ? [] : ['--out-dir', posix.relative(workspace.root, outputPath), '--clear', '--no-create-gitignore'])]),
-                options: { cwd: workspace.root },
+                executor: 'nx:run-commands',
+                options: { command: ['uv', 'build', '--package', name, '--no-sources', ...(outputPath === undefined ? [] : ['--out-dir', posix.relative(workspace.root, outputPath), '--clear', '--no-create-gitignore'])], cwd: workspace.root },
                 cache: true,
                 inputs: [...files, input(workspace.root, MANIFEST), ...settings, version],
                 outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => input(folder, file)) : [posix.join('{workspaceRoot}', outputPath)],
@@ -163,7 +163,14 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
         ...(packaged &&
             !Record.isEmptyRecord(scripts) && {
                 'install--uv': {
-                    command: `${joinShellArgs(['uv', '--color', 'never', 'export', '--locked', '--package', name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${joinShellArgs(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((local) => ['--reinstall-package', local]), ...option('--python', range || undefined), '.'])}`,
+                    command: [
+                        'uv --color never export --locked --package',
+                        name,
+                        '--no-default-groups --no-emit-local --no-hashes --quiet | uv tool install --constraints -',
+                        ...member.locals.map((local) => `--reinstall-package ${local}`),
+                        ...option('--python', range === '' ? undefined : quoteShellArg(range)),
+                        '.',
+                    ].join(' '),
                     options: { cwd: root },
                     inputs: [...files, ...resolution],
                     metadata: {
