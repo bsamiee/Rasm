@@ -181,7 +181,7 @@ Sources of run, job, and task times and cache hits:
 - Rows upload `project-graph.json` beside it, and a task machines hash apart differs in an input or in its project's configuration there
 - Row `macOS` uploads each `test--xcodebuild` result bundle, holding attachments and window captures of failing tests
 - Rows upload each CMake build tree's `CMakeConfigureLog.yaml` and `LastTest.log`, where a failed configure and a failed suite write their detail
-- Rows upload `.artifacts/crashes`, where fuzz harnesses write each failing input and row `macOS` copies every `.ips` crash report of the run
+- Rows upload `.artifacts/crashes`, where row `macOS` copies every `.ips` crash report of the run
 - Rows upload each .NET crash dump, and failed rows the managed stacks `dotnet-dump analyze` prints for every thread
 - `duckdb` reads the task database through `ATTACH '<file>' (TYPE sqlite)`, times in milliseconds
 - Batch executors stamp each task with its own start and end, and the critical path of a batch holds task times
