@@ -6,6 +6,7 @@ import { inside, required, within } from '@rasm/nx/inference';
 import { NxError, request } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Schema } from 'effect';
 import storybook from 'storybook/package.json' with { type: 'json' };
+import type { Task } from '#/worker';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,7 +28,7 @@ const braced = (glob: string): string => {
 const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const main = join(workspaceRoot, file);
     const { named, stories, staticPaths, staticFound, loaded } = yield* request(
-        Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: [main, workspaceRoot] })),
+        Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: [main, workspaceRoot] satisfies typeof Task.Encoded })),
         Loaded,
         NxError.of({ _tag: 'Unloaded', tool: storybook.name }, file),
     );
@@ -49,4 +50,4 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { read };
+export { type Loaded, read };

@@ -5,6 +5,7 @@ import { Array, Cause, Effect, Option, Schema } from 'effect';
 import { Channel } from 'storybook/internal/channels';
 import { getStorybookInfo, loadAllPresets, normalizeStories } from 'storybook/internal/common';
 import { mapStaticDir } from 'storybook/internal/core-server';
+import type { Loaded } from '#/config';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,9 +27,13 @@ const read = Effect.gen(function* () {
         staticPaths: Array.getSomes(mapped),
         staticFound: mapped.every(Option.isSome),
         loaded,
-    };
+    } satisfies typeof Loaded.Encoded;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 parentPort?.postMessage(await read.pipe(Effect.scoped, Effect.runPromise));
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { type Task };
