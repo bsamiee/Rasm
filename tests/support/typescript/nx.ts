@@ -13,7 +13,7 @@ import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Sc
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
-import { LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
+import { getLastValueFromAsyncIterableIterator, LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
@@ -271,14 +271,15 @@ class Workspace {
             nxJsonConfiguration: readNxJson(this.root),
         };
     }
-    execute<O, R>(execute: (options: O, context: ExecutorContext) => R, graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: object = {}) {
+    execute<O, R>(execute: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: object = {}): Promise<R> {
         const context = this.context(graph, project, target, configuration);
-        return execute({ ...readTargetOptions<O>({ project, target, ...(configuration === undefined ? {} : { configuration }) }, context), ...overrides }, context);
+        const ran = execute({ ...readTargetOptions<O>({ project, target, ...(configuration === undefined ? {} : { configuration }) }, context), ...overrides }, context);
+        return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
     }
-    batch<R>(batch: (tasks: TaskGraph, options: unknown, overrides: unknown, context: ExecutorContext) => AsyncIterable<{ readonly task: string; readonly result: R }>, graph: ProjectGraph, projects: readonly [string, ...string[]], target: string, overrides: object = {}) {
+    batch<R>(execute: (tasks: TaskGraph, options: Readonly<Record<string, object>>, overrides: unknown, context: ExecutorContext) => AsyncIterable<{ readonly task: string; readonly result: R }>, graph: ProjectGraph, projects: readonly [string, ...string[]], target: string, overrides: object = {}) {
         const [context, tasks] = [this.context(graph, projects[0], target), taskGraph(graph, projects, [target])];
         const options = Record.map(tasks.tasks, ({ target: at }) => ({ ...readTargetOptions<object>(at, context), ...overrides }));
-        return globalThis.Array.fromAsync(batch(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
+        return globalThis.Array.fromAsync(execute(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
     }
     run(graph: ProjectGraph, project: string, target: string, configuration?: string) {
         return this.execute(runCommands, graph, project, target, configuration)

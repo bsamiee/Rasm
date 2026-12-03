@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { batch } from '@rasm/nx-cargo/executors/cargo';
-import { batch as suites } from '@rasm/nx-cargo/executors/nextest';
+import { execute } from '@rasm/nx-cargo/executors/cargo';
+import { execute as suites } from '@rasm/nx-cargo/executors/nextest';
 import { it, spanned } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -40,7 +40,7 @@ describe('cargo batch', () => {
             .graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const results = await workspace.batch(batch, graph, ['app', 'two'], 'build--cargo');
+        const results = await workspace.batch(execute, graph, ['app', 'two'], 'build--cargo');
 
         expect(Record.map(results, ({ success, status }) => ({ success, status }))).toStrictEqual({ 'two:build--cargo': { success: false, status: undefined }, 'app:build--cargo': { success: false, status: 'skipped' } });
         expect([results['two:build--cargo']?.terminalOutput.includes('absent_function'), existsSync(join(workspace.root, 'target/debug/app'))]).toStrictEqual([true, true]);
@@ -51,7 +51,7 @@ describe('cargo batch', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const before = vi.getRealSystemTime();
 
-        const results = await workspace.batch(batch, graph, ['app', 'two'], 'build--cargo');
+        const results = await workspace.batch(execute, graph, ['app', 'two'], 'build--cargo');
 
         const after = vi.getRealSystemTime();
         expect(results).toStrictEqual({ 'two:build--cargo': spanned(before, after), 'app:build--cargo': spanned(before, after) });
@@ -66,7 +66,7 @@ describe('cargo batch', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const built = Record.fromIterableWith(['a', 'b'], (crate) => [`${crate}:build--cargo`, spawnSync(...workspace.spawned('cargo', ['build', '--package', crate, '--quiet'])).status === 0] as const);
 
-        const results = await workspace.batch(batch, graph, ['a', 'b'], 'build--cargo');
+        const results = await workspace.batch(execute, graph, ['a', 'b'], 'build--cargo');
 
         expect([built, Record.map(results, ({ success }) => success)]).toStrictEqual([alone, alone]);
     });

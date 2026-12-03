@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
-import { createTaskId, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
-import { Array, Boolean, Cause, Config, ConfigProvider, Effect, Formatter, Layer, ManagedRuntime, Option, type PlatformError, Predicate, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
+import { type BatchExecutorTaskResult, createTaskId, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
+import { Array, Boolean, Cause, Config, ConfigProvider, Console, Effect, Formatter, Layer, ManagedRuntime, Option, type PlatformError, Predicate, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -93,17 +93,26 @@ const executor = <S extends Schema.Decoder<unknown>>(options: S, body: (stated: 
     return Object.assign(execute, { options });
 };
 
-const batched = <S extends Schema.Decoder<unknown>, A, E>(options: S, body: (graph: TaskGraph, inputs: Readonly<Record<string, S['Type']>>, context: ExecutorContext) => Stream.Stream<A, E, NodeServices>) => {
-    const decode = Schema.decodeUnknownEffect(Schema.Record(Schema.String, options));
-    return (graph: TaskGraph, raw: unknown, _: unknown, context: ExecutorContext) =>
-        decode(raw)
+const batched = <S extends Schema.Decoder<unknown>>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type']; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error, NodeServices>) => {
+    const decode = Schema.decodeUnknownEffect(options);
+    const execute = (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Readonly<Record<string, unknown>>, overrides: unknown, context: ExecutorContext]) => {
+        const alone = call.length === 2;
+        const context = alone ? call[1] : call[3];
+        const { projectName = '', targetName = '', configurationName, projectGraph } = context;
+        const stated = alone ? [[createTaskId(projectName, targetName, configurationName), projectName, call[0]] as const] : Object.values(call[0].tasks).map(({ id, target }) => [id, target.project, call[1][id]] as const);
+        return Effect.forEach(stated, ([id, name, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, options: decoded, project })))
             .pipe(
-                Effect.map((inputs) => body(graph, inputs, context)),
+                Effect.map((tasks) => body(tasks, context)),
                 Stream.unwrap,
+                Stream.tap(({ result }) => Effect.when(Console.log(result.terminalOutput), Effect.succeed(alone && String.isNonEmpty(result.terminalOutput)))),
+                Stream.map(({ task, result }) => ({ task, result, success: result.success })),
+                Stream.mapError(legible),
                 Stream.provide(hosted),
                 Stream.toReadableStream(),
             )
             .values();
+    };
+    return Object.assign(execute, { options });
 };
 
 const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');

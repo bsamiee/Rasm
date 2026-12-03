@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { batch } from '@rasm/nx-dotnet/executors/build';
+import { execute } from '@rasm/nx-dotnet/executors/build';
 import { execute as format } from '@rasm/nx-dotnet/executors/format';
 import { pathed, spanned, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
@@ -36,7 +36,7 @@ describe('one MSBuild run per batch', () => {
             .graph({});
 
         const ran = await Array.fromAsync(
-            batch(
+            execute(
                 taskGraph(graph, ['lib', 'app', 'bad'], ['build--dotnet']),
                 { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG }, 'bad:build--dotnet': { project: 'bad/bad.csproj', command: DEBUG } },
                 {},
@@ -63,7 +63,7 @@ describe('one MSBuild run per batch', () => {
             })
             .graph({});
 
-        const ran = await Array.fromAsync(batch(taskGraph(graph, ['lib', 'app'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build--dotnet')));
+        const ran = await Array.fromAsync(execute(taskGraph(graph, ['lib', 'app'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build--dotnet')));
 
         expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, refused: /error NU1004/u.test(terminalOutput) }] as const)).toStrictEqual({
             'lib:build--dotnet': { success: false, refused: true },
@@ -76,7 +76,7 @@ describe('one MSBuild run per batch', () => {
         const before = vi.getRealSystemTime();
 
         const ran = Record.fromIterableWith(
-            await Array.fromAsync(batch(taskGraph(graph, ['lib', 'app'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build--dotnet'))),
+            await Array.fromAsync(execute(taskGraph(graph, ['lib', 'app'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build--dotnet'))),
             ({ task, result }) => [task, result] as const,
         );
 
@@ -154,7 +154,7 @@ describe('batch order', () => {
         pathed(folder, { dotnet: `[ "$2" = results ] && exec /usr/bin/printf '{}'\n/usr/bin/grep -o 'ProjectReference Include="[^"]*/[a-z]*\\.csproj"' "$2" | /usr/bin/sed 's#.*/\\([a-z]*\\)\\.csproj"#\\1#' | /usr/bin/paste -sd, - >> ${folder}/runs.log` });
 
         await Array.fromAsync(
-            batch(
+            execute(
                 taskGraph(graph, ['a', 'b', 'c'], ['build--dotnet']),
                 { 'a:build--dotnet': { project: 'a/a.csproj', command: DEBUG }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] }, 'c:build--dotnet': { project: 'c/c.csproj', command: DEBUG } },
                 {},
@@ -170,7 +170,7 @@ describe('batch order', () => {
         const graph = await workspace.write(declared({ a: ['b'], b: ['a'] })).graph({});
         pathed(folder, { dotnet: `printf '%s\\n' "$*" >> ${folder}/runs.log` });
 
-        const ran = await Array.fromAsync(batch(taskGraph(graph, ['a', 'b'], ['build--dotnet']), { 'a:build--dotnet': { project: 'a/a.csproj', command: DEBUG }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] } }, {}, workspace.context(graph, 'a', 'build--dotnet')));
+        const ran = await Array.fromAsync(execute(taskGraph(graph, ['a', 'b'], ['build--dotnet']), { 'a:build--dotnet': { project: 'a/a.csproj', command: DEBUG }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] } }, {}, workspace.context(graph, 'a', 'build--dotnet')));
 
         expect([ran.map(({ task, result: { success, terminalOutput } }) => [task, success, terminalOutput.startsWith('Task cycle among a:build--dotnet, b:build--dotnet, ')]), existsSync(join(folder, 'runs.log'))]).toStrictEqual([
             [

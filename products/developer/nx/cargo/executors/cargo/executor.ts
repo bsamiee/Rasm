@@ -1,16 +1,20 @@
 import { hash } from 'node:crypto';
 import { stderr, stdout } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import type { ExecutorContext, Task } from '@nx/devkit';
+import type { ExecutorContext, ProjectGraphProjectNode } from '@nx/devkit';
 import { findAllProjectNodeDependencies, type TaskResult } from '@nx/devkit/internal';
-import { batched, executor, Words } from '@rasm/nx/runtime';
+import { batched, Words } from '@rasm/nx/runtime';
 import { Array, Clock, Effect, Equal, FileSystem, HashSet, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { Crate, Unification } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Planned = Pick<Task, 'id' | 'target'>;
+interface Planned {
+    readonly id: string;
+    readonly options: Cargo;
+    readonly project: ProjectGraphProjectNode;
+}
 type Judged = (run: { readonly messages: readonly unknown[]; readonly compiled: boolean; readonly crate: Option.Option<string> }) => { readonly failed: boolean; readonly proven: boolean; readonly said: string };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -71,11 +75,11 @@ const ran = Effect.fnUntraced(
     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ passed: false, log: 'cargo is not on PATH, so no Cargo task can run\n', stamped: [] })),
 );
 
-const decided = Effect.fnUntraced(function* (judged: Judged, context: ExecutorContext, inputs: Readonly<Record<string, Cargo>>, command: Command, tasks: Array.NonEmptyReadonlyArray<Planned>, earlier: Readonly<Record<string, TaskResult>>) {
+const decided = Effect.fnUntraced(function* (judged: Judged, context: ExecutorContext, command: Command, tasks: Array.NonEmptyReadonlyArray<Planned>, earlier: Readonly<Record<string, TaskResult>>) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { nodes } = context.projectGraph;
-    const placed = yield* Effect.forEach(tasks, (task) => Effect.map(Effect.fromNullishOr(nodes[task.target.project]), ({ data }) => ({ ...task, at: path.resolve(context.root, data.root), crate: Option.fromUndefinedOr(inputs[task.id]?.package) })));
-    const options = inputs[Array.headNonEmpty(tasks).id];
+    const placed = tasks.map(({ id, options, project: { name, data } }) => ({ id, name, at: path.resolve(context.root, data.root), crate: Option.fromUndefinedOr(options.package) }));
+    const { cwd, __unparsed__: words } = Array.headNonEmpty(tasks).options;
     const chosen = [...placed.flatMap(({ at, crate }) => Option.toArray(crate).map((name) => ({ at, name }))), ...(command.packages ?? []).map(({ root: at, name }) => ({ at: path.resolve(context.root, at), name }))];
     const modules = yield* Effect.forEach(
         chosen,
@@ -86,11 +90,11 @@ const decided = Effect.fnUntraced(function* (judged: Judged, context: ExecutorCo
             ),
         { concurrency: 'unbounded' },
     ).pipe(Effect.orDie);
-    const outputs = tasks.flatMap(({ id }) => inputs[id]?.outputs ?? []);
-    yield* Effect.forEach(outputs, (file) => fs.makeDirectory(path.dirname(path.resolve(context.root, file)), { recursive: true }), { discard: true }).pipe(Effect.orDie);
+    const written = tasks.flatMap(({ options: { outputs = [] } }) => outputs);
+    yield* Effect.forEach(written, (file) => fs.makeDirectory(path.dirname(path.resolve(context.root, file)), { recursive: true }), { discard: true }).pipe(Effect.orDie);
     const [startTime, completed, endTime] = yield* Effect.all([
         Clock.currentTimeMillis,
-        ran(path.resolve(context.root, options?.cwd ?? '.'), [...command.args, ...chosen.flatMap(({ at, name }) => ['--package', `${pathToFileURL(at).href}#${name}`]), ...(command.trailing === undefined ? [] : ['--', ...command.trailing]), ...(options?.__unparsed__ ?? [])], {
+        ran(path.resolve(context.root, cwd), [...command.args, ...chosen.flatMap(({ at, name }) => ['--package', `${pathToFileURL(at).href}#${name}`]), ...(command.trailing === undefined ? [] : ['--', ...command.trailing]), ...words], {
             ...Record.fromEntries(modules),
             ...command.env,
         }),
@@ -102,7 +106,7 @@ const decided = Effect.fnUntraced(function* (judged: Judged, context: ExecutorCo
     const built = new Set(Array.filterMap(messages, (message) => (Schema.is(Artifact)(message) && !message.target.kind.includes('custom-build') ? Result.succeed(path.dirname(message.manifest_path)) : Result.failVoid)));
     const broken = new Set(Record.keys(Record.filter(nodes, ({ data }) => errored.has(path.resolve(context.root, data.root)))));
     const halted = Array.filter(messages, Schema.is(Finished)).some(({ success }) => !success);
-    const results = placed.map(({ id, at, crate, target: { project } }) => {
+    const results = placed.map(({ id, at, crate, name: project }) => {
         const { failed, proven, said } = judged({ messages, compiled: completed.passed || (halted && built.has(at)), crate });
         const rendered = Array.getSomes(diagnostics.filter(({ root: held }) => held === at).map(({ message }) => message.rendered));
         const last = Array.findLast(completed.stamped, ({ message }) => (Schema.is(Compiled)(message) && path.dirname(message.manifest_path) === at) || (Schema.is(Suited)(message) && Option.contains(crate, message.nextest.crate)));
@@ -114,15 +118,16 @@ const decided = Effect.fnUntraced(function* (judged: Judged, context: ExecutorCo
     return Record.fromIterableWith(results, ({ id, own, passed, terminalOutput, timed }): readonly [string, TaskResult] => [id, own || passed ? { success: !own, terminalOutput, ...timed } : { ...unproven, ...(attributed ? {} : timed) }]);
 }, Effect.scoped);
 
-const scheduled = (judged: Judged, context: ExecutorContext, inputs: Readonly<Record<string, Cargo>>, tasks: readonly Planned[]) => {
-    const keyed = ({ id }: Pick<Task, 'id'>) => [inputs[id]?.cwd, inputs[id]?.commands ?? [], inputs[id]?.__unparsed__, inputs[id]?.unification === 'selected' ? id : undefined] as const;
+const keyed = ({ id, options: { cwd, commands, unification, __unparsed__: words } }: Planned) => [cwd, commands, words, unification === 'selected' ? id : undefined] as const;
+
+const scheduled = (judged: Judged) => (tasks: readonly Planned[], context: ExecutorContext) => {
     const steps = Array.dedupe(tasks.map(keyed)).flatMap((key) => key[1].map((command, index) => ({ group: tasks.filter((task) => Equal.equals(keyed(task), key)), command, last: index === key[1].length - 1 })));
     return Stream.fromIterable(steps).pipe(
         Stream.mapAccumEffect(
             (): Readonly<Record<string, TaskResult>> => ({}),
             Effect.fnUntraced(function* (finished, { group, command, last }) {
                 const ready = group.filter(({ id }) => finished[id]?.success !== false);
-                const results = Array.isReadonlyArrayNonEmpty(ready) ? yield* decided(judged, context, inputs, command, ready, finished) : {};
+                const results = Array.isReadonlyArrayNonEmpty(ready) ? yield* decided(judged, context, command, ready, finished) : {};
                 const settled = Record.filter(results, ({ success }) => last || !success);
                 return [{ ...finished, ...results }, Record.collect(settled, (task, result) => ({ task, result }))] as const;
             }),
@@ -132,18 +137,10 @@ const scheduled = (judged: Judged, context: ExecutorContext, inputs: Readonly<Re
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const decides = <S extends Schema.Decoder<Cargo>>(options: S, judged: Judged) => ({
-    execute: executor(options, function* (cargo, context) {
-        const target = yield* Effect.fromNullishOr(context.targetName);
-        const id = `${context.project.name}:${target}`;
-        const results = yield* Stream.runCollect(scheduled(judged, context, { [id]: cargo }, [{ id, target: { project: context.project.name, target } }]));
-        return results.every(({ result }) => result.success);
-    }),
-    batch: batched(options, (taskGraph, inputs, context) => scheduled(judged, context, inputs, Object.values(taskGraph.tasks))),
-});
+const decides = <S extends Schema.Decoder<Cargo>>(options: S, judged: Judged) => batched(options, scheduled(judged));
 
-const { execute, batch } = decides(Cargo, ({ compiled }) => ({ failed: false, proven: compiled, said: '' }));
+const execute = decides(Cargo, ({ compiled }) => ({ failed: false, proven: compiled, said: '' }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batch, Cargo, type Command, decides, execute, Finished };
+export { Cargo, type Command, decides, execute, Finished };

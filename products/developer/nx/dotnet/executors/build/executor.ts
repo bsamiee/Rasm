@@ -1,14 +1,17 @@
-import type { TaskGraph } from '@nx/devkit';
+import type { ExecutorContext } from '@nx/devkit';
 import type { TaskResult } from '@nx/devkit/internal';
-import { batched, executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Console, DateTime, Effect, Equal, FileSystem, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
+import { batched, spawned, Words } from '@rasm/nx/runtime';
+import { Array, DateTime, Effect, Equal, FileSystem, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { CommandLine } from 'effect/process';
 import { ANALYZER, dumping, ENVIRONMENT } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Planned = readonly [string, Build];
+interface Planned {
+    readonly id: string;
+    readonly options: Build;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,9 +41,9 @@ const escaped = (text: string) => text.replaceAll(/[%*?@$();',"]/gu, (character)
 
 const built = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyReadonlyArray<Planned>) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const [, { command, solution = {}, __unparsed__: words }] = Array.headNonEmpty(group);
+    const { command, solution = {}, __unparsed__: words } = Array.headNonEmpty(group).options;
     const assigned = Record.collect(solution, (file, configuration): Xml.Element => ({ name: 'ProjectConfiguration', attributes: { Project: file, AbsolutePath: path.resolve(root, file) }, children: [configuration] }));
-    const projects = Array.map(group, ([, { project }]) => path.resolve(root, project));
+    const projects = Array.map(group, ({ options }) => path.resolve(root, options.project));
     const folder = yield* fs.makeTempDirectoryScoped();
     const [file, log] = [path.join(folder, 'batch.proj'), path.join(folder, 'batch.binlog')];
     const traversal: Xml.Element = {
@@ -67,7 +70,7 @@ const built = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyRe
     const finished = yield* DateTime.now;
     yield* dumping;
     const outcomes = yield* Effect.flatMap(spawned(['dotnet', ANALYZER, 'results', root, log], { cwd: root, env: ENVIRONMENT }), Schema.decodeEffect(Outcomes));
-    return Array.zipWith(group, projects, ([task], project) => {
+    return Array.zipWith(group, projects, ({ id: task }, project) => {
         const outcome = outcomes[project] ?? { succeeded: false, started, finished, lines: [] };
         const reported = Array.match(outcome.lines, { onEmpty: () => [said], onNonEmpty: (lines) => [CommandLine.display(argv), ...lines] });
         const result: TaskResult = { success: outcome.succeeded, terminalOutput: (outcome.succeeded ? outcome.lines : reported).join('\n'), startTime: DateTime.toEpochMillis(outcome.started), endTime: DateTime.toEpochMillis(outcome.finished) };
@@ -75,21 +78,21 @@ const built = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyRe
     });
 });
 
-const ordered = (graph: TaskGraph, root: string, planned: readonly Planned[]) =>
+const ordered = (tasks: readonly Planned[], { root, taskGraph }: ExecutorContext) =>
     Stream.paginate(
-        planned,
+        tasks,
         Effect.fnUntraced(function* (pending: readonly Planned[]) {
-            const waiting = new Set(pending.map(([id]) => id));
+            const waiting = new Set(pending.map(({ id }) => id));
             const runnable = (group: readonly Planned[]): readonly Planned[] => {
-                const held = new Set(group.map(([id]) => id));
-                const ready = group.filter(([task]) => (graph.dependencies[task] ?? []).every(({ id }) => !waiting.has(id) || held.has(id)));
+                const held = new Set(group.map(({ id }) => id));
+                const ready = group.filter((task) => (taskGraph?.dependencies[task.id] ?? []).every(({ id }) => !waiting.has(id) || held.has(id)));
                 return ready.length === group.length ? group : runnable(ready);
             };
-            const keyed = ([, options]: Planned) => Struct.omit(options, ['project', 'outputs']);
+            const keyed = ({ options }: Planned) => Struct.omit(options, ['project', 'outputs']);
             const groups = Array.dedupe(pending.map(keyed)).map((key) => pending.filter((each) => Equal.equals(keyed(each), key)));
             const next = Array.findFirst(groups.map(runnable), Array.isReadonlyArrayNonEmpty);
             const cycled: TaskResult = { success: false, terminalOutput: `Task cycle among ${[...waiting].join(', ')}, as each waits on a task of another batch, drop one dependsOn entry of it` };
-            const results = yield* Option.match(next, { onNone: () => Effect.succeed(pending.map(([task]) => ({ task, result: cycled }))), onSome: (group) => Effect.scoped(built(root, group)) });
+            const results = yield* Option.match(next, { onNone: () => Effect.succeed(pending.map(({ id }) => ({ task: id, result: cycled }))), onSome: (group) => Effect.scoped(built(root, group)) });
             const rest = Option.map(next, (group) => pending.filter((each) => !group.includes(each)));
             return [results, Option.flatMap(rest, (held) => Option.liftPredicate(held, Array.isReadonlyArrayNonEmpty))] as const;
         }),
@@ -97,14 +100,8 @@ const ordered = (graph: TaskGraph, root: string, planned: readonly Planned[]) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Build, function* (build, context) {
-    const [{ result }] = yield* built(context.root, [[context.root, build]]);
-    yield* Console.log(result.terminalOutput);
-    return result.success;
-});
-
-const batch = batched(Build, (graph, inputs, context) => ordered(graph, context.root, Record.toEntries(inputs)));
+const execute = batched(Build, ordered);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batch, execute };
+export { execute };

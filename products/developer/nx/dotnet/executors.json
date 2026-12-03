@@ -2,7 +2,7 @@
     "executors": {
         "build": {
             "implementation": "./dist/executors/build/executor#execute",
-            "batchImplementation": "./dist/executors/build/executor#batch",
+            "batchImplementation": "./dist/executors/build/executor#execute",
             "preferBatch": true,
             "schema": "./executors/build/schema.json",
             "description": "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log"

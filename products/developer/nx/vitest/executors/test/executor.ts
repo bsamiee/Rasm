@@ -5,9 +5,9 @@ import { dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { batched, executor, request, Words } from '@rasm/nx/runtime';
+import { batched, request, Words } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
-import { Array, Cause, Clock, Console, Effect, Exit, Formatter, Function, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Clock, Effect, Exit, Formatter, Function, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
 import { primed } from '#/config';
 
@@ -111,20 +111,14 @@ const forked = (root: string, group: Array.NonEmptyReadonlyArray<Planned>) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Test, function* (options, { project, root }) {
-    const [{ result }] = yield* forked(root, [{ task: project.name, options, home: project.data.root }]);
-    yield* Effect.when(Console.log(result.terminalOutput), Effect.succeed(String.isNonEmpty(result.terminalOutput)));
-    return result.success;
-});
-
-const batch = batched(Test, (graph, inputs, context) =>
-    Effect.forEach(Record.toEntries(inputs), ([task, options]) => Effect.map(Effect.fromNullishOr(graph.tasks[task]?.projectRoot), (home) => ({ task, options, home }))).pipe(
-        Effect.map((planned) => Record.values(Array.groupBy(planned, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))))),
-        Stream.fromIterableEffect,
-        Stream.mapEffect((group) => forked(context.root, group), { concurrency: Math.max(availableParallelism() - 1, 1), unordered: true }),
+const execute = batched(Test, (tasks, { root }) => {
+    const planned = tasks.map(({ id, options, project }) => ({ task: id, options, home: project.data.root }));
+    const groups = Record.values(Array.groupBy(planned, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))));
+    return Stream.fromIterable(groups).pipe(
+        Stream.mapEffect((group) => forked(root, group), { concurrency: Math.max(availableParallelism() - 1, 1), unordered: true }),
         Stream.flatMap(Stream.fromIterable),
-    ),
-);
+    );
+});
 
 if (import.meta.main) {
     Effect.runFork(
@@ -138,4 +132,4 @@ if (import.meta.main) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batch, execute };
+export { execute };
