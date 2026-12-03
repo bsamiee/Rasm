@@ -168,6 +168,8 @@ jobs:
               with:
                   p12-file-base64: ${{ env.APPLE_DEVELOPMENT_P12 }}
                   p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
+            - if: ${{ runner.os == 'macOS' }}
+              run: sudo security authorizationdb write system.privilege.taskport allow
             - if: ${{ matrix.cmake }}
               run: nx run-many --targets=typegen--cmake
             - if: ${{ !cancelled() && matrix.graph }}
