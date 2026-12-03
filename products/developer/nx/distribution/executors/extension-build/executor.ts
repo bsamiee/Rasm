@@ -1,8 +1,7 @@
-import { hash } from 'node:crypto';
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Boolean, Cause, Config, Effect, FileSystem, Option, Path, Record, Schema, Struct } from 'effect';
+import { Array, Boolean, Cause, Config, Effect, FileSystem, Option, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 
@@ -27,18 +26,8 @@ const Locked = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const identify = (stem: string, tags: readonly string[] = [stem]) => {
-    const columns = Array.makeBy(3, (column) =>
-        Array.dedupe(
-            tags.flatMap(
-                (tag) =>
-                    tag
-                        .split('-')
-                        .at(column - 3)
-                        ?.split('.') ?? [],
-            ),
-        ).toSorted(),
-    );
-    return [stem.split('-', 2).join('-').toLowerCase().replaceAll(/[_.]+/gu, '-'), ...columns.map((parts) => parts.join('.'))].join(' ');
+    const columns = tags.map((tag) => tag.split('-').slice(-3)).flatMap((tag) => tag.flatMap((parts, column) => parts.split('.').map((part) => `${column}.${part}`)));
+    return [stem.split('-', 2).join('-').toLowerCase().replaceAll(/[_.]+/gu, '-'), ...Array.dedupe(columns).toSorted()].join(' ');
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -58,7 +47,8 @@ const execute = executor(
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const [member, name, output] = [path.join(root, path.dirname(manifest)), path.basename(manifest), path.join(root, outputPath)];
         const uv = (args: readonly string[], cwd = member) => spawned(['uv', '--color', 'never', ...args], { cwd });
-        const lock = (args: readonly string[]) => uv(['export', '--locked', '--format', 'pylock.toml', ...args]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
+        const pylock = ['export', '--locked', '--format', 'pylock.toml'];
+        const lock = (args: readonly string[]) => uv([...pylock, ...args]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
         const text = yield* fs.readFileString(path.join(root, manifest));
         const document = yield* Effect.fromResult(Toml.parse(text));
         const { id, platforms } = yield* Schema.decodeUnknownEffect(Manifest)(document);
@@ -73,17 +63,13 @@ const execute = executor(
         const registry = path.join(work, 'pylock.toml');
         const exported = ['--no-default-groups', '--no-emit-project'];
         const [bundled, whole] = yield* Effect.all([lock(['--only-group', 'blender']), lock(exported)], { concurrency: 'unbounded' });
-        const registered = yield* lock([...exported, '--no-emit-local', '--output-file', registry, ...bundled.packages.flatMap((held) => ['--no-emit-package', held.name])]);
-        const wheels = new Map(
-            registered.packages
-                .flatMap((held) => held.wheels ?? [])
-                .map(({ url, hashes: { sha256 } }) => ({ url, sha256, file: decodeURIComponent(path.basename(new URL(url).pathname)) }))
-                .map((wheel) => [identify(path.basename(wheel.file, '.whl')), wheel]),
-        );
+        yield* uv([...pylock, ...exported, '--no-emit-local', '--output-file', registry, ...bundled.packages.flatMap((each) => ['--no-emit-package', each.name])]);
+        const wheels = whole.packages.flatMap((each) => each.wheels ?? []).map(({ url, hashes: { sha256 } }) => ({ url, sha256, file: decodeURIComponent(path.basename(new URL(url).pathname)) }));
+        const identified = new Map(wheels.map((wheel) => [identify(path.basename(wheel.file, '.whl')), wheel]));
         const owned = (yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? [];
         yield* Effect.forEach(
-            owned.map(({ file }) => ({ from: path.join(root, file), to: path.join(source, path.relative(member, path.join(root, file))) })),
-            ({ from, to }) => Effect.andThen(fs.makeDirectory(path.dirname(to), { recursive: true }), fs.copyFile(from, to)),
+            owned.map(({ file }) => path.join(root, file)),
+            (file) => Effect.flatMap(fs.realPath(file), (from) => fs.copy(from, path.join(source, path.relative(member, file)))),
             { concurrency: 'unbounded', discard: true },
         );
         yield* Effect.forEach(
@@ -107,7 +93,7 @@ const execute = executor(
             installed.flat(),
             Effect.fnUntraced(function* ({ platform, record }) {
                 const info = path.basename(path.dirname(record), '.dist-info');
-                const wheel = wheels.get(identify(info, (yield* fs.readFileString(record)).match(/(?<=^Tag:\s*)\S+$/gmu) ?? []));
+                const wheel = identified.get(identify(info, (yield* fs.readFileString(record)).match(/(?<=^Tag:\s*)\S+$/gmu) ?? []));
                 return { platform, wheel: yield* Effect.mapError(Effect.fromNullishOr(wheel), (cause) => new Cause.UnknownError(cause, `${info} uv installs for ${platform} carries the tags of no wheel the lock names`)) };
             }),
         );
@@ -117,23 +103,21 @@ const execute = executor(
         yield* Effect.forEach(
             absent,
             Effect.fnUntraced(function* ({ url, sha256 }) {
-                const response = yield* Effect.flatMap(HttpClient.get(url), HttpClientResponse.filterStatusOk);
-                const bytes = new Uint8Array(yield* response.arrayBuffer);
                 const part = path.join(yield* fs.makeTempDirectoryScoped({ directory: store }), sha256);
-                yield* hash('sha256', bytes, 'hex') === sha256 ? fs.writeFile(part, bytes) : new Cause.UnknownError(sha256, `${url} does not hash to ${sha256}, the sha256 its lock states`);
+                const integrity = `sha256-${Uint8Array.fromHex(sha256).toBase64()}`;
+                yield* HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), HttpClientResponse.stream, Stream.provideService(FetchHttpClient.RequestInit, { integrity }), Stream.run(fs.sink(part)));
                 yield* fs.rename(part, path.join(store, `${sha256}.whl`));
             }, Effect.provide(FetchHttpClient.layer)),
             { concurrency: 'unbounded', discard: true },
         );
         yield* Effect.forEach(
-            platforms === undefined ? [{ stated: document, held: chosen }] : platforms.map((platform) => ({ stated: { ...document, platforms: [platform] }, held: chosen.filter((each) => each.platform === platform) })),
-            Effect.fnUntraced(function* ({ stated, held }) {
+            platforms === undefined ? [{ fields: document, bundle: chosen }] : platforms.map((platform) => ({ fields: { ...document, platforms: [platform] }, bundle: chosen.filter((each) => each.platform === platform) })),
+            Effect.fnUntraced(function* ({ fields, bundle }) {
                 const stage = yield* fs.makeTempDirectoryScoped();
-                const files = Array.dedupe(held.map(Struct.get('wheel'))).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
+                const files = Array.dedupe(bundle.map(Struct.get('wheel'))).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
                 yield* fs.copy(source, stage);
-                yield* fs.makeDirectory(path.join(stage, 'wheels'));
-                yield* Effect.forEach(files, ({ from, to }) => fs.copyFile(from, path.join(stage, to)), { concurrency: 'unbounded', discard: true });
-                yield* fs.writeFileString(path.join(stage, name), patch(text, { ...stated, wheels: files.map(Struct.get('to')).toSorted() }));
+                yield* Effect.forEach(files, ({ from, to }) => fs.copy(from, path.join(stage, to)), { concurrency: 'unbounded', discard: true });
+                yield* fs.writeFileString(path.join(stage, name), patch(text, { ...fields, wheels: files.map(Struct.get('to')).toSorted() }));
                 yield* build(stage);
             }),
             { concurrency: 'unbounded', discard: true },
