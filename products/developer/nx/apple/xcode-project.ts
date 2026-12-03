@@ -1,15 +1,17 @@
+import { findPackageJSON } from 'node:module';
 import { machine } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
-import { globFiles, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import nx from '@rasm/nx/package.json' with { type: 'json' };
 import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { isContainedRelativePath } from 'nx/src/utils/path';
+import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import generated from '#/generators.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 import type { swiftPackages } from '#/swift-package';
@@ -62,7 +64,7 @@ const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CO
 
 const isPackage = (at: string) => extname(at) !== '.xcodeproj';
 
-const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, memoize }: Workspace, files: readonly string[], manifests: readonly string[], developer: Option.Option<string>) {
+const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, memoize, isProject, relativize }: Workspace, files: readonly string[], manifests: readonly string[], developer: Option.Option<string>) {
     const [fs, xcconfig] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('XCODE_XCCONFIG_FILE'))]);
     const legacy = files.filter((file) => basename(file) === 'project.pbxproj' && !files.includes(join(dirname(file), 'project.xcproj')));
     const containers = files.filter((file) => basename(file) === 'project.xcproj' || (basename(file) !== 'project.pbxproj' && isPackage(dirname(dirname(file))))).toSorted();
@@ -77,13 +79,15 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, m
         const xcodebuild = Effect.flatMap(Effect.fromOption(developer), (path) => fs.access(join(path, 'usr', 'bin', 'xcodebuild')));
         yield* Effect.mapError(xcodebuild, () => new Cause.NoSuchElementError('xcodebuild is absent on this host'));
         const binary = yield* analyzer;
-        const stamp = relative(workspaceRoot, `${binary}.hash`);
+        const stamp = relativize(`${binary}.hash`);
+        const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(binary)));
         const readStamp = fs.readFileString(`${binary}.hash`).pipe(
             Effect.flatMap(Schema.decodeEffect(Stamp)),
             Effect.orElseSucceed(() => ({ sources: [], files: { [stamp]: '' } })),
         );
-        const { sources, files: hashes } = isWorkspacePath(stamp) ? yield* readStamp : { sources: [], files: {} };
-        const changed = Array.union(yield* globFiles(workspaceRoot, sources), Record.keys(hashes)).filter((file) => hashes[file] !== hashFile(join(workspaceRoot, file)));
+        const { sources, files: hashes } = isProject(relativize(dirname(manifest))) ? yield* readStamp : { sources: [], files: {} };
+        const found = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, [...sources]));
+        const changed = Array.union(found.flat(), Record.keys(hashes)).filter((file) => hashes[file] !== hashFile(join(workspaceRoot, file)));
         yield* Effect.when(new Cause.UnknownError(changed, `the ${CORE} core predates ${changed.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(changed.length > 0));
         return (yield* memoize(FILES, analysis(binary), () => Effect.succeed(manifests))).found;
     });
@@ -154,8 +158,8 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
     });
     const results = (count: number) => (outputPath === undefined ? {} : { outputs: Array.makeBy(count, (index) => `{options.results.${index}}`) });
     const paths = [...container.inputs, lock, ...Array.fromNullishOr(seed), ...(workspace ? [join(built, 'contents.xcworkspacedata')] : [])];
-    const buildFiles = container.buildFiles.filter(isWorkspacePath).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
-    const read = ['{projectRoot}/**/*', ...paths.filter(isWorkspacePath).map(workspacePath), ...packages.flatMap(Struct.get('read')), ...buildFiles.flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]), { runtime: 'xcodebuild -version' }, ...INPUTS];
+    const buildFiles = container.buildFiles.filter(isContainedRelativePath).flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]);
+    const read = ['{projectRoot}/**/*', ...paths.filter(isContainedRelativePath).map(workspacePath), ...packages.flatMap(Struct.get('read')), ...buildFiles.flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]), { runtime: 'xcodebuild -version' }, ...INPUTS];
     const ran = { executor: 'run', cache: true, parallelism: false, inputs: read, ...(schemes.some((scheme) => scheme.containers.every(isPackage)) && { syncGenerators: Struct.keys(generated.generators).map((generator) => `${plugin.name}:${generator}`) }) };
     const targets: Record<string, TargetConfiguration> = {
         ...(schemes.length > 0 && {

@@ -3,13 +3,13 @@ import { basename, dirname, extname, format, join, parse, posix, relative, resol
 import { env, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesResultArray, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
-import { isCI, type PackageJson } from '@nx/devkit/internal';
-import { globFiles, isWorkspacePath } from '@rasm/nx/files';
+import { globWithWorkspaceContext, isCI, type PackageJson } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
 import { joinShellArgs, spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Duration, Effect, Equal, FileSystem, Function, Graph, Option, Record, Schema, Stream, String, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import which from 'which';
 import { Node, targets } from '#/targets';
 
@@ -57,7 +57,7 @@ const locateHost = Effect.fnUntraced(function* (workspaceRoot: string, matched: 
         return Option.none<string>();
     }
     const folder = normalizePath(relative(workspaceRoot, dirname(SOURCE)));
-    const [text, compiled] = yield* Effect.all([Effect.orElseSucceed(fs.readFileString(SUMS), () => ''), globFiles(workspaceRoot, [posix.join(folder, '**/*.cs')])], { concurrency: 'unbounded' });
+    const [text, compiled] = yield* Effect.all([Effect.orElseSucceed(fs.readFileString(SUMS), () => ''), Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(folder, '**/*.cs')]))], { concurrency: 'unbounded' });
     const sums = text.split(/\r?\n/u).filter(String.isNonEmpty).map(normalizePath);
     const sources = editable ? Array.dedupe([basename(SOURCE), ...sums.map((row) => row.slice(row.indexOf(' ')).trim()), ...compiled.map((at) => posix.relative(folder, at))]) : [];
     const changes = yield* Effect.filter(sources, (at) => Effect.match(fs.readFile(join(dirname(SOURCE), at)), { onFailure: Function.constTrue, onSuccess: (bytes) => !sums.includes(`${hash('sha256', bytes).toUpperCase()}  ${at}`) }), { concurrency: 'unbounded' });
@@ -74,9 +74,10 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
         Effect.flatMap(Schema.decodeEffect(Report)),
         Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} printed a report this plugin cannot read, as ${relative(workspaceRoot, ANALYZER)} predates the plugin, ${describePublish(workspaceRoot)}`)),
     );
-    const tracked = new Set(yield* globFiles(workspaceRoot, Array.dedupe([...report.nodes.flatMap(({ inputs }) => inputs), ...Object.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])])));
+    const read = Array.dedupe([...report.nodes.flatMap(({ inputs }) => inputs), ...Object.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
+    const tracked = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, read)));
     const track = (paths: readonly string[]) => paths.filter((at) => tracked.has(at));
-    const solutions = Record.map(report.solutions, ({ members, inputs, upgrade }) => ({ members: members.filter(isWorkspacePath), inputs: track(inputs), upgrade: track(upgrade) }));
+    const solutions = Record.map(report.solutions, ({ members, inputs, upgrade }) => ({ members: members.filter(isContainedRelativePath), inputs: track(inputs), upgrade: track(upgrade) }));
     const foreign = report.nodes.filter((node) => Option.exists(findPlatforms(node), (supported) => !supported.includes(platform)));
     const foreignRoots = new Set(foreign.map(({ file }) => dirname(file)));
     const nodes = report.nodes.map((node) => ({

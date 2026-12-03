@@ -1,7 +1,6 @@
 import { basename, join, posix, relative } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
-import type { PackageJson } from '@nx/devkit/internal';
-import { globFiles, inside } from '@rasm/nx/files';
+import { globWithWorkspaceContext, type PackageJson } from '@nx/devkit/internal';
 import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
@@ -71,7 +70,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
     const locals = Record.filterMap(resolution, ({ source }) => Result.map(Result.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory ?? source?.path, Function.constVoid), locate));
     const folders = Array.dedupe([...projects.map((member) => member.root), ...Record.values(locals)].flatMap((at) => ancestorDirectories(posix.join(at, MANIFEST))));
     const sources = [lock, posix.join(root, 'package.json'), ...Array.cartesianWith(folders, Record.keys(PYTEST), posix.join), ...projects.map((member) => posix.join(member.root, '__init__.py'))].map(escapeGlob);
-    const files = yield* globFiles(workspaceRoot, sources);
+    const files = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, sources));
     const tables = new Map(
         yield* Effect.validate(
             files.filter((at) => posix.basename(at) in PYTEST),
@@ -94,7 +93,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
         root,
         sources,
         index: Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<(typeof Indexes.Type)[number]>).find((row) => row['publish-url'] !== undefined)?.name,
-        leaves: members.map((member) => member.root).filter((at) => !projects.some((other) => other.root !== at && inside(at)(other.root))),
+        leaves: members.map((member) => member.root).filter((at) => !projects.some((other) => other.root !== at && ancestorDirectories(other.root).includes(at))),
         manifests: [...tables.keys()].filter((at) => posix.basename(at) === MANIFEST),
         warnings: Result.isFailure(reply) ? [`${lock} gives uv no workspace metadata, so its members hold no checker, test, or build target until \`uv lock\` rewrites it: ${reply.failure.message}`] : [],
         projects: projects.map((member) => {

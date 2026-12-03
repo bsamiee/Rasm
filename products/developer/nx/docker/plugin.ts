@@ -1,9 +1,9 @@
 import { join, posix, resolve } from 'node:path';
 import { type CreateNodesResultArray, detectPackageManager, readJsonFile } from '@nx/devkit';
 import { getLockFileName, type PackageJson, readModulePackageJson } from '@nx/devkit/internal';
-import { isWorkspacePath } from '@rasm/nx/files';
 import { infer } from '@rasm/nx/inference';
 import { Array, Config, Effect, Option, Record, Schema, UndefinedOr } from 'effect';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -68,7 +68,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
     };
     const [home, cache] = yield* Effect.all([Config.option(Config.String('COLIMA_HOME')), Config.option(Config.String('CACHE_DIR'))]);
     const engines = [...Option.toArray(home).map((at) => [at, colima] as const), ...Option.toArray(cache).map((at) => [join(at, 'docker'), service] as const)];
-    const engine = engines.map(([at, targets]) => [relativize(resolve(workspaceRoot, at)), targets] as const).find(([root]) => isWorkspacePath(root));
+    const engine = engines.map(([at, targets]) => [relativize(resolve(workspaceRoot, at)), targets] as const).find(([root]) => isContainedRelativePath(root));
     const sources = files.filter((file) => isProject(posix.dirname(file)));
     const reading = Effect.forEach(
         sources,

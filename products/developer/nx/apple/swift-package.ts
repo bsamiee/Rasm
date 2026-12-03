@@ -1,9 +1,10 @@
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DependencyType, escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { globFiles, inside } from '@rasm/nx/files';
+import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import type { Workspace } from '@rasm/nx/inference';
 import { spawn } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Glob, Graph, Option, Result, Schema, SemVer } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import which from 'which';
 import { INPUTS, workspacePath } from '#/targets';
 import type { Container } from '#/xcode-project';
@@ -162,7 +163,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
 const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath }, forEach, memoize }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[]) {
     const driver = yield* Effect.promise(() => which('swift', { nothrow: true }));
     const toolchain = Option.all([developer, Option.fromNullOr(driver)]);
-    const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), globFiles(workspaceRoot, ['**/{Info.plist,*.entitlements}'])]);
+    const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/{Info.plist,*.entitlements}']))]);
     yield* Effect.when(Effect.logWarning(`No project is inferred from ${manifests.join(', ')}: swift is absent on this host`), Effect.succeed(Option.isNone(toolchain) && manifests.length > 0));
     const installed = Option.match(toolchain, { onNone: () => [], onSome: ([path, swift]) => [join(path, '..', 'version.plist'), swift] });
     const read = Effect.fnUntraced(function* (file: string) {
@@ -185,7 +186,7 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { o
     });
     const packages = (yield* forEach(Option.isSome(toolchain) ? manifests : [], read)).map(([, local]) => local);
     const folders = packages.flatMap(({ file, targets }) => targets.map(({ at }) => ({ file, at })));
-    const nested = Array.cartesian(folders, manifests).filter(([{ file, at }, inner]) => inner !== file && inside(at)(dirname(inner)));
+    const nested = Array.cartesian(folders, manifests).filter(([{ file, at }, inner]) => inner !== file && ancestorDirectories(inner).includes(at));
     yield* Effect.forEach(nested, ([{ file }, inner]) => Effect.logWarning(`${inner} sits inside a target folder of ${file}, so SwiftPM compiles it into that target`), { discard: true });
     const related = relate(workspaceRoot, packages);
     return { ...related, parts: packages.flatMap((local) => packageParts(local, related.inputs(local), outputPath)) };

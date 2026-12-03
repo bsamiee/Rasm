@@ -1,10 +1,10 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Glob, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { MANIFEST, PYTEST, type Workspace } from '#/workspace';
 
@@ -26,7 +26,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
     const { name, root, base, owner, packaged, distribution, project: { scripts = {}, classifiers = [], dynamic = [], 'requires-python': range = '' } = {} } = member;
     const version = { runtime: 'uv self version --short' };
     const folder = outputPath ?? posix.join(workspace.root, 'dist');
-    const exclusions = [folder].filter(inside(root)).map((at) => `!${input(at, '**', '*')}`);
+    const exclusions = ancestorDirectories(folder).includes(root) ? [`!${input(folder, '**', '*')}`] : [];
     const files = [posix.join('{projectRoot}', '**', '*'), ...exclusions];
     const settings = ['.python-version', '.python-versions', 'uv.toml'].map((file) => input(workspace.root, file));
     const resolution = [...settings, input(workspace.lock)];
@@ -103,7 +103,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
         ({ command, cwd, paths, sources, matches, configs, variables, leading, trailing, loads, resolves, description }) =>
             Result.map(member.environment(Array.headNonEmpty(command), loads), ({ group, selection, projects }) => {
                 const environment = UndefinedOr.map(environmentPath, (at) => posix.join(at, group ?? '.venv'));
-                const outside = inside(workspace.root)(cwd) ? [] : ['--project', posix.relative(cwd, workspace.root)];
+                const outside = isContainedRelativePath(posix.relative(workspace.root, cwd)) ? [] : ['--project', posix.relative(cwd, workspace.root)];
                 const run = ['uv', 'run', '--frozen', '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
                 const target: TargetConfiguration = {
                     command: joinShellArgs([...run, ...command, ...leading, ...paths.map((at) => posix.relative(cwd, at) || '.'), ...trailing]),

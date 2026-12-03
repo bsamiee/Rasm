@@ -22,7 +22,6 @@
         "#/*.json": "./*.json"
     },
     "exports": {
-        "./files": "./files.ts",
         "./inference": "./inference.ts",
         "./install": "./install.ts",
         "./runtime": "./runtime.ts",
@@ -39,7 +38,6 @@
             "#/*.json": "./*.json"
         },
         "exports": {
-            "./files": "./dist/files.js",
             "./inference": "./dist/inference.js",
             "./install": "./dist/install.js",
             "./runtime": "./dist/runtime.js",

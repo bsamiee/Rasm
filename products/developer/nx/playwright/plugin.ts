@@ -1,11 +1,11 @@
 import { posix } from 'node:path';
 import { env } from 'node:process';
 import { hashObject } from '@nx/devkit/internal';
-import { globFiles } from '@rasm/nx/files';
 import { infer, PLATFORM } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, Order, Record, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
+import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { read } from '#/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -13,7 +13,11 @@ import { read } from '#/config';
 const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,cjs,mts,cts}', function* (files, workspace) {
     const { outputPath } = workspace.options;
     const configs = files.filter((file) => workspace.isProject(posix.dirname(file)));
-    const readScanned = ({ environment, scanned }: Effect.Success<ReturnType<typeof read>>) => Effect.map(globFiles(workspace.workspaceRoot, scanned), Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))));
+    const readScanned = ({ environment, scanned }: Effect.Success<ReturnType<typeof read>>) =>
+        Effect.map(
+            Effect.promise(() => multiGlobWithWorkspaceContext(workspace.workspaceRoot, [...scanned])),
+            (found) => [...found.flat(), hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))],
+        );
     return yield* workspace.forEach(
         configs,
         Effect.fnUntraced(function* (file) {

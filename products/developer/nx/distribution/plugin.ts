@@ -1,11 +1,11 @@
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesResultArray, DependencyType, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
-import { globFiles, inside } from '@rasm/nx/files';
+import { combineGlobPatterns, findProjectForPath, globWithWorkspaceContext, type PackageJson } from '@nx/devkit/internal';
 import { infer, PLATFORM } from '@rasm/nx/inference';
 import { Folder, joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { UNREAL } from '#/engine';
 import { HOSTS, route } from '#/host-packages';
 
@@ -24,9 +24,9 @@ const describe = (description: string, help?: string) => ({ description, ...(hel
 
 const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPatterns(Array.dedupe(HOSTS.map(({ manifest }) => `**/${manifest}`))), function* (files, { workspaceRoot, options: settings, exec, isProject, relativize, input, link, forEach }) {
     const [fs, { storeCredentials, nativeSdks: sdks }] = yield* Effect.all([FileSystem.FileSystem, Schema.decodeUnknownEffect(Options)(settings)]);
-    const workspaces = (yield* globFiles(workspaceRoot, ['**/package.json'])).filter((file) => isProject(posix.dirname(file)));
+    const workspaces = (yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/package.json']))).filter((file) => isProject(posix.dirname(file)));
     const patterns = HOSTS.flatMap(({ lock }) => (lock === undefined ? [] : [`**/${lock}`]));
-    const locks = new Map((yield* globFiles(workspaceRoot, patterns)).map((file) => [posix.dirname(file), file] as const));
+    const locks = new Map((yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, patterns))).map((file) => [posix.dirname(file), file] as const));
     const members = yield* forEach(workspaces, (file) => Effect.sync(() => readJsonFile<Partial<PackageJson>>(join(workspaceRoot, file))));
     const manifests = yield* forEach(files, (file) => Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), (text) => route(text, file)));
     const requirements = members.map(([file, { name = posix.dirname(file), dependencies, devDependencies, optionalDependencies, peerDependencies }]) => ({ root: posix.dirname(file), name, names: Record.keys({ ...dependencies, ...devDependencies, ...optionalDependencies, ...peerDependencies }) }));
@@ -37,7 +37,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         (plugin, user) => ({
             plugin,
             user,
-            contained: user.folders?.some((folder) => inside(posix.join(user.root, folder))(plugin.root)) === true && user.references?.some(({ name, enabled }) => !enabled && name === plugin.name) !== true,
+            contained: user.folders?.some((folder) => isContainedRelativePath(posix.relative(posix.join(user.root, folder), plugin.root))) === true && user.references?.some(({ name, enabled }) => !enabled && name === plugin.name) !== true,
             referenced: plugin !== user && user.references?.some(({ name, enabled }) => enabled && name === plugin.name) === true,
         }),
     ).filter(({ contained, referenced }) => contained || referenced);

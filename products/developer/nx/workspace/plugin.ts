@@ -2,7 +2,6 @@ import { join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { type CreateNodesResultArray, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
-import { globFiles, inside } from '@rasm/nx/files';
 import { aggregates, infer } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
 import { Config, Effect, Formatter, Option, Record, Schema } from 'effect';
@@ -10,6 +9,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { withRunManyOptions } from 'nx/src/command-line/yargs-utils/shared-options';
 import { splitArgsIntoNxArgsAndOverrides } from 'nx/src/utils/command-line-utils';
+import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import yargs from 'yargs';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -35,7 +35,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
         );
         const manifest = workspace.relativize(resolve(workspaceRoot, manifestAt));
         const pixiLock = posix.join(posix.dirname(manifest), 'pixi.lock');
-        const [found, miseLocks] = yield* Effect.all([globFiles(workspaceRoot, [MISE, '.github/workflows/*', pixiLock]), globFiles(workspaceRoot, ['.config/mise.*.lock'])]);
+        const [found = [], miseLocks = []] = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, [`{${MISE},.github/workflows/*,${pixiLock}}`, '.config/mise.*.lock']));
         const environments = miseLocks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
         const lock = ['mise', ...(environments.length > 0 ? ['--env', environments.join(',')] : []), 'lock'];
         const locking = (...mode: readonly string[]) => ({ executor: 'nx:run-commands', options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => joinShellArgs(['mise', ...env, 'lock', ...mode])), parallel: false } });
@@ -95,7 +95,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                     },
                 },
             }),
-            ...(found.some(inside('.github/workflows')) && {
+            ...(found.some((file) => posix.dirname(file) === '.github/workflows') && {
                 'upgrade--jactionlint': {
                     options: { commands: [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] }] },
                     inputs: ['{projectRoot}/.github/**/*'],

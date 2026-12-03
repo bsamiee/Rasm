@@ -1,9 +1,10 @@
 import { findPackageJSON } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { inside, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Option, Struct } from 'effect';
+import { isContainedRelativePath } from 'nx/src/utils/path';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import type { evaluate } from '#/worker';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -20,14 +21,14 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, load, relativize, fin
         signals,
         loaded,
         packages,
-        cache: Option.getOrUndefined(Option.liftPredicate(relativize(cache), inside('.'))),
+        cache: Option.getOrUndefined(Option.liftPredicate(relativize(cache), isContainedRelativePath)),
         installed: Array.dedupe([...installed, ...loads.map(Struct.get('env')).flatMap(Struct.get('files'))]),
-        env: { directory: Option.fromUndefinedOr(env.directory).pipe(Option.map(relativize), Option.filter(isWorkspacePath), Option.getOrUndefined), prefixes: env.prefixes },
+        env: { directory: Option.fromUndefinedOr(env.directory).pipe(Option.map(relativize), Option.filter(isContainedRelativePath), Option.getOrUndefined), prefixes: env.prefixes },
         sources: [...loaded, relativize(page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(join(workspaceRoot, file)))).map(relativize)],
         ...(buildable && {
             built: {
                 type: library ? ('library' as const) : ('application' as const),
-                folders: folders.filter((to) => !folders.some((other) => other !== to && inside(other)(to))),
+                folders: folders.filter((to) => !folders.some((other) => other !== to && ancestorDirectories(to).includes(other))),
                 served: loads.some(Struct.get('served')),
             },
         }),

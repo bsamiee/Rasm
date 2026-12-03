@@ -1,10 +1,10 @@
 import { basename, dirname, posix } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Option, Record, Schema } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ const targets = (node: Node, closure: readonly Node[], paths: Option.Option<stri
     const verb = node.publishable ? 'publish' : 'build';
     const hash = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
         ...rows,
-        ...node.bases.filter((base) => root !== '.' && inside(root)(base) && posix.relative(root, base) !== '').map((base) => `!${posix.join('{projectRoot}', posix.relative(root, base), '**')}`),
+        ...node.bases.filter((base) => root !== '.' && ancestorDirectories(base).includes(root)).map((base) => `!${posix.join('{projectRoot}', posix.relative(root, base), '**')}`),
         { runtime: 'dotnet --version' },
         ...node.environment.map((env) => ({ env })),
         ...node.runtime.map((runtime) => ({ runtime })),

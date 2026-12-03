@@ -1,10 +1,10 @@
 import { posix, resolve } from 'node:path';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getNamedInputs } from '@nx/devkit/internal';
-import { inside } from '@rasm/nx/files';
 import { PLATFORM, type Workspace } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Option, Record, Struct } from 'effect';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { type Entry, MANIFEST } from '#/workspace';
 
@@ -35,11 +35,11 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             configuration.members.filter((member) => member.root === root).map((member) => ({ configuration, member, test: member.tested ? configuration.test : undefined, built: { tree, configure: configuration.configure, ...(member.targets.length > 0 && { build: configuration.lint.build }) } })),
         );
         const name = rows[0]?.member.name ?? top;
-        const contained = rows.filter(({ configuration }) => inside('.')(configuration.folder));
+        const contained = rows.filter(({ configuration }) => isContainedRelativePath(configuration.folder));
         const building = contained.filter(({ member, configuration }) => configuration.tidy.length === 0 && member.targets.length + member.artifacts.length > 0).toSorted((left, right) => Number(right.test !== undefined) - Number(left.test !== undefined));
         const linted = contained.filter(({ member, configuration }) => configuration.tidy.some(({ language }) => member.languages.includes(language)));
         const tested = contained.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
-        const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && inside(member.directory)(other.directory)).map(Struct.get('name'))));
+        const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && ancestorDirectories(other.directory).includes(member.directory)).map(Struct.get('name'))));
         const packing = Array.dedupeWith(
             building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))),
             (left, right) => left.preset === right.preset,
@@ -53,7 +53,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 : [normalizePath(config)]
                       .filter(posix.isAbsolute)
                       .map((file) => posix.relative(normalizePath(workspace.workspaceRoot), file))
-                      .filter(inside('.')),
+                      .filter(isContainedRelativePath),
         );
         const configuring = root === tree && configures.length > 0;
         const configured = {
@@ -154,7 +154,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             }),
         };
         const released = packing.some(({ member }) => member.versioned);
-        const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration, member }) => [...configuration.inputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree), ...member.inputs])]).filter((file) => !inside(root)(file));
+        const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration, member }) => [...configuration.inputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree), ...member.inputs])]).filter((file) => !ancestorDirectories(file).includes(root));
         const project = {
             name,
             tags: building.length + linted.length > 0 ? ['technology:cmake'] : [],

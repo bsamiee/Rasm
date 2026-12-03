@@ -1,8 +1,7 @@
 import { basename, join, posix, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import type { TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { globFiles, inside } from '@rasm/nx/files';
+import { findProjectForPath, globWithWorkspaceContext, hashObject } from '@nx/devkit/internal';
 import type { Workspace } from '@rasm/nx/inference';
 import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equal, FileSystem, Graph, Option, Predicate, Record, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
@@ -177,7 +176,7 @@ const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }
                 const targets = crates.filter((crate) => crate.root === folder).flatMap(Struct.get('targets'));
                 const folders = (library: boolean) => Array.dedupe(targets.filter((target) => (uplifts(target) && !target.kind.includes('bin')) === library).map(({ src_path }) => posix.dirname(src_path)));
                 const included = folders(true).length > 0 ? folders(true) : [folder];
-                const nested = roots.filter((held) => folder !== '.' && held !== folder && inside(folder)(held));
+                const nested = roots.filter((held) => folder !== '.' && ancestorDirectories(held).includes(folder));
                 const excluded = Array.difference(Array.dedupe([...folders(false), ...nested]), included);
                 return [...included.map((held) => posix.join('{workspaceRoot}', held, '**/*')), ...excluded.map((held) => posix.join('!{workspaceRoot}', held, '**/*'))];
             }),
@@ -201,11 +200,11 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
     const fs = yield* FileSystem.FileSystem;
     const configured = Record.values(CONFIGS).flatMap((names) => names.map((file) => `**/${file}`));
     const environment = yield* Environment;
-    const layout = Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join);
+    const layout = [...configured, ...Array.cartesianWith(manifests.map(posix.dirname), ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'], posix.join)];
     const { workspaces } = yield* workspace.memoize(
         MANIFEST,
         Effect.gen(function* () {
-            const files = new Set([...manifests, ...(yield* globFiles(workspaceRoot, configured))]);
+            const files = new Set([...manifests, ...(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, configured)))]);
             const sorted = manifests.toSorted((left, right) => left.split('/').length - right.split('/').length || left.localeCompare(right));
             return yield* Effect.reduce(
                 sorted,
@@ -219,11 +218,15 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
                           }),
             );
         }),
-        () => Effect.map(globFiles(workspaceRoot, layout), (laid) => [...manifests, ...laid, hashObject(Record.getSomes(environment)), platform, arch]),
+        () =>
+            Effect.map(
+                Effect.promise(() => globWithWorkspaceContext(workspaceRoot, layout)),
+                (laid) => [...manifests, ...laid, hashObject(Record.getSomes(environment)), platform, arch],
+            ),
     );
     const roots = new Map(workspaces.flatMap(({ members }) => members.map(({ root }) => [root, root] as const)));
     const tested = yield* Effect.flatMap(
-        globFiles(workspaceRoot, ['**/*.rs']),
+        Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/*.rs'])),
         Effect.filter((file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) => /\bpanic\s*=\s*"/u.test(text)), { concurrency: 'unbounded' }),
     );
     const panicking = new Set(tested.map((file) => findProjectForPath(file, roots)));

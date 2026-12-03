@@ -1,10 +1,11 @@
 import { posix } from 'node:path';
 import { escapeGlob, getOutputsForTargetAndConfiguration } from '@nx/devkit';
+import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { Array, Console, Effect, FileSystem, Order, Path, PathFilter, Schema } from 'effect';
 import { expandOutputs } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-import { globParent, globFiles, inside } from '#/files';
 import { executor, Folder, spawn } from '#/runtime';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -26,19 +27,16 @@ const execute = executor(
         yield* Effect.forEach(commands, (command) => spawn(Array.appendAll(command, words), { cwd: path.join(root, cwd) }), { discard: true });
         const declared = Array.dedupe(targets.flatMap((target) => [{}, ...Object.values<Record<string, unknown>>(project.data.targets?.[target]?.configurations ?? {})].flatMap((options) => getOutputsForTargetAndConfiguration({ project: project.name, target }, options, project))));
         const outputs = declared.filter((output) => !output.startsWith('!'));
-        const tracked = yield* globFiles(
-            root,
-            [...outputs, ...patterns].flatMap((glob) => [glob, posix.join(glob, '**')]),
-        );
+        const globs = [...outputs, ...patterns].flatMap((glob) => [glob, posix.join(glob, '**')]);
+        const tracked = globs.length === 0 ? [] : yield* Effect.promise(() => globWithWorkspaceContext(root, globs));
         yield* Effect.forEach(tracked, (at) => Console.log(`Kept ${at}, which the workspace tracks`), { discard: true });
         const held = new Set(tracked.flatMap((at) => [at, ...ancestorDirectories(at)]));
         const matched = [...outputs.flatMap((output) => expandOutputs(root, [output, ...Array.difference(declared, outputs)])), ...patterns.flatMap((pattern) => expandOutputs(root, [pattern]))];
         const removed = matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at));
         const [emptied, unread] = yield* Effect.partition(Array.getSomes(folders), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))));
-        const cached = emptied.flat().filter((entry) => !inside(entry)(workspaceDataDirectoryForWorkspace(root)));
+        const cached = emptied.flat().filter((entry) => !isContainedRelativePath(path.relative(entry, workspaceDataDirectoryForWorkspace(root))));
         const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`Removed ${at}`)));
-        const bases = [project.data.root, ...outputs.map(globParent)];
-        const parents = Array.dedupe(removed.flatMap(ancestorDirectories)).filter((at) => at !== project.data.root && bases.some((base) => inside(base)(at)));
+        const parents = Array.dedupe(removed.flatMap(ancestorDirectories)).filter((at) => ancestorDirectories(at).includes(project.data.root));
         const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) =>
             fs.readDirectory(path.join(root, parent)).pipe(
                 Effect.flatMap((entries) => (entries.length > 0 ? Effect.void : Effect.andThen(fs.remove(path.join(root, parent), { recursive: true }), Console.log(`Removed ${parent}, left empty`)))),

@@ -1,11 +1,10 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { posix, resolve } from 'node:path';
+import { posix, relative, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
-import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
+import { escapeGlob, getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { execute } from '@rasm/nx/executors/clean';
-import { globParent, inside } from '@rasm/nx/files';
 import nx from '@rasm/nx/package.json' with { type: 'json' };
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
@@ -31,6 +30,12 @@ const strings = (value: unknown, at: string): readonly (readonly [at: string, te
         Match.orElse(() => []),
     );
 
+const findFolder = (output: string) =>
+    Array.take(
+        ancestorDirectories(posix.join(output, '*')).filter((at) => escapeGlob(at) === at),
+        1,
+    );
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 export default createConformanceRule({
@@ -42,7 +47,7 @@ export default createConformanceRule({
             const { root } = tree;
             const spelled = Array.dedupe([root, homedir(), tmpdir()].flatMap((folder) => [folder, realpathSync(folder)]));
             const machine = new RegExp(`(?<![\\w.~{}$/-])(?:${spelled.map(RegExp.escape).join('|')})(?![\\w.-])`, 'u');
-            const outside = (path: string) => !inside(root)(resolve(root, path));
+            const outside = (path: string) => !isContainedRelativePath(relative(root, resolve(root, path)));
             const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((path) => tree.read(path, 'utf-8'), ['.gitignore'], true));
             const nxJson = readNxJson(tree) ?? {};
             const nodes = Object.values(projectGraph.nodes);
@@ -52,7 +57,8 @@ export default createConformanceRule({
             const bases = configured.flatMap(({ node, target, id, label, options }) =>
                 getOutputsForTargetAndConfiguration({ project: node.name, target }, options, node)
                     .filter((output) => !output.startsWith('!'))
-                    .map((output) => ({ owner: id, project: node.name, label, base: globParent(output) })),
+                    .flatMap(findFolder)
+                    .map((base) => ({ owner: id, project: node.name, label, base })),
             );
             const writers = Array.groupBy(bases, Struct.get('base'));
             const removed = new Set(
@@ -99,7 +105,7 @@ export default createConformanceRule({
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
                 ...bases.flatMap((inner) =>
                     ancestorDirectories(posix.join(inner.base, '*'))
-                        .filter((folder) => inside(folder)(inner.base))
+                        .filter((folder) => isContainedRelativePath(posix.relative(folder, inner.base)))
                         .flatMap((folder) => writers[folder] ?? [])
                         .filter((outer) => outer.owner !== inner.owner)
                         .map((outer) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),

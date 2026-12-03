@@ -1,8 +1,9 @@
+import { posix } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import boundaries from '@nx/conformance/enforce-project-boundaries';
 import type { ProjectGraph, ProjectGraphProjectNode } from '@nx/devkit';
-import { inside } from '@rasm/nx/files';
-import { Array, Option, Order, Record } from 'effect';
+import { Array, Option, Record } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,27 +11,19 @@ interface Options {
     readonly layers: Readonly<Record<string, { readonly dependsOn: readonly string[]; readonly scoped?: boolean }>>;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const LENGTH = Order.mapInput(Order.Number, (path: string) => path.length);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const layerGraph = ({ nodes, dependencies }: ProjectGraph, { layers }: Options) => {
-    const folders = Array.sort(Array.dedupe([...Record.keys(layers), ...Record.values(layers).flatMap(({ dependsOn }) => dependsOn)]), Order.flip(LENGTH));
-    const roots = Record.values(nodes).map(({ data }) => data.root);
-    const outermost = (root: string, folder: string) =>
-        Array.match(
-            roots.filter((other) => other !== folder && inside(folder)(other) && inside(other)(root)),
-            { onEmpty: () => root, onNonEmpty: Array.min(LENGTH) },
-        );
+    const folders = new Set([...Record.keys(layers), ...Record.values(layers).flatMap(({ dependsOn }) => dependsOn)]);
+    const roots = new Set(Record.values(nodes).map(({ data }) => data.root));
+    const outermost = (root: string, folder: string) => Array.takeWhile(ancestorDirectories(posix.join(root, '*')), (at) => at !== folder).findLast((at) => roots.has(at)) ?? root;
     const constrain = (root: string, folder: string) =>
         Option.map(Record.get(layers, folder), ({ dependsOn, scoped = false }) => {
             const tag = scoped ? `scope:${outermost(root, folder)}` : `layer:${folder}`;
             return { tag, allowed: [...dependsOn.map((target) => `layer:${target}`), ...(scoped ? [tag] : [])] };
         });
     const placed = Record.map(nodes, (node) => {
-        const layer = Array.findFirst(folders, (folder) => inside(folder)(node.data.root));
+        const layer = Array.findFirst(ancestorDirectories(posix.join(node.data.root, '*')), (at) => folders.has(at));
         return { node, layer, source: Option.flatMap(layer, (folder) => constrain(node.data.root, folder)) };
     });
     const marked = Record.map(placed, ({ node, layer, source }): ProjectGraphProjectNode => ({

@@ -3,13 +3,13 @@ import { dirname, join, parse, posix, resolve } from 'node:path';
 import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob } from '@nx/devkit';
-import { createTaskId, quoteShellArg } from '@nx/devkit/internal';
-import { globFiles, inside } from '@rasm/nx/files';
+import { createTaskId, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/install';
 import { executor, spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Console, Effect, FileSystem, Glob, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { findEngine } from '#/engine';
 import { route, zip } from '#/host-packages';
 
@@ -24,7 +24,7 @@ const Filter = Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema
 
 const check = ({ FabURL, Modules }: typeof Manifest.Type, dependencies: readonly string[], packages: readonly string[], code: readonly { readonly file: string; readonly text: string }[], archived: readonly string[], { FilterPlugin }: typeof Filter.Type) => {
     const segments = archived.map((file) => file.split('/'));
-    const names = segments.filter(([, ...rest]) => !inside('Source/ThirdParty')(rest.join('/'))).flat();
+    const names = segments.filter(([, folder, nested]) => !(folder === 'Source' && nested === 'ThirdParty')).flat();
     return [
         ...(Modules.length > 0 ? [] : ['it declares no C++ module (Fab 4.3.6.1.c)']),
         ...Modules.filter(({ PlatformAllowList, PlatformDenyList }) => PlatformAllowList === undefined && PlatformDenyList === undefined).map(({ Name }) => `module ${Name} lists no platforms (Fab 4.3.6.b)`),
@@ -38,7 +38,7 @@ const check = ({ FabURL, Modules }: typeof Manifest.Type, dependencies: readonly
             .filter((folder) => !(['Config', 'Content', 'Resources', 'Source'].includes(folder) || Object.hasOwn(FilterPlugin, `/${folder}/...`)))
             .map((folder) => `${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`),
         ...archived.filter(({ length }) => length > 170).map((file) => `${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`),
-        ...packages.filter(Predicate.not(inside('Source/ThirdParty'))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
+        ...packages.filter((folder) => !isContainedRelativePath(posix.relative('Source/ThirdParty', folder))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
     ];
 };
 
@@ -74,7 +74,10 @@ const execute = executor(
             const flags = ['-WaitMutex', '-NoHotReload', ...configuration, ...(databases.length > 0 ? [`-OutputDir=${folder}`] : []), ...(report === undefined ? words : [])];
             yield* Effect.forEach(editors, ({ project, scripts, platform }) => spawn([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', platform, `-Project=${project}`, ...flags], { cwd: root }), { discard: true });
         }
-        const beside = yield* Effect.filter(databases.map((at) => resolve(folder, at)).filter(Predicate.not(inside(folder))), (at) => fs.exists(at));
+        const beside = yield* Effect.filter(
+            databases.filter(Predicate.not(isContainedRelativePath)).map((at) => resolve(folder, at)),
+            (at) => fs.exists(at),
+        );
         yield* Effect.forEach(beside, (at) => fs.copyFile(join(folder, 'compile_commands.json'), join(at, 'compile_commands.json')), { discard: true });
         if (output !== undefined) {
             yield* Effect.forEach(
@@ -125,7 +128,7 @@ const execute = executor(
             );
         }
         if (archive !== undefined) {
-            const sources = (yield* globFiles(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')])).map((file) => posix.relative(posix.dirname(descriptor), file));
+            const sources = (yield* Effect.promise(() => globWithWorkspaceContext(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')]))).map((file) => posix.relative(posix.dirname(descriptor), file));
             const code = yield* Effect.forEach(
                 sources.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
                 (file) => Effect.map(fs.readFileString(join(folder, file)), (read) => ({ file: posix.join(posix.dirname(descriptor), file), text: read })),

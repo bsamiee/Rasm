@@ -1,10 +1,10 @@
 import { platform } from 'node:process';
 import { type CreateNodesResultArray, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { mergeTargetConfigurations } from '@nx/devkit/internal';
-import { globFiles, inside } from '@rasm/nx/files';
+import { globWithWorkspaceContext, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
 import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Predicate, Record, Result, Struct } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { swiftPackages } from '#/swift-package';
 import { FILES, xcodeContainers, xcodePart } from '#/xcode-project';
 
@@ -23,12 +23,13 @@ const findProducers = (projects: Readonly<Record<string, ProjectConfiguration>>,
             .filter((output) => !output.startsWith('!'))
             .map((output) => ({ root: data.root, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
     );
-    return buildFiles.flatMap(({ source, at }) => Array.dedupe(outputs.filter(({ output, covering }) => Glob.match(covering, at) || inside(at)(output)).map(Struct.get('root'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })));
+    return buildFiles.flatMap(({ source, at }) => Array.dedupe(outputs.filter(({ output, covering }) => Glob.match(covering, at) || ancestorDirectories(output).includes(at)).map(Struct.get('root'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })));
 };
 
 const pruneExclusions = (inputs: NonNullable<TargetConfiguration['inputs']>) => {
     const [named, excluded] = Array.partition(inputs.filter(Predicate.isString), (input) => (input.startsWith('!') ? Result.fail(input) : Result.succeed(input)));
-    const pruned = new Set<(typeof inputs)[number]>(excluded.filter((input) => named.some(inside(input.slice(1).replace(/\/\*\*\/\*$/u, '')))));
+    const held = new Set(named.flatMap((input) => [input, ...ancestorDirectories(input)]));
+    const pruned = new Set<(typeof inputs)[number]>(excluded.filter((input) => held.has(input.slice(1).replace(/\/\*\*\/\*$/u, ''))));
     return Array.dedupe(inputs.filter((input) => !pruned.has(input)));
 };
 
@@ -56,7 +57,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, functi
     }
     const { workspaceRoot, forEach, link } = workspace;
     const fs = yield* FileSystem.FileSystem;
-    const manifests = (yield* globFiles(workspaceRoot, ['**/Package.swift'])).toSorted();
+    const manifests = (yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/Package.swift']))).toSorted();
     const selected = Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), fs.readLink('/var/db/xcode_select_link'), Effect.map(spawn(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]);
     const developer = yield* Effect.option(Effect.tap(selected, (path) => fs.access(path)));
     const containers = yield* xcodeContainers(workspace, files, manifests, developer);

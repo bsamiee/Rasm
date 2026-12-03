@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
-import { isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Result, Schema, Struct } from 'effect';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import plugin from '#/package.json' with { type: 'json' };
 import type { evaluate } from '#/worker';
 
@@ -24,8 +24,8 @@ const read = Effect.fnUntraced(function* ({ options: { outputPath }, load, relat
         packages,
         installed,
         environment,
-        loaded: [...loaded, ...scripts.map(relativize).filter(isWorkspacePath)],
-        scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(relativize(testDir), '**/*'))).filter(isWorkspacePath),
+        loaded: [...loaded, ...scripts.map(relativize)],
+        scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(relativize(testDir), '**/*'))).filter(isContainedRelativePath),
         servers: Array.dedupe(tasks),
         reported: Array.dedupe(reported.map(relativize)),
         suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: relativize(suite.outputDir) })),

@@ -29,10 +29,10 @@ import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import collection from '#/executors.json' with { type: 'json' };
-import { inside, isWorkspacePath } from '#/files';
 import plugin from '#/package.json' with { type: 'json' };
 import { run } from '#/runtime';
 
@@ -56,6 +56,8 @@ const loadTime = Effect.runSync(Clock.currentTimeMillis);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const findManifest = UndefinedOr.liftThrowable(findPackageJSON);
+
+const isWorkspacePath = (at: string) => isContainedRelativePath(at) && !normalizePath(at).split('/').includes('node_modules');
 
 const readImports = (files: readonly string[]) => findImports({ [plugin.name]: [...files] }).flatMap(({ file, staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => [specifier, file] as const));
 
@@ -175,19 +177,19 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
         },
         configInputs: Effect.fnUntraced(function* (root: string, { loaded, packages, folders = [root] }: Readonly<Record<'loaded' | 'packages', readonly string[]> & Partial<Record<'folders', readonly string[]>>>) {
             const { walkTsconfigExtendsChain } = yield* Effect.promise(() => import('@nx/js/internal'));
-            const nearest = Array.getSomes(folders.map((folder) => Array.findFirst(ancestorDirectories(posix.join(folder, 'tsconfig.json')), (at) => Option.liftPredicate(join(workspaceRoot, at, 'tsconfig.json'), existsSync))));
+            const nearest = Array.getSomes(folders.filter(isWorkspacePath).map((folder) => Array.findFirst(ancestorDirectories(posix.join(folder, 'tsconfig.json')), (at) => Option.liftPredicate(join(workspaceRoot, at, 'tsconfig.json'), existsSync))));
             const extended: string[] = [];
             const visit = (at: string) => {
                 extended.push(relativize(at));
                 return 'continue' as const;
             };
             Array.dedupe(nearest).forEach((config) => walkTsconfigExtendsChain(config, visit, { jsonCache }));
-            const outside = (at: string) => posix.dirname(at) !== root;
+            const outside = (at: string) => isWorkspacePath(at) && posix.dirname(at) !== root;
             return [
                 `^${input(root)}`,
                 ...loaded.filter(outside).map((at) => posix.join('{workspaceRoot}', at)),
                 ...Array.difference(Array.dedupe(extended), Array.fromNullishOr(getRootTsConfigFileName()))
-                    .filter((at) => isWorkspacePath(at) && outside(at))
+                    .filter(outside)
                     .map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
                 { dependentTasksOutputFiles: '**/*', transitive: true },
                 { externalDependencies: [...packages] },
@@ -222,7 +224,7 @@ const findExecutorModules = ({ workspaceRoot, isProject, relativize }: Workspace
                         workspaceRoot,
                         entries.map((entry) => join(entry.parentPath, entry.name)),
                     );
-                    return [join(root, '**/*'), ...modules.filter((at) => !inside(root)(at))].map((at) => posix.join('{workspaceRoot}', relativize(at)));
+                    return [join(root, '**/*'), ...modules.filter((at) => !isContainedRelativePath(relative(root, at)))].map((at) => posix.join('{workspaceRoot}', relativize(at)));
                 },
             });
         });

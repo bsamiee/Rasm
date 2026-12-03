@@ -6,7 +6,6 @@ import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
-import { inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
 import { type executor, type Folder, joinShellArgs, spawn } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
@@ -15,6 +14,7 @@ import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Order, pipe, Re
 import { Toml, Yaml, Zip } from 'effect/encoding';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { parseDocument, Scalar } from 'yaml';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -147,7 +147,7 @@ const find = Effect.fnUntraced(function* <A>({ files, project, projectGraph, roo
             );
             const text = packed ? yield* Effect.flatMap(manifest, Effect.fromOption) : yield* fs.readFileString(join(root, file));
             const { version, ...fields } = yield* Effect.flatMap(route(text, join(root, file), [host]), Effect.fromOption);
-            const entries = sources.filter(inside(folder)).map((other) => [posix.relative(folder, other), join(root, other)] as const);
+            const entries = sources.filter((other) => ancestorDirectories(other).includes(folder)).map((other) => [posix.relative(folder, other), join(root, other)] as const);
             return { ...fields, host, version: yield* Effect.fromNullishOr(version), at, packed, text, entries, tags };
         }, Effect.catchNoSuchElement),
     );

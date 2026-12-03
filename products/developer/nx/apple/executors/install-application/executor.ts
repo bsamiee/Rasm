@@ -1,9 +1,9 @@
 import { basename, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
-import { inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
 import { executor, spawn } from '@rasm/nx/runtime';
 import { Array, Boolean, Console, Effect, FileSystem, Option, Predicate, Schema } from 'effect';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { execute as run } from '#/executors/run/executor';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -67,8 +67,8 @@ const execute = executor(
         const pairs = applications.map(({ folder, FULL_PRODUCT_NAME, INSTALL_PATH }) => [join(folder, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const);
         yield* install(pairs);
         yield* Effect.forEach(pairs, ([, to]) => Effect.when(spawn(['open', '-n', '-g', '-j', '-W', to], { cwd }), fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents'))), { discard: true });
-        const running = (yield* spawn(['ps', '-axo', 'comm='], { cwd })).split('\n');
-        const replaced = pairs.filter(([, to]) => running.some(inside(join(to, 'Contents', 'MacOS')))).map(([, to]) => basename(to, '.app'));
+        const running = new Set((yield* spawn(['ps', '-axo', 'comm='], { cwd })).split('\n').flatMap(ancestorDirectories));
+        const replaced = pairs.filter(([, to]) => running.has(join(to, 'Contents', 'MacOS'))).map(([, to]) => basename(to, '.app'));
         yield* replaced.length === 0 ? Effect.void : Console.log(`${replaced.join(', ')} runs the build it launched from, relaunch it to run this one`);
     },
 );

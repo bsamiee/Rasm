@@ -1,9 +1,9 @@
 import { dirname, isAbsolute, join, posix } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
-import { inside, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
-import { Array, Cause, Effect, Record, Result, Struct } from 'effect';
+import { Array, Cause, Effect, Record, Struct } from 'effect';
+import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import type { evaluate } from '#/worker';
 
@@ -18,17 +18,17 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath
         const home = relativize(base);
         const folders = suite.listed ? ancestorDirectories(posix.join(home, 'package.json')) : [dirname(file)];
         const owner = Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root holds`));
-        return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(relativize).filter(isWorkspacePath) }));
+        return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(relativize) }));
     });
     const grouped = Array.groupBy(projects, Struct.get('root'));
     const shared = Record.size(grouped) === 1 ? [...(outputPath === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [];
-    const triggers = suite.triggers.map((glob) => (isAbsolute(glob) ? relativize(glob) : glob)).filter(inside('.'));
-    const roots = new Map(Array.filterMap(Record.keys(grouped), (root) => (inside(root)(file) ? Result.failVoid : Result.succeed([root, root] as const))));
+    const triggers = suite.triggers.map((glob) => (isAbsolute(glob) ? relativize(glob) : glob)).filter(isContainedRelativePath);
+    const roots = new Map(Array.difference(Record.keys(grouped), ancestorDirectories(file)).map((root) => [root, root] as const));
     const suites = Record.collect(grouped, (root, group) => {
         const own = loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root);
         const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
-        const homes = group.map(Struct.get('home')).filter((home) => home !== root && isWorkspacePath(home));
-        const written = Array.dedupe([...Array.fromNullishOr(outputPath), ...[...group.flatMap(Struct.get('written')), ...shared].map(relativize)]).filter(inside('.'));
+        const homes = group.map(Struct.get('home')).filter((home) => home !== root && isContainedRelativePath(home));
+        const written = Array.dedupe([...Array.fromNullishOr(outputPath), ...[...group.flatMap(Struct.get('written')), ...shared].map(relativize)]).filter(isContainedRelativePath);
         return {
             root,
             projects: Array.dedupe(group.map(Struct.get('project'))),

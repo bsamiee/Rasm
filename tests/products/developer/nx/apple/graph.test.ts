@@ -61,6 +61,8 @@ const configured = (graph: ProjectGraph) => ['One.xcconfig', 'Two.xcconfig'].fil
 
 const built = (root: string, place: (folder: string, files: Readonly<Record<string, string>>) => void) => {
     place(join(root, 'core'), {
+        'package.json': '{"name":"@rasm/nx-apple-darwin-arm64"}',
+        'project.json': '{"name":"core"}',
         'Package.swift': `${TOOLS}let package = Package(name: "Analyzer", targets: [.executableTarget(name: "analyzer"), .testTarget(name: "AnalyzerTests")])\n`,
         'Package.resolved': '{ "pins": [], "version": 3 }\n',
         'Sources/analyzer/main.swift': 'print("analyzer")\n',

@@ -2,10 +2,12 @@ import { type as system } from 'node:os';
 import { basename, delimiter, dirname, join, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
 import { DependencyType, escapeGlob, normalizePath, type RawProjectGraphDependency } from '@nx/devkit';
-import { globFiles, inside, isWorkspacePath } from '@rasm/nx/files';
+import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { spawn } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, type PlatformError, Record, Schema, String, Struct } from 'effect';
 import { toProjectName } from 'nx/src/config/to-project-name';
+import { isContainedRelativePath } from 'nx/src/utils/path';
+import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { BacktraceGraph, decode, readReply } from '#/file-api';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -111,10 +113,9 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, tree: strin
         ...projects.map((project) => ({ ...project, manifest: posix.join(project.root, MANIFEST), artifacts: Array.empty<string>() })),
         ...ports.flat().map(({ name, root, directory, artifacts }) => ({ name, root: source(root), directory: source(directory), manifest: posix.join(source(root), 'vcpkg.json'), install: false, directories: [], artifacts: artifacts.map(source) })),
     ];
-    const owned = (at: string) => isWorkspacePath(at) && !inside(built('.'))(at);
     const sources = [...files.inputs, ...targets.flatMap(({ sources: compiled = [], interfaceSources = [] }) => [...compiled, ...interfaceSources])].map(({ path }) => source(path));
-    const candidates = Array.dedupe([...rooted.map(Struct.get('manifest')), ...sources]).filter(owned);
-    const held = new Set(yield* globFiles(workspaceRoot, candidates.map(escapeGlob)));
+    const candidates = Array.dedupe([...rooted.map(Struct.get('manifest')), ...sources]).map(escapeGlob);
+    const held = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, candidates, [posix.join(escapeGlob(built('.')), '**')])));
     const kept = rooted.filter((member) => held.has(member.manifest));
     const roots = new Set(kept.map(Struct.get('root')));
     const tested = new Set(tests.flatMap(({ backtrace }) => findListFile(backtraceGraph, backtrace)).map((file) => source(dirname(file))));
@@ -148,7 +149,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, tree: strin
                 hasAbstractTargets: own.length > buildable.length,
                 artifacts: [...installed, ...Array.dedupe(buildable.flatMap(({ artifacts = [] }) => artifacts).map(({ path }) => built(path)))],
                 tested: directories.some((each) => tested.has(each.root) || tested.has(each.directory)),
-                inputs: Array.dedupe([...compiled, ...own.flatMap((target) => target.backtraceGraph.files)].map(source)).filter((file) => held.has(file) && !inside(root)(file)),
+                inputs: Array.dedupe([...compiled, ...own.flatMap((target) => target.backtraceGraph.files)].map(source)).filter((file) => held.has(file) && !ancestorDirectories(file).includes(root)),
             };
         }),
         { concurrency: 'unbounded' },
@@ -158,7 +159,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, tree: strin
         .filter(({ relative: base, paths }) => Array.isReadonlyArrayEmpty(paths) || paths.some((path) => inputs.includes(source(join(...Array.fromNullishOr(base), path)))))
         .map(({ expression, recurse }) => source(recurse === true ? join(dirname(expression), '**', basename(expression)) : expression));
     const manifests = Option.toArray(manifest).map((at) => source(join(at, 'vcpkg.json')));
-    return { preset, failed, folder: built('.'), tidy, inputs, globs: Array.dedupe(globs).filter(owned), manifest: manifests.find((at) => inputs.includes(at)), members, edges };
+    return { preset, failed, folder: built('.'), tidy, inputs, globs: Array.dedupe(globs).filter((at) => isContainedRelativePath(at) && !ancestorDirectories(at).includes(built('.'))), manifest: manifests.find((at) => inputs.includes(at)), members, edges };
 });
 
 const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
