@@ -1,7 +1,7 @@
 {
     "name": "@rasm/search",
     "version": "0.1.0",
-    "description": "Name lookup with fuzzy-ranked near matches, and the decimal digits of every Intl numbering system with their fold to ASCII",
+    "description": "Fuzzy ranking of candidates by every name they hold, failed name lookup naming its near matches, and the decimal digits of every Intl numbering system with their fold to ASCII",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,6 +19,7 @@
     },
     "exports": {
         "./digits": "./digits.ts",
+        "./query": "./query.ts",
         "./unmatched": "./unmatched.ts",
         "./package.json": "./package.json"
     },
@@ -28,6 +29,7 @@
         },
         "exports": {
             "./digits": "./dist/digits.js",
+            "./query": "./dist/query.js",
             "./unmatched": "./dist/unmatched.js",
             "./package.json": "./package.json"
         },
