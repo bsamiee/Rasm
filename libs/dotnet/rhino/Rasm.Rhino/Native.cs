@@ -40,19 +40,21 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
 
     // --- [CALLS]
 
+    public Fin<TResult> Invoke<T, TResult>(Entry<T> entry, Func<RasmRhinoStatus, T, Fin<TResult>> answer) where T : unmanaged {
+        T value = default;
+        bool referenced = false;
+        try {
+            DangerousAddRef(ref referenced);
+            return answer(entry((RasmRhinoSession*)handle, &value), value);
+        } catch (ObjectDisposedException) when (!referenced) {
+            return answer(RasmRhinoStatus.Missing, value);
+        } finally {
+            if (referenced) DangerousRelease();
+        }
+    }
+
     public IO<TResult> Call<T, TResult>(Entry<T> entry, Func<RasmRhinoStatus, T, Fin<TResult>> answer) where T : unmanaged =>
-        IO.lift(() => {
-            T value = default;
-            bool referenced = false;
-            try {
-                DangerousAddRef(ref referenced);
-                return answer(entry((RasmRhinoSession*)handle, &value), value);
-            } catch (ObjectDisposedException) when (!referenced) {
-                return answer(RasmRhinoStatus.Missing, value);
-            } finally {
-                if (referenced) DangerousRelease();
-            }
-        }).OnUiThread();
+        IO.lift(() => Invoke(entry, answer)).OnUiThread();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,12 +83,12 @@ internal static unsafe class Native {
         IO.lift(static () => Session.Native).Bind(session => session.Call(entry, (status, value) => status.ToFin(subject, value)));
 
     [SupportedOSPlatform("macos27.0")]
+    public static Fin<T> Invoke<T>(object subject, Entry<T> entry) where T : unmanaged =>
+        Session.Native.Bind(session => session.Invoke(entry, (status, value) => status.ToFin(subject, value)));
+
+    [SupportedOSPlatform("macos27.0")]
     public static IO<Option<T>> Find<T>(object subject, Entry<T> entry) where T : unmanaged =>
-        IO.lift(static () => Session.Native).Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status switch {
-            RasmRhinoStatus.Declined => Option<T>.None,
-            RasmRhinoStatus.Done or RasmRhinoStatus.Missing or RasmRhinoStatus.Invalid or RasmRhinoStatus.OutOfRange or RasmRhinoStatus.Mismatched or RasmRhinoStatus.Unsupported =>
-                status.ToFin(subject, Some(value)),
-        }));
+        IO.lift(static () => Session.Native).Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status is RasmRhinoStatus.Declined ? Option<T>.None : status.ToFin(subject, Some(value))));
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<T> Made<T>(object subject, Entry<nint> entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
@@ -118,12 +120,12 @@ internal static unsafe class Native {
     // --- [CALLBACKS]
 
     [SupportedOSPlatform("macos27.0")]
-    public static RasmRhinoStatus Dispatch<TContext>(void* context, Func<TContext, IO<RasmRhinoStatus>> on, [CallerMemberName] string member = "") where TContext : class =>
+    public static RasmRhinoStatus Dispatch<TContext>(void* context, Func<TContext, Fin<RasmRhinoStatus>> on, [CallerMemberName] string member = "") where TContext : class =>
         Session.Run(
-            IO.lift(Fin<TContext> () => GCHandle<object>.FromIntPtr((nint)context).Target switch {
-                TContext held => held,
+            Fin<RasmRhinoStatus> () => GCHandle<object>.FromIntPtr((nint)context).Target switch {
+                TContext held => on(held),
                 _ => Fault.Of(RhinoReason.Mismatched, typeof(TContext)),
-            }).Bind(on),
+            },
             RasmRhinoStatus.Declined,
             member);
 

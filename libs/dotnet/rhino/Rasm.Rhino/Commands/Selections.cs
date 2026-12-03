@@ -22,7 +22,7 @@ public abstract partial record PickRegion {
 
 public sealed record PickRequest(ViewportTarget Viewport, PickRegion Region, PickMode PickMode, bool PickGroupsEnabled, bool SubObjectSelectionEnabled);
 
-public sealed class PickCandidate {
+public readonly ref struct PickCandidate {
     internal PickCandidate(RasmRhinoPickFilterEvent candidate) => this.candidate = candidate;
 
     private readonly RasmRhinoPickFilterEvent candidate;
@@ -50,21 +50,15 @@ public sealed record PickFilterDefinition {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class PickFilter : IDisposable {
-    public PickFilter(PickFilterDefinition definition) =>
-        (this.definition, getter) = (definition, new Lazy<GetObject>(() => new GetObject { GeometryAttributeFilter = definition.GeometryAttributeFilter }, LazyThreadSafetyMode.None));
-
-    private readonly PickFilterDefinition definition;
-    private readonly Lazy<GetObject> getter;
+file sealed class PickFilter(PickFilterDefinition definition) : IDisposable {
+    private readonly Option<GetObject> getter =
+        definition.GeometryAttributeFilter is default(GeometryAttributeFilter) ? None : Some(new GetObject { GeometryAttributeFilter = definition.GeometryAttributeFilter });
 
     public bool Accepts(PickCandidate candidate) =>
-        (definition.GeometryAttributeFilter is default(GeometryAttributeFilter) || candidate.Object.Exists(target => getter.Value.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset)))
+        (getter.Case is not GetObject held || (candidate.Object.Case is RhinoObject target && held.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset)))
         && definition.IsAcceptableCandidate(candidate);
 
-    public void Dispose() {
-        if (getter.IsValueCreated)
-            getter.Value.Dispose();
-    }
+    public void Dispose() => getter.Iter(static held => held.Dispose());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -133,8 +127,8 @@ public static class Selections {
     [SupportedOSPlatform("macos27.0")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe RasmRhinoStatus Decide(void* context, RasmRhinoPickFilterEvent* candidate) =>
-        Native.Dispatch<PickFilter>(context, filter => IO.lift(() => {
+        Native.Dispatch<PickFilter>(context, filter => {
             *candidate->accepted = filter.Accepts(new PickCandidate(*candidate)) ? 1U : 0U;
             return RasmRhinoStatus.Done;
-        }));
+        });
 }

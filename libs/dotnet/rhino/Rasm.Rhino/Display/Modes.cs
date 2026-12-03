@@ -198,7 +198,7 @@ public static class DisplayModes {
     private static IO<HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>> Overrides(RhinoDoc doc, HashMap<Guid, Guid> moved) =>
         from candidates in new ObjectTarget.Lookup(static table => table.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
             .Objects(doc)
-        from overridden in candidates.TraverseM(found => DisplayModeRules.DisplayMaterials(doc, found.Id).Map(held => (
+        from overridden in candidates.TraverseM(found => DisplayModeRules.DisplayMaterialRefs(doc, found.Id).Map(held => (
             Found: found, Rows: toSeq<(Guid Slot, Guid Mode)>(held).Choose(row => moved.Find(row.Mode).Map(target => (row.Slot, Target: target))).Strict()))).As()
         select toHashMap(overridden.Filter(static row => !row.Rows.IsEmpty).Map(static row => (row.Found.Id, row)));
 

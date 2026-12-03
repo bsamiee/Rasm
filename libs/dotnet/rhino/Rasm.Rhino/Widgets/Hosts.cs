@@ -27,8 +27,6 @@ namespace Rasm.Rhino.Widgets;
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record WidgetHost {
     public sealed record Overlay : WidgetHost {
-        internal static Duration CommitDelay { get; } = Duration.FromMilliseconds(250d);
-
         public Option<RhinoDoc> Document { get; init; }
         public Option<Guid> Viewport { get; init; }
         public Option<Guid> Owner { get; init; }
@@ -39,10 +37,7 @@ public abstract partial record WidgetHost {
         public bool Follows { get; init; }
     }
 
-    public sealed record Phantom(RhinoDoc Document, string Singular, string Plural) : WidgetHost {
-        public Seq<Guid> Associated { get; init; }
-        public bool Follows { get; init; }
-    }
+    public sealed record Phantom(RhinoDoc Document, string Singular, string Plural) : WidgetHost;
 }
 
 public sealed record ShownWidget(IO<BoundingBox> Bounds) {
@@ -50,7 +45,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds) {
 
     [SupportedOSPlatform("macos27.0")]
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline) =>
-        Native.Call<Unit>(pipeline.Viewport.Id, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline)));
+        IO.lift(() => Native.Invoke<Unit>(pipeline.Viewport.Id, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline))));
 }
 
 public sealed record DeclaredProperty<T>(string Caption, Measure Measure, T State, Seq<double> Values, Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
@@ -163,13 +158,11 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     protected static RasmRhinoStatus Raised(void* context, RasmRhinoDisplayEvent* raised) =>
-        Native.Dispatch<WidgetPeer>(context, peer => peer.On(*raised));
+        Native.Dispatch<WidgetPeer>(context, peer => Session.RunSafe(peer.On(*raised), CancellationToken.None));
 
-    protected static double[] ValuesOf(RasmRhinoDisplayEvent raised) =>
-        raised.values is null ? [] : new ReadOnlySpan<double>(raised.values, (int)raised.value_count).ToArray();
+    protected static double[] ValuesOf(RasmRhinoDisplayEvent raised) => new ReadOnlySpan<double>(raised.values, (int)raised.value_count).ToArray();
 
-    protected static string TextOf(RasmRhinoDisplayEvent raised) =>
-        raised.text is null ? "" : new string((char*)raised.text, 0, (int)raised.text_count);
+    protected static string TextOf(RasmRhinoDisplayEvent raised) => new ReadOnlySpan<char>(raised.text, (int)raised.text_count).ToString();
 
     // --- [HOSTS]
 
@@ -441,39 +434,31 @@ public static unsafe class Hosts {
             shown,
             overlay: static (list, held) => Native.Acquire((held.Owner, held.Viewport, held.Document.Map(static doc => doc.RuntimeSerialNumber)), (session, attached) => {
                 RasmRhinoOverlay row = new() {
-                    commit_delay = WidgetHost.Overlay.CommitDelay.TotalSeconds,
+                    commit_delay = Duration.FromMilliseconds(250d).TotalSeconds,
                     viewport = held.Viewport.IfNone(Guid.Empty),
                     owner = held.Owner.IfNone(Guid.Empty),
                     document = held.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
                 };
                 return NativeMethods.rasm_rhino_ui_object_add(session, list.Handle, &row, attached);
             }),
-            objectHost: static (list, held) => AddObjectHost(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_object_add),
-            phantom: static (list, held) => AddObjectHost(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_phantom_object_add));
+            objectHost: static (list, held) => Native.Acquire(held.Document.RuntimeSerialNumber, (session, attached) => {
+                fixed (Guid* ids = held.Associated.AsSpan()) {
+                    RasmRhinoObjectHost row = new() {
+                        associated = ids,
+                        associated_count = (nuint)held.Associated.Count,
+                        document = held.Document.RuntimeSerialNumber,
+                        follows = Convert.ToByte(held.Follows),
+                    };
+                    return NativeMethods.rasm_rhino_widgets_object_add(session, list.Handle, &row, attached);
+                }
+            }),
+            phantom: static (list, held) => Native.Acquire(held.Document.RuntimeSerialNumber, (session, attached) =>
+                NativeMethods.rasm_rhino_widgets_phantom_object_add(session, list.Handle, held.Document.RuntimeSerialNumber, attached)));
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<RasmRhinoHandle> Grips(ShownWidget shown, RhinoObject owner) =>
         Native.Acquire(owner.Id, (session, attached) =>
             NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new RasmRhinoObject { document = owner.Document.RuntimeSerialNumber, id = owner.Id }, attached));
-
-    [SupportedOSPlatform("macos27.0")]
-    private static IO<RasmRhinoHandle> AddObjectHost(
-        ShownWidget shown,
-        RhinoDoc document,
-        Seq<Guid> associated,
-        bool follows,
-        delegate*<RasmRhinoSession*, RasmRhinoHandle, RasmRhinoObjectHost*, RasmRhinoHandle*, RasmRhinoStatus> add) =>
-        Native.Acquire(document.RuntimeSerialNumber, (session, attached) => {
-            fixed (Guid* ids = associated.ToArray()) {
-                RasmRhinoObjectHost row = new() {
-                    associated = ids,
-                    associated_count = (nuint)associated.Count,
-                    document = document.RuntimeSerialNumber,
-                    follows = Convert.ToByte(follows),
-                };
-                return add(session, shown.Handle, &row, attached);
-            }
-        });
 
     // --- [FOLLOWING]
 

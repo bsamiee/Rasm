@@ -169,6 +169,42 @@ internal sealed class CallbackGetTransform(RhinoDoc document, Func<RhinoViewport
         calculate(viewport, new PointPick(point, Viewports.Units(document, Some(viewport)), Some(Getters.Located(viewport))));
 }
 
+[SupportedOSPlatform("macos27.0")]
+internal sealed unsafe class EdgeSlider : IDisposable {
+    private EdgeSlider(nint created) => slider = created;
+
+    private nint slider;
+
+    public static IO<EdgeSlider> Of(GeometryBase geometry, Seq<ComponentIndex> components, double minimumEdgeLength) =>
+        from sorted in IO.lift(
+            from held in geometry.Within(components)
+            from rows in Products.Each(held, (component, at) => (component.ComponentIndexType, geometry) switch {
+                (ComponentIndexType.MeshTopologyEdge or ComponentIndexType.SubdEdge, _) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
+                (ComponentIndexType.MeshTopologyVertex or ComponentIndexType.SubdVertex, _) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
+                (ComponentIndexType.MeshVertex, Mesh mesh) => (Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index))),
+                (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
+            })
+            select (Edges: rows.Map(static row => row.Edge).Somes(), Vertices: rows.Map(static row => row.Vertex).Somes()))
+        from created in Native.Call<nint>(geometry.ObjectType, (_, made) => {
+            fixed (int* edges = sorted.Edges.AsSpan(), vertices = sorted.Vertices.AsSpan()) {
+                RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_edge_slider_create(
+                    (void*)Interop.NativeGeometryConstPointer(geometry), edges, (nuint)sorted.Edges.Count, vertices, (nuint)sorted.Vertices.Count, minimumEdgeLength, (RasmRhinoEdgeSlider**)made);
+                GC.KeepAlive(geometry);
+                return status;
+            }
+        })
+        select new EdgeSlider(created);
+
+    public void Dispose() => NativeMethods.rasm_rhino_modeling_edge_slider_destroy((RasmRhinoEdgeSlider*)Interlocked.Exchange(ref slider, 0));
+
+    public IO<Option<(Point3d At, EdgeSlide Slide)>> Pick(EdgeSlide slide, Point3d point) =>
+        Native.Find<RasmRhinoEdgeSliderPick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((RasmRhinoEdgeSlider*)slider, point, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), pick))
+            .Map(found => found.Map(pick => (At: pick.point, Slide: slide with { Amount = pick.amount })));
+
+    public IO<TGeometry> Slide<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase =>
+        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((RasmRhinoEdgeSlider*)slider, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), slide.Amount, slide.Smoothness, (void**)made));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Getters {
@@ -361,31 +397,9 @@ public static class Getters {
     // --- [SLIDES]
 
     [SupportedOSPlatform("macos27.0")]
-    public static unsafe IO<T> Slide<TGeometry, T>(RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
+    public static IO<T> Slide<TGeometry, T>(RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
         (from tolerances in Tolerances.Read(doc, Space.Model)
-         from components in IO.lift(
-             from held in request.Geometry.Within(request.Components)
-             from sorted in Products.Each(held, (component, at) => (component.ComponentIndexType, request.Geometry) switch {
-                 (ComponentIndexType.MeshTopologyEdge or ComponentIndexType.SubdEdge, _) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
-                 (ComponentIndexType.MeshTopologyVertex or ComponentIndexType.SubdVertex, _) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
-                 (ComponentIndexType.MeshVertex, Mesh mesh) => (Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index))),
-                 (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
-             })
-             select (Edges: sorted.Map(static row => row.Edge).Somes(), Vertices: sorted.Map(static row => row.Vertex).Somes()))
-         from slider in Products.Acquired(
-             Native.Call<nint>(request.Geometry.ObjectType, (_, made) => {
-                 fixed (int* edges = components.Edges.AsSpan(), vertices = components.Vertices.AsSpan()) {
-                     RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_edge_slider_create(
-                         (void*)Interop.NativeGeometryConstPointer(request.Geometry), edges, (nuint)components.Edges.Count, vertices, (nuint)components.Vertices.Count, tolerances.Absolute,
-                         (RasmRhinoEdgeSlider**)made);
-                     GC.KeepAlive(request.Geometry);
-                     return status;
-                 }
-             }),
-             held => Native.Call<Unit>(request.Geometry.ObjectType, (_, _) => {
-                 NativeMethods.rasm_rhino_modeling_edge_slider_destroy((RasmRhinoEdgeSlider*)held);
-                 return RasmRhinoStatus.Done;
-             }))
+         from slider in Products.Acquired(EdgeSlider.Of(request.Geometry, request.Components, tolerances.Absolute))
          from scope in IO.env
          from preview in IO.lift(static () => Ref(Option<Owned<(Point3d At, TGeometry Geometry)>>.None))
          from value in Sliding(doc, request, slider, preview, scope, slid)
@@ -393,7 +407,7 @@ public static class Getters {
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<T> Sliding<TGeometry, T>(
-        RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, nint slider, Ref<Option<Owned<(Point3d At, TGeometry Geometry)>>> preview, EnvIO scope, Func<TGeometry, EdgeSlide, IO<T>> slid)
+        RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, EdgeSlider slider, Ref<Option<Owned<(Point3d At, TGeometry Geometry)>>> preview, EnvIO scope, Func<TGeometry, EdgeSlide, IO<T>> slid)
         where TGeometry : GeometryBase =>
         Products.Clear(preview) >> Point(
             doc,
@@ -416,40 +430,31 @@ public static class Getters {
                 }),
                 Handlers = [
                     PointHandler.MouseMove(args =>
-                        ((from picked in Conversions.Present(args.Point).Traverse(point => Picked(slider, request.Slide, point)).As()
+                        ((from picked in Conversions.Present(args.Point).Traverse(point => slider.Pick(request.Slide, point)).As()
                           from shown in picked.Flatten().Match(
-                              Some: held => Products.Replace(preview, Products.Acquired(Slid<TGeometry>(slider, held.Slide)).Map(geometry => (held.At, Geometry: geometry))).Map(unit),
+                              Some: held => Products.Replace(preview, Products.Acquired(slider.Slide<TGeometry>(held.Slide)).Map(geometry => (held.At, Geometry: geometry))).Map(unit),
                               None: () => Products.Clear(preview))
                           select shown)
                          | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Declined, _ => Products.Clear(preview)))
                         .Scoped(scope)),
                     PointHandler.DynamicDraw(args => IO.lift(() => preview.Value.Map(static owned => owned.Value).Iter(shown => {
                         args.Display.DrawPoint(shown.At, AppearanceSettings.FeedbackColor);
-                        Optional(shown.Geometry as Mesh).Iter(mesh => args.Display.DrawMeshWires(mesh, AppearanceSettings.FeedbackColor));
-                        Optional(shown.Geometry as SubD).Iter(subd => args.Display.DrawSubDWires(subd, AppearanceSettings.FeedbackColor, thickness: 1f));
+                        if (shown.Geometry is Mesh mesh)
+                            args.Display.DrawMeshWires(mesh, AppearanceSettings.FeedbackColor);
+                        else if (shown.Geometry is SubD subd)
+                            args.Display.DrawSubDWires(subd, AppearanceSettings.FeedbackColor, thickness: 1f);
                     }))),
                 ],
             },
             pick =>
-                from picked in Picked(slider, request.Slide, pick.Pick.Point)
+                from picked in slider.Pick(request.Slide, pick.Pick.Point)
                 from slide in IO.lift(picked.Map(static held => held.Slide).ToFin(Fault.Of(RhinoReason.Declined, pick.Pick.Point)))
                 from value in Committed(slider, slide, slid)
                 select value);
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<Option<(Point3d At, EdgeSlide Slide)>> Picked(nint slider, EdgeSlide slide, Point3d point) =>
-        Native.Find<RasmRhinoEdgeSliderPick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((RasmRhinoEdgeSlider*)slider, point, Convert.ToByte(slide.Across), pick))
-            .Map(found => found.Filter(pick => slide.Absolute || pick.edge_length > 0d).Map(pick => (At: pick.point, Slide: slide with {
-                Amount = double.CopySign(slide.Absolute ? pick.offset : pick.offset / pick.edge_length, pick.positive_direction is 0 ? -1d : 1d),
-            })));
-
-    [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<TGeometry> Slid<TGeometry>(nint slider, EdgeSlide slide) where TGeometry : GeometryBase =>
-        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((RasmRhinoEdgeSlider*)slider, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), slide.Amount, slide.Smoothness, (void**)made));
-
-    [SupportedOSPlatform("macos27.0")]
-    private static IO<T> Committed<TGeometry, T>(nint slider, EdgeSlide slide, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
-        Slid<TGeometry>(slider, slide).Bind(geometry => slid(geometry, slide));
+    private static IO<T> Committed<TGeometry, T>(EdgeSlider slider, EdgeSlide slide, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
+        slider.Slide<TGeometry>(slide).Bind(geometry => slid(geometry, slide));
 
     // --- [STAGES]
 

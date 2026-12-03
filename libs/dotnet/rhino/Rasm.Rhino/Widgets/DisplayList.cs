@@ -739,16 +739,14 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         && lowering.Crossings.Count == other.lowering.Crossings.Count
         && lowering.Crossings.Values.Zip(other.lowering.Crossings.Values).All(static pair => pair.First.Keeps(pair.Second));
 
-    public RasmRhinoStatus Add(RasmRhinoSession* session, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* list) {
-        nint handle = (nint)list;
-        return Pinned(session, [], (native, rows) => NativeMethods.rasm_rhino_display_list_add(native, rows, callbacks, (RasmRhinoHandle*)handle));
-    }
+    public RasmRhinoStatus Add(RasmRhinoSession* session, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* list) => Pinned(session, None, callbacks, list);
 
     public RasmRhinoStatus Define(RasmRhinoSession* session, RasmRhinoHandle list, DisplayList prior) =>
-        Same(prior) ? RasmRhinoStatus.Done : Pinned(session, prior.lowering.Crossings.Values, (native, rows) => NativeMethods.rasm_rhino_display_list_define(native, list, rows));
+        Same(prior) ? RasmRhinoStatus.Done : Pinned(session, Some(prior), default, &list);
 
-    private RasmRhinoStatus Pinned(RasmRhinoSession* session, IReadOnlyList<Crossing> kept, Entry<RasmRhinoDisplayList> entry) {
+    private RasmRhinoStatus Pinned(RasmRhinoSession* session, Option<DisplayList> prior, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* list) {
         IReadOnlyList<Crossing> crossings = lowering.Crossings.Values;
+        IReadOnlyList<Crossing> kept = prior.Map(static held => (IReadOnlyList<Crossing>)held.lowering.Crossings.Values).IfNone([]);
         using SpanOwner<nint> pointers = SpanOwner<nint>.Allocate(crossings.Count);
         for (int at = 0; at < crossings.Count; at++)
             pointers.Span[at] = at < kept.Count && crossings[at].Keeps(kept[at]) ? 0 : crossings[at].Pointer;
@@ -829,7 +827,9 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 geometries = (void**)geometry,
                 geometry_count = (nuint)lowering.Crossings.Count,
             };
-            RasmRhinoStatus status = entry(session, &rows);
+            RasmRhinoStatus status = prior.IsSome
+                ? NativeMethods.rasm_rhino_display_list_define(session, *list, &rows)
+                : NativeMethods.rasm_rhino_display_list_add(session, &rows, callbacks, list);
             GC.KeepAlive(lowering.Crossings);
             return status;
         }

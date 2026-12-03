@@ -52,9 +52,7 @@ public sealed record DocumentEvent<TArgs>(string Label, Func<Func<TArgs, IO<Unit
 [SupportedOSPlatform("macos27.0")]
 public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
     internal EventFamily(string label, Option<Guid> subject, Seq<EventRow<TEvent>> rows)
-        : base(label, deliver => rows.TraverseM(row => Subscriptions.Registered(row.Kind, Subscriptions.Headless, subject, label, raised => row.Decode(raised).Match(deliver, static () => IO.pure(unit))))
-            .As()
-            .Map(static _ => unit)) =>
+        : base(label, deliver => rows.TraverseM(row => row.Attach(deliver)).As().Map(static _ => unit)) =>
         (Subject, Rows) = (subject, rows);
 
     private Option<Guid> Subject { get; }
@@ -65,7 +63,10 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
         new EventFamily<TEvent>(Label, Subject, Rows.Filter(static row => row.Case == typeof(TCase))).Choose(static raised => raised is TCase found ? Some(found) : None);
 
     internal EventFamily<TEvent> On<TCase>(RasmRhinoEventKind kind, Func<RasmRhinoEvent, Option<TCase>> decode) where TCase : TEvent =>
-        new(Label, Subject, Rows.Add(new EventRow<TEvent>(kind, typeof(TCase), raised => decode(raised).Map(static found => (TEvent)found))));
+        On(new HostEvent<RasmRhinoEvent>(Label, deliver => Subscriptions.Registered(kind, Subscriptions.Headless, Subject, Label, deliver)).Choose(decode));
+
+    internal EventFamily<TEvent> On<TCase>(HostEvent<TCase> host) where TCase : TEvent =>
+        new(Label, Subject, Rows.Add(new EventRow<TEvent>(typeof(TCase), deliver => host.Attach(found => deliver(found)))));
 }
 
 public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<Func<TArgs, IO<TAnswer>>, IO<Unit>> Attach);
@@ -87,11 +88,6 @@ public sealed partial class RenderSetting {
     public static readonly RenderSetting Dithering = new(RasmRhinoRenderingInfo.Dithering);
     public static readonly RenderSetting CustomReflectiveEnvironment = new(RasmRhinoRenderingInfo.CustomReflectiveEnvironment);
     public static readonly RenderSetting RhinoSettings = new(RasmRhinoRenderingInfo.RhinoSettings);
-    public static readonly RenderSetting RenderChannels = new(RasmRhinoRenderingInfo.RenderChannels);
-    public static readonly RenderSetting SafeFrame = new(RasmRhinoRenderingInfo.SafeFrame);
-    public static readonly RenderSetting GroundPlane = new(RasmRhinoRenderingInfo.GroundPlane);
-    public static readonly RenderSetting Skylight = new(RasmRhinoRenderingInfo.Skylight);
-    public static readonly RenderSetting Sun = new(RasmRhinoRenderingInfo.Sun);
     public static readonly RenderSetting BackgroundEnvironment = new(RasmRhinoRenderingInfo.BackgroundEnvironment);
     public static readonly RenderSetting CustomSkylightEnvironment = new(RasmRhinoRenderingInfo.CustomSkylightEnvironment);
     public static readonly RenderSetting GammaLinearWorkflow = new(RasmRhinoRenderingInfo.GammaLinearWorkflow);
@@ -109,8 +105,6 @@ public abstract partial record ObjectEvent {
     public sealed record SelectionChanged(Seq<RhinoObject> Selected, Seq<RhinoObject> Deselected) : ObjectEvent;
 
     public sealed record UserDataTransformed(RhinoObject Owner) : ObjectEvent;
-
-    public sealed record TextureMappingModified(RhinoObject Owner) : ObjectEvent;
 
     public sealed record CustomRenderMeshesChanged(RhinoDoc Document, Option<RhinoObject> Owner, bool Whole) : ObjectEvent;
 
@@ -191,8 +185,6 @@ public abstract partial record ContentEvent {
 public abstract partial record RenderingEvent {
     public sealed record SettingsChanged(RhinoDoc Document, RenderSetting Setting) : RenderingEvent;
 
-    public sealed record PostEffectSettingsChanged(RhinoDoc Document) : RenderingEvent;
-
     public sealed record RhinoSettingsChanged(RhinoDoc Document) : RenderingEvent;
 
     public sealed record Finished(Guid Session, Option<RhinoDoc> Document, bool Succeeded) : RenderingEvent;
@@ -223,7 +215,7 @@ public sealed record LayerDeletion(RhinoDoc Document, Seq<Layer> Layers, bool Qu
 
 public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args);
 
-internal sealed record EventRow<TEvent>(RasmRhinoEventKind Kind, Type Case, Func<RasmRhinoEvent, Option<TEvent>> Decode);
+internal sealed record EventRow<TEvent>(Type Case, Func<Func<TEvent, IO<Unit>>, IO<Unit>> Attach);
 
 internal sealed record Pending<A>(long Since, Seq<A> Changes);
 
@@ -379,7 +371,6 @@ public static class Subscriptions {
             .On(RasmRhinoEventKind.ChangeObjectSelectState, static raised =>
                 Some(new ObjectEvent.SelectionChanged(raised.Serials.Take(raised.Split).Choose(EventFields.Found), raised.Serials.Skip(raised.Split).Choose(EventFields.Found))))
             .On(RasmRhinoEventKind.UserDataTransformed, static raised => from owner in raised.Object select new ObjectEvent.UserDataTransformed(owner))
-            .On(RasmRhinoEventKind.ModifyObjectTextureMapping, static raised => from owner in raised.Object select new ObjectEvent.TextureMappingModified(owner))
             .On(RasmRhinoEventKind.CustomRenderMeshesChanged, static raised =>
                 from document in raised.Document
                 select new ObjectEvent.CustomRenderMeshesChanged(document, raised.Object, (RasmRhinoRenderMeshChange)raised.value is RasmRhinoRenderMeshChange.WholeDocument))
@@ -441,13 +432,13 @@ public static class Subscriptions {
                 from document in raised.Document
                 from setting in toSeq(RenderSetting.Items).Find(item => item.Lowered == (RasmRhinoRenderingInfo)raised.value)
                 select new RenderingEvent.SettingsChanged(document, setting))
-            .On(RasmRhinoEventKind.PostEffectSettingsChanged, static raised => from document in raised.Document select new RenderingEvent.PostEffectSettingsChanged(document))
             .On(RasmRhinoEventKind.RhinoSettingsChanged, static raised => from document in raised.Document select new RenderingEvent.RhinoSettingsChanged(document))
             .On(RasmRhinoEventKind.RenderingFinished, static raised => Some(new RenderingEvent.Finished(raised.id, raised.Document, raised.flag is not 0)))
             .On(RasmRhinoEventKind.RenderEngineStateChanged, static raised => Some(new RenderingEvent.EngineStateChanged(raised.flag is not 0)))
             .On(RasmRhinoEventKind.AsynchronousBakingCompleted, static _ => Some(new RenderingEvent.BakingCompleted()))
             .On(RasmRhinoEventKind.PostEffectParamChanged, static _ => Some(new RenderingEvent.PostEffectParameterChanged()))
-            .On(RasmRhinoEventKind.TextureMappingTable, static raised => from document in raised.Document select new RenderingEvent.TextureMappingsChanged(document, raised.id));
+            .On(Inline<RhinoDoc.TextureMappingEventArgs>(static handler => RhinoDoc.TextureMappingEvent += handler, static handler => RhinoDoc.TextureMappingEvent -= handler)
+                .Choose(static args => from document in Optional(args.Document) select new RenderingEvent.TextureMappingsChanged(document, args.NewMapping.Id)));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<RenderWindowEvent> RenderWindow(Guid session) =>
@@ -474,7 +465,7 @@ public static class Subscriptions {
     [SupportedOSPlatform("macos27.0")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe RasmRhinoStatus Raised(void* context, RasmRhinoEvent* raised) =>
-        Native.Dispatch<Func<RasmRhinoEvent, IO<Unit>>>(context, on => on(*raised).Map(static _ => RasmRhinoStatus.Done));
+        Native.Dispatch<Func<RasmRhinoEvent, IO<Unit>>>(context, on => Session.RunSafe(on(*raised), CancellationToken.None).Map(static _ => RasmRhinoStatus.Done));
 
     // --- [CELLS]
 

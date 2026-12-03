@@ -26,16 +26,16 @@ public static class DisplayModeRules {
     // --- [OVERRIDES]
 
     [SupportedOSPlatform("macos27.0")]
-    internal static unsafe IO<HashMap<Guid, Guid>> DisplayMaterials(RhinoDoc doc, Guid id) =>
+    internal static unsafe IO<HashMap<Guid, Guid>> DisplayMaterialRefs(RhinoDoc doc, Guid id) =>
         (from viewports in use(static () => new SimpleArrayGuid())
          from materials in use(static () => new SimpleArrayGuid())
-         from read in Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_materials_read(
+         from read in Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_refs_read(
              new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, (void*)viewports.NonConstPointer(), (void*)materials.NonConstPointer()))
          select toHashMap(viewports.ToArray().Zip(materials.ToArray()))).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
-    private static IO<Unit> RemoveDisplayMaterial(RhinoDoc doc, Guid id) =>
-        Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }));
+    private static IO<Unit> RemoveDisplayMaterialRef(RhinoDoc doc, Guid id) =>
+        Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_ref_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }));
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
         DisplayModes.With(mode, description =>
@@ -66,7 +66,7 @@ public static class DisplayModeRules {
                 .Map(slot => (Slot: slot, Rule: rule))))
             from planned in Products.Each(objects.Map(found => Planned(doc, found, slots)))
             from written in Products.Each(planned.Somes().Map(row =>
-                from removed in when(row.Writes.Find(Guid.Empty).Exists(static mode => mode.IsNone), RemoveDisplayMaterial(doc, row.Id)).As()
+                from removed in when(row.Writes.Find(Guid.Empty).Exists(static mode => mode.IsNone), RemoveDisplayMaterialRef(doc, row.Id)).As()
                 from found in new ObjectTarget.Ids(Seq(row.Id)).Objects(doc)
                 from modified in AttributeEdits.Modify(doc, found, _ => [Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write], quiet: true)
                 select modified))
@@ -75,7 +75,7 @@ public static class DisplayModeRules {
     [SupportedOSPlatform("macos27.0")]
     private static IO<Option<RuledObject>> Planned(RhinoDoc doc, RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots) =>
         from marked in Marked(found.Attributes)
-        from current in DisplayMaterials(doc, found.Id)
+        from current in DisplayMaterialRefs(doc, found.Id)
         from desired in IO.lift(() => toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode))))
         let ruled = toHashSet(desired.Keys.Concat(marked.Keys).Filter(slot => current.Find(slot).ForAll(mode => marked.Find(slot) == Some(mode))))
         let planned = new RuledObject(

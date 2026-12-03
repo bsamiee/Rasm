@@ -48,7 +48,8 @@ public static class Session {
 
     public static EnvIO Scope => Read(static bound => bound.Scope);
 
-    internal static Fin<NativeSession> Native => State.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(NativeSession))).Bind(static bound => bound.Native);
+    internal static Fin<NativeSession> Native =>
+        State.Value.Match(Some: static bound => bound.Native, None: static Fin<NativeSession> () => Fault.Of(RhinoReason.Missing, typeof(NativeSession)));
 
     private static T Read<T>(Func<Bound, T> read) =>
         State.Value.Map(read).IfNone(static () => throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session"));
@@ -125,9 +126,11 @@ public static class Session {
                 return await effect.RunAsync(token).ConfigureAwait(false);
         }).RunSafeAsync().AsTask();
 
-    public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") =>
-        RunSafe(effect, CancellationToken.None).IfFail(error => {
-            State.Value.Iter(bound => bound.Logger.Value.IfSucc(logger => logger.Failed(error, member)));
+    public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") => Run(() => RunSafe(effect, CancellationToken.None), failed, member);
+
+    public static T Run<T>(Func<Fin<T>> work, T failed, [CallerMemberName] string member = "") =>
+        Try.lift(work).Run().IfFail(error => {
+            Failed(error, member);
             return failed;
         });
 
@@ -154,7 +157,7 @@ public static class Session {
             return await StartAsync(effect, name, owned).ConfigureAwait(false);
         }).Task);
 
-    public static Unit Failed(Error error, [CallerMemberName] string member = "") => Read(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));
+    public static Unit Failed(Error error, [CallerMemberName] string member = "") => State.Value.Iter(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));
 
     // --- [THREADS]
 
