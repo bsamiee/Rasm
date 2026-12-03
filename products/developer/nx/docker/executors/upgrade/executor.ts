@@ -14,7 +14,7 @@ const execute = executor(
     function* ({ dryRun, images }, { project, root }) {
         const byNumbers = Order.make(flow(new Intl.Collator('en', { numeric: true }).compare, Number.sign));
         const pins = Record.collect(images, (name, from) => Array.fromNullishOr(/^(?<repository>[^@]+):(?<version>v?\d+(?:\.\d+)*)(?<tail>[\w.-]*)$/u.exec(from)?.groups).map(({ repository = '', version = '', tail = '' }) => ({ name, from, repository, version, tail }))).flat();
-        const [listed, failures] = yield* Effect.partition(
+        const [references, failures] = yield* Effect.partition(
             pins,
             Effect.fnUntraced(function* ({ name, from, repository, version, tail }) {
                 const tags = yield* spawned(['regctl', 'tag', 'ls', repository, '--include', `${version.replaceAll(/\d+/gu, '[0-9]+')}${tail}`.replaceAll('.', '[.]')], { cwd: root });
@@ -22,7 +22,7 @@ const execute = executor(
             }),
             { concurrency: 'unbounded' },
         );
-        const moves = listed.filter(({ from, to }) => from !== to);
+        const moves = references.filter(({ from, to }) => from !== to);
         const file = join(project.data.root, 'package.json');
         yield* Effect.forEach(moves, ({ name, from, to }) => Console.log(`${name} ${from} -> ${to} in ${file}`), { discard: true });
         const fs = yield* FileSystem.FileSystem;
