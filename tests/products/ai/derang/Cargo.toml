@@ -40,17 +40,18 @@ test = false
 clap = { workspace = true }
 
 [dev-dependencies]
-backon       = { workspace = true }
-tokio        = { workspace = true }
-sysinfo      = { workspace = true }
-claims       = { workspace = true }
-strum        = { workspace = true }
-serde_json   = { workspace = true }
-fs-err       = { workspace = true, features = ["tokio"] }
-rmcp         = { workspace = true, features = ["client", "transport-child-process"] }
-rstest       = { workspace = true }
-rasm-testing = { workspace = true }
-derang       = { workspace = true }
+backon               = { workspace = true }
+tokio                = { workspace = true }
+sysinfo              = { workspace = true }
+claims               = { workspace = true }
+strum                = { workspace = true }
+serde_json           = { workspace = true }
+nonempty-collections = { workspace = true }
+fs-err               = { workspace = true, features = ["tokio"] }
+rmcp                 = { workspace = true, features = ["client", "transport-child-process"] }
+rstest               = { workspace = true }
+rasm-testing         = { workspace = true }
+derang               = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

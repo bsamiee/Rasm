@@ -2755,6 +2755,7 @@ dependencies = [
  "clap",
  "derang",
  "fs-err",
+ "nonempty-collections",
  "rasm-testing",
  "rmcp",
  "rstest",

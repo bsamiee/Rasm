@@ -26,10 +26,12 @@ memchr                             = { workspace = true }
 anstream                           = { workspace = true }
 itertools                          = { workspace = true }
 camino                             = { workspace = true }
+dirs                               = { workspace = true }
 fs-err                             = { workspace = true, features = ["tokio"] }
 sysinfo                            = { workspace = true }
 netstat2                           = { workspace = true }
 reqwest                            = { workspace = true }
+tokio-tungstenite                  = { workspace = true, features = ["handshake"] }
 url                                = { workspace = true }
 tempfile                           = { workspace = true }
 which                              = { workspace = true }
@@ -47,8 +49,6 @@ serde_with                         = { workspace = true }
 dap-types                          = { workspace = true }
 json-patch                         = { workspace = true }
 object                             = { workspace = true }
-gimli                              = { workspace = true }
-md-5                               = { workspace = true }
 schemars                           = { workspace = true }
 rmcp                               = { workspace = true, features = ["server", "macros"] }
 opentelemetry-semantic-conventions = { workspace = true }

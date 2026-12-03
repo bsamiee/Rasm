@@ -5,6 +5,7 @@ use std::thread;
 
 use backon::{BlockingRetryable as _, ConstantBuilder};
 use claims::{assert_ok, assert_some};
+use nonempty_collections::NEVec;
 use rasm_testing::{Failure, Folder};
 use rmcp::model::{CallToolRequestParams, object};
 use rmcp::service::RunningService;
@@ -156,19 +157,18 @@ impl Paced {
 
 async fn written(lines: &mut Lines<BufReader<ChildStdout>>) -> String { assert_some!(assert_ok!(assert_ok!(time::timeout(Duration::from_mins(1), lines.next_line()).await))) }
 
-fn inside(folder: &Path) -> Vec<String> {
-    let mut system = assert_ok!(System::new());
-    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_exe(UpdateKind::Always));
-    system.processes().values().filter(|process| process.cwd().is_some_and(|cwd| cwd.starts_with(folder))).map(|process| format!("{} {:?}", process.pid(), process.exe())).collect()
-}
-
 async fn scoped(language: Language, test: impl AsyncFnOnce(&Path, &Fixture)) -> Result<(), Failure> {
     const ENDING: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
     Folder::scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |held: &Folder| {
         let folder = assert_ok!(fs_err::tokio::canonicalize(held.path()).await);
         let fixture = Fixture::built(language, &folder).await;
         test(&folder, &fixture).await;
-        let ended = || Some(inside(&folder)).filter(|left| !left.is_empty()).map_or(Ok(()), Err);
+        let mut system = assert_ok!(System::new());
+        let ended = || {
+            system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_exe(UpdateKind::Always));
+            let inside = system.processes().values().filter(|process| process.cwd().is_some_and(|cwd| cwd.starts_with(&folder)));
+            NEVec::try_from_vec(inside.map(|process| (process.pid(), process.exe().map(Path::to_owned))).collect()).map_or(Ok(()), Err)
+        };
         assert_ok!(ended.retry(ENDING).sleep(thread::sleep).call(), "{language}: a closed server leaves no process of its sessions");
     })
     .await

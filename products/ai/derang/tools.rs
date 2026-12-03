@@ -1,6 +1,7 @@
 use core::iter;
 use core::net::SocketAddr;
 use core::num::NonZero;
+use core::ops::Not;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -8,12 +9,11 @@ use std::sync::Arc;
 use camino::Utf8PathBuf;
 use dap_types::DataBreakpointAccessType;
 use jiff::SignedDuration;
-use rasm_mcp::{Handle as _, Handles, McpError, Progress, Report, Routers, Row, Server, ToolError};
+use rasm_mcp::{Call, Handle as _, Handles, Progress, Report, RouterError, Routers, Row, Server, ToolError};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::skip_serializing_none;
@@ -30,17 +30,10 @@ use crate::{DerangError, Fault};
 
 type Answer = Result<Report, ToolError<DerangError>>;
 
-pub(crate) trait Opening: DeserializeOwned + JsonSchema + Into<Opened> {
-    fn seconds() -> u64;
-
-    fn implied(&self) -> Result<Language, Fault>;
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Context {
     #[default]
-    #[schemars(description = "Evaluate an expression of the program")]
     Watch,
     #[schemars(description = "Run a debugger console command: an lldb command for C, C++, Rust, and Swift (process handle, memory read, image lookup), a console line for the other adapters")]
     Repl,
@@ -50,33 +43,33 @@ pub(crate) enum Context {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Every {
+pub(crate) enum Thread {
+    #[schemars(description = "Every thread of the program")]
     All,
+    #[serde(untagged)]
+    Id(i64),
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-pub(crate) const RETENTION: SignedDuration = SignedDuration::from_hours(4);
+const RETENTION: SignedDuration = SignedDuration::from_hours(4);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, derive_more::Display, derive_more::From)]
-#[serde(transparent)]
-#[schemars(transparent, description = "Session id that session launch or attach answered")]
+#[schemars(description = "Session id that session launch or attach answered")]
 pub(crate) struct SessionId(Uuid);
 
-#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Spec {
     #[serde(flatten)]
     pub(crate) point: Point,
     #[schemars(description = "Stop only when this expression is true")]
     pub(crate) condition: Option<String>,
-    #[schemars(description = "Stop on this hit count in the adapter's own syntax: an expression such as >=5 or %2 for debugpy and js-debug, a count for lldb-dap, CodeLLDB, and DNCDbg")]
+    #[schemars(description = "Stop on this hit count in the adapter's own syntax: an expression such as >=5 or %2 for debugpy, js-debug, and CodeLLDB, a count for lldb-dap and DNCDbg")]
     pub(crate) hit: Option<String>,
 }
 
-#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum Point {
@@ -93,23 +86,22 @@ pub(crate) enum Point {
         function: String,
     },
     Data {
-        #[schemars(description = "Data breakpoint: variable whose memory to watch, stopping on its access")]
+        #[schemars(description = "Variable whose memory to watch from a stop, C, C++, Rust, and Swift: stops the program when it is accessed")]
         watch: String,
-        #[schemars(description = "Ref of the structured value holding watch as a child")]
-        reference: Option<u64>,
-        #[schemars(description = "Frame index whose scope names watch, 0 the top")]
-        frame: Option<usize>,
+        #[schemars(description = "Ref of the scope or structured value holding watch")]
+        reference: u64,
         #[schemars(description = "Access that stops the program; the adapter's default when absent")]
         access: Option<DataBreakpointAccessType>,
     },
 }
 
-#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum Line {
     Number {
         line: u32,
+        #[schemars(description = "Column of one function or lambda among several on the line, for JavaScript and C#; native and Python lambdas stop by line alone")]
+        column: Option<u32>,
     },
     Statement {
         #[schemars(description = "Text of the line to stop on, or a distinctive part of it, matched against the file as it is now")]
@@ -119,12 +111,11 @@ pub(crate) enum Line {
     },
 }
 
-#[skip_serializing_none]
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Catch {
     #[schemars(description = "Exception filter the adapter declares, as breakpoints lists them")]
     pub(crate) filter: String,
-    #[schemars(description = "Stop only when this expression is true for the exception, where the filter takes conditions")]
+    #[schemars(description = "Stop only when this expression is true for the exception, or for Python only for this exception type, as ZeroDivisionError")]
     pub(crate) condition: Option<String>,
 }
 
@@ -136,10 +127,8 @@ pub(crate) struct Location {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(bound(deserialize = "T: Opening, L: DeserializeOwned + JsonSchema"))]
-#[schemars(bound = "T: Opening, L: JsonSchema")]
 pub(crate) struct Start<T, L = Language> {
-    #[schemars(description = "Language of the program, required with program, pid, address, wait, and core; module and test imply python, url and websocket javascript, specifier extendscript")]
+    #[schemars(description = "Language of the program, required with program, pid, address, wait, and core; module and test imply python, url, websocket, and uxp javascript, specifier extendscript")]
     pub(crate) language: L,
     #[serde(flatten)]
     pub(crate) target: T,
@@ -158,21 +147,11 @@ pub(crate) struct Start<T, L = Language> {
     pub(crate) breakpoints: Vec<Spec>,
     #[schemars(description = "Exception filters to arm; the adapter's defaults when absent")]
     pub(crate) exceptions: Option<Vec<Catch>>,
-    #[serde(default = "<T as Opening>::seconds")]
-    #[schemars(range(max = 300), description = "Seconds to wait for a stop or the exit")]
-    pub(crate) wait_seconds: u64,
+    #[schemars(range(max = 300), description = "Seconds to wait for a stop or the exit; 10 for launch and 0 for attach when absent")]
+    pub(crate) wait_seconds: Option<u64>,
 }
 
-impl<T> Start<T, Option<Language>>
-where T: Opening
-{
-    fn opened(self) -> Result<Start<Opened>, DerangError> {
-        let language = self.language.map_or_else(|| self.target.implied(), Ok)?;
-        Ok(Start { language, target: self.target.into(), ..self })
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub(crate) enum Launched {
@@ -186,7 +165,7 @@ pub(crate) enum Launched {
     Url(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Launch {
     #[serde(flatten)]
     pub(crate) program: Launched,
@@ -199,28 +178,18 @@ pub(crate) struct Launch {
     pub(crate) python: Option<Utf8PathBuf>,
 }
 
-impl Opening for Launch {
-    fn seconds() -> u64 { 10 }
-
-    fn implied(&self) -> Result<Language, Fault> {
-        match &self.program {
-            Launched::Module(_) | Launched::Test(_) => Ok(Language::Python),
-            Launched::Url(_) => Ok(Language::Javascript),
-            unnamed @ Launched::Program(_) => Err(Fault::Language { target: unnamed.into() }),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
-pub(crate) enum Attached<P = u32> {
+pub(crate) enum Attached {
     #[display("pid {_0}")]
-    Pid(P),
+    Pid(u32),
     #[schemars(description = "host:port of a debug adapter listening there (debugpy.listen, lldb-dap or CodeLLDB in server mode), or for JavaScript a Node inspector")]
     Address(SocketAddr),
     #[schemars(description = "JavaScript: a CDP websocket URL (a page, a worker, workerd)")]
     Websocket(String),
+    #[schemars(description = "JavaScript: UXP plug-in build folder or .idjs or .psjs script, loaded through UXP Developer Tools and unloaded when the session ends")]
+    Uxp(#[schemars(with = "String")] Utf8PathBuf),
     #[schemars(description = "ExtendScript: the Adobe host's settings specifier")]
     Specifier(String),
     #[display("next launch of {_0}")]
@@ -236,26 +205,13 @@ pub(crate) enum Attached<P = u32> {
     },
 }
 
-impl Opening for Attached {
-    fn seconds() -> u64 { 0 }
-
-    fn implied(&self) -> Result<Language, Fault> {
-        match self {
-            Self::Websocket(_) => Ok(Language::Javascript),
-            Self::Specifier(_) => Ok(Language::Extendscript),
-            unnamed @ (Self::Pid(_) | Self::Address(_) | Self::Wait(_) | Self::Core { .. }) => Err(Fault::Language { target: unnamed.into() }),
-        }
-    }
-}
-
-#[derive(Debug, Clone, derive_more::Display, derive_more::From)]
+#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display, derive_more::From)]
 pub(crate) enum Opened {
     #[display("{}", _0.program)]
     Launch(Launch),
     Attach(Attached),
 }
 
-#[skip_serializing_none]
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "lowercase")]
 #[schemars(extend("type" = "object"))]
@@ -266,8 +222,6 @@ pub(crate) enum Lifecycle {
     #[schemars(description = "Launch or attach the session again as first started, its id and breakpoints kept, after a rebuild")]
     Restart {
         session: SessionId,
-        #[schemars(range(max = 300), description = "Seconds to wait for a stop or the exit; the session's launch or attach wait when absent")]
-        wait_seconds: Option<u64> = None,
     },
     #[schemars(description = "Clear every breakpoint, then end a launched program or let an attached one run")]
     Detach {
@@ -282,19 +236,13 @@ pub(crate) enum Lifecycle {
 pub(crate) struct Edit {
     pub(crate) session: SessionId,
     #[serde(default)]
-    #[schemars(description = "Breakpoints to set: source lines, functions, or data")]
     pub(crate) add: Vec<Spec>,
     #[serde(default)]
-    #[schemars(description = "Breakpoints to remove, named as add names them")]
     pub(crate) remove: Vec<Point>,
     #[schemars(description = "Replaces the armed exception filters")]
     pub(crate) exceptions: Option<Vec<Catch>>,
-    #[serde(default)]
-    #[schemars(description = "Removes every breakpoint before the rest of the call")]
-    pub(crate) clear: bool,
 }
 
-#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(crate) enum Action {
@@ -303,7 +251,7 @@ pub(crate) enum Action {
     Next,
     StepIn {
         #[schemars(description = "Call on the line to step into, by the label the adapter's step-in targets give it; the first call when absent")]
-        into: Option<String> = None,
+        into: Option<String>,
     },
     StepOut,
     Pause,
@@ -313,7 +261,7 @@ pub(crate) enum Action {
     RestartFrame {
         #[serde(default)]
         #[schemars(description = "Frame index to run again from its start, 0 the top")]
-        frame: usize = 0,
+        frame: usize,
     },
 }
 
@@ -324,22 +272,12 @@ pub(crate) struct Resume {
     pub(crate) action: Action,
     pub(crate) session: SessionId,
     pub(crate) thread: Option<i64> = None,
+    #[serde(default, skip_serializing_if = "Not::not")]
+    #[schemars(description = "C#: keep every other thread stopped while this one runs")]
+    pub(crate) alone: bool = false,
     pub(crate) program: Option<usize> = None,
-    #[serde(default = "Resume::wait")]
-    #[schemars(range(max = 300), description = "Seconds to wait for the next stop or the exit")]
-    pub(crate) wait_seconds: u64 = Self::wait(),
-}
-
-impl Resume {
-    const fn wait() -> u64 { 30 }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum Thread {
-    Id(i64),
-    #[schemars(description = "Every thread of the program")]
-    Every(Every),
+    #[schemars(range(max = 300), description = "Seconds to wait for the next stop or the exit, 30 when absent")]
+    pub(crate) wait_seconds: Option<u64> = None,
 }
 
 #[skip_serializing_none]
@@ -369,14 +307,10 @@ pub(crate) enum Subject {
     },
     Threads,
     Modules {
-        start: Option<u64> = None,
-        count: Option<u64> = None,
         #[schemars(description = "Text a module name holds")]
         name: Option<String> = None,
     },
-    #[schemars(description = "Sources the adapter loaded, with their source refs")]
     Sources,
-    #[schemars(description = "Text of the source a frame or sources row names by its source ref")]
     Source {
         #[schemars(description = "Source ref a frame or sources row names")]
         reference: u64,
@@ -384,7 +318,7 @@ pub(crate) enum Subject {
     Exception {
         thread: Option<i64> = None,
     },
-    #[schemars(description = "Program output and adapter lines from line since on")]
+    #[schemars(description = "Program output and adapter lines")]
     Output {
         #[serde(default)]
         #[schemars(description = "Line to read from, the next value of the last read")]
@@ -401,7 +335,6 @@ pub(crate) struct Read {
     pub(crate) program: Option<usize> = None,
 }
 
-#[skip_serializing_none]
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub(crate) enum Form {
@@ -431,6 +364,10 @@ pub(crate) struct Evaluate {
     pub(crate) form: Form,
 }
 
+impl Evaluate {
+    pub(crate) fn call(&self, expression: &str) -> Call { Call::new(Derang::evaluate_tool_attr, &Self { expression: expression.to_owned(), ..self.clone() }) }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -441,24 +378,22 @@ pub(crate) struct Derang {
 }
 
 impl Server for Derang {
+    type Error = RouterError;
+
     async fn drain(&self) { self.sessions.drain().for_each(drop); }
 }
 
 #[tool_router(vis = "pub(crate)")]
 impl Derang {
-    pub(crate) fn build(routers: &Routers<Self>, folder: Utf8PathBuf) -> Result<Self, McpError> {
+    pub(crate) fn build(routers: &Routers<Self>, folder: Utf8PathBuf) -> Result<Self, RouterError> {
         routers.tools(Self::tool_router())?;
         Ok(Self { folder, sessions: Handles::new(RETENTION, routers.tracker()), tracker: routers.tracker() })
     }
 
     #[tool(
         description = format!(
-            concat!(
-                "Launch, attach, list, restart, or detach debug sessions. Launch and attach answer a session id every later call names, ",
-                "then answer its first stop, its exit, or that it runs; breakpoints given here bind before the program runs. ",
-                "A session idle for {:#} ends, and a restart of this server ends every session",
-            ),
-            RETENTION,
+            "Launch, attach, list, restart, or detach debug sessions. Launch and attach answer a session id every later call names, then its first stop, its exit, or that it runs; \
+            breakpoints given here bind before the program runs. A session idle for {RETENTION:#} ends, and a restart of this server ends every session"
         ),
         annotations(open_world_hint = false)
     )]
@@ -472,93 +407,87 @@ impl Derang {
                 });
                 Ok(rows.chain(listed.is_empty().then(|| Row::new(["sessions"]).value("none"))).collect())
             }
-            Lifecycle::Launch(start) => self.start(SessionId::mint(), start.opened()?, None, &progress, &cancelled).await,
-            Lifecycle::Attach(start) => self.start(SessionId::mint(), start.opened()?, None, &progress, &cancelled).await,
-            Lifecycle::Restart { session: id, wait_seconds } => {
+            Lifecycle::Launch(asked) => self.start(SessionId::mint(), asked, None, &progress, &cancelled).await,
+            Lifecycle::Attach(asked) => self.start(SessionId::mint(), asked, None, &progress, &cancelled).await,
+            Lifecycle::Restart { session: id } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
                 let kept = session.read(|held| held.registry.clone());
                 session.release(false).await;
-                let start = Start { wait_seconds: wait_seconds.unwrap_or(session.start.wait_seconds), ..session.start.clone() };
-                self.start(id, start, Some(kept), &progress, &cancelled).await
+                let started = session.start.clone();
+                let asked = Start { language: Some(started.language), ..started };
+                self.start(id, asked, Some(kept), &progress, &cancelled).await
             }
             Lifecycle::Detach { session: id, terminate } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
                 drop(self.sessions.close(id));
                 let left = session.release(terminate).await;
                 let rows = [Row::new(["session".to_owned(), id.to_string()]).value("detached"), Row::new(["program"]).value(left)];
-                Ok(rows.into_iter().chain(listener(&session)).collect())
+                Ok(rows.into_iter().chain(session.listener()).collect())
             }
         }
     }
 
     #[tool(
-        description = concat!(
-            "List or edit source, function, and data breakpoints and exception filters. A call with no edits lists breakpoint states and stop counts ",
-            "and the armed exception filters with their states. Conditions, hit counts, logpoints, and function and data breakpoints require adapter support",
-        ),
+        description = "List or edit source, function, and data breakpoints and exception filters; a call with no edits lists their states and stop counts. \
+            Conditions, hit counts, logpoints, function and data breakpoints require adapter support",
         annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn breakpoints(&self, Parameters(edit): Parameters<Edit>) -> Answer { self.within(edit.session, None, async |session| breakpoints::edit(&session, edit).await).await }
 
     #[tool(
-        description = concat!(
-            "Continue, step, run until or jump to a line, run a frame again, or pause, then answer the next stop or the exit; ",
-            "wait answers the stop held or waits for one, and a wait that ends first answers the program running",
-        ),
+        description = "Continue, step, run until or jump to a line, rerun a frame, or pause, then answer the next stop, the exit, or that the program runs; wait answers the stop held or the next",
         annotations(destructive_hint = false, open_world_hint = false)
     )]
-    async fn resume(&self, Parameters(resume): Parameters<Resume>, Extension(progress): Extension<Progress>, cancelled: CancellationToken) -> Answer {
-        self.within(resume.session, resume.program, async |session| stops::resume(&session, resume, &progress, &cancelled).await).await
+    async fn resume(&self, Parameters(resume): Parameters<Resume>, Extension(progress): Extension<Progress>) -> Answer {
+        self.within(resume.session, resume.program, async |session| stops::resume(&session, resume, &progress).await).await
     }
 
     #[tool(
-        description = concat!(
-            "Read the stopped program: frames, scopes and their values, children of a value, threads, modules with their symbol status, ",
-            "loaded sources and their text, the exception, or output",
-        ),
+        description = "Read the stopped program: frames, scopes and their values, children of a value, threads, modules with symbol status, loaded sources and their text, the exception, or output",
         annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
     async fn read(&self, Parameters(read): Parameters<Read>) -> Answer { self.within(read.session, read.program, async |session| inspection::read(&session, read).await).await }
 
-    #[tool(
-        description = "Evaluate an expression in a frame, run a debugger console command, or set a variable or expression to value, and answer the result and what the program printed",
-        annotations(open_world_hint = false)
-    )]
+    #[tool(description = "Evaluate an expression, run a debugger console command, or set a variable, and answer the result and what the program printed", annotations(open_world_hint = false))]
     async fn evaluate(&self, Parameters(evaluate): Parameters<Evaluate>, cancelled: CancellationToken) -> Answer {
         self.within(evaluate.session, evaluate.program, async |session| cancelled.run_until_cancelled(inspection::evaluate(&session, evaluate)).await.unwrap_or(Err(Fault::Cancelled.into()))).await
     }
 
-    async fn start(&self, id: SessionId, start: Start<Opened>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Answer {
-        let waited = Duration::from_secs(start.wait_seconds);
-        let target = start.target.clone();
-        let opened = async {
+    async fn start<T>(&self, id: SessionId, asked: Start<T, Option<Language>>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Answer
+    where Opened: From<T> {
+        let target = Opened::from(asked.target);
+        let (implied, settled) = match &target {
+            Opened::Launch(Launch { program: Launched::Module(_) | Launched::Test(_), .. }) => (Some(Language::Python), 10),
+            Opened::Launch(Launch { program: Launched::Url(_), .. }) => (Some(Language::Javascript), 10),
+            Opened::Launch(Launch { program: Launched::Program(_), .. }) => (None, 10),
+            Opened::Attach(Attached::Websocket(_) | Attached::Uxp(_)) => (Some(Language::Javascript), 0),
+            Opened::Attach(Attached::Specifier(_)) => (Some(Language::Extendscript), 0),
+            Opened::Attach(Attached::Pid(_) | Attached::Address(_) | Attached::Wait(_) | Attached::Core { .. }) => (None, 0),
+        };
+        let Some(language) = asked.language.or(implied) else { return Err(DerangError::from(Fault::Language { target: Box::new(target) }).into()) };
+        let start = Start { language, target, ..asked };
+        let waited = Duration::from_secs(start.wait_seconds.unwrap_or(settled));
+        let holder = self.sessions.list().into_iter().find_map(|(other, session)| (other != id && matches!(start.target, Opened::Attach(_)) && session.start.target == start.target).then_some(other));
+        let opening = async {
             let registry = match &kept {
                 Some(before) => before.renewed(start.language).await?,
                 None => Registry::of(start.language, &start.breakpoints, start.exceptions.clone()).await?,
             };
-            Session::open(id, start, &self.folder, registry, &self.tracker).await.map_err(|source| {
-                let holder = self
-                    .sessions
-                    .list()
-                    .into_iter()
-                    .find(|(other, session)| *other != id && matches!((&session.start.target, &target), (Opened::Attach(held), Opened::Attach(given)) if held == given));
-                match holder {
-                    Some((holder, _)) => DerangError::Held { holder, source: Box::new(source) },
-                    None => source,
-                }
+            Session::open(id, start, &self.folder, registry, &self.tracker).await.map_err(|source| match holder {
+                Some(holder) => DerangError::Held { holder, source: Box::new(source) },
+                None => source,
             })
         };
-        let opened = cancelled.run_until_cancelled(opened).await.unwrap_or(Err(Fault::Cancelled.into()));
+        let opened = cancelled.run_until_cancelled(opening).await.unwrap_or(Err(Fault::Cancelled.into()));
         let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, program: None, source: Box::new(source) })?;
         self.sessions.hold(id, session.clone());
-        stops::settle(&session, None, waited, progress, cancelled).await;
+        cancelled.run_until_cancelled(stops::settle(&session, None, waited, progress)).await;
         let system = session.read(|held| held.system.clone());
         let found = matches!(session.start.target, Opened::Launch(Launch { python: None, .. }));
         let interpreter = system.as_ref().filter(|_| found).map(|info| Row::new(["python"]).value(&info.process.executable).facts([&info.python.version]));
-        let tracer = system.as_ref().filter(|info| !info.pydevd.using_cython).map(|_| Row::new(["tracer"]).value("pure python"));
-        let opening = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(interpreter).chain(tracer).chain(listener(&session));
+        let head = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(interpreter).chain(session.listener());
         let rebound = kept.map_or_default(|before| session.read(|held| held.registry.rebound(&before)));
-        Ok(opening.chain(stops::snapshot(&session).await).chain(rebound).collect())
+        Ok(head.chain(stops::snapshot(&session).await).chain(rebound).collect())
     }
 
     async fn within(&self, id: SessionId, program: Option<usize>, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Answer {
@@ -568,7 +497,3 @@ impl Derang {
         Ok(events.into_iter().chain(rows).collect())
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn listener(session: &Session) -> Option<Row> { session.listener().map(|address| Row::new(["listener"]).value(address)) }
