@@ -1,28 +1,13 @@
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { env } from 'node:process';
 import { createNodes } from '@rasm/nx-typescript';
-import { it, taskGraph, typescript, type Workspace } from '@rasm/testing/nx';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
-import { assert, describe, expect } from 'vitest';
+import { it, typescript } from '@rasm/testing/nx';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '' };
 const ESLINT = { 'npm:eslint': { type: 'npm', name: 'npm:eslint', data: { packageName: 'eslint', version: '10.0.0' } } } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hashed = async (workspace: Workspace, project: string) => {
-    const graph = { ...(await workspace.graph({ createNodes })), externalNodes: ESLINT };
-    const tasks = taskGraph(graph, [project], ['check--eslint']);
-    const task = tasks.tasks[`${project}:check--eslint`];
-    assert(task !== undefined, `${project}:check--eslint is a task of the graph`);
-    const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, env);
-    return value;
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -84,10 +69,8 @@ describe('eslint check inference', () => {
         mkdirSync(join(workspace.root, 'node_modules/@scope'));
         symlinkSync(join(workspace.root, 'libs/rules'), join(workspace.root, 'node_modules/@scope/rules'), 'dir');
         const graph = await workspace.graph({ createNodes });
-        const inspector = new HashPlanInspector({ ...graph, externalNodes: { 'npm:eslint': { type: 'npm', name: 'npm:eslint', data: { packageName: 'eslint', version: '10.0.0' } } } }, workspace.root);
-        await inspector.init();
 
-        const files = inspector.inspectTaskInputs({ project: 'app', target: 'check--eslint' })['app:check--eslint']?.files ?? [];
+        const { files } = await workspace.planned({ ...graph, externalNodes: ESLINT }, 'app', 'check--eslint');
 
         expect([['eslint.config.mjs', 'tools/lint/files.mjs', 'libs/rules/index.mjs'].filter((file) => !files.includes(file)), files.includes('tools/lint/unused.mjs')]).toStrictEqual([[], false]);
     });
@@ -106,9 +89,9 @@ describe('eslint check inference', () => {
             'apps/app/sub/project.json': '{"name":"sub"}',
             'apps/app/sub/files.mjs': "export const files = ['**/*.ts'];\n",
         });
-        const before = await hashed(workspace, 'app');
+        const before = await workspace.hashed({ ...(await workspace.graph({ createNodes })), externalNodes: ESLINT }, 'app', 'check--eslint');
 
-        const after = await hashed(workspace.write(edit), 'app');
+        const after = await workspace.hashed({ ...(await workspace.write(edit).graph({ createNodes })), externalNodes: ESLINT }, 'app', 'check--eslint');
 
         expect(after).not.toBe(before);
     });
@@ -127,9 +110,9 @@ describe('eslint check inference', () => {
             'apps/app/sub/project.json': '{"name":"sub"}',
             'apps/app/sub/tsconfig.json': '{"compilerOptions":{"strict":true}}',
         });
-        const before = await hashed(workspace, 'app');
+        const before = await workspace.hashed({ ...(await workspace.graph({ createNodes })), externalNodes: ESLINT }, 'app', 'check--eslint');
 
-        const after = await hashed(workspace.write(edit), 'app');
+        const after = await workspace.hashed({ ...(await workspace.write(edit).graph({ createNodes })), externalNodes: ESLINT }, 'app', 'check--eslint');
 
         expect(after).not.toBe(before);
     });

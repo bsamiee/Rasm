@@ -2,7 +2,6 @@ import { createNodes } from '@rasm/nx-pulumi';
 import { refused } from '@rasm/testing/errors';
 import { it, taskGraph } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
-import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect } from 'vitest';
@@ -129,11 +128,9 @@ describe('Pulumi programs and the packages running them', () => {
             })
             .graph({ createNodes });
         const { dependencies } = taskGraph(graph, ['site'], ['deploy--pulumi']);
-        const inspector = new HashPlanInspector(graph, workspace.root);
-        await inspector.init();
-        const hashed = inspector.inspectTaskInputs({ project: 'site', target: 'deploy--pulumi' })['site:deploy--pulumi']?.files;
+        const { files } = await workspace.planned(graph, 'site', 'deploy--pulumi');
 
-        expect({ dependencies: dependencies['site:deploy--pulumi']?.map(({ id }) => id).sort(), hashesProgram: hashed?.includes(entry), hashesUnrelated: hashed?.includes(unrelated) }).toStrictEqual({
+        expect({ dependencies: dependencies['site:deploy--pulumi']?.map(({ id }) => id).sort(), hashesProgram: files.includes(entry), hashesUnrelated: files.includes(unrelated) }).toStrictEqual({
             dependencies: ['site:build--tsc', 'stacks:deploy--pulumi'],
             hashesProgram: true,
             hashesUnrelated: false,

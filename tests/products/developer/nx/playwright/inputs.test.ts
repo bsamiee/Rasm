@@ -2,9 +2,7 @@ import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-playwright';
-import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
+import { it as nx, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,16 +11,8 @@ const INSTALLED = { '@playwright/test': '1.66.0', unread: '1.0.0' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, env = { CI: 'true' } }: { readonly versions?: Readonly<Record<string, string>>; readonly env?: Readonly<Record<string, string>> } = {}) => {
-    const planned = taskGraph(graph, ['e2e'], ['test--playwright']);
-    const installed: ProjectGraph = { ...graph, externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) };
-    const task = planned.tasks['e2e:test--playwright'];
-    return task === undefined
-        ? Promise.resolve(undefined)
-        : createTaskHasher(installed, readNxJson(workspace.root))
-              .hashTask(task, planned, { ...env })
-              .then(({ value }) => value);
-};
+const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, env = { CI: 'true' } }: { readonly versions?: Readonly<Record<string, string>>; readonly env?: Readonly<Record<string, string>> } = {}) =>
+    workspace.hashed({ ...graph, externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'e2e', 'test--playwright', undefined, { ...env });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,7 +51,7 @@ describe('what test--playwright hashes', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 
     it.for([
@@ -80,7 +70,7 @@ describe('what test--playwright hashes', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: true });
+        expect(after).not.toBe(before);
     });
 
     it.for([
@@ -99,7 +89,7 @@ describe('what test--playwright hashes', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: true });
+        expect(after).not.toBe(before);
     });
 
     it.for([
@@ -111,7 +101,7 @@ describe('what test--playwright hashes', () => {
 
         const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, moved)]);
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 
     it('hashes a variable the config reads, and neither CI, which --forbid-only pins, nor a variable it never reads', async ({ workspace, onTestFinished }) => {
@@ -128,6 +118,6 @@ describe('what test--playwright hashes', () => {
             hashed(workspace, graph, { env: { CI: 'true', PW_BASE_URL: 'http://one.example', PW_UNREAD: 'changed' } }),
         ]);
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after, outside: before !== outside, unread: before !== unread }).toStrictEqual({ planned: true, changed: true, outside: false, unread: false });
+        expect({ changed: before !== after, outside: before !== outside, unread: before !== unread }).toStrictEqual({ changed: true, outside: false, unread: false });
     });
 });

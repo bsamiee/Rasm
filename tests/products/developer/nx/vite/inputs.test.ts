@@ -5,8 +5,6 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-vite';
 import { refused } from '@rasm/testing/errors';
 import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -15,16 +13,8 @@ const INSTALLED = { vite: '8.0.0', dep: '1.0.0', unread: '1.0.0' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, versions: Readonly<Record<string, string>> = INSTALLED, variables: Readonly<Record<string, string>> = {}) => {
-    const planned = taskGraph(graph, ['web'], ['build--vite']);
-    const installed: ProjectGraph = { ...graph, externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) };
-    const task = planned.tasks['web:build--vite'];
-    return task === undefined
-        ? Promise.resolve(undefined)
-        : createTaskHasher(installed, readNxJson(workspace.root))
-              .hashTask(task, planned, { ...env, ...variables })
-              .then(({ value }) => value);
-};
+const hashed = (workspace: Workspace, graph: ProjectGraph, versions: Readonly<Record<string, string>> = INSTALLED, variables: Readonly<Record<string, string>> = {}) =>
+    workspace.hashed({ ...graph, externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'web', 'build--vite', undefined, { ...env, ...variables });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -70,7 +60,7 @@ describe('what build--vite hashes', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 
     it.for([
@@ -91,7 +81,7 @@ describe('what build--vite hashes', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: true });
+        expect(after).not.toBe(before);
     });
 
     it.for([
@@ -111,7 +101,7 @@ describe('what build--vite hashes', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: true });
+        expect(after).not.toBe(before);
     });
 
     it.for([
@@ -123,7 +113,7 @@ describe('what build--vite hashes', () => {
 
         const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { ...INSTALLED, [moved]: '9.0.0' })]);
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 
     it.for([
@@ -135,7 +125,7 @@ describe('what build--vite hashes', () => {
 
         const [before, after] = await Promise.all([hashed(workspace, graph, INSTALLED, { [variable]: 'https://one.test' }), hashed(workspace, graph, INSTALLED, { [variable]: 'https://two.test' })]);
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 
     it('states its variable digest in words cmd.exe quoting accepts, which refuses a double quote or a line break', async ({ workspace }) => {

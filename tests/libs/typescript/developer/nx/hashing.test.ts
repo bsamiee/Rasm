@@ -1,13 +1,12 @@
 import { existsSync, readFileSync, utimesSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { CreateNodes, ProjectGraph } from '@nx/devkit';
+import type { CreateNodes } from '@nx/devkit';
 import { aggregated, anchored, caching, EXECUTORS, inferring, inferringFiles, namedInput, Root } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { it, type Workspace } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
-import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
-import { assert, describe, expect, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,15 +23,6 @@ const provider = {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const planned = async (workspace: Workspace, graph: ProjectGraph, task: string) => {
-    const [project = '', target = ''] = task.split(':');
-    const inspector = new HashPlanInspector(graph, workspace.root);
-    await inspector.init();
-    const inputs = inspector.inspectTaskInputs({ project, target }, {}, undefined, true)[task];
-    assert(inputs !== undefined, `${task} is a task of the graph`);
-    return inputs.files;
-};
 
 const executing = (executor: string): { readonly createNodes: CreateNodes } => ({
     createNodes: [
@@ -72,21 +62,21 @@ const withContext = inferringFiles(Schema.Struct({}), run, { name: 'context.hash
 
 describe('executor package inputs', () => {
     it.for([
-        { task: 'app:check--runner', file: 'tools/runner/executors/run/executor.ts', hashes: true },
-        { task: 'app:check--runner', file: 'tools/shared/index.ts', hashes: true },
-        { task: 'app:check--runner', file: 'tools/deep/index.ts', hashes: false },
-        { task: 'app:check', file: 'tools/runner/executors/run/executor.ts', hashes: true },
-        { task: 'app:nx-release-publish', file: 'tools/runner/executors/run/executor.ts', hashes: true },
-        { task: 'app:check--shell', file: 'tools/runner/executors/run/executor.ts', hashes: false },
-    ])('$task hashes $file ($hashes) where the executor package is a project of the workspace', async ({ task, file, hashes }, { workspace }) => {
+        { target: 'check--runner', file: 'tools/runner/executors/run/executor.ts', hashes: true },
+        { target: 'check--runner', file: 'tools/shared/index.ts', hashes: true },
+        { target: 'check--runner', file: 'tools/deep/index.ts', hashes: false },
+        { target: 'check', file: 'tools/runner/executors/run/executor.ts', hashes: true },
+        { target: 'nx-release-publish', file: 'tools/runner/executors/run/executor.ts', hashes: true },
+        { target: 'check--shell', file: 'tools/runner/executors/run/executor.ts', hashes: false },
+    ])('app:$target hashes $file ($hashes) where the executor package is a project of the workspace', async ({ target, file, hashes }, { workspace }) => {
         const graph = await workspace
             .write(provider)
             .install(...['runner', 'shared', 'deep'].map((tool) => pathToFileURL(join(workspace.root, 'tools', tool, 'package.json')).href))
             .graph(executing('@fixture/runner:run'));
 
-        const covered = await planned(workspace, graph, task);
+        const { files } = await workspace.planned(graph, 'app', target, true);
 
-        expect(covered.includes(file)).toBe(hashes);
+        expect(files.includes(file)).toBe(hashes);
     });
 
     it.for([

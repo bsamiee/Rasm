@@ -1,13 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { env } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
-import { taskGraph } from '@rasm/testing/nx';
-import { Effect, Option, Schema } from 'effect';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
+import { Effect, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { it } from '#/analyzer';
 
@@ -20,14 +16,6 @@ const locked = (version: string, contentHash: string) => JSON.stringify({ versio
 const catalog = (rows: readonly (readonly [id: string, version: string])[]) => `<Project>\n  <ItemGroup>\n${rows.map(([id, version]) => `    <PackageVersion Include="${id}" Version="${version}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
 const nugetConfig = (feed: string) => `<configuration><packageSources><clear /><add key="feed" value="${feed}" /></packageSources></configuration>\n`;
-
-const hashed = async (root: string, graph: ProjectGraph, id: string) => {
-    const [owner = '', target = ''] = id.split(':');
-    const tasks = taskGraph(graph, [owner], [target]);
-    const task = Option.getOrThrow(Option.fromUndefinedOr(tasks.tasks[id]));
-    const { value } = await createTaskHasher(graph, readNxJson(root)).hashTask(task, tasks, env);
-    return value;
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -110,7 +98,7 @@ describe('central package versions', () => {
                 [lockPath]: locked('4.3.0', 'c2VyaWxvZw=='),
             })
             .graph({ createNodes, createDependencies });
-        const hashes = (held: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => hashed(workspace.root, held, `${solution}:check--dotnet-restore`)));
+        const hashes = (held: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => workspace.hashed(held, solution, 'check--dotnet-restore')));
         const before = await hashes(graph);
 
         const after = await hashes(await workspace.write({ [lockPath]: locked('4.3.1', 'bmV4dA==') }).graph({ createNodes, createDependencies }));
@@ -159,12 +147,12 @@ describe('central package versions', () => {
         const configs = decoded.projects[join(workspace.root, projectPath)]?.restore.configFilePaths ?? [];
 
         expect([configs.includes(join(workspace.root, member)), configs.includes(join(workspace.root, solution))]).toStrictEqual([true, false]);
-        const hash = await hashed(workspace.root, graph, 'First:check--dotnet-restore');
+        const hash = await workspace.hashed(graph, 'First', 'check--dotnet-restore');
         const after = await workspace.write({ [solution]: nugetConfig('https://changed.example/v3/index.json') }).graph({ createNodes, createDependencies });
-        await expect(hashed(workspace.root, after, 'First:check--dotnet-restore')).resolves.toBe(hash);
+        await expect(workspace.hashed(after, 'First', 'check--dotnet-restore')).resolves.toBe(hash);
         expect(after.nodes['First']?.data.targets?.['upgrade--dotnet']?.inputs).toContain(`{workspaceRoot}/${solution}`);
         const importedChange = await workspace.write({ [imported]: '<Project><!-- changed --></Project>\n' }).graph({ createNodes, createDependencies });
-        await expect(hashed(workspace.root, importedChange, 'First:check--dotnet-restore')).resolves.not.toBe(hash);
+        await expect(workspace.hashed(importedChange, 'First', 'check--dotnet-restore')).resolves.not.toBe(hash);
     });
 
     it.for([
@@ -189,10 +177,10 @@ describe('central package versions', () => {
                 'apps/App/packages.lock.json': locked('4.3.0', 'c2VyaWxvZw=='),
             })
             .graph({ createNodes, createDependencies });
-        const [built, checked] = [await hashed(workspace.root, before, 'App:build--dotnet'), await hashed(workspace.root, before, 'Workspace:check--dotnet-restore')];
+        const [built, checked] = [await workspace.hashed(before, 'App', 'build--dotnet'), await workspace.hashed(before, 'Workspace', 'check--dotnet-restore')];
 
         const after = await workspace.write(edited).graph({ createNodes, createDependencies });
 
-        expect([built !== (await hashed(workspace.root, after, 'App:build--dotnet')), checked !== (await hashed(workspace.root, after, 'Workspace:check--dotnet-restore'))]).toStrictEqual([build, restore]);
+        expect([built !== (await workspace.hashed(after, 'App', 'build--dotnet')), checked !== (await workspace.hashed(after, 'Workspace', 'check--dotnet-restore'))]).toStrictEqual([build, restore]);
     });
 });

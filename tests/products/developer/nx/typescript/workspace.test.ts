@@ -3,8 +3,7 @@ import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
-import { it, pathed, refusing, typescript } from '@rasm/testing/nx';
-import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
+import { it, pathed, refusing, typescript, type Workspace } from '@rasm/testing/nx';
 import { assert, describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,11 +12,7 @@ const ROOT = { 'package.json': '{"name":"root","type":"module","workspaces":["li
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = async (graph: ProjectGraph, root: string, target: string, tool: string) => {
-    const inspector = new HashPlanInspector({ ...graph, externalNodes: { [`npm:${tool}`]: { type: 'npm', name: `npm:${tool}`, data: { packageName: tool, version: '6.0.0' } } } }, root);
-    await inspector.init();
-    return inspector.inspectTaskInputs({ project: 'root', target })[`root:${target}`]?.files.toSorted();
-};
+const hashed = async (workspace: Workspace, graph: ProjectGraph, target: string, tool: string) => (await workspace.planned({ ...graph, externalNodes: { [`npm:${tool}`]: { type: 'npm', name: `npm:${tool}`, data: { packageName: tool, version: '6.0.0' } } } }, 'root', target)).files.toSorted();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -30,13 +25,13 @@ describe('workspace root checks', () => {
         const graph = await workspace.write({ ...ROOT, ...files, 'libs/lib/index.ts': 'export {};' }).graph({ createNodes });
         const read = /^Using config from (?<config>.+)$/mu.exec(spawnSync(...workspace.spawned('jscpd', ['--debug', '.'], { encoding: 'utf-8' })).stderr)?.groups?.['config'] ?? '';
 
-        await expect(hashed(graph, workspace.root, 'check--jscpd', 'jscpd')).resolves.toContain(read);
+        await expect(hashed(workspace, graph, 'check--jscpd', 'jscpd')).resolves.toContain(read);
     });
 
     it('leaves out of the check--jscpd hash the files the jscpd ignore row skips', async ({ workspace }) => {
         const graph = await workspace.write({ ...ROOT, '.jscpd.json': '{"pattern":"**/*.ts","ignore":["libs/generated/**"]}', 'libs/lib/index.ts': 'export {};', 'libs/generated/index.ts': 'export {};' }).graph({ createNodes });
 
-        await expect(hashed(graph, workspace.root, 'check--jscpd', 'jscpd')).resolves.toStrictEqual(['.jscpd.json', 'libs/lib/index.ts']);
+        await expect(hashed(workspace, graph, 'check--jscpd', 'jscpd')).resolves.toStrictEqual(['.jscpd.json', 'libs/lib/index.ts']);
     });
 
     it.for([
@@ -52,8 +47,8 @@ describe('workspace root checks', () => {
         const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
 
         assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
-        const files = await hashed(graph, workspace.root, 'check--jscpd', 'jscpd');
-        expect(files?.includes(file)).toBe(scanned);
+        const files = await hashed(workspace, graph, 'check--jscpd', 'jscpd');
+        expect(files.includes(file)).toBe(scanned);
     });
 
     it.for(refusing('jscpd'))('refuses the graph with the command and $case of jscpd', async ({ scripts, refusal }, { workspace }) => {
@@ -83,7 +78,7 @@ describe('workspace root checks', () => {
                 })
                 .graph({ createNodes }, { knipConfig: '.config/knip.json' });
 
-            await expect(hashed(graph, workspace.root, 'check--knip', 'knip')).resolves.toStrictEqual(files);
+            await expect(hashed(workspace, graph, 'check--knip', 'knip')).resolves.toStrictEqual(files);
         },
     );
 });

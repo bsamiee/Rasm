@@ -4,10 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { type ProjectGraph, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
-import { environment, taskGraph } from '@rasm/testing/nx';
-import { Option } from 'effect';
+import { environment, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect, onTestFinished, vi } from 'vitest';
@@ -42,14 +40,7 @@ const TESTED = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hasher = (root: string, graph: ProjectGraph, target: string, project = 'Lib') => {
-    const tasks = taskGraph(graph, [project], [target]);
-    const task = Option.getOrThrow(Option.fromUndefinedOr(tasks.tasks[`${project}:${target}`]));
-    return async (set: Readonly<Record<string, string>>) => {
-        const { value } = await createTaskHasher(graph, readNxJson(root)).hashTask(task, tasks, environment(root, set));
-        return value;
-    };
-};
+const hashed = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, set: Readonly<Record<string, string>> = {}) => workspace.hashed(graph, project, target, undefined, environment(workspace.root, set));
 
 const stated = (folder: string, target: string, inferred: Readonly<Record<string, TargetConfiguration>> = {}) => {
     const manifest = readJsonFile<PackageJson>(join(import.meta.dirname, '../../../../..', folder, 'package.json'));
@@ -61,19 +52,17 @@ const stated = (folder: string, target: string, inferred: Readonly<Record<string
 describe('task hashes', () => {
     it.for(['build--dotnet', 'test--dotnet'])('hashes in %s each variable an NxEnvironmentInput item names, and no other', async (target, { workspace }) => {
         const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj', { test: true, environment: ['HOST_INSTALLER'] })]) }).graph({ createNodes, createDependencies });
-        const hashed = hasher(workspace.root, graph, target);
 
-        const [first, next, unnamed, again] = [await hashed({ HOST_INSTALLER: 'host_1.exe' }), await hashed({ HOST_INSTALLER: 'host_2.exe' }), await hashed({ HOST_INSTALLER: 'host_1.exe', OTHER_INSTALLER: 'other.exe' }), await hashed({ HOST_INSTALLER: 'host_1.exe' })];
+        const [first, next, unnamed, again] = [await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe' }), await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_2.exe' }), await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe', OTHER_INSTALLER: 'other.exe' }), await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe' })];
 
         expect([first === next, first === unnamed, first === again]).toStrictEqual([false, true, true]);
     });
 
     it.for(['build--dotnet', 'check--dotnet-format'])('hashes in %s the version of the SDK dotnet resolves', async (target, { workspace, analyzer }) => {
         const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj')]) }).graph({ createNodes, createDependencies });
-        const hashed = hasher(workspace.root, graph, target);
         const resolving = (version: string) => {
             writeFileSync(join(analyzer.folder, 'version'), version);
-            return hashed({});
+            return hashed(workspace, graph, 'Lib', target);
         };
 
         const [first, next, again] = [await resolving('10.0.100'), await resolving('11.0.100'), await resolving('10.0.100')];
@@ -90,11 +79,11 @@ describe('task hashes', () => {
         { edited: 'out/Tests/Tests.dll', text: 'tests rebuilt', build: false, test: true },
     ])('hashes in test--dotnet the binaries the builds wrote and the files loading the test project reads, so editing $edited reruns the build ($build) and the tests ($test)', async ({ edited, text, build, test }, { workspace }) => {
         const before = await workspace.write(TESTED).graph({ createNodes, createDependencies });
-        const [built, tested] = [await hasher(workspace.root, before, 'build--dotnet', 'Tests')({}), await hasher(workspace.root, before, 'test--dotnet', 'Tests')({})];
+        const [built, tested] = [await hashed(workspace, before, 'Tests', 'build--dotnet'), await hashed(workspace, before, 'Tests', 'test--dotnet')];
 
         const after = await workspace.write({ [edited]: text }).graph({ createNodes, createDependencies });
 
-        expect([built !== (await hasher(workspace.root, after, 'build--dotnet', 'Tests')({})), tested !== (await hasher(workspace.root, after, 'test--dotnet', 'Tests')({}))]).toStrictEqual([build, test]);
+        expect([built !== (await hashed(workspace, after, 'Tests', 'build--dotnet')), tested !== (await hashed(workspace, after, 'Tests', 'test--dotnet'))]).toStrictEqual([build, test]);
     });
 
     it.for([
@@ -102,11 +91,11 @@ describe('task hashes', () => {
         { file: 'libs/App/App.csproj', bases: ['libs/App/bin', 'libs/App/obj'], edited: 'libs/App/obj/App.AssemblyInfo.cs', changes: false },
     ])('changes the build hash of $file ($changes) after an edit to $edited, as files under its base output folders are what MSBuild writes', async ({ file, bases, edited, changes }, { workspace }) => {
         const before = await workspace.write({ [file]: PROJECT, [edited]: 'class Written;\n', ...report([node(file, { bases })]) }).graph({ createNodes, createDependencies });
-        const built = await hasher(workspace.root, before, 'build--dotnet', 'App')({});
+        const built = await hashed(workspace, before, 'App', 'build--dotnet');
 
         const after = await workspace.write({ [edited]: 'class Rewritten;\n' }).graph({ createNodes, createDependencies });
 
-        expect((await hasher(workspace.root, after, 'build--dotnet', 'App')({})) !== built).toBe(changes);
+        expect((await hashed(workspace, after, 'App', 'build--dotnet')) !== built).toBe(changes);
     });
 });
 
@@ -177,13 +166,13 @@ describe('analyzer binary', () => {
                     ...report([node(`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`)]),
                 })
                 .graph({ createNodes, createDependencies });
-            const first = await Promise.all(tasks.map(([project, target]) => hasher(workspace.root, before, target, project)({})));
+            const first = await Promise.all(tasks.map(([project, target]) => hashed(workspace, before, project, target)));
 
             const after = await workspace.write({ [edited]: text }).graph({ createNodes, createDependencies });
             const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: after, nxJson: readNxJson(workspace.root), targets: ['build--mise'], touchedFiles: calculateFileChanges([edited]) });
 
             expect(affectedTaskIds.has('@rasm/nx-dotnet:build--mise')).toBe(published);
-            await expect(Promise.all(tasks.map(async ([project, target], index) => (await hasher(workspace.root, after, target, project)({})) !== first[index]))).resolves.toStrictEqual([pack, suite]);
+            await expect(Promise.all(tasks.map(async ([project, target], index) => (await hashed(workspace, after, project, target)) !== first[index]))).resolves.toStrictEqual([pack, suite]);
         },
     );
 });

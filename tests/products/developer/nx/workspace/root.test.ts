@@ -1,13 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { env, execPath } from 'node:process';
+import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-workspace';
-import { it, type Workspace, taskGraph } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { Option, Schema } from 'effect';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { assert, describe, expect } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,16 +30,6 @@ const Explained = Schema.fromJsonString(Schema.Struct({ affected: Schema.Record(
     description: 'The reasons nx affected --explain=stdout prints for each task a change reaches',
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hashed = (workspace: Workspace, graph: ProjectGraph, task: string) => {
-    const [project = '', target = ''] = task.split(':');
-    const tasks = taskGraph(graph, [project], [target]);
-    const found = tasks.tasks[task];
-    assert(found !== undefined, `${task} is a task of the graph`);
-    return createTaskHasher(graph, readNxJson(workspace.root)).hashTask(found, tasks, env);
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('workspace root', () => {
@@ -65,17 +52,17 @@ describe('workspace root', () => {
 
 describe('task hashes', () => {
     it.for([
-        { task: 'repo:upgrade--jactionlint', edited: { '.github/workflows/ci.yml': 'on: [push, pull_request]\n' }, changes: true },
-        { task: 'repo:upgrade--jactionlint', edited: { '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: [{ run: echo }]\n' }, changes: true },
-        { task: 'repo:upgrade--jactionlint', edited: { '.github/workflows/release.yaml': 'on: release\n' }, changes: true },
-        { task: 'repo:upgrade--jactionlint', edited: { 'docs/notes.md': 'More notes\n' }, changes: false },
-        { task: 'repo:upgrade--jactionlint', edited: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, changes: false },
-    ])('$task hash changes ($changes) after editing $edited', async ({ task, edited, changes }, { workspace }) => {
-        const before = await hashed(workspace, await workspace.write(repository).graph({ createNodes }), task);
+        { project: 'repo', target: 'upgrade--jactionlint', edited: { '.github/workflows/ci.yml': 'on: [push, pull_request]\n' }, changes: true },
+        { project: 'repo', target: 'upgrade--jactionlint', edited: { '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: [{ run: echo }]\n' }, changes: true },
+        { project: 'repo', target: 'upgrade--jactionlint', edited: { '.github/workflows/release.yaml': 'on: release\n' }, changes: true },
+        { project: 'repo', target: 'upgrade--jactionlint', edited: { 'docs/notes.md': 'More notes\n' }, changes: false },
+        { project: 'repo', target: 'upgrade--jactionlint', edited: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, changes: false },
+    ])('$project:$target hash changes ($changes) after editing $edited', async ({ project, target, edited, changes }, { workspace }) => {
+        const before = await workspace.hashed(await workspace.write(repository).graph({ createNodes }), project, target);
 
-        const after = await hashed(workspace, await workspace.write(edited).graph({ createNodes }), task);
+        const after = await workspace.hashed(await workspace.write(edited).graph({ createNodes }), project, target);
 
-        expect(before.value === after.value).toBe(!changes);
+        expect(before === after).toBe(!changes);
     });
 });
 

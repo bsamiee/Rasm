@@ -1,14 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
-import { env } from 'node:process';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-typescript';
-import { it, taskGraph, typescript, type Workspace } from '@rasm/testing/nx';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
-import { assert, describe, expect } from 'vitest';
+import { it, typescript, type Workspace } from '@rasm/testing/nx';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -104,11 +100,10 @@ describe('check--tsc hashes the files tsc reads', () => {
         workspace.install(typescript).write({ ...LIB, ...files });
         mkdirSync(join(workspace.root, 'node_modules/@scope'));
         symlinkSync(join(workspace.root, 'libs/preset'), join(workspace.root, 'node_modules/@scope/preset'), 'dir');
-        const inspector = new HashPlanInspector(await graphed(workspace), workspace.root);
-        await inspector.init();
+        const graph = await graphed(workspace);
 
         const read = programs.flatMap((program) => listed(workspace, 'libs/lib', program));
-        const hashed = new Set(inspector.inspectTaskInputs({ project: 'lib', target: 'check--tsc' })['lib:check--tsc']?.files);
+        const hashed = new Set((await workspace.planned(graph, 'lib', 'check--tsc')).files);
 
         expect(read.length).toBeGreaterThan(0);
         expect([...read, ...configs].filter((file) => !hashed.has(file))).toStrictEqual([]);
@@ -128,13 +123,7 @@ describe('check--tsc hashes the files tsc reads', () => {
         symlinkSync(outside, join(workspace.root, 'libs/lib/types/outside'), 'dir');
         const hashed = async () => {
             const graph = await graphed(workspace);
-            const tasks = taskGraph(graph, ['lib'], ['check--tsc']);
-            const task = tasks.tasks['lib:check--tsc'];
-            assert(task !== undefined, 'lib:check--tsc is a task of the graph');
-            const inspector = new HashPlanInspector(graph, workspace.root);
-            await inspector.init();
-            const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, env);
-            return { files: inspector.inspectTaskInputs({ project: 'lib', target: 'check--tsc' })['lib:check--tsc']?.files ?? [], hash: value };
+            return { files: (await workspace.planned(graph, 'lib', 'check--tsc')).files, hash: await workspace.hashed(graph, 'lib', 'check--tsc') };
         };
 
         const before = await hashed();
@@ -155,11 +144,10 @@ describe('check--tsc hashes the files tsc reads', () => {
             'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist","module":"preserve"}}',
             'libs/lib/index.ts': 'export const lib = 1;\n',
         });
-        const inspector = new HashPlanInspector(await graphed(workspace), workspace.root);
-        await inspector.init();
+        const graph = await graphed(workspace);
 
         const built = [...compiled(workspace, '.', '--build', '--dry', '--verbose').matchAll(/^\s+\* (?<config>\S+)$/gmu)].map(({ groups }) => groups?.['config'] ?? '');
-        const hashed = new Set(inspector.inspectTaskInputs({ project: 'root', target: 'check--tsc' })['root:check--tsc']?.files);
+        const hashed = new Set((await workspace.planned(graph, 'root', 'check--tsc')).files);
 
         expect(built).toContain('libs/lib/tsconfig.json');
         expect(built.filter((config) => !hashed.has(config))).toStrictEqual([]);
@@ -195,14 +183,7 @@ describe('check--tsc hashes the files tsc reads', () => {
             'libs/lib/sub/index.ts': 'export const sub = 1;\n',
             ...nested,
         });
-        const hashed = async () => {
-            const graph = { ...(await workspace.graph({ createNodes: crated })), externalNodes: TYPESCRIPT };
-            const tasks = taskGraph(graph, ['lib'], ['check--tsc']);
-            const task = tasks.tasks['lib:check--tsc'];
-            assert(task !== undefined, 'lib:check--tsc is a task of the graph');
-            const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, env);
-            return value;
-        };
+        const hashed = async () => workspace.hashed({ ...(await workspace.graph({ createNodes: crated })), externalNodes: TYPESCRIPT }, 'lib', 'check--tsc');
         const before = await hashed();
 
         workspace.write({ [edit]: 'export const changed = 2;\n' });
@@ -215,11 +196,10 @@ describe('check--tsc hashes the files tsc reads', () => {
     it("hashes the declarations tsc reads in place of a referenced project's sources through its build outputs, each upstream manifest, and sources imported without a reference, and no other upstream file", async ({ workspace }) => {
         workspace.install(typescript).write(LAYERED);
         compiled(workspace, 'libs/up', '-b');
-        const inspector = new HashPlanInspector(await graphed(workspace), workspace.root);
-        await inspector.init();
+        const graph = await graphed(workspace);
 
         const read = listed(workspace, 'libs/down', 'tsconfig.json');
-        const { files = [], depOutputs = [] } = inspector.inspectTaskInputs({ project: 'down', target: 'check--tsc' })['down:check--tsc'] ?? {};
+        const { files, depOutputs } = await workspace.planned(graph, 'down', 'check--tsc');
 
         expect(read).toContain('libs/side/index.ts');
         expect(read.filter((file) => !files.includes(file))).toStrictEqual(['libs/up/dist/index.d.ts']);
@@ -232,12 +212,7 @@ describe('check--tsc hashes the files tsc reads', () => {
         workspace.install(typescript).write(LAYERED);
         const state = async (edited: Readonly<Record<string, string>>) => {
             compiled(workspace.write(edited), 'libs/up', '-b');
-            const graph = await graphed(workspace);
-            const tasks = taskGraph(graph, ['down'], ['check--tsc']);
-            const task = tasks.tasks['down:check--tsc'];
-            assert(task !== undefined, 'down:check--tsc is a task of the graph');
-            const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, env);
-            return { hash: value, declarations: readFileSync(join(workspace.root, 'libs/up/dist/index.d.ts'), 'utf-8'), built: readFileSync(join(workspace.root, 'libs/up/dist/tsconfig.tsbuildinfo'), 'utf-8'), diagnostics: compiled(workspace, 'libs/down', '-p', 'tsconfig.json') };
+            return { hash: await workspace.hashed(await graphed(workspace), 'down', 'check--tsc'), declarations: readFileSync(join(workspace.root, 'libs/up/dist/index.d.ts'), 'utf-8'), built: readFileSync(join(workspace.root, 'libs/up/dist/tsconfig.tsbuildinfo'), 'utf-8'), diagnostics: compiled(workspace, 'libs/down', '-p', 'tsconfig.json') };
         };
         const before = await state({});
 

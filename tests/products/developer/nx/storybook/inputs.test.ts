@@ -3,10 +3,8 @@ import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-storybook';
 import { refused } from '@rasm/testing/errors';
-import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
-import { Predicate, Record, UndefinedOr } from 'effect';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
+import { it as nx, type Workspace } from '@rasm/testing/nx';
+import { Predicate, Record } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -15,15 +13,8 @@ const INSTALLED = { storybook: '11.0.0', '@storybook/react-vite': '11.0.0', unre
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, target: string, versions: Record.ReadonlyRecord<string, string> = INSTALLED) => {
-    const planned = taskGraph(graph, ['site'], [target]);
-    const installed: ProjectGraph = { ...graph, externalNodes: Record.mapEntries(versions, (version, name) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }]) };
-    return UndefinedOr.map(planned.tasks[`site:${target}`], (task) =>
-        createTaskHasher(installed, readNxJson(workspace.root))
-            .hashTask(task, planned, {})
-            .then(({ value }) => value),
-    );
-};
+const hashed = (workspace: Workspace, graph: ProjectGraph, target: string, versions: Record.ReadonlyRecord<string, string> = INSTALLED) =>
+    workspace.hashed({ ...graph, externalNodes: Record.mapEntries(versions, (version, name) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }]) }, 'site', target, undefined, {});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -65,7 +56,7 @@ describe('what the Storybook targets hash', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }), 'build--storybook');
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 
     it.for([
@@ -84,7 +75,7 @@ describe('what the Storybook targets hash', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }), 'build--storybook');
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 
     it('discovers a string-mapped static file created after the first graph pass', async ({ workspace }) => {
@@ -93,7 +84,7 @@ describe('what the Storybook targets hash', () => {
         const before = await hashed(workspace, await workspace.write({ 'generated/logo.svg': '<svg/>' }).graph({ createNodes }), 'build--storybook');
         const after = await hashed(workspace, await workspace.write({ 'generated/logo.svg': '<svg id="updated"/>' }).graph({ createNodes }), 'build--storybook');
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: true });
+        expect(after).not.toBe(before);
     });
 
     it.for([
@@ -115,7 +106,7 @@ describe('what the Storybook targets hash', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }), 'build--storybook');
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: true });
+        expect(after).not.toBe(before);
     });
 
     it.for([
@@ -133,7 +124,7 @@ describe('what the Storybook targets hash', () => {
 
         const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }), 'build--storybook');
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 
     it.for([
@@ -145,7 +136,7 @@ describe('what the Storybook targets hash', () => {
 
         const [before, after] = await Promise.all([hashed(workspace, graph, 'build--storybook'), hashed(workspace, graph, 'build--storybook', { ...INSTALLED, [moved]: '12.0.0' })]);
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 });
 

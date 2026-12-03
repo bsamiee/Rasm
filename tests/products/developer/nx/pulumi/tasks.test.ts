@@ -5,9 +5,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-pulumi';
 import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -45,9 +42,7 @@ const STACKS = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = async (workspace: Workspace, graph: ProjectGraph, task: string, versions: Readonly<Record<string, string>>) => {
-    const [project = '', target = ''] = task.split(':');
-    const planned = taskGraph(graph, [project], [target]);
+const hashed = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, versions: Readonly<Record<string, string>>) => {
     const installed: ProjectGraph = {
         nodes: graph.nodes,
         externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])),
@@ -66,9 +61,7 @@ const hashed = async (workspace: Workspace, graph: ProjectGraph, task: string, v
             ),
         },
     };
-    const found = planned.tasks[task];
-    const hash = found === undefined ? undefined : await createTaskHasher(installed, readNxJson(workspace.root)).hashTask(found, planned, {});
-    return hash?.value;
+    return workspace.hashed(installed, project, target, undefined, {});
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -116,30 +109,26 @@ describe('task order', () => {
 
 describe('what a hosted project hashes of the program it runs', () => {
     it.for([
-        { task: 'site:deploy--pulumi', file: 'packages/infra/stacks.mjs', covered: true },
-        { task: 'site:dry-run--pulumi', file: 'packages/shared/package.json', covered: true },
-        { task: 'app:deploy--pulumi', file: 'packages/infra/stacks.mjs', covered: false },
-    ])('$task hashes $file: $covered', async ({ task, file, covered }, { stacks: { workspace, graph } }) => {
-        const [project = '', target = ''] = task.split(':');
-        const inspector = new HashPlanInspector(graph, workspace.root);
-        await inspector.init();
+        { project: 'site', target: 'deploy--pulumi', file: 'packages/infra/stacks.mjs', covered: true },
+        { project: 'site', target: 'dry-run--pulumi', file: 'packages/shared/package.json', covered: true },
+        { project: 'app', target: 'deploy--pulumi', file: 'packages/infra/stacks.mjs', covered: false },
+    ])('$project:$target hashes $file: $covered', async ({ project, target, file, covered }, { stacks: { workspace, graph } }) => {
+        const { files } = await workspace.planned(graph, project, target);
 
-        const planned = inspector.inspectTaskInputs({ project, target })[task];
-
-        expect(planned?.files.includes(file)).toBe(covered);
+        expect(files.includes(file)).toBe(covered);
     });
 });
 
 describe('what the program targets hash', () => {
     it.for([
-        { case: 'a package the program it runs declares', task: 'site:dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
-        { case: 'a package the program declares', task: 'infra:dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
-        { case: 'a package another project declares', task: 'infra:dry-run--pulumi', moved: 'react', changes: false },
-    ])('hashes $task again after a new release of $case: $changes', async ({ task, moved, changes }, { stacks: { workspace, graph } }) => {
+        { case: 'a package the program it runs declares', project: 'site', target: 'dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
+        { case: 'a package the program declares', project: 'infra', target: 'dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
+        { case: 'a package another project declares', project: 'infra', target: 'dry-run--pulumi', moved: 'react', changes: false },
+    ])('hashes $project:$target again after a new release of $case: $changes', async ({ project, target, moved, changes }, { stacks: { workspace, graph } }) => {
         const installed = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0' };
 
-        const [before, after] = await Promise.all([hashed(workspace, graph, task, installed), hashed(workspace, graph, task, { ...installed, [moved]: '7.0.0' })]);
+        const [before, after] = await Promise.all([hashed(workspace, graph, project, target, installed), hashed(workspace, graph, project, target, { ...installed, [moved]: '7.0.0' })]);
 
-        expect({ planned: before !== undefined && after !== undefined, changed: before !== after }).toStrictEqual({ planned: true, changed: changes });
+        expect(before !== after).toBe(changes);
     });
 });

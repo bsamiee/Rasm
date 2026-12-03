@@ -1,16 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { join, relative } from 'node:path';
-import { env, execPath } from 'node:process';
+import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '@cloudflare/config';
 import { parseJson } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
-import { it, taskGraph, type Workspace } from '@rasm/testing/nx';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
-import { assert, describe, expect } from 'vitest';
+import { it } from '@rasm/testing/nx';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,17 +25,6 @@ const EDGE = {
 };
 const CF = { 'npm:cf': { type: 'npm', name: 'npm:cf', data: { packageName: 'cf', version: '1.0.0' } } } as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fingerprinted = async (workspace: Workspace) => {
-    const graph = { ...(await workspace.graph({ createNodes })), externalNodes: CF };
-    const tasks = taskGraph(graph, ['edge'], ['typegen--cf']);
-    const task = tasks.tasks['edge:typegen--cf'];
-    assert(task !== undefined, 'edge:typegen--cf is a task of the graph');
-    const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, env);
-    return value;
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Worker binding type generation', () => {
@@ -47,12 +33,10 @@ describe('Worker binding type generation', () => {
             .install(import.meta.resolve('cf/package.json'))
             .write(EDGE)
             .graph({ createNodes });
-        const inspector = new HashPlanInspector({ ...graph, externalNodes: CF }, workspace.root);
-        await inspector.init();
 
         const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
         const reported = [...dependencies].map((at) => relative(workspace.root, at)).filter((at) => !(at.startsWith('..') || at.includes('node_modules')));
-        const hashed = new Set(inspector.inspectTaskInputs({ project: 'edge', target: 'typegen--cf' })['edge:typegen--cf']?.files);
+        const hashed = new Set((await workspace.planned({ ...graph, externalNodes: CF }, 'edge', 'typegen--cf')).files);
 
         expect(reported).toContain('shared/dates.ts');
         expect(reported.filter((at) => !hashed.has(at))).toStrictEqual([]);
@@ -73,9 +57,9 @@ describe('Worker binding type generation', () => {
             'apps/edge/sub/project.json': '{"name":"sub"}',
             'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\n",
         });
-        const before = await fingerprinted(workspace);
+        const before = await workspace.hashed({ ...(await workspace.graph({ createNodes })), externalNodes: CF }, 'edge', 'typegen--cf');
 
-        const after = await fingerprinted(workspace.write(edit));
+        const after = await workspace.hashed({ ...(await workspace.write(edit).graph({ createNodes })), externalNodes: CF }, 'edge', 'typegen--cf');
 
         expect(after).not.toBe(before);
     });

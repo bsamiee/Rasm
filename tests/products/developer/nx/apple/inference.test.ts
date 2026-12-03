@@ -9,9 +9,8 @@ import { execute, Run } from '@rasm/nx-apple/executors/run';
 import { it as nx, outputs, targetOptions, taskGraph, unportable, type Workspace } from '@rasm/testing/nx';
 import { Array, Effect, Function, Option, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
-import { assert, describe, expect, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => {
     const { cwd } = await import('node:process');
@@ -105,15 +104,6 @@ const compiledBy =
     ({ targets }: typeof Described.Type) =>
         targets.flatMap(({ path, sources }) => sources.map((source) => join(folder, path, source)));
 
-const hashTask = async (workspace: Workspace, project: string, target: string, configuration?: string) => {
-    const graph = await workspace.graph({ createNodes, createDependencies });
-    const tasks = taskGraph(graph, [project], [target], configuration);
-    const id = [project, target, ...Array.fromNullishOr(configuration)].join(':');
-    const task = tasks.tasks[id];
-    assert(task !== undefined, `${id} is a task of the graph`);
-    const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, env);
-    return value;
-};
 const resolved = (path: string): string => (existsSync(path) ? realpathSync(path) : join(resolved(dirname(path)), basename(path)));
 
 const modular = (workspace: Workspace, nested: Record.ReadonlyRecord<string, string>) => workspace.write({ '.gitignore': '.build\n', ...Record.filter(PACKAGES, (_, at) => !at.startsWith('packages/') && !at.startsWith(SHELL)), ...XCODE, ...nested });
@@ -297,10 +287,10 @@ describe('Xcode projects and their shared schemes', () => {
         { case: 'in a folder of its own', nested: {} },
     ])('hashes build--xcodebuild again after an edit to a source of a build file folder $case', async ({ nested }, { workspace }) => {
         modular(workspace, nested);
-        const before = await hashTask(workspace, 'Viewer', 'build--xcodebuild', 'debug');
+        const before = await workspace.hashed(await workspace.graph({ createNodes, createDependencies }), 'Viewer', 'build--xcodebuild', 'debug');
 
         workspace.write({ 'apps/Viewer/Sources/ViewerApp.swift': 'import SwiftUI\n\n@main\nstruct ViewerApp: App {\n    var body: some Scene {\n        WindowGroup { Text("edited") }\n    }\n}\n' });
-        const after = await hashTask(workspace, 'Viewer', 'build--xcodebuild', 'debug');
+        const after = await workspace.hashed(await workspace.graph({ createNodes, createDependencies }), 'Viewer', 'build--xcodebuild', 'debug');
 
         expect(after).not.toBe(before);
     });
@@ -392,20 +382,20 @@ describe('a package a workspace scheme lists', () => {
 
     it('hashes build--xcodebuild of the scheme alike after an edit to a file and a folder a module excludes, which SwiftPM never compiles', async ({ workspace }) => {
         modular(workspace, {});
-        const before = await hashTask(workspace, 'Fixture-Package', 'build--xcodebuild');
+        const before = await workspace.hashed(await workspace.graph({ createNodes, createDependencies }), 'Fixture-Package', 'build--xcodebuild');
 
         workspace.write({ 'apps/Tool/Info.plist': PLIST, 'apps/Tool/server/main.ts': 'console.log("edited");\n' });
-        const after = await hashTask(workspace, 'Fixture-Package', 'build--xcodebuild');
+        const after = await workspace.hashed(await workspace.graph({ createNodes, createDependencies }), 'Fixture-Package', 'build--xcodebuild');
 
         expect(after).toBe(before);
     });
 
     it('hashes pack--ditto of an executable module again after an edit to the Info.plist the module excludes, which versions the pack', async ({ workspace }) => {
         modular(workspace, {});
-        const before = await hashTask(workspace, 'Tool', 'pack--ditto');
+        const before = await workspace.hashed(await workspace.graph({ createNodes, createDependencies }), 'Tool', 'pack--ditto');
 
         workspace.write({ 'apps/Tool/Info.plist': VERSIONED.replace('1.0.0', '1.0.1') });
-        const after = await hashTask(workspace, 'Tool', 'pack--ditto');
+        const after = await workspace.hashed(await workspace.graph({ createNodes, createDependencies }), 'Tool', 'pack--ditto');
 
         expect(after).not.toBe(before);
     });

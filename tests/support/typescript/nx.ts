@@ -7,13 +7,15 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { type ExecutorContext, getOutputsForTargetAndConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph } from '@nx/devkit';
+import { type ExecutorContext, getOutputsForTargetAndConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, type TaskGraph } from '@nx/devkit';
 import { below } from '@rasm/nx/inference';
 import { NxError } from '@rasm/nx/runtime';
 import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { LoadedNxPlugin, resolveNxTokensInOptions, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
+import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
+import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
 import { getFilesForOutputsBatch, ReadinessProbe } from 'nx/src/native';
 import { createNodes as packageJsonNodes, name as packageJsonName } from 'nx/src/plugins/package-json';
 import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
@@ -121,6 +123,12 @@ const ran = Effect.fnUntraced(function* (context: ExecutorContext, graph: Projec
 
 const taskGraph = (graph: ProjectGraph, projects: readonly string[], targets: readonly string[], configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => createTaskGraph(graph, {}, [...projects], [...targets], configuration, { ...overrides });
 
+const tasked = (tasks: TaskGraph, project: string, target: string) =>
+    Option.getOrThrowWith(
+        Array.findFirst(Record.values(tasks.tasks), ({ target: at }) => at.project === project && at.target === target),
+        () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
+    );
+
 const outputs = (graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) =>
     configured(graph, project, target, configuration).pipe(
         Effect.map(({ node }) => getOutputsForTargetAndConfiguration({ project, target, ...(configuration === undefined ? {} : { configuration }) }, { ...overrides }, node)),
@@ -219,7 +227,7 @@ class Workspace {
         return new Set(getFilesForOutputsBatch(this.root, [outputs(graph, project, target, configuration)]).flat());
     }
     ready(graph: ProjectGraph, project: string, target: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
-        return UndefinedOr.map(taskGraph(graph, [project], [target], undefined, overrides).tasks[`${project}:${target}`], (task) => getReadyWhen(task, graph, readProjectsConfigurationFromProjectGraph(graph).projects, this.root, env)) ?? null;
+        return getReadyWhen(tasked(taskGraph(graph, [project], [target], undefined, overrides), project, target), graph, readProjectsConfigurationFromProjectGraph(graph).projects, this.root, env);
     }
     poll(graph: ProjectGraph, project: string, target: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
         const probe = Option.filter(Option.fromNullishOr(this.ready(graph, project, target, overrides)), ({ kind }) => kind !== 'signal' && kind !== 'logMatches');
@@ -228,6 +236,19 @@ class Workspace {
                 Effect.flatMap((stated) => Effect.promise(() => new ReadinessProbe({ ...stated, timeout: Duration.toMillis(within) }, this.root).wait())),
                 Effect.runPromise,
             );
+    }
+
+    // --- [HASHING]
+
+    async hashed(graph: ProjectGraph, project: string, target: string, configuration?: string, variables: NodeJS.ProcessEnv = env) {
+        const tasks = taskGraph(graph, [project], [target], configuration);
+        return (await createTaskHasher(graph, readNxJson(this.root)).hashTask(tasked(tasks, project, target), tasks, variables)).value;
+    }
+    async planned(graph: ProjectGraph, project: string, target: string, excluded = false) {
+        const inspector = new HashPlanInspector(graph, this.root);
+        await inspector.init();
+        const { id } = tasked(taskGraph(graph, [project], [target]), project, target);
+        return Option.getOrThrowWith(Record.get(inspector.inspectTaskInputs({ project, target }, {}, {}, excluded), id), () => new Cause.NoSuchElementError(`${id} has no hash plan`));
     }
 
     // --- [EXECUTION]
@@ -283,4 +304,4 @@ const it = test
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { bounded, environment, it, listen, outputs, pathed, refusing, remote, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, Workspace };
+export { bounded, environment, it, listen, outputs, pathed, refusing, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, Workspace };

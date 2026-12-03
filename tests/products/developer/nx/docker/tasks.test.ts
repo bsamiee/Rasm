@@ -1,12 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { env, stderr } from 'node:process';
-import type { NxPlugin } from '@nx/devkit';
+import { stderr } from 'node:process';
 import { createNodes } from '@rasm/nx-docker';
-import { it, shimmed, taskGraph, type Workspace } from '@rasm/testing/nx';
+import { it, shimmed, taskGraph } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { workspaceRoot } from 'nx/src/utils/workspace-root';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 
@@ -27,13 +25,6 @@ const SUITE = (folder: string, required: object, targets: readonly string[] = ['
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = async (workspace: Workspace, plugin: Pick<NxPlugin, 'createNodes'>, project: string, target: string) => {
-    const graph = await workspace.graph(plugin);
-    const tasks = taskGraph(graph, [project], [target]);
-    const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(tasks.tasks[`${project}:${target}`] ?? expect.unreachable(`${project}:${target} is no task`), tasks, env);
-    return value;
-};
-
 const homed = (home: string | undefined, cache?: string) => {
     vi.stubEnv('COLIMA_HOME', home);
     vi.stubEnv('CACHE_DIR', cache);
@@ -52,9 +43,9 @@ describe('root project', () => {
         homed(at(workspace.root), join(workspace.root, '.cache'));
         workspace.write(HOSTED);
 
-        const bare = await hashed(workspace, {}, 'workspace', 'check--lint');
+        const bare = await workspace.hashed(await workspace.graph({}), 'workspace', 'check--lint');
 
-        await expect(hashed(workspace, { createNodes }, 'workspace', 'check--lint')).resolves.toBe(bare);
+        expect(await workspace.hashed(await workspace.graph({ createNodes }), 'workspace', 'check--lint')).toBe(bare);
     });
 });
 
@@ -149,10 +140,10 @@ describe('engine edges', () => {
     it('hashes a tagged suite alike whether Colima or the service manager holds the engine', async ({ workspace }) => {
         workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } }) });
         homed(undefined, join(workspace.root, '.cache'));
-        const served = await hashed(workspace, { createNodes }, 'suite', 'test--vitest');
+        const served = await workspace.hashed(await workspace.graph({ createNodes }), 'suite', 'test--vitest');
         homed(join(workspace.root, '.cache/colima'), join(workspace.root, '.cache'));
 
-        await expect(hashed(workspace, { createNodes }, 'suite', 'test--vitest')).resolves.toBe(served);
+        expect(await workspace.hashed(await workspace.graph({ createNodes }), 'suite', 'test--vitest')).toBe(served);
     });
 });
 

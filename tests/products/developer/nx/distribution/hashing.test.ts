@@ -1,11 +1,7 @@
 import { join } from 'node:path';
-import { env } from 'node:process';
-import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-distribution';
-import { it, shimmed, type Workspace, taskGraph } from '@rasm/testing/nx';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { assert, describe, expect, vi } from 'vitest';
+import { it, shimmed } from '@rasm/testing/nx';
+import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';
@@ -29,26 +25,16 @@ const files = {
     'Game/Plugins/Marker/Marker.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3" }\n',
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hashed = (workspace: Workspace, graph: ProjectGraph, task: string) => {
-    const [project = '', target = ''] = task.split(':');
-    const tasks = taskGraph(graph, [project], [target]);
-    const found = tasks.tasks[task];
-    assert(found !== undefined, `${task} is a task of the graph`);
-    return createTaskHasher(graph, readNxJson(workspace.root)).hashTask(found, tasks, env);
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('task hashes', () => {
     it.for([
-        { task: 'com.example.panel:build--uxp', edited: { 'panel/main.js': 'export const main = 2;\n' }, changes: true },
-        { task: 'com.example.panel:build--uxp', edited: { 'panel/main.spec.js': 'main();\n' }, changes: false },
-        { task: 'com.example.panel:build--uxp', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: true },
-        { task: 'marker_tools:build--blender', edited: { 'uv.lock': 'version = 2\n' }, changes: true },
+        { project: 'com.example.panel', target: 'build--uxp', edited: { 'panel/main.js': 'export const main = 2;\n' }, changes: true },
+        { project: 'com.example.panel', target: 'build--uxp', edited: { 'panel/main.spec.js': 'main();\n' }, changes: false },
+        { project: 'com.example.panel', target: 'build--uxp', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: true },
+        { project: 'marker_tools', target: 'build--blender', edited: { 'uv.lock': 'version = 2\n' }, changes: true },
         {
-            task: 'marker:build',
+            project: 'marker', target: 'build',
             base: {
                 'package.json': '{ "name": "repo", "private": true, "workspaces": ["rhino"] }',
                 'rhino/manifest.yml': 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n',
@@ -57,16 +43,16 @@ describe('task hashes', () => {
             edited: { 'docs/notes.md': 'Other notes\n' },
             changes: true,
         },
-        { task: 'Game:build--unreal', edited: { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 1 }\n' }, changes: true },
-        { task: 'Marker:build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine2", "Description": "Game", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: true },
-        { task: 'Marker:build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Shooter", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: false },
-        { task: 'Marker:test--unreal', edited: { 'Game/Source/Game/Game.cpp': '#include "Game.h"\n' }, changes: true },
-    ])('$task hash changes ($changes) after editing $edited', async ({ task, base = {}, edited, changes }, { workspace }) => {
+        { project: 'Game', target: 'build--unreal', edited: { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 1 }\n' }, changes: true },
+        { project: 'Marker', target: 'build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine2", "Description": "Game", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: true },
+        { project: 'Marker', target: 'build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Shooter", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: false },
+        { project: 'Marker', target: 'test--unreal', edited: { 'Game/Source/Game/Game.cpp': '#include "Game.h"\n' }, changes: true },
+    ])('$project:$target hash changes ($changes) after editing $edited', async ({ project, target, base = {}, edited, changes }, { workspace }) => {
         shimmed(join(workspace.root, '.bin'), { uv: 'echo 0f1e2d' });
-        const before = await hashed(workspace, await workspace.write({ ...files, ...base }).graph({ createNodes }), task);
+        const before = await workspace.hashed(await workspace.write({ ...files, ...base }).graph({ createNodes }), project, target);
 
-        const after = await hashed(workspace, await workspace.write(edited).graph({ createNodes }), task);
+        const after = await workspace.hashed(await workspace.write(edited).graph({ createNodes }), project, target);
 
-        expect(before.value === after.value).toBe(!changes);
+        expect(before === after).toBe(!changes);
     });
 });

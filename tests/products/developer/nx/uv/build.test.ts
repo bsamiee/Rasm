@@ -1,14 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { env } from 'node:process';
-import type { ProjectGraph } from '@nx/devkit';
-import { readNxJsonFromDisk } from '@nx/devkit/internal';
 import { createNodes } from '@rasm/nx-uv';
-import { taskGraph, type Workspace } from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/nx';
 import { Array, Effect } from 'effect';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
-import { assert, describe, expect } from 'vitest';
+import { describe, expect } from 'vitest';
 import { it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -22,14 +18,7 @@ const MEMBER = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph) => {
-    const tasks = taskGraph(graph, ['my-lib'], ['build--uv']);
-    const found = tasks.tasks['my-lib:build--uv'];
-    assert(found !== undefined, 'my-lib:build--uv is a task of the graph');
-    return createTaskHasher(graph, readNxJsonFromDisk(workspace.root)).hashTask(found, tasks, env);
-};
-
-const appended = (workspace: Workspace, file: string) => Effect.promise(async () => hashed(workspace, await workspace.write({ [file]: `${readFileSync(join(workspace.root, file), 'utf-8')}\n` }).graph({ createNodes })));
+const appended = (workspace: Workspace, file: string) => Effect.promise(async () => workspace.hashed(await workspace.write({ [file]: `${readFileSync(join(workspace.root, file), 'utf-8')}\n` }).graph({ createNodes }), 'my-lib', 'build--uv'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -65,11 +54,11 @@ describe('build--uv', () => {
             .map((entry) => entry.replace('my_lib-0.1.0/', 'proj/my-lib/'))
             .filter((file) => sources.has(file))
             .toSorted();
-        const built = await hashed(workspace, graph);
+        const built = await workspace.hashed(graph, 'my-lib', 'build--uv');
 
         const edited = await Effect.runPromise(Effect.forEach(packed, (file) => appended(workspace, file)));
 
         expect(packed).toStrictEqual(['proj/my-lib/README.md', 'proj/my-lib/pyproject.toml', 'proj/my-lib/src/my_lib/__init__.py']);
-        expect(Array.window([built, ...edited], 2).map(([before, after]) => before.value !== after.value)).toStrictEqual([true, true, true]);
+        expect(Array.window([built, ...edited], 2).map(([before, after]) => before !== after)).toStrictEqual([true, true, true]);
     });
 });

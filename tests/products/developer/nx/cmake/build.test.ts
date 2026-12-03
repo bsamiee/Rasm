@@ -1,12 +1,10 @@
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { env } from 'node:process';
-import { it, outputs, taskGraph } from '@rasm/testing/nx';
+import { it, outputs } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
-import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
-import { assert, describe, expect } from 'vitest';
+import { describe, expect } from 'vitest';
 import { cmake, configuredGraph, presets, ran, tree } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,21 +29,18 @@ describe('build--cmake', () => {
             }),
         );
         const nxJson = readNxJson(workspace.root);
-        const tasks = taskGraph(graph, [project], [target]);
-        const [task] = Object.values(tasks.tasks);
-        assert(task !== undefined, `${project}:${target} is in the task graph`);
-        const before = await createTaskHasher(graph, nxJson).hashTask(task, tasks, env);
+        const before = await workspace.hashed(graph, project, target);
 
         const changed = async (touched: string, text: string) => {
             const projectGraph = await workspace.write({ [touched]: text }).graph(cmake);
-            const { value } = await createTaskHasher(projectGraph, nxJson).hashTask(task, tasks, env);
+            const value = await workspace.hashed(projectGraph, project, target);
             const { affectedTaskIds } = await computeAffectedTasks({ projectGraph, nxJson, targets: [target], touchedFiles: calculateFileChanges([touched]) });
             return { value, affectedTaskIds };
         };
         const included = await changed(module, 'set(CMAKE_CXX_STANDARD 23)\n');
         const unrelated = await changed(sibling, 'project(fixture_sibling LANGUAGES CXX)\nadd_library(fixture_sibling STATIC sibling.cpp)\ntarget_compile_definitions(fixture_sibling PRIVATE FIXTURE_SIBLING)\n');
 
-        expect({ selected: included.affectedTaskIds.has(task.id), rehashed: included.value !== before.value }).toStrictEqual({ selected: true, rehashed: true });
+        expect({ selected: included.affectedTaskIds.has('fixture_tool:build--cmake:default'), rehashed: included.value !== before }).toStrictEqual({ selected: true, rehashed: true });
         expect(unrelated).toStrictEqual({ affectedTaskIds: new Set(['fixture_sibling:build--cmake:default']), value: included.value });
     });
 

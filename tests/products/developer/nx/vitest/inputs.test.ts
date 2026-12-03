@@ -2,7 +2,7 @@ import { readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-vitest';
-import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
+import type { Workspace } from '@rasm/testing/nx';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect } from 'vitest';
 import { it } from '#/installed';
@@ -23,11 +23,8 @@ const loads = (root: string) => readFileSync(join(root, LOADS), 'utf-8').length;
 
 const targets = (graph: ProjectGraph) => Object.fromEntries(Object.values(graph.nodes).map(({ name, data }) => [name, data.targets]));
 
-const hashed = async (graph: ProjectGraph, root: string, project: string) => {
-    const inspector = new HashPlanInspector({ ...graph, externalNodes: Object.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0' } }])) }, root);
-    await inspector.init();
-    return inspector.inspectTaskInputs({ project, target: 'test--vitest' })[`${project}:test--vitest`]?.files ?? [];
-};
+const hashed = async (workspace: Workspace, graph: ProjectGraph, project: string) =>
+    (await workspace.planned({ ...graph, externalNodes: Object.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0' } }])) }, project, 'test--vitest')).files;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -100,7 +97,7 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
         { case: 'a test under an authored root outside the project', config: "export default { root: '../../suite' };\n", loaded: 'suite/a.test.ts' },
     ])('hashes $case', async ({ config, loaded }, { workspace }) => {
         const graph = await workspace.write({ ...LIB, 'tools/vitest/setup.mts': '', 'tools/vitest/global.mts': '', 'tools/vitest/unused.mts': '', 'tools/tsconfig.json': '{"compilerOptions":{}}', 'shared/schema.json': '{}', 'suite/a.test.ts': '', 'libs/lib/vitest.config.ts': config }).graph({ createNodes });
-        const files = await hashed(graph, workspace.root, 'lib');
+        const files = await hashed(workspace, graph, 'lib');
 
         expect([files.includes(loaded), files.includes('tools/vitest/unused.mts')]).toStrictEqual([true, false]);
     });
@@ -121,7 +118,7 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
                 'vitest.config.ts': "import { setupFiles } from './libs/lib/settings.ts';\n\nexport default { test: { setupFiles } };\n",
             })
             .graph({ createNodes });
-        const files = await hashed(graph, workspace.root, 'repo');
+        const files = await hashed(workspace, graph, 'repo');
 
         expect([files.includes(loaded), files.includes('libs/lib/unused.mts')]).toStrictEqual([true, false]);
     });
@@ -142,7 +139,7 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
                 'libs/lib/vitest.config.ts': "import { setupFiles } from './sub/settings.ts';\n\nexport default { test: { setupFiles } };\n",
             })
             .graph({ createNodes });
-        const files = await hashed(graph, workspace.root, 'lib');
+        const files = await hashed(workspace, graph, 'lib');
 
         expect([files.includes(loaded), files.includes('libs/lib/sub/unused.mts')]).toStrictEqual([true, false]);
     });
@@ -158,7 +155,7 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
             })
             .graph({ createNodes: crated });
         const owners = Object.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['test--vitest'] === undefined ? [] : [name]));
-        const files = await Promise.all(owners.map((owner) => hashed(graph, workspace.root, owner)));
+        const files = await Promise.all(owners.map((owner) => hashed(workspace, graph, owner)));
 
         expect({ owners, hashed: files.map((each) => each.includes('libs/lib/crate/a.test.ts')) }).toStrictEqual({ owners: ['lib'], hashed: [true] });
     });
@@ -174,7 +171,7 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
         });
         symlinkSync(join(workspace.root, 'libs/helper'), join(workspace.root, 'node_modules/helper'), 'dir');
         const graph = await workspace.graph({ createNodes });
-        const files = await hashed(graph, workspace.root, 'lib');
+        const files = await hashed(workspace, graph, 'lib');
 
         expect(['libs/helper/settings.js', 'libs/helper/include.js', 'libs/helper/unused.js'].map((at) => files.includes(at))).toStrictEqual([true, true, false]);
     });
@@ -182,7 +179,7 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
     it('hashes a root configuration from the package whose project it lists', async ({ workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n", 'packages/a/package.json': '{"name":"a"}' }).graph({ createNodes });
 
-        await expect(hashed(graph, workspace.root, 'a')).resolves.toContain('vitest.config.ts');
+        await expect(hashed(workspace, graph, 'a')).resolves.toContain('vitest.config.ts');
     });
 
     it('leaves out of a suite the module a plugin of another suite loads from inside that suite', async ({ workspace }) => {
@@ -196,7 +193,7 @@ describe('test--vitest hashes the files a run loads outside its project', () => 
             })
             .graph({ createNodes });
 
-        const [a, b] = await Promise.all([hashed(graph, workspace.root, 'a'), hashed(graph, workspace.root, 'b')]);
+        const [a, b] = await Promise.all([hashed(workspace, graph, 'a'), hashed(workspace, graph, 'b')]);
 
         expect([a.includes('vitest.config.ts'), a.includes('packages/b/loaded.ts'), b.includes('packages/b/loaded.ts')]).toStrictEqual([true, false, true]);
     });
