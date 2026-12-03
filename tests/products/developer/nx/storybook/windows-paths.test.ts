@@ -10,8 +10,8 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Planned = Schema.Struct({ command: Schema.String }).annotate({ description: 'The command of the inferred storybook build target' });
-const Served = Schema.Struct({ staticFilePath: Schema.String }).annotate({ description: 'The folder @nx/web:file-server serves' });
+const Planned = Schema.Struct({ command: Schema.String });
+const Served = Schema.Struct({ staticFilePath: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

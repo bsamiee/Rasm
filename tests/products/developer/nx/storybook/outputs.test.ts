@@ -9,7 +9,7 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Indexed = Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Struct({ id: Schema.String })) }).annotate({ description: 'The index.json storybook build writes, one entry per story it indexed' });
+const Indexed = Schema.Struct({ entries: Schema.Record(Schema.String, Schema.Struct({ id: Schema.String })) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
