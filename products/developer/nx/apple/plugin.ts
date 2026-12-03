@@ -1,10 +1,11 @@
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, workspaceDataDirectory } from '@nx/devkit/internal';
+import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile } from '@nx/devkit/internal';
 import { aggregated, anchored, caching, inferring, inside, joined, linking, manifested, type Verbs, within } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import which from 'which';
 import { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, Shipped, sources, swift } from '#/swift-package';
 import { analyzer, BUILDER, CORE, Options, type Part, templated } from '#/targets';
@@ -138,7 +139,7 @@ const analyze = Effect.fnUntraced(function* (
     const xcode = new Map(
         analyzed.containers.map(
             (container) =>
-                [container, xcodeParts(options, marker(container.path), container, titled(container), Array.dedupe([...container.inputs.flatMap(templated), ...configured, ...linkedSources(container)]), built(container.path), located(container), packaged, relative(workspaceRoot, workspaceDataDirectory))] as const,
+                [container, xcodeParts(options, marker(container.path), container, titled(container), Array.dedupe([...container.inputs.flatMap(templated), ...configured, ...linkedSources(container)]), built(container.path), located(container), packaged, relative(workspaceRoot, workspaceDataDirectoryForWorkspace(workspaceRoot)))] as const,
         ),
     );
     const covered = new Map([...owning].flatMap(([swiftPackage, container]) => Array.fromNullishOr(xcode.get(container)).map((part) => [swiftPackage, part] as const)));
