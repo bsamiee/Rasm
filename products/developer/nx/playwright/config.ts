@@ -1,8 +1,7 @@
-import { join, posix, relative } from 'node:path';
-import { normalizePath } from '@nx/devkit';
+import { posix } from 'node:path';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { within } from '@rasm/nx/files';
-import { required, type Workspace } from '@rasm/nx/inference';
+import type { Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Result, Schema, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -14,6 +13,7 @@ const NX = /(?:^|\s)nx(?:@\S+)?\s/u;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Config = Schema.Struct({
+    loaded: Schema.Array(Schema.String),
     environment: Schema.Array(Schema.String),
     scripts: Schema.Array(Schema.String),
     routes: Schema.Array(Schema.String),
@@ -25,15 +25,9 @@ const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, load }: Workspace, file: string, outputPath: string | undefined) {
-    const entry = join(workspaceRoot, file);
-    const local = (at: string) => normalizePath(relative(workspaceRoot, at));
-    const {
-        reply: { environment, scripts, routes, reported, commands, suites },
-        loaded,
-        imports,
-    } = yield* load(file, { entry, outputPath }, Config);
-    const { packages, installed } = yield* required([['@playwright/test', entry], ...imports]);
+const read = Effect.fnUntraced(function* ({ load, local, findPackages }: Workspace, file: string, outputPath: string | undefined) {
+    const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load(file, Config, { outputPath });
+    const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
     const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(RUN.exec(command)?.groups), () => command));
     const unread = unparsed.filter((command) => NX.test(command));
     yield* Effect.forEach(unread, (command) => Effect.sync(() => emitPluginWorkerLog('warn', `${plugin.name} reads no Nx task from webServer command "${command}" in ${file}, so test--playwright waits on no server task`)), { discard: true });

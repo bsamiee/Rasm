@@ -35,7 +35,7 @@ import {
     readModulePackageJson,
 } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Cause, Clock, Effect, FileSystem, Function, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, type FileSystem, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
@@ -50,17 +50,10 @@ import { request, run } from '#/runtime';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Workspace = ReturnType<typeof openWorkspace>;
-type Parse = (file: string, text: string) => { readonly module: { readonly staticImports: readonly { readonly moduleRequest: { readonly value: string }; readonly entries: readonly { readonly isType: boolean }[] }[] } };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLATFORM = { runtime: 'node -p process.platform+process.arch' } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Named = Schema.fromJsonString(Schema.Struct({ name: Schema.String })).annotate({ description: 'The name field of a package.json' });
-
-const Answered = Schema.Struct({ reply: Schema.Unknown, loaded: Schema.Array(Schema.String), imports: Schema.Array(Schema.Tuple([Schema.String, Schema.String])) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -70,31 +63,19 @@ const evaluated = Effect.runSync(Clock.currentTimeMillis);
 
 const hashable = (at: string) => within(at) && at !== getRootTsConfigFileName();
 
+const findManifest = UndefinedOr.liftThrowable(findPackageJSON);
+
+const readImports = (files: readonly string[]) => findImports({ [plugin.name]: [...files] }).flatMap(({ file, staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => [specifier, file] as const));
+
 const resolveImports = (workspaceRoot: string, files: readonly string[], seen: ReadonlySet<string> = new Set(files)): readonly string[] => {
-    const expressions = findImports({ [workspaceRoot]: [...files] }).flatMap(({ file, staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => ({ file, specifier })));
-    const resolutions = expressions.map(({ file, specifier }) => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => UndefinedOr.liftThrowable(findPackageJSON)(specifier, file) }));
+    const resolutions = readImports(files).map(([specifier, file]) => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => findManifest(specifier, file) }));
     const [modules, unresolved] = Array.partition(resolutions, identity);
-    const held = (at: string) => isAbsolute(at) && within(relative(workspaceRoot, at));
-    const next = Array.dedupe(modules).filter((at) => held(at) && !seen.has(at));
+    const contained = (at: string) => isAbsolute(at) && within(relative(workspaceRoot, at));
+    const next = Array.dedupe(modules).filter((at) => contained(at) && !seen.has(at));
     const packages = unresolved.filter(Predicate.isNotUndefined).map((at) => dirname(realpathSync(at)));
     const rest = Array.isReadonlyArrayNonEmpty(next) ? resolveImports(workspaceRoot, next, seen.union(new Set(next))) : [];
-    return [...files, ...packages.filter(held).map((folder) => join(folder, '**/*')), ...rest];
+    return [...files, ...packages.filter(contained).map((folder) => join(folder, '**/*')), ...rest];
 };
-
-const parsed = Effect.fnUntraced(function* (parse: Parse, workspaceRoot: string, files: readonly string[]) {
-    const fs = yield* FileSystem.FileSystem;
-    const read = yield* Effect.forEach(files, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [parse(at, text).module.staticImports, join(workspaceRoot, at)] as const), { concurrency: 'unbounded' });
-    return read.flatMap(([statements, from]) => statements.filter(({ entries }) => entries.length === 0 || !entries.every(Struct.get('isType'))).map(({ moduleRequest }) => [moduleRequest.value, from] as const));
-});
-
-const required = Effect.fnUntraced(function* (imports: readonly (readonly [specifier: string, from: string])[]) {
-    const fs = yield* FileSystem.FileSystem;
-    const installed = Array.dedupe(Array.filterMap(imports, ([specifier, from]) => (specifier.startsWith('.') || specifier.startsWith('#') || isAbsolute(specifier) || URL.canParse(specifier) ? Result.failVoid : Result.fromNullishOr(UndefinedOr.liftThrowable(findPackageJSON)(specifier, from), Function.constVoid))));
-    const manifests = yield* Effect.forEach(installed, (at) => fs.realPath(at), { concurrency: 'unbounded' });
-    const read = yield* Effect.forEach(Array.dedupe(manifests), (at) => Effect.map(Effect.flatMap(fs.readFileString(at), Schema.decodeEffect(Named)), ({ name }) => (at.split(sep).includes('node_modules') ? Result.succeed(name) : Result.fail(name))), { concurrency: 'unbounded' });
-    const [packages, linked] = Array.partition(read, identity);
-    return { packages: Array.dedupe(packages), linked: Array.dedupe(linked), installed };
-});
 
 const aggregates = (targets: Readonly<Record<string, TargetConfiguration>>): Record<string, TargetConfiguration> => {
     const rows = Record.toEntries(targets).filter(([name, { executor, command, inputs }]) => name.includes('--') && (inputs ?? executor ?? command) !== undefined);
@@ -107,12 +88,13 @@ const aggregates = (targets: Readonly<Record<string, TargetConfiguration>>): Rec
     );
 };
 
-const openWorkspace = (module: string, context: CreateNodesContext, { name: owner }: PackageJson, options: unknown, linked: Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>) => {
+const openWorkspace = (module: string, context: CreateNodesContext, { name: owner }: PackageJson, options: unknown, links: Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>) => {
     const { workspaceRoot } = context;
     const link = (edges: (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]) =>
         Effect.sync(() => {
-            linked.set(workspaceRoot, edges);
+            links.set(workspaceRoot, edges);
         });
+    const local = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const slot = (key: string) => hashObject({ key, options, workspaceRoot });
     const member = buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file))));
     const jsonCache: RawTsconfigJsonCache = new Map();
@@ -171,20 +153,29 @@ const openWorkspace = (module: string, context: CreateNodesContext, { name: owne
             return { recall, recallAll };
         }),
         link,
-        load: Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(file: string, task: unknown, schema: S) {
-            const { reply, loaded, imports } = yield* request(
-                Effect.sync(() => new Worker(createRequire(module).resolve('#/worker'), { workerData: task })),
-                Answered,
-                file,
-            );
-            return { reply: yield* Schema.decodeUnknownEffect(schema)(reply), loaded: Array.dedupe([file, ...loaded.map((at) => normalizePath(relative(workspaceRoot, at)))]).filter(within), imports: imports.filter(([, from]) => inside(workspaceRoot)(from)) };
+        local,
+        load: Effect.fnUntraced(function* <S extends Schema.Decoder<{ readonly loaded: readonly string[] }>>(file: string, answer: S, task: object = {}) {
+            const worker = Effect.sync(() => new Worker(createRequire(module).resolve('#/worker'), { workerData: { entry: join(workspaceRoot, file), workspaceRoot, ...task } }));
+            const config = yield* request(worker, answer, file);
+            return { ...config, loaded: Array.dedupe([file, ...config.loaded.map(local)]).filter(within) };
         }),
+        findPackages: (file: string, specifiers: readonly string[], files: readonly string[] = []) => {
+            const entry = join(workspaceRoot, file);
+            const imports = [...specifiers.map((specifier) => [specifier, entry] as const), ...readImports(files.map((at) => join(workspaceRoot, at)))];
+            const found = imports.filter(([specifier]) => !specifier.startsWith('#')).flatMap(([specifier, from]) => Array.fromNullishOr(findManifest(specifier, from)));
+            const installed = Array.dedupe(found).filter((at) => at.split(sep).includes('node_modules'));
+            const [packages, projects] = Array.partition(Array.dedupe(installed.map((at) => realpathSync(at))), (at) => {
+                const { name } = readJsonFile<PackageJson>(at);
+                return at.split(sep).includes('node_modules') ? Result.succeed(name) : Result.fail(name);
+            });
+            return { installed, packages: Array.dedupe(packages), projects: Array.dedupe(projects) };
+        },
         configInputs: Effect.fnUntraced(function* (root: string, loaded: readonly string[], folders: readonly string[] = [root]) {
             const { walkTsconfigExtendsChain } = yield* Effect.promise(() => import('@nx/js/internal'));
             const nearest = Array.getSomes(folders.map((folder) => Array.findFirst(ancestorDirectories(posix.join(folder, 'tsconfig.json')), (at) => Option.liftPredicate(join(workspaceRoot, at, 'tsconfig.json'), existsSync))));
             const extended: string[] = [];
             const visit = (at: string) => {
-                extended.push(normalizePath(relative(workspaceRoot, at)));
+                extended.push(local(at));
                 return 'continue' as const;
             };
             Array.dedupe(nearest).forEach((config) => walkTsconfigExtendsChain(config, visit, { jsonCache }));
@@ -206,13 +197,13 @@ const openWorkspace = (module: string, context: CreateNodesContext, { name: owne
     };
 };
 
-const executorModules = ({ workspaceRoot, holds }: Workspace) => {
+const executorModules = ({ workspaceRoot, holds, local }: Workspace) => {
     const read = new Map<string, readonly string[]>();
     return (executor: string) =>
         read.getOrInsertComputed(executor, () => {
             const [provider, name] = parseExecutor(executor);
             const folder = Option.liftThrowable(readModulePackageJson)(provider, [workspaceRoot]).pipe(
-                Option.filter(({ path }) => Predicate.and(within, holds)(normalizePath(relative(workspaceRoot, dirname(path))))),
+                Option.filter(({ path }) => Predicate.and(within, holds)(local(dirname(path)))),
                 Option.flatMapNullishOr(({ path, packageJson }) => UndefinedOr.map(packageJson.executors, (at) => join(dirname(path), at))),
                 Option.flatMap((at) => Option.filterMap(Option.fromUndefinedOr(readJsonFile<ExecutorsJson>(at).executors?.[name]), (entry) => (Predicate.isString(entry) ? Result.failVoid : Result.succeed(dirname(join(dirname(at), entry.schema)))))),
             );
@@ -224,7 +215,7 @@ const executorModules = ({ workspaceRoot, holds }: Workspace) => {
                         workspaceRoot,
                         entries.map((entry) => join(entry.parentPath, entry.name)),
                     );
-                    return [join(root, '**/*'), ...modules.filter((at) => !inside(root)(at))].map((at) => posix.join('{workspaceRoot}', normalizePath(relative(workspaceRoot, at))));
+                    return [join(root, '**/*'), ...modules.filter((at) => !inside(root)(at))].map((at) => posix.join('{workspaceRoot}', local(at)));
                 },
             });
         });
@@ -267,7 +258,7 @@ const completeProject =
 
 const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: string, options: S, body: (files: readonly string[], settings: S['Type'], workspace: Workspace) => Effect.fn.Return<CreateNodesResultArray, Error, NodeServices | Scope.Scope>) => {
     const inferProjects = Effect.fnUntraced(body);
-    const linked = new Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>();
+    const links = new Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>();
     const nodes: CreateNodesFunction = (files, raw, context) =>
         run(
             Effect.gen(function* () {
@@ -280,7 +271,7 @@ const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: strin
                         { name: owner.name, executors: own },
                     ].flatMap(({ name, executors }) => Record.collect(executors, (executor, { description }) => [executor, { description, executor: `${name}:${executor}` }] as const)),
                 );
-                const workspace = openWorkspace(module, context, owner, settings, linked);
+                const workspace = openWorkspace(module, context, owner, settings, links);
                 yield* workspace.link(Array.empty);
                 const inputs = yield* inferProjects(files, settings, workspace);
                 const complete = completeProject(workspace, executorModules(workspace), owner, provided);
@@ -292,7 +283,7 @@ const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: strin
         const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
         const named = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
         return Array.getSomes(
-            (linked.get(context.workspaceRoot)?.(context) ?? []).map((edge) =>
+            (links.get(context.workspaceRoot)?.(context) ?? []).map((edge) =>
                 Option.map(Option.all({ source: named(edge.source), target: named(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
                     edge.type === DependencyType.static && edge.sourceFile !== undefined && findProjectForPath(edge.sourceFile, names) !== source ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
                 ),
@@ -304,4 +295,4 @@ const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: strin
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { aggregates, hashable, infer, parsed, PLATFORM, required, type Workspace };
+export { aggregates, hashable, infer, PLATFORM, type Workspace };

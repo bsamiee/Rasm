@@ -1,16 +1,15 @@
-import { dirname, isAbsolute, join, posix, relative } from 'node:path';
-import { normalizePath, readJsonFile } from '@nx/devkit';
+import { dirname, isAbsolute, join, posix } from 'node:path';
+import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { inside, within } from '@rasm/nx/files';
-import { parsed, required, type Workspace } from '@rasm/nx/inference';
-import { imported } from '@rasm/nx/worker';
+import type { Workspace } from '@rasm/nx/inference';
 import { Array, Cause, Effect, Record, Result, Schema, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-import type { Vite } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Config = Schema.Struct({
+    loaded: Schema.Array(Schema.String),
     suite: Schema.Struct({
         attachmentsDir: Schema.String,
         reports: Schema.Array(Schema.String),
@@ -22,53 +21,42 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, holds, load }: Workspace, file: string, outputPath: string | undefined) {
-    const entry = join(workspaceRoot, file);
-    const local = (at: string) => normalizePath(relative(workspaceRoot, at));
-    const { reply, loaded } = yield* load(file, entry, Config);
-    const { suite } = reply;
+const read = Effect.fnUntraced(function* ({ workspaceRoot, holds, load, local, findPackages }: Workspace, file: string, outputPath: string | undefined) {
+    const { suite, loaded } = yield* load(file, Config);
     if (suite === undefined) {
-        const { installed } = yield* required([['vite', entry]]);
-        return { suites: [], installed, sources: loaded };
+        return { suites: [], installed: findPackages(file, ['vite']).installed, sources: loaded };
     }
     const projects = yield* Effect.forEach(suite.listed || holds(dirname(file)) ? suite.projects : [], ({ base, ...project }) => {
-        const home = posix.join(local(base), '.');
+        const home = local(base);
         const folders = suite.listed ? ancestorDirectories(posix.join(home, 'package.json')) : [dirname(file)];
-        const owner = Effect.fromOption(Array.findFirst(folders, holds), () => new Cause.UnknownError(base, `${file} declares a project under ${local(base)}, which no project root holds`));
+        const owner = Effect.fromOption(Array.findFirst(folders, holds), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root holds`));
         return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(local).filter(within) }));
     });
-    const vite = yield* imported<typeof Vite>('vite', entry);
-    const imports = yield* parsed(vite.parseSync, workspaceRoot, loaded);
-    const { installed } = yield* required([['vitest', entry], ['vite', entry], ...imports]);
     const grouped = Array.groupBy(projects, Struct.get('root'));
     const shared = Record.size(grouped) === 1 ? [...(outputPath === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [];
     const triggers = suite.triggers.map((glob) => (isAbsolute(glob) ? local(glob) : glob)).filter(inside('.'));
     const roots = new Map(Array.filterMap(Record.keys(grouped), (root) => (inside(root)(file) ? Result.failVoid : Result.succeed([root, root] as const))));
-    const suites = yield* Effect.forEach(
-        Record.toEntries(grouped),
-        Effect.fnUntraced(function* ([root, group]) {
-            const held = new Set(loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root));
-            const { packages } = yield* required([['vitest', entry], ...imports.filter(([, from]) => held.has(local(from)))]);
-            const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
-            const homes = group.map(Struct.get('home')).filter((home) => home !== root && within(home));
-            const written = Array.dedupe([...Array.fromNullishOr(outputPath), ...[...group.flatMap(Struct.get('written')), ...shared].map(local)]).filter(inside('.'));
-            return {
-                root,
-                projects: Array.dedupe(group.map(Struct.get('project'))),
-                providers: Array.dedupe(group.flatMap(Struct.get('providers'))),
-                folders: [root, ...setup.map(posix.dirname)],
-                loaded: Array.dedupe([...held, ...setup]),
-                globs: Array.dedupe([...homes.map((home) => posix.join(home, '**/*')), ...triggers]).map((at) => posix.join('{workspaceRoot}', at)),
-                outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, ancestorDirectories(at)))).map((at) => posix.join('{workspaceRoot}', at)),
-                packages,
-            };
-        }),
-    );
+    const suites = Record.collect(grouped, (root, group) => {
+        const own = loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root);
+        const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
+        const homes = group.map(Struct.get('home')).filter((home) => home !== root && within(home));
+        const written = Array.dedupe([...Array.fromNullishOr(outputPath), ...[...group.flatMap(Struct.get('written')), ...shared].map(local)]).filter(inside('.'));
+        return {
+            root,
+            projects: Array.dedupe(group.map(Struct.get('project'))),
+            providers: Array.dedupe(group.flatMap(Struct.get('providers'))),
+            folders: [root, ...setup.map(posix.dirname)],
+            loaded: Array.dedupe([...own, ...setup]),
+            globs: Array.dedupe([...homes.map((home) => posix.join(home, '**/*')), ...triggers]).map((at) => posix.join('{workspaceRoot}', at)),
+            outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, ancestorDirectories(at)))).map((at) => posix.join('{workspaceRoot}', at)),
+            packages: findPackages(file, ['vitest'], own).packages,
+        };
+    });
     const workspaces = suite.listed ? buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at))).positive : [];
     const manifests = ['.', dirname(file), ...projects.flatMap(Struct.get('folders'))].flatMap((at) => [posix.join(at, 'package.json'), posix.join(at, 'project.json')]);
     return {
         suites,
-        installed,
+        installed: findPackages(file, ['vitest', 'vite'], loaded).installed,
         sources: Array.dedupe([...loaded, 'pnpm-workspace.yaml', 'lerna.json', ...workspaces, ...manifests]),
     };
 });

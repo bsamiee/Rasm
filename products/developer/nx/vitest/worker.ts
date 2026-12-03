@@ -14,7 +14,7 @@ const ReporterOptions = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-await answer(Schema.String, function* (entry) {
+await answer(Schema.Struct({ entry: Schema.String }), function* ({ entry }) {
     yield* Effect.sync(() => Object.assign(process.env, { NODE_ENV: 'test', ...process.env, TEST: 'true', VITEST: 'true' }));
     const folder = dirname(entry);
     if (parse(entry).name === 'vite.config') {

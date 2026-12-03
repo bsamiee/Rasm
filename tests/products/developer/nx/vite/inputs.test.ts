@@ -9,7 +9,7 @@ import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INSTALLED = { vite: '8.0.0', dep: '1.0.0', unread: '1.0.0' } as const;
+const INSTALLED = { vite: '8.0.0', dep: '1.0.0', forwarded: '1.0.0', unread: '1.0.0' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,12 +28,14 @@ const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json","compilerOptions":{"jsx":"react-jsx"}}',
         '.gitignore': '.env*\n',
         'docs/guide.md': '# Guide\n',
-        'tools/vite/base.ts': "export const outDir = 'dist';\n",
+        'tools/vite/base.ts': "export const outDir = 'dist';\nexport { forwarded } from 'forwarded';\n",
         '..tools/vite/served.ts': "export const base = '/';\n",
         'libs/plugin/package.json': '{"name":"plugin","type":"module","exports":"./index.js"}',
         'libs/plugin/index.js': "export const named = 'plugin';\n",
         'node_modules/dep/package.json': '{"name":"dep","type":"module","exports":"./index.js"}',
         'node_modules/dep/index.js': "export const define = { DEP: '1' };\n",
+        'node_modules/forwarded/package.json': '{"name":"forwarded","type":"module","exports":"./index.js"}',
+        'node_modules/forwarded/index.js': 'export const forwarded = 1;\n',
         'apps/web/package.json': '{"name":"web","type":"module"}',
         'apps/web/tsconfig.json': '{"extends":"../../tsconfig.shared.json"}',
         'apps/web/index.html': '<!doctype html>\n',
@@ -107,6 +109,7 @@ describe('what build--vite hashes', () => {
     it.for([
         { moved: 'vite', changes: true },
         { moved: 'dep', changes: true },
+        { moved: 'forwarded', changes: true },
         { moved: 'unread', changes: false },
     ])('hashes again after a new release of the installed package $moved: $changes', async ({ moved, changes }, { workspace }) => {
         const graph = await workspace.graph({ createNodes });

@@ -15,15 +15,15 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
         files.filter((file) => workspace.holds(dirname(dirname(file)))),
         Effect.fnUntraced(function* (file) {
             const root = dirname(dirname(file));
-            const { packages, linked, globs, loaded } = yield* pass.recall(file, read(workspace, file));
+            const { packages, projects, globs, loaded } = yield* pass.recall(file, read(workspace, file));
             const inputs = [
                 ...(workspace.input(root) === 'production' ? ['production', '{workspaceRoot}/{projectRoot}/.storybook/**/*', '^production'] : ['default', '^default']),
                 ...globs.map((at) => posix.join('{workspaceRoot}', at)),
                 ...(yield* workspace.configInputs(root, loaded)),
-                ...(Array.isReadonlyArrayNonEmpty(linked)
+                ...(Array.isReadonlyArrayNonEmpty(projects)
                     ? [
-                          { input: 'default', projects: linked },
-                          { input: 'default', projects: linked, dependencies: true as const },
+                          { input: 'default', projects },
+                          { input: 'default', projects, dependencies: true as const },
                       ]
                     : []),
                 { externalDependencies: packages },
