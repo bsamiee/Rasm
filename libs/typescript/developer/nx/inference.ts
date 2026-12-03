@@ -55,10 +55,6 @@ import { run } from '#/runtime';
 type Workspace = ReturnType<typeof openWorkspace>['workspace'];
 type Entry = Readonly<Record<'sources', readonly string[]> & Partial<Record<'installed' | 'warnings', readonly string[]> & Record<'failures', readonly [file: string, error: Error][]>>>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PLATFORM = { runtime: 'node -p process.platform+process.arch' } as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.StructWithRest(Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)]);
@@ -282,6 +278,7 @@ const completeProject =
         const versioned = release !== undefined && Predicate.hasProperty(exports, './release/version-actions') ? { ...release, version: { versionActions: `${owner}/release/version-actions`, ...release.version } } : release;
         return {
             ...project,
+            namedInputs: { platform: [{ runtime: 'node -p process.platform+process.arch' }], ...project.namedInputs },
             ...(versioned !== undefined && { tags: [...(project.tags ?? []), ...tags], ...(Struct.keys(versioned).length > 0 && { release: versioned }) }),
             targets: Record.union(aggregates(targets), { ...inferred, ...targets }, (aggregate, own) => mergeTargetConfigurations(own, aggregate)),
         };
@@ -329,4 +326,4 @@ const infer = (
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { aggregates, infer, PLATFORM, type Workspace };
+export { aggregates, infer, type Workspace };

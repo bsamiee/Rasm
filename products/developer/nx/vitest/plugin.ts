@@ -1,6 +1,6 @@
 import { basename, dirname, parse, posix } from 'node:path';
 import { env } from 'node:process';
-import { infer, PLATFORM } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import { Array, Effect, Option, Record, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { read } from '#/config';
@@ -20,7 +20,7 @@ const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,
                         options: { config: file, projects, ...(workspace.options.outputPath !== undefined && { attachmentsDir: posix.join(workspace.options.outputPath, 'attachments') }) },
                         dependsOn: ['codegen--*', '^codegen--*'],
                         cache: true,
-                        inputs: ['default', ...globs, ...(yield* workspace.configInputs(root, config)), PLATFORM, { env: 'NODE_ENV' }],
+                        inputs: ['default', ...globs, ...(yield* workspace.configInputs(root, config)), 'platform', { env: 'NODE_ENV' }],
                         outputs,
                         metadata: {
                             description: 'Runs every Vitest project of the suite with vitest run, a suite without a browser provider in one run with every other such suite of the configuration the same nx run tests, as a batch holds every other Nx task until it ends',

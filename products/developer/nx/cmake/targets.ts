@@ -1,7 +1,7 @@
 import { posix, resolve } from 'node:path';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
-import { PLATFORM, type Workspace } from '@rasm/nx/inference';
+import type { Workspace } from '@rasm/nx/inference';
 import { Array, Option, Record, Struct } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -10,7 +10,7 @@ import { type Entry, MANIFEST } from '#/workspace';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SOURCES = ['default', '^default'];
-const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM];
+const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, 'platform'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,7 +1,6 @@
 import { basename, dirname, posix } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { PLATFORM } from '@rasm/nx/inference';
 import { Array, Option, Record, Schema } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
@@ -60,7 +59,7 @@ const targets = (node: Node, closure: readonly Node[], paths: Option.Option<stri
     const configure = <A extends object>(options: (mode: Node['evaluated']) => A) => ({ options: options(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), options(mode)] as const) });
     const compile = <A extends { readonly outputs: readonly string[] }>(sources: string, run: (mode: Node['evaluated']) => A) => {
         const { options, configurations } = configure((mode) => ({ project, ...run(mode) }));
-        return { executor: 'build', options, configurations, outputs: Array.dedupe([options, ...Object.values(configurations)].flatMap(({ outputs }) => outputs.map((_, index) => `{options.outputs.${index}}`))), cache: true, inputs: hash(node.inputs, sources, '^default', PLATFORM) };
+        return { executor: 'build', options, configurations, outputs: Array.dedupe([options, ...Object.values(configurations)].flatMap(({ outputs }) => outputs.map((_, index) => `{options.outputs.${index}}`))), cache: true, inputs: hash(node.inputs, sources, '^default', 'platform') };
     };
     const format = (...commands: readonly (readonly string[])[]) => ({ executor: 'format', options: { project, commands, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) }, dependsOn: ['build--dotnet'], inputs: hash(node.inputs, 'default', '^default') });
     return {
@@ -79,7 +78,7 @@ const targets = (node: Node, closure: readonly Node[], paths: Option.Option<stri
         'check--dotnet-build': {
             executor: 'nx:noop',
             dependsOn: ['build--dotnet'],
-            inputs: hash(node.inputs, 'default', '^default', PLATFORM),
+            inputs: hash(node.inputs, 'default', '^default', 'platform'),
             metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
         },
         'check--dotnet-format': {
@@ -106,7 +105,7 @@ const targets = (node: Node, closure: readonly Node[], paths: Option.Option<stri
                 })),
                 dependsOn: ['build--dotnet'],
                 cache: true,
-                inputs: hash(node.loaded, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, PLATFORM),
+                inputs: hash(node.loaded, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, 'platform'),
                 outputs: [...node.results.map((at) => posix.join('{workspaceRoot}', at)), posix.join('{projectRoot}', '{options.results-directory}')],
                 metadata: metadata(
                     'test',

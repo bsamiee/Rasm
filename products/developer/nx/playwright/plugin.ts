@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { env } from 'node:process';
 import { hashObject } from '@nx/devkit/internal';
-import { infer, PLATFORM } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import { Array, Effect, Order, Record, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -53,7 +53,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                     'pack--playwright': {
                         options: { command: test(packed, '--reporter=list'), cwd: home },
                         ...needs,
-                        inputs: [...needs.inputs, PLATFORM],
+                        inputs: [...needs.inputs, 'platform'],
                         dependsOn: [...needs.dependsOn, ...(tested.length > 0 ? ['test--playwright'] : [])],
                         outputs: Array.dedupe(suites.filter(({ name }) => reached.has(name)).map(({ outputDir }) => posix.join('{workspaceRoot}', outputDir))),
                         metadata: {

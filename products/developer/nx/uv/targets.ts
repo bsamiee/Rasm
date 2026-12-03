@@ -1,7 +1,6 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { PLATFORM } from '@rasm/nx/inference';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Glob, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -118,7 +117,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                         ...resolution,
                         ...(resolves
                             ? [
-                                  PLATFORM,
+                                  'platform',
                                   '^default',
                                   ...(projects.length === 0
                                       ? []

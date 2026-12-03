@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesResultArray, DependencyType, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, findProjectForPath, globWithWorkspaceContext, type PackageJson, quoteShellArg } from '@nx/devkit/internal';
-import { infer, PLATFORM } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import { Folder } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -64,7 +64,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             source,
             `^${source}`,
             ...(pack === undefined ? [] : [{ dependentTasksOutputFiles: '**/*' }]),
-            ...(packages === undefined ? [] : [PLATFORM, posix.join('{workspaceRoot}', root, '**/*')]),
+            ...(packages === undefined ? [] : ['platform', posix.join('{workspaceRoot}', root, '**/*')]),
             ...Array.fromNullishOr(UndefinedOr.map(host.lock, (lock) => findProjectForPath(posix.join(root, lock), locks))).map((at) => `{workspaceRoot}/${at}`),
             ...Array.fromNullishOr(host.runtime).map((runtime) => ({ runtime })),
             ...nativeSdks.map(({ variable, segments = [] }) => ({ runtime: `node --print ${quoteShellArg("process.env[process.argv[1]] && fs.readFileSync(path.join(process.env[process.argv[1]], process.argv[2]), 'utf-8')")} ${variable} ${quoteShellArg(posix.join(...segments))}` })),
