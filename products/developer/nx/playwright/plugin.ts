@@ -17,7 +17,7 @@ const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const invocation = (flags: readonly string[]) => ['playwright test --forbid-only', ...Array.match(flags, { onEmpty: () => [], onNonEmpty: (given) => ['{args}', ...given.map(quoteShellArg)] })].join(' ');
+const invocation = (flags: readonly string[]) => ['playwright test --forbid-only {args}', ...flags.map(quoteShellArg)].join(' ');
 
 const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor, configs: readonly string[]) {
     const home = posix.dirname(file);
