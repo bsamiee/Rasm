@@ -3,17 +3,18 @@ import { Dry } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Order, Record, Schema, String } from 'effect';
 import { Composer, CST, Parser, Scalar, YAMLMap } from 'yaml';
-import { IMAGES, Imaged } from '#/plugin';
+import { Imaged } from '#/plugin';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const IMAGES = ['nx', 'metadata', 'docker', 'images'] as const;
 const SHAPE = /^(?<lead>v?)(?<numbers>\d+(?:\.\d+)*)(?<tail>.*)$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Upgrade = Dry.annotate({
     title: 'Upgrade',
-    description: `Moves the tag of each image ${IMAGES} of the project's package.json names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them, rewriting each reference in place; under a dry run prints each move and writes nothing`,
+    description: `Moves the tag of each image ${IMAGES.join('.')} of the project's package.json names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them, rewriting each reference in place; under a dry run prints each move and writes nothing`,
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,7 +60,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const document = yield* Effect.fromOption(Array.head(Array.fromIterable(new Composer({ keepSourceTokens: true }).compose(tokens))));
     const edits = yield* Effect.forEach(moves, ({ name, to }) =>
         Effect.map(
-            Effect.fromOption(scalar(document.value, [...IMAGES.split('.'), name]), () => new Cause.NoSuchElementError(`${file} holds no image ${name} at ${IMAGES}`)),
+            Effect.fromOption(scalar(document.value, [...IMAGES, name]), () => new Cause.NoSuchElementError(`${file} holds no image ${name} at ${IMAGES.join('.')}`)),
             (token) => [token, to] as const,
         ),
     );

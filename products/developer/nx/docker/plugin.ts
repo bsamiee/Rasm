@@ -11,7 +11,6 @@ import plugin from '#/package.json' with { type: 'json' };
 
 const MANIFEST = 'package.json';
 const ENGINE = 'docker';
-const IMAGES = 'nx.metadata.docker.images';
 const EXECUTORS = executors(plugin.name, collection.executors);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -20,8 +19,6 @@ const Options = Schema.Struct({
     clients: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['testcontainers', '@pulumi/docker']))),
     memory: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
     disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-}).annotate({
-    description: 'clients: engine client packages whose dependents, direct or through one of their dependencies, take tag host:docker. memory and disk: GiB of memory and of data disk install--docker starts the Colima VM with, absent leaving the size Colima defaults to',
 });
 
 const Imaged = Schema.fromJsonString(
@@ -30,9 +27,7 @@ const Imaged = Schema.fromJsonString(
         devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })) })) })),
     }),
-).annotate({
-    description: `The dependencies, devDependencies, and ${IMAGES} of a package.json: a package requiring an engine client of option clients, itself or through one of its dependencies, takes tag host:docker, and one naming images takes upgrade--docker`,
-});
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -117,7 +112,7 @@ const nodes = inferring(Options, run, function* (files, { clients, memory, disk 
             executor: EXECUTORS.upgrade,
             inputs: [{ externalDependencies: [] }],
             metadata: {
-                description: `Moves the tag of each image ${IMAGES} names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them`,
+                description: collection.executors.upgrade.description,
                 help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },
             },
         },
@@ -134,4 +129,4 @@ const createNodes: CreateNodes = [`**/${MANIFEST}`, nodes];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createNodes, IMAGES, Imaged };
+export { createNodes, Imaged };
