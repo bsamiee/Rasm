@@ -1,10 +1,11 @@
-use core::error::Error;
 use core::future::ready;
-use core::mem;
 use core::num::NonZero;
+use core::str::Utf8Error;
 use core::time::Duration;
+use core::{fmt, mem};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::error::Report;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
@@ -13,37 +14,47 @@ use derive_where::derive_where;
 use futures::future::{self, BoxFuture, OptionFuture};
 use futures::{FutureExt as _, StreamExt as _, TryFuture, TryFutureExt as _};
 use itertools::Itertools as _;
+use jsonschema::ValidationError;
+use jsonschema::paths::Location;
+use nonempty_collections::NEVec;
 use rmcp::handler::server::prompt::PromptContext;
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::tool::ToolRouter;
 use rmcp::model::{
-    ArgumentInfo, CacheScope, CallToolRequestParams, CallToolResponse, CancelTaskParams, CompleteRequestMethod, CompleteRequestParams, CompleteResult, CompletionContext, CompletionInfo, Cursor,
-    GetPromptRequestMethod, GetPromptRequestParams, GetPromptResponse, GetTaskParams, GetTaskResult, Implementation, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
-    ListToolsResult, PaginatedRequestParams, PromptListChangedNotification, PromptReference, ProtocolVersion, ReadResourceRequestMethod, ReadResourceRequestParams, ReadResourceResponse,
-    ReadResourceResult, Reference, ResourceListChangedNotification, ResourceTemplateReference, ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ServerCapabilities,
-    ServerCapabilitiesBuilder, ServerConfig, ServerNotification, Tool, ToolListChangedNotification, UpdateTaskParams,
+    ArgumentInfo, CacheScope, CallToolRequestParams, CallToolResponse, CancelTaskParams, CompleteRequestMethod, CompleteRequestParams, CompleteResult, CompletionContext, CompletionInfo,
+    ConstString as _, Cursor, ElicitationAction, ErrorCode, GetPromptRequestMethod, GetPromptRequestParams, GetPromptResponse, GetTaskParams, GetTaskResult, Implementation, ListPromptsResult,
+    ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams, PromptListChangedNotification, PromptReference, ProtocolVersion,
+    ReadResourceRequestMethod, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Reference, ResourceListChangedNotification, ResourceTemplateReference, ResourceUpdatedNotification,
+    ResourceUpdatedNotificationParam, ServerCapabilities, ServerCapabilitiesBuilder, ServerConfig, ServerNotification, Tool, ToolListChangedNotification, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::task_manager::TaskManager;
-use rmcp::{ErrorData, RoleServer, ServerHandler};
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError};
+use serde::Serialize;
+use serde::de::value;
+use serde_json::Value;
 use tokio::sync::broadcast;
 use tokio_util::task::TaskTracker;
 use validated::Validated;
 
 use self::resources::{ResourceRouter, Resources};
-use self::tools::PausedCalls;
+use self::tools::{PausedCalls, Violation};
 use crate::error::fail;
-use crate::{Hub, HubService, McpError};
+use crate::{Hub, HubService, McpError, Next, Remedy, ToolError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub trait Server: Clone + Send + Sync + 'static {
-    type Error: Error + Send + Sync + From<McpError> + 'static = McpError;
+    type Error = McpError;
 
     fn drain(&self) -> impl Future<Output = ()> + Send { ready(()) }
 }
 
 type Completer<A> = Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const REQUEST_STATE: &str = "requestState";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,12 +62,111 @@ type Completer<A> = Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> Bo
 pub struct Settings {
     pub instructions: Option<String> = None,
     pub page: NonZero<usize> = NonZero::new(1024).unwrap(),
-    pub budget: NonZero<usize> = NonZero::new(6000).unwrap(),
     pub retention: Duration = Duration::from_hours(1),
     pub versions: &'static [ProtocolVersion] = ProtocolVersion::KNOWN_VERSIONS,
     pub always_load: bool = false,
     pub cache_ttl: Option<Duration> = None,
     pub cache_scope: Option<CacheScope> = None,
+}
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+pub enum DeclarationError {
+    #[error("resource {pattern} unroutable")]
+    Route { pattern: String, source: matchit::InsertError },
+    #[error("resource template {template} expression {{{expression}}} unroutable, routable: {{x}}, {{/x}}, {{.x}}, {{?x}}, {{&x}}, final {{+x}}")]
+    Template { template: String, expression: String },
+    #[error("tool {tool} name invalid")]
+    ToolName { tool: Cow<'static, str> },
+    #[error("tool {tool} input schema uncompilable")]
+    Schema { tool: Cow<'static, str>, source: ValidationError<'static> },
+    #[error("tool {tool} input schema properties malformed")]
+    Properties { tool: Cow<'static, str>, source: serde_path_to_error::Error<serde_json::Error> },
+    #[error("completion prompt {prompt} undeclared")]
+    Completion { prompt: String },
+}
+
+#[derive(Debug, Serialize, thiserror::Error)]
+#[serde(tag = "_tag")]
+pub enum RouterError {
+    #[error("{} declarations refused{}", errors.len(), fmt::from_fn(|formatter| errors.iter().try_for_each(|error| write!(formatter, "\n  {}", Report::new(error)))))]
+    Declarations {
+        #[serde(skip)]
+        errors: NEVec<DeclarationError>,
+    },
+    #[error("tool {tool} not found, nearest {}", nearest.iter().format(", "))]
+    ToolNotFound { tool: Cow<'static, str>, nearest: Vec<Cow<'static, str>> },
+    #[error("{tool} arguments refused{}", fmt::from_fn(|formatter| {
+        violations.iter().try_for_each(|(at, violation)| write!(formatter, "\n  {at}{}{violation}", if at.is_empty() { "" } else { ": " }))
+    }))]
+    Arguments {
+        tool: Cow<'static, str>,
+        #[serde(skip)]
+        violations: NEVec<(Location, Violation)>,
+    },
+    #[error("resource {uri} variable not UTF-8")]
+    Encoding {
+        uri: String,
+        #[serde(skip)]
+        source: Utf8Error,
+    },
+    #[error("resource {uri} variables break template")]
+    Variables {
+        uri: String,
+        #[serde(skip)]
+        source: serde_path_to_error::Error<value::Error>,
+    },
+    #[error("{REQUEST_STATE} matches no paused call")]
+    RequestState,
+    #[error("elicitation {}", match action {
+        ElicitationAction::Accept => "accepted empty",
+        ElicitationAction::Decline => "declined",
+        _ => "cancelled",
+    })]
+    Elicitation { action: ElicitationAction },
+    #[error("client elicitation unsupported")]
+    Unsupported,
+    #[error("elicitation abandoned")]
+    Abandoned,
+    #[error("elicitation form schema invalid")]
+    Form {
+        #[serde(skip)]
+        source: serde_json::Error,
+    },
+    #[error("elicitation answer breaks form")]
+    Answer {
+        data: Value,
+        #[serde(skip)]
+        source: serde_path_to_error::Error<serde_json::Error>,
+    },
+    #[error("elicitation undelivered")]
+    Service {
+        #[serde(skip)]
+        source: ServiceError,
+    },
+}
+
+impl Remedy for RouterError {
+    fn next(&self) -> Option<Next> {
+        match self {
+            Self::Variables { .. } => Some(Next::Method(ListResourceTemplatesRequestMethod::VALUE)),
+            Self::RequestState => Some(Next::Without(REQUEST_STATE)),
+            Self::Declarations { .. } | Self::ToolNotFound { .. } | Self::Encoding { .. } | Self::Elicitation { action: ElicitationAction::Decline } | Self::Unsupported | Self::Form { .. } => None,
+            Self::Arguments { .. } | Self::Elicitation { .. } | Self::Abandoned | Self::Answer { .. } | Self::Service { .. } => Some(Next::Retry),
+        }
+    }
+
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::ToolNotFound { .. } | Self::Arguments { .. } | Self::Encoding { .. } | Self::Variables { .. } | Self::RequestState => ErrorCode::INVALID_PARAMS,
+            Self::Declarations { .. } | Self::Elicitation { .. } | Self::Unsupported | Self::Abandoned | Self::Form { .. } | Self::Answer { .. } | Self::Service { .. } => ErrorCode::INTERNAL_ERROR,
+        }
+    }
+}
+
+impl From<RouterError> for ErrorData {
+    fn from(value: RouterError) -> Self { ToolError(value).into() }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -96,14 +206,14 @@ pub struct Routers<A> {
 impl<A> Routers<A>
 where A: Server
 {
-    pub fn tools(&self, mut router: ToolRouter<A>) -> Result<(), McpError> {
+    pub fn tools(&self, mut router: ToolRouter<A>) -> Result<(), RouterError> {
         let compiled = mem::take(&mut router.map).into_values().map(|mut route| {
             if self.always_load {
                 route.attr.meta.get_or_insert_default().insert("anthropic/alwaysLoad".to_owned(), true.into());
             }
             tools::compile(route)
         });
-        router.map = compiled.collect::<Validated<_, _>>().ok().map_err(|errors| McpError::Declarations { errors })?;
+        router.map = compiled.collect::<Validated<_, _>>().ok().map_err(|errors| RouterError::Declarations { errors })?;
         let notifier = self.notifier.clone();
         let changed = move || drop(notifier.send(ToolListChangedNotification::default().into()));
         router.set_notifier(changed.clone());
@@ -125,21 +235,21 @@ where A: Server
         }
     }
 
-    pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), McpError> {
+    pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), RouterError> {
         self.resources.store(Some(Arc::new(Resources::try_from(router)?)));
         self.notify_resource_list_changed();
         Ok(())
     }
 
-    pub fn completions(&self, router: CompletionRouter<A>) -> Result<(), McpError> {
+    pub fn completions(&self, router: CompletionRouter<A>) -> Result<(), RouterError> {
         let prompts = self.prompts.load();
         router
             .prompts
             .keys()
-            .map(|prompt| prompts.as_deref().is_some_and(|declared| declared.has_route(prompt)).ok_or_else(|| McpError::Completion { prompt: prompt.clone() }))
+            .map(|prompt| prompts.as_deref().is_some_and(|declared| declared.has_route(prompt)).ok_or_else(|| DeclarationError::Completion { prompt: prompt.clone() }))
             .collect::<Validated<(), _>>()
             .ok()
-            .map_err(|errors| McpError::Declarations { errors })?;
+            .map_err(|errors| RouterError::Declarations { errors })?;
         self.completions.store(Some(Arc::new(router)));
         Ok(())
     }
@@ -170,7 +280,6 @@ where A: Server
     info: ServerConfig,
     routers: Routers<A>,
     page: NonZero<usize>,
-    budget: NonZero<usize>,
     retention: Duration,
     versions: &'static [ProtocolVersion],
     ttl_ms: Option<u64>,
@@ -186,7 +295,7 @@ where A: Server
 {
     pub async fn new(
         identity: Implementation,
-        Settings { instructions, page, budget, retention, versions, always_load, cache_ttl, cache_scope }: Settings,
+        Settings { instructions, page, retention, versions, always_load, cache_ttl, cache_scope }: Settings,
         notifier: broadcast::Sender<ServerNotification>,
         build: impl AsyncFnOnce(Routers<A>) -> Result<A, A::Error>,
     ) -> Result<Self, A::Error> {
@@ -202,29 +311,18 @@ where A: Server
             .enable_resources_list_changed()
             .enable_resources_subscribe()
             .enable_tools()
-            .enable_tool_list_changed();
+            .enable_tool_list_changed()
+            .enable_tasks();
         let served = ServerCapabilitiesBuilder {
             completions: enabled.completions.filter(|_| resources || routers.completions.load().is_some()),
             prompts: enabled.prompts.filter(|_| routers.prompts.load().is_some()),
             resources: enabled.resources.filter(|_| resources),
             tools: enabled.tools.filter(|_| tools),
+            extensions: enabled.extensions.filter(|_| tools),
             ..enabled
         };
-        let capabilities = if tools { served.enable_tasks() } else { served }.build();
-        let info = instructions.into_iter().fold(ServerConfig::new(capabilities).with_server_info(identity), ServerConfig::with_instructions);
-        Ok(Self {
-            app,
-            info,
-            routers,
-            page,
-            budget,
-            retention,
-            versions,
-            ttl_ms: cache_ttl.map(|ttl| ttl.as_millis().saturating_cast()),
-            cache_scope,
-            paused: Arc::default(),
-            tasks: TaskManager::default(),
-        })
+        let info = instructions.into_iter().fold(ServerConfig::new(served.build()).with_server_info(identity), ServerConfig::with_instructions);
+        Ok(Self { app, info, routers, page, retention, versions, ttl_ms: cache_ttl.map(|ttl| ttl.as_millis().saturating_cast()), cache_scope, paused: Arc::default(), tasks: TaskManager::default() })
     }
 
     fn paginate<'rows, T>(&self, rows: impl IntoIterator<Item = &'rows T>, cursor: Option<&str>, key: impl Fn(&T) -> &str) -> (Vec<T>, Option<Cursor>)

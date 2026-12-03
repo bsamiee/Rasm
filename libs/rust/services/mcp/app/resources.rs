@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_urlencoded::Deserializer;
 use validated::Validated;
 
-use super::{Completer, box_completer};
+use super::{Completer, DeclarationError, RouterError, box_completer};
 use crate::McpError;
 use crate::error::fail;
 
@@ -60,7 +60,7 @@ where
     fn into_resource_contents(self, uri: String, mime: Option<String>) -> Result<Vec<ResourceContents>, ErrorData> { self?.into_resource_contents(uri, mime) }
 }
 
-pub(super) type Handler<A, T> = Box<dyn Fn(A, &str, &str) -> Result<T, McpError> + Send + Sync>;
+pub(super) type Handler<A, T> = Box<dyn Fn(A, &str, &str) -> Result<T, RouterError> + Send + Sync>;
 
 pub(super) type List<A> = Box<dyn Fn(A, Option<String>, NonZero<usize>) -> BoxFuture<'static, Result<Vec<Resource>, ErrorData>> + Send + Sync>;
 
@@ -136,28 +136,28 @@ pub(super) struct Resources<A> {
 }
 
 impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
-    type Error = McpError;
+    type Error = RouterError;
 
-    fn try_from(ResourceRouter { resources, templates, lists }: ResourceRouter<A>) -> Result<Self, McpError> {
+    fn try_from(ResourceRouter { resources, templates, lists }: ResourceRouter<A>) -> Result<Self, RouterError> {
         let mut patterns = matchit::Router::new();
         let conflicts = resources
             .iter()
             .map(|(resource, _)| &resource.uri)
             .duplicates()
-            .map(|uri| Err(McpError::Route { pattern: uri.clone(), source: matchit::InsertError::Conflict { with: uri.clone() } }))
+            .map(|uri| Err(DeclarationError::Route { pattern: uri.clone(), source: matchit::InsertError::Conflict { with: uri.clone() } }))
             .collect::<Validated<(), _>>();
         let templates = templates
             .into_iter()
             .map(|(template, complete, route)| {
                 let (pattern, query) = translate(&template.uri_template)?;
-                patterns.insert(&pattern, (route, query)).map_err(|source| McpError::Route { pattern, source })?;
-                Ok::<_, McpError>((template.uri_template.clone(), (template, complete)))
+                patterns.insert(&pattern, (route, query)).map_err(|source| DeclarationError::Route { pattern, source })?;
+                Ok::<_, DeclarationError>((template.uri_template.clone(), (template, complete)))
             })
             .collect::<Validated<HashMap<_, _>, _>>();
         conflicts
             .map2(templates, |(), templates| Self { patterns, lists, declared: resources.into_iter().map(|(resource, route)| (resource.uri.clone(), (resource, route))).collect(), templates })
             .ok()
-            .map_err(|errors| McpError::Declarations { errors })
+            .map_err(|errors| RouterError::Declarations { errors })
     }
 }
 
@@ -175,11 +175,11 @@ impl<A> Resources<A> {
                 .iter()
                 .map(|(name, value)| percent_decode_str(value).decode_utf8().map(|value| (name, value)))
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|source| McpError::Encoding { uri: uri.to_owned(), source })?;
+                .map_err(|source| RouterError::Encoding { uri: uri.to_owned(), source })?;
             let query_variables = pairs.iter().filter(|(name, _)| names.contains(name));
             (route, form_urlencoded::Serializer::new(String::new()).extend_pairs(path_variables).extend_pairs(query_variables).finish())
         };
-        handler(route)(app, uri, &variables)
+        Ok(handler(route)(app, uri, &variables)?)
     }
 }
 
@@ -191,8 +191,8 @@ where
     R: Future<Output: IntoResourceContents> + Send + 'static,
     S: Stream<Item = ()> + Send + 'static,
 {
-    let decode = |uri: &str, variables: &str| -> Result<P, McpError> {
-        serde_path_to_error::deserialize(Deserializer::new(form_urlencoded::parse(variables.as_bytes()))).map_err(|source| McpError::Variables { uri: uri.to_owned(), source })
+    let decode = |uri: &str, variables: &str| -> Result<P, RouterError> {
+        serde_path_to_error::deserialize(Deserializer::new(form_urlencoded::parse(variables.as_bytes()))).map_err(|source| RouterError::Variables { uri: uri.to_owned(), source })
     };
     Route {
         read: Box::new(move |app, uri, variables| {
@@ -203,8 +203,8 @@ where
     }
 }
 
-fn translate(template: &str) -> Result<(String, Query), McpError> {
-    let refuse = |expression: &str| McpError::Template { template: template.to_owned(), expression: expression.to_owned() };
+fn translate(template: &str) -> Result<(String, Query), DeclarationError> {
+    let refuse = |expression: &str| DeclarationError::Template { template: template.to_owned(), expression: expression.to_owned() };
     let is_list = |names: &str| !names.is_empty() && !names.contains(['*', ':']);
     let is_single = |names: &str| is_list(names) && !names.contains(',');
     let mut pieces = template.split('{');

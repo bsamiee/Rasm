@@ -94,12 +94,10 @@ mod telemetry;
 
 #[cfg(feature = "app")]
 pub use app::{
-    CompletionRouter, Router, Routers, Server, Settings,
+    CompletionRouter, DeclarationError, Router, RouterError, Routers, Server, Settings,
     resources::{IntoResourceContents, ResourceRouter},
-    tools::Elicitation,
+    tools::{Elicitation, Violation},
 };
-#[cfg(feature = "app")]
-pub use error::Violation;
 #[cfg(feature = "stdio")]
 pub use error::{Attachment, StdioError};
 pub use error::{McpError, Next, Remedy, ToolError, fail, refuse};

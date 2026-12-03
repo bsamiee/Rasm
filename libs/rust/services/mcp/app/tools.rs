@@ -34,10 +34,9 @@ use tracing::Instrument as _;
 use uuid::Uuid;
 use validated::Validated;
 
-use super::{Router, Server};
-use crate::error::{Violation, fail};
-use crate::report::BUDGET;
-use crate::{McpError, Progress, ToolError};
+use super::{DeclarationError, Router, RouterError, Server};
+use crate::error::fail;
+use crate::{Progress, ToolError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -204,6 +203,18 @@ pub(super) struct ToolCall {
     released: DropGuard,
 }
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+pub enum Violation {
+    #[error("not a parameter, nearest {}", nearest.iter().format(", "))]
+    Unexpected { nearest: Vec<String> },
+    #[error("taken with other arguments only")]
+    Excluded,
+    #[error(transparent)]
+    Invalid(ValidationError<'static>),
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
@@ -213,32 +224,29 @@ pub struct Elicitation {
 }
 
 impl Elicitation {
-    pub async fn elicit<T>(&self, message: impl Into<String>) -> Result<T, McpError>
+    pub async fn elicit<T>(&self, message: impl Into<String>) -> Result<T, RouterError>
     where T: ElicitationSafe + DeserializeOwned {
-        let requested_schema = ElicitationSchema::from_type::<T>().map_err(|source| McpError::Form { source })?;
+        let requested_schema = ElicitationSchema::from_type::<T>().map_err(|source| RouterError::Form { source })?;
         let supported = self.context.client_capabilities().and_then(|capabilities| capabilities.elicitation).is_some_and(|modes| modes.form.is_some() || modes.url.is_none());
-        supported.ok_or(McpError::Unsupported)?;
+        supported.ok_or(RouterError::Unsupported)?;
         let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.into(), requested_schema };
         let result = if crate::uses_legacy_lifecycle(&self.context) {
-            self.context.peer.create_elicitation(params).await.map_err(|source| McpError::Service { source })?
+            self.context.peer.create_elicitation(params).await.map_err(|source| RouterError::Service { source })?
         } else {
             let (responder, answered) = oneshot::channel();
             let question = Question { request: InputRequest::Elicitation(ElicitRequest::new(params)), responder };
-            self.asked.send((Uuid::new_v4().to_string(), question)).map_err(|mpsc::error::SendError(_)| McpError::Abandoned)?;
-            let answer = answered.await.map_err(|oneshot::error::RecvError { .. }| McpError::Abandoned)?;
-            serde_path_to_error::deserialize(&answer).map_err(|source| McpError::Answer { data: answer, source })?
+            self.asked.send((Uuid::new_v4().to_string(), question)).map_err(|mpsc::error::SendError(_)| RouterError::Abandoned)?;
+            let answer = answered.await.map_err(|oneshot::error::RecvError { .. }| RouterError::Abandoned)?;
+            serde_path_to_error::deserialize(&answer).map_err(|source| RouterError::Answer { data: answer, source })?
         };
-        let content = match result.action {
-            ElicitationAction::Accept => result.content.ok_or(McpError::Elicitation { action: ElicitationAction::Accept }),
-            action => Err(McpError::Elicitation { action }),
-        }?;
-        serde_path_to_error::deserialize(&content).map_err(|source| McpError::Answer { data: content, source })
+        let content = result.content.filter(|_| result.action == ElicitationAction::Accept).ok_or(RouterError::Elicitation { action: result.action })?;
+        serde_path_to_error::deserialize(&content).map_err(|source| RouterError::Answer { data: content, source })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn compile<A>(route: ToolRoute<A>) -> Validated<(Cow<'static, str>, ToolRoute<A>), McpError>
+pub(super) fn compile<A>(route: ToolRoute<A>) -> Validated<(Cow<'static, str>, ToolRoute<A>), DeclarationError>
 where A: Send + Sync + 'static {
     fn explain(error: ValidationError<'static>, nearest: &impl Fn(&str) -> Violation) -> Vec<(Location, Violation)> {
         let rank = |branch: &Vec<ValidationError<'static>>| (branch.iter().filter(|held| matches!(held.kind(), ValidationErrorKind::Constant { .. })).count(), branch.len());
@@ -254,13 +262,13 @@ where A: Send + Sync + 'static {
         }
     }
     let ToolRoute { call, mut attr, .. } = route;
-    let root = jsonschema::dereference(&Value::Object(JsonObject::clone(&attr.input_schema))).map_err(|source| McpError::Schema { tool: attr.name.clone(), source: source.into() });
-    let declared = root.and_then(|root| Declared::of(&root, &attr.name).map_err(|source| McpError::Properties { tool: attr.name.clone(), source }));
+    let root = jsonschema::dereference(&Value::Object(JsonObject::clone(&attr.input_schema))).map_err(|source| DeclarationError::Schema { tool: attr.name.clone(), source: source.into() });
+    let declared = root.and_then(|root| Declared::of(&root, &attr.name).map_err(|source| DeclarationError::Properties { tool: attr.name.clone(), source }));
     let compiled = declared.and_then(|Declared { parameters, advertised, exact }| {
         attr.input_schema = Arc::new(advertised);
-        validator_for(&exact).map(|validator| (parameters, validator)).map_err(|source| McpError::Schema { tool: attr.name.clone(), source })
+        validator_for(&exact).map(|validator| (parameters, validator)).map_err(|source| DeclarationError::Schema { tool: attr.name.clone(), source })
     });
-    let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| McpError::ToolName { tool: attr.name.clone() });
+    let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| DeclarationError::ToolName { tool: attr.name.clone() });
     Validated::from(compiled).map2(Validated::from(named), |(parameters, validator), ()| {
         let nearest = move |unexpected: &str| {
             if parameters.contains(unexpected) { Violation::Excluded } else { Violation::Unexpected { nearest: rank_nearest(unexpected, parameters.iter().cloned()) } }
@@ -273,7 +281,7 @@ where A: Send + Sync + 'static {
             let explained = errors.into_iter().filter(|error| !matches!(error.kind(), ValidationErrorKind::UnevaluatedProperties { .. }) || !unioned.contains(error.instance_path()));
             match NEVec::try_from_vec(explained.flat_map(|error| explain(error, &nearest)).collect()) {
                 None => call(context),
-                Some(violations) => ready(ToolError(McpError::Arguments { tool: context.name, violations }).into_call_tool_result()).boxed(),
+                Some(violations) => ready(ToolError(RouterError::Arguments { tool: context.name, violations }).into_call_tool_result()).boxed(),
             }
         });
         (routed.attr.name.clone(), routed)
@@ -285,17 +293,13 @@ where A: Server {
     let tools = server.routers.tools.load_full().ok_or_else(ErrorData::method_not_found::<CallToolRequestMethod>)?;
     let declared = tools
         .get(&request.name)
-        .ok_or_else(|| McpError::ToolNotFound { tool: request.name.clone(), nearest: rank_nearest(&request.name, tools.map.keys().filter(|name| tools.has_route(name)).cloned()) })?;
+        .ok_or_else(|| RouterError::ToolNotFound { tool: request.name.clone(), nearest: rank_nearest(&request.name, tools.map.keys().filter(|name| tools.has_route(name)).cloned()) })?;
     let destructive = declared.annotations.as_ref().is_none_or(|hints| hints.read_only_hint != Some(true) && hints.is_destructive());
-    let resumed = server.paused.with_mut(|waiting| {
-        let state = request.request_state.as_ref();
-        state
-            .map(|state| {
-                waiting.extract_if(state..=state, |_, (held, _)| (&held.tool, &held.arguments) == (&request.name, &request.arguments)).next().map(|(_, (held, _))| held).ok_or(McpError::RequestState)
-            })
-            .transpose()
-    })?;
-    let mut running = if let Some(mut held) = resumed {
+    let resumed = request.request_state.as_ref().map(|state| {
+        let held = server.paused.with_mut(|waiting| waiting.extract_if(state..=state, |_, (held, _)| (&held.tool, &held.arguments) == (&request.name, &request.arguments)).next());
+        held.map(|(_, (held, _))| held).ok_or(RouterError::RequestState)
+    });
+    let mut running = if let Some(mut held) = resumed.transpose()? {
         let answered = request.input_responses.into_iter().flatten().filter_map(|(key, answer)| held.pending.remove(&key).map(|Question { responder, .. }| (key, responder, answer)));
         answered.for_each(|(key, responder, answer)| deliver(&key, responder, Ok(answer)));
         held
@@ -305,7 +309,7 @@ where A: Server {
         called.extensions.insert(progress.clone());
         called.extensions.insert(Elicitation { context: called.clone(), asked });
         let (app, released, left, tool, arguments) = (server.app.clone(), called.ct.clone().drop_guard(), called.ct.clone(), request.name.clone(), request.arguments.clone());
-        let call = BUDGET.scope(server.budget, async move { tools.call(ToolCallContext::new(&app, request, called)).await });
+        let call = async move { tools.call(ToolCallContext::new(&app, request, called)).await };
         let reported = |outcome: &Result<CallToolResponse, ErrorData>| match outcome {
             Ok(CallToolResponse::Complete(CallToolResult { is_error, .. })) => tracing::info!(failed = is_error.unwrap_or_default(), "destructive call finished after its caller left"),
             Ok(response) => tracing::info!(?response, "destructive call ended after its caller left"),

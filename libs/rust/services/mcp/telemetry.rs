@@ -18,10 +18,8 @@ use rmcp::{ErrorData, RoleServer};
 use serde_json::Value;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+use tracing::Span;
 use tracing::field::Empty;
-use tracing::{Instrument as _, Span};
-
-use crate::shared::Answer;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,13 +34,6 @@ pub(crate) enum Target {
     Resource(String),
 }
 
-#[derive(Debug, derive_more::Display)]
-#[display(rename_all = "snake_case")]
-enum Failure {
-    Cancelled,
-    ToolError,
-}
-
 struct Carrier<'meta>(&'meta MetaObject);
 
 impl Extractor for Carrier<'_> {
@@ -55,20 +46,21 @@ impl Extractor for Carrier<'_> {
 
 #[derive(Debug)]
 pub(crate) struct Instrumentation {
-    call: Call,
+    pub(crate) call: Call,
     cancelled: CancellationToken,
+    pub(crate) version: Option<ProtocolVersion>,
+    pub(crate) failed: bool,
 }
 
 impl Instrumentation {
-    pub(crate) fn start(method: &str, target: Option<Target>, context: &RequestContext<RoleServer>) -> Self {
+    pub(crate) fn start(method: Cow<'static, str>, target: Option<Target>, context: &RequestContext<RoleServer>) -> Self {
         let (name, uri, attributes) = match target {
             Some(Target::Tool(tool)) => (format!("{method} {tool}"), None, vec![KeyValue::new(GEN_AI_OPERATION_NAME, "execute_tool"), KeyValue::new(GEN_AI_TOOL_NAME, tool)]),
             Some(Target::Prompt(prompt)) => (format!("{method} {prompt}"), None, vec![KeyValue::new(GEN_AI_PROMPT_NAME, prompt)]),
-            Some(Target::Resource(uri)) => (method.to_owned(), Some(uri), Vec::new()),
-            None => (method.to_owned(), None, Vec::new()),
+            Some(Target::Resource(uri)) => (method.to_string(), Some(uri), Vec::new()),
+            None => (method.to_string(), None, Vec::new()),
         };
-        let stated = context.protocol_version().map(|version| KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned()));
-        let attributes = Vec::from_iter(iter::chain([KeyValue::new(MCP_METHOD_NAME, method.to_owned())], attributes).chain(stated));
+        let attributes = Vec::from_iter(iter::chain([KeyValue::new(MCP_METHOD_NAME, method)], attributes));
         let span = tracing::info_span!(
             "request",
             otel.name = name,
@@ -90,30 +82,24 @@ impl Instrumentation {
         if context.meta.get_traceparent().is_some() {
             call.span.follows_from(Span::current());
         }
-        Self { call, cancelled: context.ct.clone() }
+        Self { call, cancelled: context.ct.clone(), version: context.protocol_version(), failed: false }
     }
 
-    pub(crate) async fn run<T>(self, call: impl Future<Output = Result<T, ErrorData>>) -> Result<T, ErrorData>
-    where T: Answer {
+    pub(crate) fn finish(self, refused: Option<&ErrorData>) {
         static OPERATION: LazyLock<Histogram<f64>> = LazyLock::new(|| rasm_telemetry::duration(env!("CARGO_PKG_NAME"), MCP_SERVER_OPERATION_DURATION, BOUNDARIES.to_vec()));
-        let Self { call: mut measured, cancelled } = self;
-        let result = call.instrument(measured.span.clone()).await;
-        if let Some(version) = result.as_ref().ok().and_then(T::negotiated) {
-            measured.span.record(MCP_PROTOCOL_VERSION, version.as_str());
-            measured.attributes.push(KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned()));
+        let Self { mut call, cancelled, version, failed } = self;
+        if let Some(version) = version {
+            call.span.record(MCP_PROTOCOL_VERSION, version.as_str());
+            call.attributes.push(KeyValue::new(MCP_PROTOCOL_VERSION, version.as_str().to_owned()));
         }
-        let status = result.as_ref().err().map(|error| StringValue::from(error.code.0.to_string()));
-        let failure = match (&result, cancelled.is_cancelled()) {
-            (Ok(_) | Err(_), true) => Some((Failure::Cancelled.to_string(), None)),
-            (Ok(value), false) if value.failed() => Some((Failure::ToolError.to_string(), None)),
-            (
-                Ok(_) | Err(ErrorData { code: ErrorCode::PARSE_ERROR | ErrorCode::INVALID_REQUEST | ErrorCode::METHOD_NOT_FOUND | ErrorCode::INVALID_PARAMS | ErrorCode::RESOURCE_NOT_FOUND, .. }),
-                false,
-            ) => None,
-            (Err(ErrorData { code, message, .. }), false) => Some((code.0.to_string(), Some(message.clone()))),
+        let named = |kind: &'static str| Some((StringValue::from(kind), Cow::Borrowed(kind)));
+        let failure = match refused {
+            _ if cancelled.is_cancelled() => named("cancelled"),
+            None if failed => named("tool_error"),
+            None | Some(ErrorData { code: ErrorCode::PARSE_ERROR | ErrorCode::INVALID_REQUEST | ErrorCode::METHOD_NOT_FOUND | ErrorCode::INVALID_PARAMS | ErrorCode::RESOURCE_NOT_FOUND, .. }) => None,
+            Some(ErrorData { code, message, .. }) => Some((code.0.to_string().into(), message.clone())),
         };
-        measured.finish(&OPERATION, status, failure.map(|(kind, message)| (kind.clone().into(), message.unwrap_or(Cow::Owned(kind)))));
-        result
+        call.finish(&OPERATION, refused.map(|error| error.code.0.to_string().into()), failure);
     }
 }
 

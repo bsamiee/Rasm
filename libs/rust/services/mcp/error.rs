@@ -1,27 +1,11 @@
 use core::error::Error;
 use core::fmt;
-#[cfg(feature = "app")]
-use core::str::Utf8Error;
-#[cfg(feature = "app")]
-use std::borrow::Cow;
 use std::error::Report;
 
-#[cfg(feature = "app")]
-use itertools::Itertools as _;
-#[cfg(feature = "app")]
-use jsonschema::{ValidationError, paths::Location};
-#[cfg(feature = "app")]
-use nonempty_collections::NEVec;
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ConstString as _, ContentBlock, ErrorCode, ListResourcesRequestMethod};
-#[cfg(feature = "app")]
-use rmcp::model::{ElicitationAction, ListResourceTemplatesRequestMethod};
 use rmcp::{ErrorData, ServiceError};
 use serde::Serialize;
-#[cfg(feature = "app")]
-use serde::de::value;
-#[cfg(feature = "app")]
-use serde_json::Value;
 
 use crate::Call;
 
@@ -32,11 +16,6 @@ pub trait Remedy: Error {
 
     fn code(&self) -> ErrorCode { ErrorCode::INTERNAL_ERROR }
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#[cfg(feature = "app")]
-const REQUEST_STATE: &str = "requestState";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,124 +63,19 @@ where E: Remedy
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-#[cfg(feature = "app")]
-#[derive(Debug, thiserror::Error)]
-pub enum Violation {
-    #[error("not a parameter, nearest {}", nearest.iter().format(", "))]
-    Unexpected { nearest: Vec<String> },
-    #[error("taken with other arguments only")]
-    Excluded,
-    #[error(transparent)]
-    Invalid(ValidationError<'static>),
-}
-
 #[derive(Debug, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
 pub enum McpError {
-    #[cfg(feature = "app")]
-    #[error("resource {pattern} unroutable")]
-    Route {
-        pattern: String,
-        #[serde(skip)]
-        source: matchit::InsertError,
-    },
-    #[cfg(feature = "app")]
-    #[error("resource template {template} expression {{{expression}}} unroutable, routable: {{x}}, {{/x}}, {{.x}}, {{?x}}, {{&x}}, final {{+x}}")]
-    Template { template: String, expression: String },
-    #[cfg(feature = "app")]
-    #[error("tool {tool} name invalid")]
-    ToolName { tool: Cow<'static, str> },
-    #[cfg(feature = "app")]
-    #[error("tool {tool} input schema uncompilable")]
-    Schema {
-        tool: Cow<'static, str>,
-        #[serde(skip)]
-        source: ValidationError<'static>,
-    },
-    #[cfg(feature = "app")]
-    #[error("tool {tool} input schema properties malformed")]
-    Properties {
-        tool: Cow<'static, str>,
-        #[serde(skip)]
-        source: serde_path_to_error::Error<serde_json::Error>,
-    },
-    #[cfg(feature = "app")]
-    #[error("completion prompt {prompt} undeclared")]
-    Completion { prompt: String },
-    #[cfg(feature = "app")]
-    #[error("{} declarations refused{}", errors.len(), fmt::from_fn(|formatter| errors.iter().try_for_each(|error| write!(formatter, "\n  {}", Report::new(error)))))]
-    Declarations {
-        #[serde(skip)]
-        errors: NEVec<Self>,
-    },
-    #[cfg(feature = "app")]
-    #[error("tool {tool} not found, nearest {}", nearest.iter().format(", "))]
-    ToolNotFound { tool: Cow<'static, str>, nearest: Vec<Cow<'static, str>> },
-    #[cfg(feature = "app")]
-    #[error("{tool} arguments refused{}", fmt::from_fn(|formatter| violations.iter().try_for_each(|(at, violation)| match at {
-        root if root.is_empty() => write!(formatter, "\n  {violation}"),
-        at => write!(formatter, "\n  {at}: {violation}"),
-    })))]
-    Arguments {
-        tool: Cow<'static, str>,
-        #[serde(skip)]
-        violations: NEVec<(Location, Violation)>,
-    },
     #[error("resource {uri} not found")]
     ResourceNotFound { uri: String },
-    #[cfg(feature = "app")]
-    #[error("resource {uri} variable not UTF-8")]
-    Encoding {
-        uri: String,
-        #[serde(skip)]
-        source: Utf8Error,
-    },
-    #[cfg(feature = "app")]
-    #[error("resource {uri} variables break template")]
-    Variables {
-        uri: String,
-        #[serde(skip)]
-        source: serde_path_to_error::Error<value::Error>,
-    },
-    #[cfg(feature = "app")]
-    #[error("{REQUEST_STATE} matches no paused call")]
-    RequestState,
     #[error("server stopping")]
     Stopping,
     #[error("task {task} owned by another connection")]
     Task { task: String },
     #[cfg(feature = "app")]
-    #[error("elicitation {}", match action {
-        ElicitationAction::Accept => "accepted empty",
-        ElicitationAction::Decline => "declined",
-        _ => "cancelled",
-    })]
-    Elicitation { action: ElicitationAction },
-    #[cfg(feature = "app")]
-    #[error("client elicitation unsupported")]
-    Unsupported,
-    #[cfg(feature = "app")]
-    #[error("elicitation abandoned")]
-    Abandoned,
-    #[cfg(feature = "app")]
-    #[error("elicitation form schema invalid")]
-    Form {
-        #[serde(skip)]
-        source: serde_json::Error,
-    },
-    #[cfg(feature = "app")]
-    #[error("elicitation answer breaks form")]
-    Answer {
-        data: Value,
-        #[serde(skip)]
-        source: serde_path_to_error::Error<serde_json::Error>,
-    },
-    #[cfg(feature = "app")]
-    #[error("elicitation undelivered")]
-    Service {
-        #[serde(skip)]
-        source: ServiceError,
-    },
+    #[error(transparent)]
+    #[serde(untagged)]
+    Router(#[from] crate::RouterError),
 }
 
 #[cfg(feature = "stdio")]
@@ -237,40 +111,28 @@ impl From<McpError> for ErrorData {
 }
 
 impl Remedy for McpError {
-    fn next(&self) -> Option<Next> { classify(self).1 }
+    fn next(&self) -> Option<Next> {
+        match self {
+            Self::ResourceNotFound { .. } => Some(Next::Method(ListResourcesRequestMethod::VALUE)),
+            Self::Stopping => Some(Next::Retry),
+            Self::Task { .. } => None,
+            #[cfg(feature = "app")]
+            Self::Router(error) => error.next(),
+        }
+    }
 
-    fn code(&self) -> ErrorCode { classify(self).0 }
+    fn code(&self) -> ErrorCode {
+        match self {
+            Self::ResourceNotFound { .. } => ErrorCode::RESOURCE_NOT_FOUND,
+            Self::Stopping => ErrorCode::INTERNAL_ERROR,
+            Self::Task { .. } => ErrorCode::INVALID_PARAMS,
+            #[cfg(feature = "app")]
+            Self::Router(error) => error.code(),
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fn classify(error: &McpError) -> (ErrorCode, Option<Next>) {
-    match error {
-        McpError::ResourceNotFound { .. } => (ErrorCode::RESOURCE_NOT_FOUND, Some(Next::Method(ListResourcesRequestMethod::VALUE))),
-        McpError::Task { .. } => (ErrorCode::INVALID_PARAMS, None),
-        McpError::Stopping => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
-        #[cfg(feature = "app")]
-        McpError::ToolNotFound { .. } | McpError::Encoding { .. } => (ErrorCode::INVALID_PARAMS, None),
-        #[cfg(feature = "app")]
-        McpError::Arguments { .. } => (ErrorCode::INVALID_PARAMS, Some(Next::Retry)),
-        #[cfg(feature = "app")]
-        McpError::Variables { .. } => (ErrorCode::INVALID_PARAMS, Some(Next::Method(ListResourceTemplatesRequestMethod::VALUE))),
-        #[cfg(feature = "app")]
-        McpError::RequestState => (ErrorCode::INVALID_PARAMS, Some(Next::Without(REQUEST_STATE))),
-        #[cfg(feature = "app")]
-        McpError::Elicitation { action: ElicitationAction::Decline } | McpError::Unsupported | McpError::Form { .. } => (ErrorCode::INTERNAL_ERROR, None),
-        #[cfg(feature = "app")]
-        McpError::Elicitation { .. } | McpError::Abandoned | McpError::Answer { .. } | McpError::Service { .. } => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
-        #[cfg(feature = "app")]
-        McpError::Route { .. }
-        | McpError::Template { .. }
-        | McpError::ToolName { .. }
-        | McpError::Schema { .. }
-        | McpError::Properties { .. }
-        | McpError::Completion { .. }
-        | McpError::Declarations { .. } => (ErrorCode::INTERNAL_ERROR, None),
-    }
-}
 
 #[must_use]
 pub fn fail(error: impl Error) -> ErrorData { ErrorData::internal_error(Report::new(error).to_string(), None) }

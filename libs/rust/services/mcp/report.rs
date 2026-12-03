@@ -1,4 +1,3 @@
-use core::num::NonZero;
 use core::{fmt, iter};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -9,8 +8,6 @@ use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock, JsonObject, Tool, object};
 use serde::Serialize;
 use serde_json::Value;
-
-use crate::error::fail;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,22 +47,23 @@ impl Row {
     pub fn cut(self, level: usize) -> Self { Self { cut: Some(level), ..self } }
 }
 
-#[derive(derive_more::Debug)]
+#[derive(Debug)]
 pub struct Report {
-    rows: Vec<Row>,
-    #[debug(skip)]
-    rest: Option<Box<dyn Fn(usize) -> Call + Send + Sync>>,
+    pub rows: Vec<Row>,
+    pub budget: usize,
 }
 
-impl Report {
-    #[must_use]
-    pub fn rest(self, rest: impl Fn(usize) -> Call + Send + Sync + 'static) -> Self { Self { rest: Some(Box::new(rest)), ..self } }
+impl FromIterator<Row> for Report {
+    fn from_iter<T>(iter: T) -> Self
+    where T: IntoIterator<Item = Row> {
+        Self { rows: iter.into_iter().collect(), budget: 6000 }
+    }
+}
 
-    #[must_use]
-    pub fn render(&self, budget: NonZero<usize>) -> String {
-        type Rest<'rest> = Option<&'rest (dyn Fn(usize) -> Call + Send + Sync)>;
+impl IntoCallToolResult for Report {
+    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
         fn gather_levels(rows: &[Row]) -> BTreeSet<usize> { rows.iter().flat_map(|row| iter::chain(row.cut.map(|cut| cut + 1), gather_levels(&row.rows))).collect() }
-        fn print(rows: &[Row], rest: Rest<'_>, depth: usize, level: usize, budget: Option<NonZero<usize>>, used: usize) -> (Vec<String>, usize) {
+        fn print(rows: &[Row], depth: usize, level: usize, budget: Option<usize>, used: usize) -> (Vec<String>, usize) {
             let indent = "  ".repeat(depth);
             let shown = rows.iter().filter(|row| row.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, row)| {
                 let head = row.head.join(" ");
@@ -75,41 +73,21 @@ impl Report {
                 let text = iter::chain(Some(summary.as_str()).filter(|part| !part.is_empty()), call.as_deref()).join(" - ");
                 let line = Some(text.lines().join(&format!("\n{indent}  "))).filter(|joined| !joined.is_empty()).map(|joined| format!("{indent}{joined}"));
                 let cost = *tally + line.as_ref().map_or(0, |own| own.chars().count() + 1);
-                let fits = at == 0 || budget.is_none_or(|limit| cost <= limit.get());
-                let (nested, total) = fits.then(|| print(&row.rows, None, depth + usize::from(line.is_some()), level, budget, cost))?;
+                let fits = at == 0 || budget.is_none_or(|limit| cost <= limit);
+                let (nested, total) = fits.then(|| print(&row.rows, depth + usize::from(line.is_some()), level, budget, cost))?;
                 *tally = total;
                 Some((iter::chain(line, nested).collect_vec(), total))
             });
             let blocks = shown.collect_vec();
             let tally = blocks.last().map_or(used, |(_, total)| *total);
             let hidden = rows.len() - blocks.len();
-            let more = (hidden > 0).then(|| rest.map_or_else(|| format!("{indent}more: {hidden} rows past the answer budget"), |rest| format!("{indent}more: {hidden} rows - {}", rest(blocks.len()))));
+            let more = (hidden > 0).then(|| format!("{indent}more: {hidden} rows past the answer budget"));
             let total = tally + more.as_ref().map_or(0, |line| line.chars().count() + 1);
             (blocks.into_iter().flat_map(|(lines, _)| lines).chain(more).collect(), total)
         }
         let levels = gather_levels(&self.rows);
-        let rest = self.rest.as_deref();
-        let fitting = iter::once(0).chain(levels.iter().copied()).map(|level| print(&self.rows, rest, 0, level, None, 0)).find(|(_, used)| *used <= budget.get());
-        let (lines, _) = fitting.unwrap_or_else(|| print(&self.rows, rest, 0, levels.last().copied().unwrap_or_default(), Some(budget), 0));
-        lines.join("\n")
+        let fitting = iter::once(0).chain(levels.iter().copied()).map(|level| print(&self.rows, 0, level, None, 0)).find(|(_, used)| *used <= self.budget);
+        let (lines, _) = fitting.unwrap_or_else(|| print(&self.rows, 0, levels.last().copied().unwrap_or_default(), Some(self.budget), 0));
+        Ok(CallToolResult::success(vec![ContentBlock::text(lines.join("\n"))]).into())
     }
-}
-
-impl FromIterator<Row> for Report {
-    fn from_iter<T>(iter: T) -> Self
-    where T: IntoIterator<Item = Row> {
-        Self { rows: iter.into_iter().collect(), rest: None }
-    }
-}
-
-impl IntoCallToolResult for Report {
-    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
-        BUDGET.try_get().map(|budget| CallToolResponse::from(CallToolResult::success(vec![ContentBlock::text(self.render(budget))]))).map_err(fail)
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-tokio::task_local! {
-    pub(crate) static BUDGET: NonZero<usize>;
 }
