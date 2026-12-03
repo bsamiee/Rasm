@@ -14,12 +14,10 @@ const ESLINT = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'e
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Literal = Schema.Struct({ text: Schema.String }).annotate({ description: 'A module specifier literal of a source file the native TypeScript API parses' });
+const Literal = Schema.Struct({ text: Schema.String });
 const Calculated = Schema.Struct({
     languageOptions: Schema.Struct({ parserOptions: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     settings: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-}).annotate({
-    description: 'The parser options and shared settings of the configuration ESLint calculates for one file: a project or projectService parser option builds a TypeScript program over the tsconfig chain and upstream sources, and shared settings carry the resolvers rules read other files through',
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

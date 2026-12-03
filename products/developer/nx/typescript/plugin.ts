@@ -16,9 +16,7 @@ const OXLINT = { files: '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}', configs: ['.oxli
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Oxlintrc = Schema.Struct({ jsPlugins: Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }).annotate({
-    description: 'The jsPlugins row of an oxlint configuration: each plugin oxlint loads, a package name or a path relative to the configuration',
-});
+const Oxlintrc = Schema.Struct({ jsPlugins: Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 
 const Options = Schema.Struct({
     outputPath: Schema.optionalKey(Schema.String),
@@ -26,9 +24,6 @@ const Options = Schema.Struct({
     patches: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     knipConfig: Schema.optionalKey(Schema.String),
     supported: Supported.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-}).annotate({
-    description:
-        'outputPath: workspace folder the package manager packs each tarball to, {projectName} naming the project, absent packs into the package folder. compiler: npm package of the native TypeScript compiler whose tsc runs and whose ./sync API reads each tsconfig.json. patches: npm packages that patch that compiler, which every tsc target hashes beside it as external dependencies. knipConfig: workspace file knip reads its configuration from through --config, absent leaving knip to find its own. supported: pinned names whose upgrade--<manager> moves stay among the versions an installed package lists',
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

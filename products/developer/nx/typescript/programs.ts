@@ -28,13 +28,8 @@ const REMOVAL = 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Declared = Schema.fromJsonString(Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))))).annotate({
-    description: "The dependency fields of a project's package.json, each name linked under the project's node_modules by the package manager",
-});
-const Raw = Schema.Struct({ extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), files: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), include: Schema.String.pipe(Schema.Array, Schema.optionalKey) }).annotate({
-    description:
-        'The extends, files, and include fields of a tsconfig file as written: an extends package specifier resolves through node_modules where it is neither relative nor absolute, and a file the workspace gains joins the program where an include pattern matches it, include defaulting to **/* where neither field is set',
-});
+const Declared = Schema.fromJsonString(Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String)))));
+const Raw = Schema.Struct({ extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), files: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), include: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

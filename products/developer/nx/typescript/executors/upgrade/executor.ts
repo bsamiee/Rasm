@@ -27,11 +27,11 @@ const Upgrade = Dry.mapFields(
     description:
         "Moves every exact version a catalog or a package manifest of the workspace pins, npm: aliases included, to the newest of the package's undeprecated dist-tag heads, or of the versions an installed package lists for a supported name, among those published at or after the pinned version, ranked by release, then stable before prerelease, then publish time, ranges staying as floors, then installs and deduplicates to move the lockfile, then removes the packages no installed project uses where the package manager registers the workspace with its store, as pnpm store prune does for a store outside the workspace",
 });
-const Packument = Schema.Struct({ 'dist-tags': Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) }).annotate({ description: 'The dist-tags and publish times the registry holds for a package' });
-const Release = Schema.Struct({ version: Schema.String, deprecated: Schema.optionalKey(Schema.String) }).annotate({ description: 'The deprecation message the registry holds for one version, absent where the version stands' });
-const Lister = Schema.fromJsonString(Schema.Struct({ optionalDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })).annotate({ description: 'The optional dependencies of a package listing supported versions, one of them its platform build' });
-const Listing = Schema.Record(Schema.String, Schema.Unknown).annotate({ description: 'One object of a JSON file listing supported versions, keyed by name or version' });
-const Listed = Schema.fromJsonString(Listing).annotate({ description: 'A JSON file listing supported versions, its root an object' });
+const Packument = Schema.Struct({ 'dist-tags': Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) });
+const Release = Schema.Struct({ version: Schema.String, deprecated: Schema.optionalKey(Schema.String) });
+const Lister = Schema.fromJsonString(Schema.Struct({ optionalDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }));
+const Listing = Schema.Record(Schema.String, Schema.Unknown);
+const Listed = Schema.fromJsonString(Listing);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
