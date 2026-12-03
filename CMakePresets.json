@@ -89,7 +89,7 @@
         { "name": "xcode-lint", "configurePreset": "xcode-lint" }
     ],
     "testPresets": [
-        { "name": "report", "hidden": true, "output": { "outputOnFailure": true } },
+        { "name": "report", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } },
         { "name": "default", "inherits": "report", "configurePreset": "default" },
         { "name": "release", "inherits": "report", "configurePreset": "release" },
         {
