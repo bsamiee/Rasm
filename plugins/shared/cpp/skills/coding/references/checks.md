@@ -8,7 +8,7 @@ Builds compile under `-Weverything` and turn off each group flagging correct cod
 
 | [INDEX] | [RULE]                                                           | [FLAG]                                                    |
 | :-----: | :--------------------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | Narrowing conversion, `float` promoted                           | `-Wconversion`, `-Wdouble-promotion`                      |
+|  [01]   | Narrowing conversion                                             | `-Wconversion`                                            |
 |  [02]   | Pointer arithmetic, raw array subscript, libc buffer call        | `-Wunsafe-buffer-usage`                                   |
 |  [03]   | Borrow outliving its owner, container changed while a view lives | `-Wlifetime-safety`, C++ units of LLVM's clang            |
 |  [04]   | Reference or view bound to a temporary                           | `-Wdangling`, `-Wdangling-capture`, `-Wdangling-gsl`      |
