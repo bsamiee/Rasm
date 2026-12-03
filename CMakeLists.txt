@@ -17,22 +17,13 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 # --- [SEARCH_PATHS] ---------------------------------------------------------------------
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake")
 list(APPEND CMAKE_PREFIX_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake")
-set(CMAKE_PROJECT_INCLUDE package)
+set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake/package.cmake")
 
-# --- [TRIPLETS] -------------------------------------------------------------------------
+# --- [OVERLAYS] -------------------------------------------------------------------------
 
-set_property(
-    DIRECTORY
-    APPEND
-    PROPERTY CMAKE_CONFIGURE_DEPENDS ".config/cmake/triplets/llvm.cmake" ".config/cmake/triplets/${VCPKG_TARGET_TRIPLET}.cmake" ".config/cmake/triplets/${VCPKG_HOST_TRIPLET}.cmake"
-)
-
-# --- [PORTS] ----------------------------------------------------------------------------
-
-file(GLOB_RECURSE ports CONFIGURE_DEPENDS ".config/cmake/ports/*")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ports})
+file(GLOB_RECURSE overlays CONFIGURE_DEPENDS ".config/cmake/ports/*" ".config/cmake/triplets/*")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${overlays})
 
 # --- [TESTING] --------------------------------------------------------------------------
 
@@ -40,11 +31,16 @@ enable_testing()
 
 # --- [MEMBERS] --------------------------------------------------------------------------
 
-file(GLOB manifests CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/CMakeLists.txt" "libs/cpp/*/*/CMakeLists.txt")
-file(GLOB suites CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "tests/libs/cpp/*/CMakeLists.txt" "tests/libs/cpp/*/*/CMakeLists.txt")
-list(TRANSFORM manifests REPLACE "/CMakeLists.txt$" "" OUTPUT_VARIABLE members)
-list(TRANSFORM suites REPLACE "/CMakeLists.txt$" "" OUTPUT_VARIABLE checks)
-list(APPEND members ${checks})
+file(
+    GLOB members
+    CONFIGURE_DEPENDS
+    RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "libs/cpp/*/CMakeLists.txt"
+    "libs/cpp/*/*/CMakeLists.txt"
+    "tests/libs/cpp/*/CMakeLists.txt"
+    "tests/libs/cpp/*/*/CMakeLists.txt"
+)
+list(TRANSFORM members REPLACE "/CMakeLists.txt$" "")
 foreach(member IN LISTS members)
     cmake_path(GET member PARENT_PATH parent)
     if(NOT parent IN_LIST members)
