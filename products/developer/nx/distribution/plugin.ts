@@ -177,9 +177,6 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         const attached = Option.map(Option.fromUndefinedOr(archive), (): TargetConfiguration => ({
             dependsOn: [packer, ...Array.match(item.dependents, { onEmpty: () => [], onNonEmpty: (dependents) => [{ projects: [...dependents], target: 'pack--*' }] })],
             inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }, { externalDependencies: [] }],
-            metadata: {
-                description: `Uploads the files ${packer} wrote, with the visible files the pack targets of each package requiring the project wrote, to the GitHub release of the tag nx release made for the project at the checked-out commit with gh release upload, creating that release with gh release create where none exists`,
-            },
         }));
         const verbs: Verbs = { ...Record.map(own, (target) => ({ [technology]: target })), attach: Record.getSomes({ gh: attached }) };
         const released = Option.filter(Option.fromUndefinedOr(write), () => item.fields.version !== undefined);

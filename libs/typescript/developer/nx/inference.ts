@@ -21,6 +21,7 @@ import {
     type RawProjectGraphDependency,
     readJsonFile,
     type TargetConfiguration,
+    type TargetDependencyConfig,
 } from '@nx/devkit';
 import {
     buildPackageJsonPatterns,
@@ -38,7 +39,7 @@ import {
     readModulePackageJson,
 } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, Match, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -293,16 +294,27 @@ const filled = (verbs: Verbs, technology: string, exec: string): Verbs => {
     return {
         ...verbs,
         clean: Record.map(rows, cleaned),
-        attach: Record.map(verbs['attach'] ?? {}, (row): TargetConfiguration => ({
-            executor: EXECUTORS.attach,
-            inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
-            ...row,
-            metadata: {
-                description: `Uploads the files ${LISTED.format((row.dependsOn ?? []).filter(Predicate.isString))} wrote to the GitHub release of the tag nx release made for the project at the checked-out commit with gh release upload, creating that release with gh release create where none exists`,
-                help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
-                ...row.metadata,
-            },
-        })),
+        attach: Record.map(verbs['attach'] ?? {}, (row): TargetConfiguration => {
+            const target = { executor: EXECUTORS.attach, inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }], ...row };
+            const globs = target.inputs.flatMap((input) => (Predicate.hasProperty(input, 'dependentTasksOutputFiles') && input.dependentTasksOutputFiles !== '**/*' ? [input.dependentTasksOutputFiles] : []));
+            const files = Array.match(globs, { onEmpty: () => 'the files', onNonEmpty: (held) => `the files matching ${LISTED.format(held)}` });
+            const writers = (row.dependsOn ?? []).map((entry: string | TargetDependencyConfig) =>
+                Match.value(entry).pipe(
+                    Match.when(Predicate.isString, identity),
+                    Match.when({ dependencies: true }, ({ target: name }) => `${name} of each dependency`),
+                    Match.when({ projects: Match.defined }, ({ target: name, projects }) => `${name} of ${LISTED.format(Array.ensure(projects))}`),
+                    Match.orElse(({ target: name }) => name),
+                ),
+            );
+            return {
+                ...target,
+                metadata: {
+                    description: `Uploads ${files} ${LISTED.format(writers)} wrote to the GitHub release of the tag nx release made for the project at the checked-out commit with gh release upload, creating that release with gh release create where none exists`,
+                    help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
+                    ...row.metadata,
+                },
+            };
+        }),
     };
 };
 
