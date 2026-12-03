@@ -33,7 +33,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
             { runtime: line(['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes]) },
             { env: 'NODE_ENV' },
             { dependentTasksOutputFiles: '**/*', transitive: true },
-            { externalDependencies: Array.dedupe(['vite', ...packages]) },
+            { externalDependencies: packages },
         ],
     };
     const server = { ...needs, continuous: true };
