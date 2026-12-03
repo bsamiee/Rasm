@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import type { ProjectNodesWithFiles } from '@nx/conformance/testing';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
@@ -93,27 +94,30 @@ describe('tasks', () => {
         expect(reported(await checked(lib, project('bare', { targets: { 'build--tsc': run({ cache: true, outputs: ['{projectRoot}/dist'] }) } })), rows)).toStrictEqual(rows);
     });
 
-    it('reports a machine path in the configuration of a project a cached task hashes or in cached inputs, a path outside the workspace in a cached target, a hashed variable naming this machine, and a cached task hashing no file of its workspace executor', async () => {
-        stubbed('RASM_CONFORMANCE_HOME', homedir());
+    it('reports a machine path in the configuration of a project a cached task hashes or in cached inputs, a path outside the workspace in a cached target, hashed variables naming this machine or a path outside the workspace, and a cached task hashing no file of its workspace executor', async () => {
+        stubbed('RASM_CONFORMANCE_TOOL', `node ${homedir()}/bin/tool`);
+        stubbed('RASM_CONFORMANCE_PREFIX', '/opt/rasm');
         const rows = [
             'lib | lib:codegen--tool runs an executor of tool and hashes no file of tool',
             'lib | lib:codegen--env runs an executor of tool and hashes no file of tool',
             'lib | lib:build--tsc hashes ../shared/** outside the workspace',
             `lib | lib:build--tsc.inputs.2.runtime holds ${homedir()}/bin/tsc --version, which names a folder of this machine`,
             `lib | lib:build--tsc.options.cwd holds ${tmpdir()}, which names a folder of this machine`,
+            `lib | lib:build--tsc.options.scratch holds ${realpathSync(tmpdir())}, which names a folder of this machine`,
             `lib | lib:build--tsc runs in ${tmpdir()} outside the workspace`,
             `lib | lib:build--tsc:release runs in ${tmpdir()} outside the workspace`,
             `lib | lib:serve.options.command holds node ${homedir()}/serve.js`,
             `tool | tool.namedInputs.scratch.0 holds ${tmpdir()}/**`,
             `tool | tool:serve.options.command holds node ${homedir()}/serve.js`,
-            `lib | lib:build--tsc hashes RASM_CONFORMANCE_HOME=${homedir()}, which names a folder of this machine`,
+            `lib | lib:build--tsc hashes RASM_CONFORMANCE_TOOL=node ${homedir()}/bin/tool, which names a folder of this machine`,
+            'lib | lib:build--tsc hashes RASM_CONFORMANCE_PREFIX=/opt/rasm, which names a folder of this machine',
         ];
         const lib = cleaned('lib', {
             'build--tsc': run({
                 cache: true,
-                inputs: ['{workspaceRoot}/../shared/**', { input: 'default', projects: ['tool'] }, { runtime: `${homedir()}/bin/tsc --version` }, { env: 'RASM_CONFORMANCE_HOME' }],
+                inputs: ['{workspaceRoot}/../shared/**', { input: 'default', projects: ['tool'] }, { runtime: `${homedir()}/bin/tsc --version` }, { env: 'RASM_CONFORMANCE_TOOL' }, { env: 'RASM_CONFORMANCE_PREFIX' }],
                 outputs: ['{workspaceRoot}/.artifacts/tsc/lib'],
-                options: { cwd: tmpdir() },
+                options: { cwd: tmpdir(), scratch: realpathSync(tmpdir()) },
                 configurations: { release: {} },
             }),
             'codegen--tool': owned(['default']),
