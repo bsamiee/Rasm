@@ -33,14 +33,11 @@ const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema
 
 const current = Effect.fnUntraced(function* (workspaceRoot: string, binary: string) {
     const stamp = `${binary}.hash`;
-    return yield* FileSystem.FileSystem.use((fs) => fs.readFileString(stamp)).pipe(
-        Effect.flatMap(Schema.decodeEffect(Stamp)),
-        Effect.matchEffect({
-            onFailure: () => Effect.succeed([relative(workspaceRoot, stamp)]),
-            onSuccess: (stated) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [...stated.sources])).pipe(Effect.map((found) => Array.union(found, Record.keys(stated.files)).filter((file) => stated.files[file] !== hashFile(join(workspaceRoot, file))))),
-        }),
-        Effect.filterOrFail(Array.isArrayEmpty, (named) => new Cause.UnknownError(named, `the ${CORE} core predates ${named.join(', ')}, ${BUILDER} rebuilds it`)),
-    );
+    const named = yield* Option.match(yield* FileSystem.FileSystem.use((fs) => fs.readFileString(stamp)).pipe(Effect.flatMap(Schema.decodeEffect(Stamp)), Effect.asSome, Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone), Effect.catchTag('SchemaError', () => Effect.succeedNone)), {
+        onNone: () => Effect.succeed([relative(workspaceRoot, stamp)]),
+        onSome: (stated) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [...stated.sources])).pipe(Effect.map((found) => Array.union(found, Record.keys(stated.files)).filter((file) => stated.files[file] !== hashFile(join(workspaceRoot, file))))),
+    });
+    return yield* Effect.when(new Cause.UnknownError(named, `the ${CORE} core predates ${named.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(Array.isReadonlyArrayNonEmpty(named)));
 });
 
 const analyze = Effect.fnUntraced(function* (
