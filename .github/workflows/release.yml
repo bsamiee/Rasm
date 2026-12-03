@@ -96,7 +96,9 @@ jobs:
         if: ${{ needs.version.outputs.deliver != '' || inputs.publish && needs.version.outputs.projects != '' }}
         runs-on: xcode-27
         timeout-minutes: 120
-        environment: release
+        environment:
+            name: release
+            deployment: false
         permissions:
             contents: write
             id-token: write
@@ -215,7 +217,9 @@ jobs:
                 engine: ${{ fromJSON(needs.version.outputs.engines) }}
         runs-on: [self-hosted, unreal]
         timeout-minutes: 120
-        environment: release
+        environment:
+            name: release
+            deployment: false
         permissions:
             contents: write
         container:

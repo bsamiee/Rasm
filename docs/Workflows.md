@@ -127,13 +127,14 @@ Workflow `Deploy` triggers and steps:
 - First attempts apply when a change reaches `@rasm/infra:deploy--pulumi` or first-parent history has no successful push
 - Successful re-runs serve as a later push's base, as a re-run applies the tip of `main`, which holds the run's commit
 - `deploy--pulumi` hashes every file of `@rasm/infra` and of each project it depends on, and an edit to any of them starts an apply
-- First-attempt pushes with a comparison base and no affected deploy task skip machine bootstrap and apply
+- Job `affected` asks Nx whether a first-attempt push with a comparison base reaches the deploy task, and job `deploy` runs when it does or when no push selected it
+- Job `deploy` alone holds environment `deploy`, so each GitHub deployment records one apply
 - One concurrency group queues push, scheduled, and dispatched runs, as applies of the same stacks must not overlap
 - CI runs wait for no deploy, and Docker keeps the Unreal job's container through a daemon restart (`live-restore`) while a `docker` call during one fails
 - Doppler config `deploy` changes start `Deploy` through a Doppler webhook sending GitHub a `repository_dispatch` event
 - `Deploy` runs daily, applying image tags that moved with no commit
 - First-attempt pushes check out their commit; schedules, dispatches, and re-runs check out and apply the tip of `main`
-- Deploy checkouts clone every commit without file contents, as action `base` and `nx affected` read history
+- Job `affected` clones every commit without file contents, as action `base` and `nx affected` read history, and job `deploy` clones its one commit
 - Job `deploy` runs on a GitHub-hosted runner, reads Doppler `deploy`, and runs with no Nx remote cache, independent of the cache server it deploys
 - Job `deploy` signs in to Google Cloud as service account `deploy` through workload identity federation, under `id-token: write`
 - Job `deploy` accepts each machine's host key on first contact and runs `mise bootstrap remote` on every machine before `nx deploy`
@@ -155,6 +156,7 @@ Workflow `Release` credentials and jobs:
 - Projects tagged `technology:cmake` go to job `cmake`, judged by their own tag alone, as the tasks an attach reaches tag a dependent project too, and the rest go to job `deliver`
 - Job `cmake` attaches them on a runner per platform, as CPack names an archive by system and processor, and `nx run-many` skips a project a graph lacks
 - Jobs run only where job `version` lists a project for them or, for `deliver`, where the run publishes, and a preview or a release with no tag delivers nothing
+- Jobs `deliver` and `unreal` read environment `release` with `deployment: false`, for its secrets and the OIDC `environment` claim registries match, and record no deployment
 - Jobs `deliver`, `browser`, `cmake`, and `unreal` check out the release commit, and a failure after pushed tags re-runs that job alone
 - `import-codesign-certs` imports one p12 per call, and the Developer ID import reuses the Apple Development import's keychain where both run
 - `pack` targets find each codesign identity by name in the user keychain list, which `import-codesign-certs` sets to its keychain first
