@@ -89,11 +89,11 @@ describe('browser suites', () => {
             .graph({ createNodes });
         const declared = (name: string) => graph.nodes[name]?.data.targets?.['test--vitest']?.outputs?.filter((output) => output.includes('shots') || output.includes('report'));
 
-        expect([declared('a'), declared('b')]).toStrictEqual([['{projectRoot}/shots/a'], ['{projectRoot}/shots/b']]);
+        expect([declared('a'), declared('b')]).toStrictEqual([['{workspaceRoot}/libs/a/shots/a'], ['{workspaceRoot}/libs/b/shots/b']]);
     });
 
     it.for([
-        { mode: 'on', outputs: ['{projectRoot}/traces'] },
+        { mode: 'on', outputs: ['{workspaceRoot}/libs/ui/traces'] },
         { mode: 'retain-on-failure', outputs: [] },
     ])('declares the trace folder a passing run writes under mode $mode', async ({ mode, outputs }, { workspace }) => {
         const config = `import { playwright } from '@vitest/browser-playwright';\n\nexport default { test: { browser: { enabled: true, provider: playwright(), instances: [{ browser: 'chromium' }], trace: { mode: '${mode}', tracesDir: 'traces' } } } };\n`;

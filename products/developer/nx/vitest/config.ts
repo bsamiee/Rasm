@@ -5,10 +5,10 @@ import { Worker } from 'node:worker_threads';
 import { normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { within } from '@rasm/nx/files';
-import { type Anchor, parsed, required } from '@rasm/nx/inference';
+import { parsed, required } from '@rasm/nx/inference';
 import { request } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
-import { Array, Cause, Effect, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Option, type Predicate, Record, Result, Schema, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import type { Vite } from 'vitest/node';
 
@@ -29,7 +29,7 @@ const Loaded = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file: string, attachmentsDir: string | undefined) {
+const read = Effect.fnUntraced(function* (workspaceRoot: string, holds: Predicate.Predicate<string>, file: string, outputPath: string | undefined, attachmentsDir: string | undefined) {
     const entry = join(workspaceRoot, file);
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
     const workerData = { entry, ...(attachmentsDir !== undefined && { attachmentsDir: join(workspaceRoot, attachmentsDir) }) };
@@ -39,7 +39,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file
     const depended = Array.dedupe([...dependencies, ...modules].map(local)).filter(within);
     if (suite === undefined) {
         const { installed } = yield* required([['vite', entry]]);
-        return { suites: [], installed, triggers: [], shared: [], sources: depended };
+        return { suites: [], installed, sources: depended };
     }
     const probes = yield* Effect.forEach(suite.projects, ({ project, base, setup, written, providers }) => {
         const home = posix.join(local(base), '.');
@@ -53,19 +53,22 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file
     const imports = yield* parsed(vite.parseSync, workspaceRoot, depended);
     const { installed } = yield* required([['vitest', entry], ['vite', entry], ...imports]);
     const grouped = Array.groupBy(probes, Struct.get('owner'));
+    const reported = Record.size(grouped) === 1 ? [suite.attachmentsDir, ...suite.reports] : [];
     const homes = new Map(Record.keys(grouped).flatMap((owner) => (owner === '.' ? [] : [[owner, owner] as const])));
     const suites = yield* Effect.forEach(
         Record.toEntries(grouped),
         Effect.fnUntraced(function* ([owner, group]) {
             const held = new Set(depended.filter((at) => (findProjectForPath(at, homes) ?? owner) === owner));
             const { packages } = yield* required(imports.filter(([, from]) => held.has(local(from))));
+            const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
+            const folders = Array.dedupe([...Array.fromNullishOr(outputPath), ...[...group.flatMap(Struct.get('written')), ...reported].map((at) => local(resolve(suite.root, at)))]);
             return {
                 root: owner,
                 projects: Array.dedupe(group.map(Struct.get('project'))),
-                setup: Array.dedupe(group.flatMap(Struct.get('setup'))).filter((at) => posix.dirname(at) !== owner),
+                folders: [owner, ...setup.map(posix.dirname)],
                 providers: Array.dedupe(group.flatMap(Struct.get('providers'))),
-                written: Array.dedupe(group.flatMap(Struct.get('written')).map((at) => local(resolve(suite.root, at)))),
-                loaded: [...[...held].filter((at) => posix.dirname(at) !== owner), ...Array.dedupe(group.map(Struct.get('home'))).flatMap((at) => (at !== owner && within(at) ? [posix.join(at, '**/*')] : []))],
+                loaded: Array.dedupe([...held, ...setup, ...group.flatMap(({ home }) => (home !== owner && within(home) ? [posix.join(home, '**/*')] : [])), ...suite.triggers.map((glob) => (isAbsolute(glob) ? local(glob) : glob))]),
+                outputs: folders.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(folders, ancestorDirectories(at)))).map((at) => posix.join('{workspaceRoot}', at)),
                 packages,
             };
         }),
@@ -75,8 +78,6 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file
     return {
         suites,
         installed,
-        triggers: suite.triggers.map((glob) => posix.join('{workspaceRoot}', isAbsolute(glob) ? local(glob) : glob)),
-        shared: Array.dedupe([suite.attachmentsDir, ...suite.reports].map((at) => local(resolve(suite.root, at)))),
         sources: Array.dedupe([...depended, 'pnpm-workspace.yaml', 'lerna.json', ...workspaces, ...manifests]),
     };
 });

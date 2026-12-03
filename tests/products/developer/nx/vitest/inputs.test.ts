@@ -45,7 +45,7 @@ describe('test--vitest inference reused across graph runs', () => {
         const initial = targets(await workspace.graph({ createNodes }, { outputPath: '.artifacts/first' }));
 
         const warm = targets(await workspace.write(files).graph({ createNodes }, { outputPath: '.artifacts/first', ...options }));
-        rmSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'vitest.hash'));
+        rmSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'nx-vitest.hash'));
         const cold = targets(await workspace.graph({ createNodes }, { outputPath: '.artifacts/first', ...options }));
 
         expect(cold).not.toStrictEqual(initial);
@@ -79,7 +79,7 @@ describe('test--vitest inference reused across graph runs', () => {
 
     it('leaves the plugin cache file unwritten while every configuration is reused', async ({ workspace }) => {
         await workspace.write({ ...LIB, 'libs/lib/vitest.config.ts': 'export default {};\n' }).graph({ createNodes });
-        const cache = join(workspaceDataDirectoryForWorkspace(workspace.root), 'vitest.hash');
+        const cache = join(workspaceDataDirectoryForWorkspace(workspace.root), 'nx-vitest.hash');
         const written = statSync(cache, { bigint: true }).mtimeNs;
 
         await workspace.graph({ createNodes });
