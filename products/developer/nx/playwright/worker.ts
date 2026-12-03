@@ -65,10 +65,9 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
         });
     });
     const [edges, full] = yield* Effect.scoped(
-        Effect.zipWith(
+        Effect.zip(
             recorded,
             Effect.promise(() => configLoader.loadConfigFromFile(entry)),
-            (held, loaded) => [held, loaded] as const,
         ),
     );
     const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* Schema.decodeUnknownEffect(Full)(full);
