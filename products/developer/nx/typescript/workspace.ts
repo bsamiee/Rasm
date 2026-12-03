@@ -63,8 +63,15 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, releas
         const verbs: Verbs = {
             pack: {
                 [manager]: {
-                    executor: EXECUTORS.pack,
-                    options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
+                    executor: 'nx:run-commands',
+                    options: {
+                        commands: UndefinedOr.match(outputPath, {
+                            onUndefined: () => [line(argv)],
+                            onDefined: (folder) => [{ command: line(['node', '--eval', 'fs.mkdirSync(process.argv[1], { recursive: true })', posix.relative(root, folder)]), forwardAllArgs: false }, line([...argv, ...to(posix.relative(root, folder))])],
+                        }),
+                        cwd: root,
+                        parallel: false,
+                    },
                     ...packing,
                     inputs: [...packing.inputs, { externalDependencies: [] }],
                     outputs: [templated(root)(posix.join(outputPath ?? root, '*.tgz'))],
