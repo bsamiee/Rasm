@@ -13,12 +13,8 @@ const Swaps = Schema.Array(Schema.Boolean);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const exchange = (open: typeof dlopen, { darwin, pairs }: { readonly darwin: boolean; readonly pairs: readonly (readonly [from: string, to: string])[] }): readonly boolean[] => {
-    const [RENAME_SWAP, AT_FDCWD] = [2, -100];
-    if (darwin) {
-        const { renamex_np: rename } = open(null, { renamex_np: { arguments: ['string', 'string', 'u32'], return: 'i32' } }).functions;
-        return pairs.map(([from, to]) => rename(from, to, RENAME_SWAP) === 0);
-    }
-    const { renameat2: rename } = open(null, { renameat2: { arguments: ['i32', 'string', 'i32', 'string', 'u32'], return: 'i32' } }).functions;
+    const [RENAME_SWAP, AT_FDCWD] = [2, darwin ? -2 : -100];
+    const rename = open(null).lib.getFunction(darwin ? 'renameatx_np' : 'renameat2', { arguments: ['i32', 'string', 'i32', 'string', 'u32'], return: 'i32' });
     return pairs.map(([from, to]) => rename(AT_FDCWD, from, AT_FDCWD, to, RENAME_SWAP) === 0);
 };
 
