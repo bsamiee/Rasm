@@ -47,7 +47,7 @@ const Presets = Schema.fromJsonString(
 const Recorded = Schema.fromJsonString(Schema.Struct({ folder: Schema.String }));
 const Replied = Schema.Struct({ jsonFile: Schema.String });
 const Kinds = Schema.Struct({ 'codemodel-v2': Replied, 'cmakeFiles-v1': Replied, 'toolchains-v1': Replied, 'cache-v2': Replied });
-const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Record(Schema.String, Schema.Unknown) }));
+const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.optionalKey(Kinds) }) }));
 const Listed = Schema.Struct({ id: Schema.String, name: Schema.String, jsonFile: Schema.String, projectIndex: Schema.Int });
 const Project = Schema.Struct({ name: Schema.String, directoryIndexes: Schema.NonEmptyArray(Schema.Int), targetIndexes: Schema.Int.pipe(Schema.Array, Schema.optionalKey), abstractTargetIndexes: Schema.Int.pipe(Schema.Array, Schema.optionalKey) });
 const Codemodel = Schema.fromJsonString(
@@ -97,13 +97,17 @@ const Owned = Schema.fromJsonString(Schema.Struct({ results: Schema.Record(Schem
 
 const located = (workspaceRoot: string) => (base: string) => (at: string) => normalizePath(relative(workspaceRoot, resolve(base, at))) || '.';
 
-const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string, value?: unknown) =>
-    Effect.flatMap(value === undefined ? FileSystem.FileSystem.use((fs) => fs.readFileString(file)) : Effect.succeed(value), Schema.decodeUnknownEffect(schema)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} holds no JSON in the form cmake writes it`)));
+const decoded =
+    <S extends Schema.Decoder<unknown>>(schema: S, subject: string) =>
+    (text: string) =>
+        Effect.mapError(Schema.decodeUnknownEffect(schema)(text), (cause) => new Cause.UnknownError(cause, `${subject} holds no JSON in the form ${plugin.name} reads`));
+
+const loaded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) => Effect.flatMap(FileSystem.FileSystem.use((fs) => fs.readFileString(file)), decoded(schema, file));
 
 const included = (workspaceRoot: string, tree: string, file: string): Effect.Effect<readonly { readonly file: string; readonly text: string; readonly presets: typeof Presets.Type }[], Error, FileSystem.FileSystem> =>
     Effect.gen(function* () {
         const text = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file)));
-        const presets = yield* decoded(Presets, file, text);
+        const presets = yield* decoded(Presets, file)(text);
         const [source, folder] = [join(workspaceRoot, tree), join(workspaceRoot, posix.dirname(file))];
         const macros: Readonly<Record<string, string>> = { sourceDir: source, sourceParentDir: dirname(source), sourceDirName: basename(source), fileDir: folder, hostSystemName: system().replace(/^Windows_NT$/u, 'Windows'), pathListSep: delimiter, dollar: '$' };
         const nested = yield* Effect.forEach(presets.include ?? [], (at) => included(workspaceRoot, tree, located(workspaceRoot)(folder)(at.replaceAll(MACRO, (macro, penv: string | undefined, name: string) => (penv === undefined ? (macros[name] ?? macro) : (env[name] ?? ''))))));
@@ -112,15 +116,11 @@ const included = (workspaceRoot: string, tree: string, file: string): Effect.Eff
 
 const recorded = (workspaceRoot: string, tree: string, preset: string) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'cmake', `${hashArray([tree, preset])}.json`);
 
-const folderOf = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const file = recorded(workspaceRoot, tree, preset);
-    return yield* fs.readFileString(file).pipe(
-        Effect.flatMap((text) => decoded(Recorded, file, text)),
+const folderOf = (workspaceRoot: string, tree: string, preset: string) =>
+    loaded(Recorded, recorded(workspaceRoot, tree, preset)).pipe(
         Effect.map(({ folder }) => Option.some(resolve(workspaceRoot, folder))),
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
     );
-});
 
 const stamped = Effect.fnUntraced(function* (folder: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -131,22 +131,24 @@ const stamped = Effect.fnUntraced(function* (folder: string) {
             Array.filterMap(names, (name) => (name.startsWith(prefix) ? Result.succeed(name.slice(prefix.length)) : Result.failVoid)),
             { onEmpty: () => Option.none<string>(), onNonEmpty: (stamps) => Option.some(Array.max(stamps, Order.String)) },
         );
-    return { reply, index: newest('index-'), error: newest('error-') };
+    const [index, error] = [newest('index-'), newest('error-')];
+    return {
+        reply,
+        index: Option.map(index, (stamp) => join(reply, `index-${stamp}`)),
+        failed: Option.map(
+            Option.filter(error, (stamp) => Option.exists(index, (kept) => Order.isGreaterThan(Order.String)(stamp, kept))),
+            (stamp) => join(reply, `error-${stamp}`),
+        ),
+    };
 });
 
 const indexed = Effect.fnUntraced(function* (folder: string) {
-    const { reply, index, error } = yield* stamped(folder);
-    const file = Option.map(index, (stamp) => join(reply, `index-${stamp}`));
-    const read = yield* Effect.transposeOption(Option.map(file, (at) => decoded(Index, at)));
-    const kinds = yield* Effect.transposeOption(
-        Option.zipWith(
-            file,
-            Option.flatMapNullishOr(read, ({ reply: replies }) => replies[CLIENT]),
-            (at, entry) => decoded(Kinds, at, entry),
-        ),
+    const { reply, index, failed } = yield* stamped(folder);
+    const read = yield* Effect.transposeOption(Option.map(index, (file) => loaded(Index, file)));
+    return Option.map(
+        Option.flatMapNullishOr(read, ({ reply: replies }) => replies[CLIENT]),
+        (kinds) => ({ folder, reply, kinds, failed }),
     );
-    const failed = Option.filter(error, (stamp) => Option.exists(index, (kept) => Order.isGreaterThan(Order.String)(stamp, kept)));
-    return Option.map(kinds, (held) => ({ folder, reply, kinds: held, failed: Option.map(failed, (stamp) => join(reply, `error-${stamp}`)) }));
 });
 
 const held = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string) {
@@ -161,16 +163,16 @@ const watched = Effect.fnUntraced(function* (workspaceRoot: string, { tree, plan
         Effect.fnUntraced(function* (preset) {
             const folder = yield* folderOf(workspaceRoot, tree, preset);
             const seen = yield* Effect.transposeOption(Option.map(folder, stamped));
-            return [preset, ...Option.toArray(folder), ...Option.toArray(Option.flatMap(seen, Struct.get('index'))).map((stamp) => `index-${stamp}`), ...Option.toArray(Option.flatMap(seen, Struct.get('error'))).map((stamp) => `error-${stamp}`)].join(' ');
+            return [preset, ...Option.toArray(folder), ...Option.toArray(Option.flatMap(seen, Struct.get('index'))), ...Option.toArray(Option.flatMap(seen, Struct.get('failed')))].join(' ');
         }),
     );
 });
 
-const answered = (folder: string) => Effect.flatMap(indexed(folder), Effect.fromOption).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${folder} holds no File API reply ${CLIENT} asked for`)));
+const answered = (folder: string) => Effect.flatMap(indexed(folder), (found) => Effect.mapError(Effect.fromOption(found), (cause) => new Cause.UnknownError(cause, `${folder} holds no File API reply ${CLIENT} asked for`)));
 
 const cached = Effect.fnUntraced(function* (folder: string) {
     const { reply, kinds } = yield* answered(folder);
-    return (yield* decoded(Cache, join(reply, kinds['cache-v2'].jsonFile))).entries;
+    return (yield* loaded(Cache, join(reply, kinds['cache-v2'].jsonFile))).entries;
 });
 
 const configure = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string, words: readonly string[]) {
@@ -188,20 +190,13 @@ const configure = Effect.fnUntraced(function* (workspaceRoot: string, tree: stri
 });
 
 const overlaid = Effect.fnUntraced(function* (manifest: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const read = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
-        fs.readFileString(join(manifest, file)).pipe(
-            Effect.flatMap((text) => decoded(schema, join(manifest, file), text)),
-            Effect.asSome,
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        );
+    const read = <S extends Schema.Decoder<unknown>>(schema: S, file: string) => loaded(schema, join(manifest, file)).pipe(Effect.asSome, Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone));
     const [embedded, separate] = yield* Effect.all([read(Manifest, REGISTRY.manifest), read(Settings, REGISTRY.configuration)], { concurrency: 'unbounded' });
     return [...Option.toArray(Option.flatMapNullishOr(embedded, (stated) => stated['vcpkg-configuration']?.['overlay-ports'])), ...Option.toArray(Option.flatMapNullishOr(separate, Struct.get('overlay-ports')))].flat().map((at) => resolve(manifest, at));
 });
 
 const portOf = (name: string) => (folder: string) =>
-    FileSystem.FileSystem.use((fs) => fs.readFileString(join(folder, REGISTRY.manifest))).pipe(
-        Effect.flatMap((text) => decoded(Port, join(folder, REGISTRY.manifest), text)),
+    loaded(Port, join(folder, REGISTRY.manifest)).pipe(
         Effect.map((port) => (port.name === name ? Result.succeed({ name, root: folder }) : Result.failVoid)),
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
     );
@@ -212,7 +207,7 @@ const ported = Effect.fnUntraced(function* ({ manifest, installed, triplet, over
         onEmpty: () => Effect.succeed(Array.empty<string>()),
         onNonEmpty: () =>
             spawned(['vcpkg', 'list', '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`], { cwd }).pipe(
-                Effect.flatMap((printed) => decoded(Installed, `vcpkg list --x-install-root=${installed}`, printed)),
+                Effect.flatMap(decoded(Installed, `vcpkg list --x-install-root=${installed}`)),
                 Effect.map((listed) =>
                     Array.dedupe(
                         Record.values(listed)
@@ -238,7 +233,7 @@ const ported = Effect.fnUntraced(function* ({ manifest, installed, triplet, over
         onEmpty: () => Effect.succeed(Record.empty<string, { readonly owns: readonly string[] }>()),
         onNonEmpty: (ports) =>
             spawned(['vcpkg', 'x-package-info', '--x-installed', '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...ports.map(({ name }) => `${name}:${triplet}`)], { cwd }).pipe(
-                Effect.flatMap((printed) => decoded(Owned, `vcpkg x-package-info --x-install-root=${installed}`, printed)),
+                Effect.flatMap(decoded(Owned, `vcpkg x-package-info --x-install-root=${installed}`)),
                 Effect.map(Struct.get('results')),
             ),
     });
@@ -262,12 +257,12 @@ const traced =
         );
 
 const modeled = Effect.fnUntraced(function* (reply: string, kinds: typeof Kinds.Type) {
-    const codemodel = yield* decoded(Codemodel, join(reply, kinds['codemodel-v2'].jsonFile));
+    const codemodel = yield* loaded(Codemodel, join(reply, kinds['codemodel-v2'].jsonFile));
     const reached = Array.dedupeWith(
         codemodel.configurations.flatMap(({ targets, abstractTargets = [] }) => [...targets, ...abstractTargets]),
         (left, right) => left.jsonFile === right.jsonFile,
     );
-    const targets = new Map(yield* Effect.forEach(reached, ({ jsonFile }) => Effect.map(decoded(Target, join(reply, jsonFile)), (target) => [jsonFile, target] as const), { concurrency: 'unbounded' }));
+    const targets = new Map(yield* Effect.forEach(reached, ({ jsonFile }) => Effect.map(loaded(Target, join(reply, jsonFile)), (target) => [jsonFile, target] as const), { concurrency: 'unbounded' }));
     return { codemodel, targets };
 });
 
@@ -275,10 +270,10 @@ const replied = Effect.fnUntraced(function* ({ folder, reply, kinds }: { readonl
     const [model, files, toolchains, cache, tests] = yield* Effect.all(
         [
             modeled(reply, kinds),
-            decoded(Inputs, join(reply, kinds['cmakeFiles-v1'].jsonFile)),
-            decoded(Toolchains, join(reply, kinds['toolchains-v1'].jsonFile)),
-            decoded(Cache, join(reply, kinds['cache-v2'].jsonFile)),
-            Effect.flatMap(spawned(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), (printed) => decoded(Tests, `ctest --test-dir ${folder}`, printed)),
+            loaded(Inputs, join(reply, kinds['cmakeFiles-v1'].jsonFile)),
+            loaded(Toolchains, join(reply, kinds['toolchains-v1'].jsonFile)),
+            loaded(Cache, join(reply, kinds['cache-v2'].jsonFile)),
+            Effect.flatMap(spawned(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), decoded(Tests, `ctest --test-dir ${folder}`)),
         ],
         { concurrency: 'unbounded' },
     );
