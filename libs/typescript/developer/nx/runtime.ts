@@ -6,7 +6,7 @@ import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId, emitPluginWorkerLog, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
-import { Array, Boolean, Cause, Config, ConfigProvider, Console, Effect, Formatter, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
+import { Array, Boolean, Cause, Config, ConfigProvider, Console, Effect, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -51,7 +51,7 @@ const services = Layer.provideMerge(
             );
         }),
     ),
-    Layer.merge(layer, Logger.layer([Logger.make(({ logLevel, message }) => emitPluginWorkerLog(logLevel === 'Warn' ? 'warn' : 'log', Array.ensure(message).join(' ')))])),
+    Layer.merge(layer, Logger.layer([Logger.make(({ logLevel, message }) => Array.ensure(message).forEach((each) => emitPluginWorkerLog(logLevel === 'Warn' ? 'warn' : 'log', Inspectable.toStringUnknown(each))))])),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,7 +124,7 @@ const spawn = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<str
     return code === 0 ? stdout : yield* new Cause.UnknownError(code, [`${CommandLine.display(argv)} exited ${code}`, tee === undefined ? stdout.trim() : '', stderr.trim()].filter(String.isNonEmpty).join('\n'));
 }, Effect.scoped);
 
-const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess>, reply: S, subject: string) => {
+const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess, Error>, reply: S, subject: string) => {
     const failed = (cause: unknown) => new Cause.UnknownError(cause, `${subject}: its process ends before it answers`);
     return Effect.acquireDisposable(start).pipe(
         Effect.flatMap((peer) => Effect.raceFirst(Effect.tryPromise({ try: (signal) => once(peer, 'message', { signal }), catch: failed }), Effect.flatMap(Effect.tryPromise({ try: (signal) => once(peer, 'exit', { signal }), catch: failed }), failed))),

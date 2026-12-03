@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import { posix } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { inside, isWorkspacePath } from '@rasm/nx/files';
@@ -9,7 +8,6 @@ import storybook from 'storybook/package.json' with { type: 'json' };
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Config = Schema.Struct({
-    loaded: Schema.Array(Schema.String),
     named: Schema.Array(Schema.String),
     stories: Schema.Array(Schema.Struct({ directory: Schema.String, files: Schema.String })),
     statics: Schema.String.pipe(Schema.OptionFromNullOr, Schema.Array),
@@ -22,10 +20,8 @@ const expandGroups = (glob: string): string => {
     return flat === glob ? glob : expandGroups(flat);
 };
 
-const require = createRequire(import.meta.url);
-
 const read = Effect.fnUntraced(function* ({ load, findPackages }: Workspace, file: string) {
-    const { named, stories, statics, loaded } = yield* load(require.resolve('#/worker'), file, Config);
+    const { named, stories, statics, loaded } = yield* load(file, Config);
     const framework = findPackages(file, [storybook.name, ...named]);
     const config = findPackages(file, [], loaded);
     return {

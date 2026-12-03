@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, posix } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
@@ -10,7 +9,6 @@ import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Config = Schema.Struct({
-    loaded: Schema.Array(Schema.String),
     suite: Schema.Struct({
         attachmentsDir: Schema.String,
         reports: Schema.Array(Schema.String),
@@ -22,10 +20,8 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const require = createRequire(import.meta.url);
-
 const read = Effect.fnUntraced(function* ({ workspaceRoot, isProject, load, relativize, findPackages }: Workspace, file: string, outputPath: string | undefined) {
-    const { suite, loaded } = yield* load(require.resolve('#/worker'), file, Config);
+    const { suite, loaded } = yield* load(file, Config);
     if (suite === undefined) {
         return { suites: [], installed: findPackages(file, ['vite']).installed, sources: loaded };
     }

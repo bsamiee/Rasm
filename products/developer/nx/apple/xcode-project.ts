@@ -67,6 +67,12 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, r
     const legacy = files.filter((file) => basename(file) === 'project.pbxproj' && !files.includes(join(dirname(file), 'project.xcproj')));
     const containers = files.filter((file) => basename(file) === 'project.xcproj' || (basename(file) !== 'project.pbxproj' && isPackage(dirname(dirname(file))))).toSorted();
     const marker = (path: string) => containers.find((file) => dirname(file) === path) ?? path;
+    const analysis = (binary: string) =>
+        spawn([binary, 'analyze', ...containers], { cwd: workspaceRoot }).pipe(
+            Effect.flatMap(Schema.decodeEffect(Report)),
+            Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
+            Effect.map((report) => ({ found: report.containers, sources: [FILES, '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}'], installed: [binary], failures: Record.collect(report.failures, (path, reason): [string, Error] => [marker(path), new Cause.UnknownError(path, reason)]) })),
+        );
     const analyze = Effect.gen(function* () {
         const xcodebuild = Effect.flatMap(Effect.fromOption(developer), (path) => fs.access(join(path, 'usr', 'bin', 'xcodebuild')));
         yield* Effect.mapError(xcodebuild, () => new Cause.NoSuchElementError('xcodebuild is absent on this host'));
@@ -79,12 +85,7 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, r
         const { sources, files: hashes } = isWorkspacePath(stamp) ? yield* readStamp : { sources: [], files: {} };
         const changed = Array.union(yield* globFiles(workspaceRoot, sources), Record.keys(hashes)).filter((file) => hashes[file] !== hashFile(join(workspaceRoot, file)));
         yield* Effect.when(new Cause.UnknownError(changed, `the ${CORE} core predates ${changed.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(changed.length > 0));
-        const analysis = spawn([binary, 'analyze', ...containers], { cwd: workspaceRoot }).pipe(
-            Effect.flatMap(Schema.decodeEffect(Report)),
-            Effect.catchTag('SchemaError', ({ message }) => new Cause.NoSuchElementError(`the ${CORE} core reports in a form this plugin does not read, ${BUILDER} rebuilds it: ${message}`)),
-            Effect.map((report) => ({ found: report.containers, sources: [FILES, '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}'], installed: [binary], failures: Record.collect(report.failures, (path, reason): [string, Error] => [marker(path), new Cause.UnknownError(path, reason)]) })),
-        );
-        return (yield* recall(FILES, analysis, () => Effect.succeed(manifests))).found;
+        return (yield* recall(FILES, analysis(binary), () => Effect.succeed(manifests))).found;
     });
     const analyzed = Effect.catchIf(analyze, Cause.isNoSuchElementError, ({ message }) => Effect.as(Effect.logWarning(`No Xcode target is inferred from ${containers.join(', ')}: ${message}`), []));
     yield* forEach(legacy, (file) => Effect.fail(new Cause.UnknownError(file, `${file} has no reader, and no project.xcproj sits beside it`)));

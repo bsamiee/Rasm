@@ -1,10 +1,14 @@
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
 import process from 'node:process';
-import { getReadyCheckReadyWhen, hashFile, hashObject } from '@nx/devkit/internal';
+import { getReadyCheckReadyWhen, hashObject } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const readVariables = ({ env: { prefixes } }: Effect.Success<ReturnType<typeof read>>) => Effect.succeed([hashObject(Record.filter(process.env, (_, name) => name === 'NODE_ENV' || prefixes.some((prefix) => name.startsWith(prefix))))]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -14,9 +18,7 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
         Effect.fnUntraced(function* (file) {
             const root = posix.dirname(file);
             const outDir = UndefinedOr.map(outputPath, (folder) => posix.relative(root, folder));
-            const { built, signals, loaded, packages, env, cache } = yield* workspace.recall(file, read(workspace, file, outDir), ({ env: { files: held, prefixes } }) =>
-                Effect.succeed([...held.flatMap((file) => [file, ...Array.fromNullishOr(hashFile(join(workspace.workspaceRoot, file)))]), hashObject(Record.filter(process.env, (_, name) => name === 'NODE_ENV' || prefixes.some((prefix) => name.startsWith(prefix))))]),
-            );
+            const { built, signals, loaded, packages, env, cache } = yield* workspace.recall(file, read(workspace, file, outDir), readVariables);
             const needs = {
                 options: { cwd: root },
                 dependsOn: ['codegen--*', '^codegen--*'],
