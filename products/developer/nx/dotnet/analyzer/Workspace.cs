@@ -55,7 +55,7 @@ internal sealed record Node(
 
 internal sealed record Failure(string File, string Message);
 
-internal sealed record Location(Seq<string> Build, Seq<string> NuGet, Seq<string> Styled, bool Pushed) {
+internal sealed record Location(Seq<string> Build, Seq<string> NuGet, bool Pushed) {
     public Seq<string> Loaded => Build + NuGet;
 }
 
@@ -290,9 +290,9 @@ internal static partial class Workspace {
                     .Choose(reference => Optional(Path.GetDirectoryName(reference.GetMetadataValue("FullPath"))).Map(referenced => new Reference(Relative(root, referenced), Relative(root, reference.GetMetadataValue("DefiningProjectFullPath")), !reference.GetMetadataValue("ReferenceOutputAssembly").Equals("false", StringComparison.OrdinalIgnoreCase))))
                     .Distinct()],
                 [.. Held(imports
-                        .Append(from instance in instances from type in Seq("Compile", "AdditionalFiles", "EmbeddedResource", "Content", "GlobalAnalyzerConfigFiles") from item in toSeq(instance.GetItems(type)) select item.GetMetadataValue("FullPath"))
+                        .Append(from instance in instances from type in Seq("Compile", "AdditionalFiles", "EmbeddedResource", "Content", "PotentialEditorConfigFiles", "GlobalAnalyzerConfigFiles") from item in toSeq(instance.GetItems(type)) select item.GetMetadataValue("FullPath"))
                         .Append(from instance in instances from target in toSeq(instance.Targets.Values) from input in toSeq(instance.ExpandString(target.Inputs).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) select Path.GetFullPath(Path.Combine(instance.Directory, input))))
-                    .Append(held.Loaded + held.Styled)
+                    .Append(held.Loaded)
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
                 [.. Held(imports).Append(held.Loaded).Distinct().Order(StringComparer.Ordinal)],
@@ -331,7 +331,7 @@ internal static partial class Workspace {
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
                 Tracked(root, instances)),
-            Seq(file.Replace('\\', '/')) + inside + held.Loaded + held.Styled,
+            Seq(file.Replace('\\', '/')) + inside + held.Loaded,
             bases + hosted + instances.Bind(static instance => Seq("ArtifactsPath", "PublishDir", "PackageOutputPath").Map(instance.GetPropertyValue)).Filter(static at => at.Length > 0).Map(at => Path.GetFullPath(Path.Combine(folder, at)))));
     }
 
@@ -354,7 +354,6 @@ internal static partial class Workspace {
         return new Location(
             Seq("global.json", "Directory.Build.rsp").Choose(name => Named(name).Head).Map(found => Relative(root, found)),
             toSeq(settings.GetConfigFilePaths()).Choose(config => entries.Find(entry => entry.Equals(config, StringComparison.OrdinalIgnoreCase))).Map(found => Relative(root, found)),
-            Seq(".editorconfig", ".globalconfig").Bind(Named).Map(found => Relative(root, found)),
             !string.IsNullOrEmpty(SettingsUtility.GetDefaultPushSource(settings)));
     }
 

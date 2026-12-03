@@ -17,7 +17,7 @@ import { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets } from '#/tar
 const PROJECTS = ['.csproj', '.fsproj', '.vbproj'];
 const SOLUTIONS = ['.slnx', '.sln'];
 const FILES = `**/*{${[...PROJECTS, ...SOLUTIONS].join(',')}}`;
-const SIDES = combineGlobPatterns(['*{.props,.targets,.globalconfig}', 'global.json', 'Directory.Build.rsp', 'nuget.config', 'NuGet.config', 'NuGet.Config', '.editorconfig'].map((file) => `**/${file}`));
+const SIDES = combineGlobPatterns(['*{.props,.targets}', 'global.json', 'Directory.Build.rsp', 'nuget.config', 'NuGet.config', 'NuGet.Config'].map((file) => `**/${file}`));
 const PLATFORMS: Readonly<Record<string, NodeJS.Platform>> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const SOURCE = format({ dir: dirname(dirname(ANALYZER)), name: parse(ANALYZER).name, ext: '.csproj' });
 const SUMS = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '.sha256' });
