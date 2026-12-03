@@ -258,4 +258,4 @@ const installed = Effect.fnUntraced(function* <E = never, R = never>(pairs: read
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { credentialed, Dry, forwarded, installed, newest, packaged, released, relocked, texted, versionActions };
+export { credentialed, Dry, forwarded, installed, Locked, newest, packaged, released, relocked, texted, versionActions };

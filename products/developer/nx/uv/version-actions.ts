@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
-import { relocked, texted } from '@rasm/nx/release';
+import { Locked, relocked, texted } from '@rasm/nx/release';
 import { run, spawned, toml } from '@rasm/nx/runtime';
 import { clean, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, SemVer, Stream, String, Struct } from 'effect';
@@ -15,7 +15,6 @@ const PRERELEASES = { a: 'alpha', b: 'beta', rc: 'rc' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ lock: Schema.String });
 const Table = Schema.Record(Schema.String, Schema.Unknown);
 const Project = Schema.Struct({
     project: Schema.Struct({
@@ -90,7 +89,7 @@ const named = Effect.fnUntraced(function* (tree: Tree, projectGraph: ProjectGrap
 }, run);
 
 const released = Effect.fnUntraced(function* (tree: Tree, manifest: string, options: unknown) {
-    const [{ lock }, { project: stated }] = yield* Effect.all([Schema.decodeUnknownEffect(Options)(options), project(tree, manifest)]);
+    const [{ lock }, { project: stated }] = yield* Effect.all([Schema.decodeUnknownEffect(Locked)(options), project(tree, manifest)]);
     const compile = ['uv', '--color', 'never', 'pip', 'compile', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
     const stdout = yield* spawned(compile, { cwd: join(tree.root, dirname(lock)), stdin: Stream.encodeText(Stream.make(stated.name)) });
     const { packages } = yield* toml(stdout, compile.join(' ')).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Pylock)));
