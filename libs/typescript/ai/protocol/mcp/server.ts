@@ -30,7 +30,6 @@ const FRESH: HandleState = { state: Context.empty(), pending: {}, dropped: 0, he
 
 const Coded = Schema.Struct({ code: McpSchema.McpErrorBase.fields.code });
 const Resumed = Schema.Struct({ handle: Schema.String, issued: Schema.Boolean, state: Schema.OptionFromOptionalKey(Schema.String), aud: Schema.String });
-const HandleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: 'Handle a result gave, omit to start one' })) });
 const RowChange = Data.taggedEnum<RowChange>();
 const isUuidV7 = Schema.is(Column.Uuid);
 const sameRows = Schema.toEquivalence(HandlesApi.Rows.fields.items);
@@ -122,6 +121,7 @@ class Handles extends Context.Service<
         yield* Effect.forEach(interrupted, ({ row, ...call }) => Effect.tx(Effect.flatMap(numbered, (at) => TxSubscriptionRef.update(row, finish(limit, at, call, Exit.interrupt())))), { discard: true });
         const key = yield* Effect.orDie(Jwk.importSecret(secret, 'dir'));
         const kept = Duration.format(retention);
+        const HandleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle a result gave, omit to start one; a handle idle for ${kept} ends` })) });
         const findHandle = (known: string) => Effect.flatMap(RcMap.getOption(handles, known), Effect.fromOption);
         const issueHandle = Effect.flatMap(random.uuidV7(), (id) => RcMap.get(handles, id));
         const added = Record.map(HandleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
