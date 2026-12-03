@@ -2232,6 +2232,9 @@ importers:
       '@material-symbols/svg-400':
         specifier: 'catalog:'
         version: 0.49.0
+      '@rasm/web-overlay':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/overlay
       effect:
         specifier: 'catalog:'
         version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)

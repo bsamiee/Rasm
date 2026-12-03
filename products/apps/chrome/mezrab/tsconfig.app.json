@@ -10,5 +10,10 @@
         "sync": {
             "ignoredDependencies": ["@rasm/vite"]
         }
-    }
+    },
+    "references": [
+        {
+            "path": "../../../../libs/typescript/web/overlay"
+        }
+    ]
 }

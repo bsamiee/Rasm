@@ -5,11 +5,13 @@
     "type": "module",
     "imports": {
         "#/*": "./*.ts",
+        "#/*?injection": "./*.ts",
         "#/*.css": "./*.css",
         "#/*.json": "./*.json"
     },
     "dependencies": {
         "@material-symbols/svg-400": "catalog:",
+        "@rasm/web-overlay": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {
