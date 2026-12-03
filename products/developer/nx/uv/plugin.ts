@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, escapeGlob, type ProjectConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
+import { above, anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Order, type Record, Schema, String, Struct } from 'effect';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -52,14 +52,7 @@ const createNodes: CreateNodes = [
         const held = patterns.filter((_, index) => Array.isReadonlyArrayNonEmpty(listed[index] ?? []));
         const [roots, anchor] = [new Set(members.map(({ root }) => root)), anchored(context.workspaceRoot)];
         const owners = members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root'));
-        const pruning = Array.isReadonlyArrayNonEmpty(owners)
-            ? Option.some(
-                  Array.min(
-                      owners,
-                      Order.mapInput(Order.Number, (root: string) => (root === '.' ? 0 : root.split('/').length)),
-                  ),
-              )
-            : Option.none();
+        const pruning = Option.map(Option.liftPredicate(owners, Array.isReadonlyArrayNonEmpty), Array.min(Order.mapInput(Order.Number, (root: string) => above(root).length)));
         const stated = yield* Effect.forEach(members, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
         const supplied = yield* Effect.filter(
             members.filter(({ listed: uv }) => !uv),
