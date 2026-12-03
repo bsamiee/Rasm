@@ -2697,7 +2697,6 @@ dependencies = [
 name = "derang"
 version = "0.1.0"
 dependencies = [
- "backon",
  "bytes",
  "camino",
  "clap",
@@ -2720,6 +2719,7 @@ dependencies = [
  "rasm-mcp",
  "rasm-process",
  "rasm-telemetry",
+ "reqwest",
  "rmcp",
  "schemars 1.2.3",
  "serde",

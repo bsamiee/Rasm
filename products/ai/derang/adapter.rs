@@ -1,6 +1,6 @@
 use core::future::ready;
 use core::iter;
-use core::net::{Ipv4Addr, SocketAddr};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::pin::pin;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,22 +10,22 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::{env, io};
 
-use backon::{ConstantBuilder, Retryable as _};
 use camino::{Utf8Path, Utf8PathBuf};
 use dap_types::ExceptionBreakpointsFilter;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use memchr::memmem;
-use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
+use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpSocketInfo, TcpState};
 use nix::sys::signal::{self, Signal};
 use nix::unistd;
 #[cfg(target_os = "macos")]
 use objc2_app_kit::NSWorkspace;
 #[cfg(target_os = "macos")]
 use objc2_foundation::{NSBundle, ns_string};
-use object::FileKind;
+use object::{BinaryFormat, FileKind, NameOrOrdinal, Object as _, ReadCache};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use process_wrap::tokio::KillOnDrop;
+use reqwest::{Client, Url, redirect};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::de::value::{self, MapDeserializer};
@@ -33,13 +33,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 use tokio::io::AsyncReadExt as _;
-use tokio::net::{TcpStream, UnixListener};
+use tokio::net::UnixListener;
 use tokio::process::Command;
 use tokio::time;
 
 use crate::session::Place;
 use crate::tools::{Attached, Launch, Launched, Opened, Start};
-use crate::{DerangError, Fault, Retry};
+use crate::{Activation, DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -88,6 +88,7 @@ pub(crate) enum Step {
     Mise,
     Sync,
     Python,
+    Debugpy,
     Xcode,
     Rustc,
     Sysroot,
@@ -108,6 +109,14 @@ pub(crate) enum Unreachable {
     Disabled,
     #[display("its debugpy.listen port held at no socket it or its adapter owns")]
     Unserved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+pub(crate) enum NodeActivation {
+    #[display("SIGUSR1 activation disabled")]
+    Disabled,
+    #[display("its executable is not a recognized Node runtime")]
+    Executable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -181,11 +190,13 @@ struct Environ {
     #[serde(rename = "DOTNET_DefaultDiagnosticPortSuspend")]
     suspend: Suspend,
     #[serde(rename = "PYTHON_DISABLE_REMOTE_DEBUG")]
-    unremote: Option<String>,
+    unremote: String,
+    #[serde(rename = "NODE_OPTIONS")]
+    node_options: String,
 }
 
 impl Default for Environ {
-    fn default() -> Self { Self { temporary: Utf8PathBuf::from("/tmp/"), suspend: Suspend::Free, unremote: None } }
+    fn default() -> Self { Self { temporary: Utf8PathBuf::from("/tmp/"), suspend: Suspend::Free, unremote: String::new(), node_options: String::new() } }
 }
 
 #[derive(Debug, Deserialize)]
@@ -200,6 +211,17 @@ enum Injected {
     Listening(u16),
     Listened,
     Refused(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum InspectorTarget {
+    Node {
+        #[serde(rename = "webSocketDebuggerUrl")]
+        websocket: Option<Url>,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Deserialize)]
@@ -275,6 +297,7 @@ impl Step {
             Self::Mise => ("mise", &["env", "--json"]),
             Self::Sync => ("uv", &["sync", "--script"]),
             Self::Python => ("uv", &["python", "find"]),
+            Self::Debugpy => ("python3", &["-c", "import importlib.util, json; print(json.dumps(importlib.util.find_spec('debugpy') is not None))"]),
             Self::Xcode => ("xcrun", &["--find", "lldb-dap"]),
             Self::Rustc => ("rustc", &["-vV"]),
             Self::Sysroot => ("rustc", &["--print", "sysroot"]),
@@ -322,8 +345,15 @@ impl Environment {
     }
 
     fn find(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
-        let found = which::which_in(name, Some(&self.path), &self.folder).map_err(|source| Fault::Missing { name, folder: self.folder.clone(), source: Some(source) })?;
-        Ok(Utf8PathBuf::try_from(found)?)
+        self.executable(name)?.ok_or_else(|| Fault::Missing { name, folder: self.folder.clone(), source: Some(which::Error::CannotFindBinaryPath) }.into())
+    }
+
+    fn executable(&self, name: &'static str) -> Result<Option<Utf8PathBuf>, DerangError> {
+        match which::which_in(name, Some(&self.path), &self.folder) {
+            Ok(found) => Ok(Some(Utf8PathBuf::try_from(found)?)),
+            Err(which::Error::CannotFindBinaryPath) => Ok(None),
+            Err(source) => Err(Fault::Missing { name, folder: self.folder.clone(), source: Some(source) }.into()),
+        }
     }
 
     fn find_file(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
@@ -340,6 +370,7 @@ impl Environment {
 
     async fn adapter(&mut self, language: Language, address: Option<SocketAddr>, interpreter: Option<Utf8PathBuf>) -> Result<(Reach, Value), DerangError> {
         let piped = |program| Reach::Pipes { program, arguments: Vec::new() };
+        let mut debuggee_python = None;
         let reach = match (language, address) {
             (Language::Javascript, _) => Reach::Announced { program: self.find("node")?, arguments: vec![self.find_file("dapDebugServer.js")?.into_string(), "0".to_owned(), LOOPBACK.to_owned()] },
             (Language::Extendscript, _) => {
@@ -362,7 +393,15 @@ impl Environment {
                     Some(interpreter) => interpreter,
                     None => self.run(Step::Python, &[]).await?.into(),
                 };
-                Reach::Pipes { program, arguments: vec!["-m".to_owned(), "debugpy.adapter".to_owned()] }
+                let alternative = self.executable("debugpy-adapter")?.filter(|adapter| adapter.parent() != program.parent());
+                if let Some(adapter) = alternative
+                    && !Step::Debugpy.decoded::<bool>(&self.folder, &Step::Debugpy.run(Some(&program), &self.folder, &self.variables, &[]).await?)?
+                {
+                    debuggee_python = Some(program);
+                    piped(adapter)
+                } else {
+                    Reach::Pipes { program, arguments: vec!["-m".to_owned(), "debugpy.adapter".to_owned()] }
+                }
             }
             (Language::Dotnet, None) => piped(self.find("dncdbg")?),
             (Language::Cpp, None) => piped(self.find("lldb-dap")?),
@@ -378,6 +417,7 @@ impl Environment {
                 let sources = Utf8Path::new(&sysroot?).join("lib/rustlib/src/rust");
                 json!({ "sourceLanguages": ["rust"], "relativePathBase": self.root, "sourceMap": hash.map(|hash| json!({ hash: sources })) })
             }
+            Language::Python if let Some(python) = debuggee_python => json!({ "python": [python] }),
             Language::Python | Language::Dotnet | Language::Extendscript => json!({}),
         };
         Ok((reach, merged(json!({ "type": language.profile().kind }), [specific])))
@@ -488,7 +528,7 @@ impl Target {
     }
 
     fn pipe(&self) -> Result<&Utf8Path, DerangError> {
-        let Environ { temporary, suspend, unremote: _ } = &self.environ;
+        let Environ { temporary, suspend, unremote: _, node_options: _ } = &self.environ;
         let prefix = format!("clr-debug-pipe-{}-", self.pid);
         let piped = fs_err::read_dir(temporary)?.map_ok(|entry| entry.file_name()).process_results(|mut names| names.any(|name| name.as_encoded_bytes().starts_with(prefix.as_bytes())))?;
         (piped || *suspend == Suspend::Held).then_some(temporary.as_path()).ok_or_else(|| Fault::Pipe { pid: self.pid, folder: temporary.clone() }.into())
@@ -505,7 +545,7 @@ impl Target {
         let Probed { version: (major, minor), site: _ } = probe(python).await?;
         let flagged =
             self.arguments.iter().tuple_windows().any(|(option, value)| option == "-X" && value == "disable-remote-debug") || self.arguments.iter().any(|option| option == "-Xdisable-remote-debug");
-        let disabled = flagged || self.environ.unremote.as_deref().is_some_and(|stated| !stated.is_empty());
+        let disabled = flagged || !self.environ.unremote.is_empty();
         match ((major, minor) < (3, 14), disabled) {
             (true, _) => return Err(refused(python, Unreachable::Older(major, minor))),
             (false, true) => return Err(refused(python, Unreachable::Disabled)),
@@ -525,7 +565,7 @@ impl Target {
             let mut text = String::new();
             stream.read_to_string(&mut text).await.map(|_| text)
         };
-        let text = time::timeout(INJECTED, answered).await.map_err(|source| Retry::Injection { pid: self.pid, limit: INJECTED, source })??;
+        let text = time::timeout(INJECTED, answered).await.map_err(|source| Retry::Activation { runtime: Activation::Python, pid: self.pid, limit: INJECTED, source })??;
         match Step::Remote.decoded(&folder, &text)? {
             Injected::Listening(port) => Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port))),
             Injected::Listened => self.served(true)?.ok_or_else(|| refused(python, Unreachable::Unserved)),
@@ -534,14 +574,7 @@ impl Target {
     }
 
     fn served(&self, own: bool) -> Result<Option<SocketAddr>, DerangError> {
-        let listed = netstat2::iterate_sockets_info(AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6, ProtocolFlags::TCP)?;
-        let read = listed.filter_map(|socket| socket.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "socket closed while read")).ok());
-        let held = read
-            .flat_map(|socket| match socket.protocol_socket_info {
-                ProtocolSocketInfo::Tcp(tcp) => socket.associated_pids.into_iter().map(|pid| (pid, tcp.clone())).collect_vec(),
-                ProtocolSocketInfo::Udp(_) => Vec::new(),
-            })
-            .collect_vec();
+        let held = tcp_sockets()?.flat_map(|(pids, tcp)| pids.into_iter().map(move |pid| (pid, tcp.clone()))).collect_vec();
         let peers = held.iter().filter(|(pid, tcp)| *pid == self.pid && tcp.state == TcpState::Established && tcp.remote_addr.is_loopback()).map(|(_, tcp)| tcp.remote_port).collect::<BTreeSet<_>>();
         let adapters = held.iter().filter(|(_, tcp)| tcp.state == TcpState::Listen && peers.contains(&tcp.local_port)).map(|(pid, _)| Pid::from_u32(*pid)).collect_vec();
         let system = processes(ProcessesToUpdate::Some(&adapters), ProcessRefreshKind::nothing().with_exe(UpdateKind::Always))?;
@@ -551,15 +584,87 @@ impl Target {
         Ok(client.map(|(_, tcp)| SocketAddr::new(tcp.local_addr, tcp.local_port)))
     }
 
-    async fn inspector(&self) -> Result<SocketAddr, DerangError> {
+    async fn inspector(&self) -> Result<Url, DerangError> {
         const OPENED: Duration = Duration::from_secs(5);
-        const POLL: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(100)).without_max_times();
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 9229));
-        let signalled = signal::kill(unistd::Pid::from_raw(self.pid.cast_signed()), Signal::SIGUSR1);
-        signalled.map_err(|source| Fault::Signal { signal: Signal::SIGUSR1, pid: self.pid, source })?;
-        let accepted = time::timeout(OPENED, (|| TcpStream::connect(address)).retry(POLL).when(|error| error.kind() == io::ErrorKind::ConnectionRefused)).await;
-        accepted.map_err(|source| Retry::Inspector { address, limit: OPENED, source })?.map_err(|source| Fault::Connect { address, source })?;
-        Ok(address)
+        let client = Client::builder().no_proxy().redirect(redirect::Policy::none()).timeout(Duration::from_millis(250)).build().map_err(io::Error::other)?;
+        let existing = self.listeners()?;
+        if let Some(websocket) = Self::inspection(&client, existing.iter().copied()).await {
+            return Ok(websocket);
+        }
+        self.activate_inspector()?;
+        time::timeout(OPENED, self.opened_inspector(&client, &existing)).await.map_err(|source| Retry::Activation { runtime: Activation::Node, pid: self.pid, limit: OPENED, source })?
+    }
+
+    async fn opened_inspector(&self, client: &Client, existing: &BTreeSet<SocketAddr>) -> Result<Url, DerangError> {
+        let mut probes = time::interval(Duration::from_millis(100));
+        loop {
+            probes.tick().await;
+            let opened = self.listeners()?;
+            if let Some(websocket) = Self::inspection(client, opened.difference(existing).copied()).await {
+                return Ok(websocket);
+            }
+        }
+    }
+
+    fn activate_inspector(&self) -> Result<(), DerangError> {
+        let disabled = |argument: &OsStr| matches!(argument.to_str(), Some("--disable-sigusr1" | "--disable_sigusr1"));
+        let options = self.environ.node_options.split_ascii_whitespace().map(|option| OsStr::new(option.trim_matches('"')));
+        let refusal = |cause| Fault::NodeActivation { pid: self.pid, cause };
+        if self.arguments.iter().map(OsString::as_os_str).chain(options).any(disabled) {
+            return Err(refusal(NodeActivation::Disabled).into());
+        }
+        let executable = self.executable.as_deref().ok_or_else(|| refusal(NodeActivation::Executable))?;
+        let cache = ReadCache::new(fs_err::File::open(executable)?.into_file());
+        let unreadable = |source| Fault::Object { program: executable.to_owned(), source };
+        let binary = object::File::parse(&cache).map_err(unreadable)?;
+        let start: &[u8] = match binary.format() {
+            BinaryFormat::MachO => b"__ZN4node5StartEiPPc",
+            _ => b"_ZN4node5StartEiPPc",
+        };
+        let exported = binary.exports().and_then(|exports| exports.process_results(|mut symbols| symbols.any(|symbol| symbol.name() == NameOrOrdinal::Name(start)))).map_err(unreadable)?;
+        let node = exported || binary.imports().and_then(|imports| imports.process_results(|mut symbols| symbols.any(|symbol| symbol.name() == NameOrOrdinal::Name(start)))).map_err(unreadable)?;
+        if !node {
+            return Err(refusal(NodeActivation::Executable).into());
+        }
+        signal::kill(unistd::Pid::from_raw(self.pid.cast_signed()), Signal::SIGUSR1).map_err(|source| Fault::Signal { signal: Signal::SIGUSR1, pid: self.pid, source }.into())
+    }
+
+    fn listeners(&self) -> Result<BTreeSet<SocketAddr>, DerangError> {
+        let local = |tcp: TcpSocketInfo| {
+            let address = match tcp.local_addr {
+                IpAddr::V4(address) if address.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+                IpAddr::V6(address) if address.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+                address => address,
+            };
+            (tcp.state == TcpState::Listen && address.is_loopback()).then(|| SocketAddr::new(address, tcp.local_port))
+        };
+        let (owned, foreign): (BTreeSet<_>, BTreeSet<_>) = tcp_sockets()?
+            .filter_map(|(pids, tcp)| Some((local(tcp)?, pids.as_slice() == [self.pid])))
+            .partition_map(|(address, owned)| if owned { Either::Left(address) } else { Either::Right(address) });
+        Ok(&owned - &foreign)
+    }
+
+    async fn inspection(client: &Client, addresses: impl Iterator<Item = SocketAddr>) -> Option<Url> {
+        let discover = async |address: SocketAddr| -> Result<Option<Url>, reqwest::Error> {
+            let response = client.get(format!("http://{address}/json/list")).send().await?.error_for_status()?;
+            let endpoint = response.url().clone();
+            let targets = response.json::<Vec<InspectorTarget>>().await?;
+            Ok(targets.into_iter().find_map(|target| match target {
+                InspectorTarget::Node { websocket } =>
+                    websocket.filter(|found| found.scheme() == "ws" && found.host() == endpoint.host() && found.port_or_known_default() == endpoint.port_or_known_default()),
+                InspectorTarget::Other => None,
+            }))
+        };
+        let found = stream::iter(addresses).map(discover).buffer_unordered(8).filter_map(|answer| {
+            ready(match answer {
+                Ok(target) => target,
+                Err(error) => {
+                    tracing::trace!({ EXCEPTION_MESSAGE } = %Report::new(error), "listener did not return a Node inspector");
+                    None
+                }
+            })
+        });
+        pin!(found).next().await
     }
 }
 
@@ -574,7 +679,7 @@ impl Adapter {
         if let Some(program) = program.filter(|_| start.language.profile().has(Feature::Built)) {
             environment.verified(program, args, sources).await?;
         }
-        let debugpy = json!({ "console": "internalConsole", "redirectOutput": true, "justMyCode": true, "subProcess": children });
+        let debugpy = json!({ "console": "internalConsole", "justMyCode": true, "subProcess": children });
         let (specific, interpreter) = match (start.language, target) {
             (Language::Javascript, Launched::Url(url)) => (json!({ "type": "pwa-chrome", "url": url, "webRoot": environment.folder }), None),
             (Language::Javascript, Launched::Program(_)) =>
@@ -612,11 +717,12 @@ impl Adapter {
         };
         let mut environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
         let inspected = |address: SocketAddr| json!({ "continueOnAttach": !start.stop_on_entry, "address": address.ip().to_string(), "port": address.port() });
+        let websocket = |address: &str| json!({ "continueOnAttach": !start.stop_on_entry, "websocketAddress": address });
         let connected = |address: SocketAddr| json!({ "connect": { "host": address.ip().to_string(), "port": address.port() }, "justMyCode": false });
         let (address, specific) = match (start.language, &target) {
-            (Language::Javascript, Attached::Pid(process)) => (None, inspected(process.inspector().await?)),
+            (Language::Javascript, Attached::Pid(process)) => (None, websocket(process.inspector().await?.as_str())),
             (Language::Javascript, Attached::Address(address)) => (None, inspected(*address)),
-            (Language::Javascript, Attached::Websocket(websocket)) => (None, json!({ "continueOnAttach": !start.stop_on_entry, "websocketAddress": websocket })),
+            (Language::Javascript, Attached::Websocket(address)) => (None, websocket(address)),
             (Language::Python, Attached::Pid(process)) => {
                 let address = process.debugpy(&environment).await?;
                 (Some(address), connected(address))
@@ -669,6 +775,15 @@ fn processes(pids: ProcessesToUpdate<'_>, refresh: ProcessRefreshKind) -> Result
     let mut system = System::new()?;
     system.refresh_processes_specifics(pids, true, refresh);
     Ok(system)
+}
+
+fn tcp_sockets() -> Result<impl Iterator<Item = (Vec<u32>, TcpSocketInfo)>, DerangError> {
+    let listed = netstat2::iterate_sockets_info(AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6, ProtocolFlags::TCP)?;
+    let read = listed.filter_map(|socket| socket.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "socket closed while read")).ok());
+    Ok(read.filter_map(|socket| match socket.protocol_socket_info {
+        ProtocolSocketInfo::Tcp(tcp) => Some((socket.associated_pids, tcp)),
+        ProtocolSocketInfo::Udp(_) => None,
+    }))
 }
 
 fn merged<const N: usize>(document: Value, patches: [Value; N]) -> Value {

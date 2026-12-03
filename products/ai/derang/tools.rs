@@ -46,8 +46,8 @@ const SESSION: &str = concat!(
     "then answer its first stop, its exit, or that it runs; breakpoints given here bind before the program runs",
 );
 const BREAKPOINTS: &str = concat!(
-    "Add, remove, or replace line breakpoints (by line, or by the text of the line), function breakpoints, and exception filters, and answer each with its state (bound, pending, failed) ",
-    "and its stops; conditions, hit counts, and logpoints the adapter does not declare are refused",
+    "List or edit line and function breakpoints and exception filters. A call with no edits lists breakpoint states and stop counts. ",
+    "Line breakpoints take a file and line number or statement. Conditions, hit counts, and logpoints require adapter support",
 );
 const RESUME: &str =
     "Continue, step, run until a line, or pause, then answer the next stop or the exit; wait answers the stop held or waits for one, and a wait that ends first answers the program running";
@@ -58,24 +58,27 @@ const EVALUATE: &str = "Evaluate an expression in a frame, run a debugger consol
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub(crate) enum At {
+pub(crate) enum Spec {
     Statement {
+        #[serde(flatten)]
+        options: BreakpointOptions,
         #[schemars(description = "Text of the line to stop on, or a distinctive part of it, matched against the file as it is now")]
         statement: String,
         #[schemars(description = "Occurrence of statement nearest this line wins when the text occurs more than once")]
         near: Option<u32>,
     },
     Line {
+        #[serde(flatten)]
+        options: BreakpointOptions,
         line: u32,
     },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct Spec {
+pub(crate) struct BreakpointOptions {
     #[schemars(description = "Absolute source path, or for Python a source name in angle brackets (<string>, a text block name), which takes line alone")]
     pub(crate) file: String,
-    #[serde(flatten)]
-    pub(crate) at: At,
+    #[schemars(description = "Stop only when this expression is true")]
     pub(crate) condition: Option<String>,
     #[schemars(description = "Stop on this hit count, in the adapter's syntax (\"3\", \">=5\")")]
     pub(crate) hit: Option<String>,
@@ -360,7 +363,7 @@ impl Derang {
             Lifecycle::Restart { session: asked } => {
                 let (key, session) = state.borrow().session(asked)?;
                 let kept = session.debuggee().registry.reset();
-                session.release(true).await;
+                session.release(false).await;
                 self.started(&state, session.started.clone(), Some((key, kept)), &progress, &context).await
             }
             Lifecycle::Detach { session: asked, terminate } => {

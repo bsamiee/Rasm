@@ -29,9 +29,19 @@ use tokio::time::error::Elapsed;
 use tokio_util::task::TaskTracker;
 use tracing_subscriber::layer::Identity;
 
-use crate::adapter::{CODE, Language, Step, Unreachable};
+use crate::adapter::{CODE, Language, NodeActivation, Step, Unreachable};
 use crate::session::{Capability, Stranded};
 use crate::tools::{Action, Derang, Lifecycle, Of, Read, Resume};
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, derive_more::Display)]
+enum Activation {
+    #[display("Python remote execution")]
+    Python,
+    #[display("Node inspector")]
+    Node,
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -102,10 +112,8 @@ enum Retry {
     Unsupported { language: Language, target: &'static str },
     #[error("adapter session unconfigured after {} s", limit.as_secs())]
     Handshake { limit: Duration, source: Elapsed },
-    #[error("process {pid} ran no Python in {} s, blocked in a call", limit.as_secs())]
-    Injection { pid: u32, limit: Duration, source: Elapsed },
-    #[error("inspector at {address} closed after {} s", limit.as_secs())]
-    Inspector { address: SocketAddr, limit: Duration, source: Elapsed },
+    #[error("{runtime} of process {pid} did not answer in {} s", limit.as_secs())]
+    Activation { runtime: Activation, pid: u32, limit: Duration, source: Elapsed },
     #[error("call cancelled")]
     Cancelled,
 }
@@ -152,6 +160,8 @@ enum Fault {
     Injected { pid: u32, refusal: String },
     #[error("{address} unreachable")]
     Connect { address: SocketAddr, source: io::Error },
+    #[error("Node inspector of process {pid}: {cause}. Use address or websocket for an existing inspector")]
+    NodeActivation { pid: u32, cause: NodeActivation },
     #[error("adapter {program} unstarted")]
     Adapter { program: Utf8PathBuf, source: io::Error },
     #[error("child session names no address")]

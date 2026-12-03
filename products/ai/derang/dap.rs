@@ -155,6 +155,8 @@ impl Connection {
         (Self(link), received.boxed())
     }
 
+    pub(crate) fn is_closed(&self) -> bool { self.0.lock().outgoing.as_ref().map_or(true, mpsc::UnboundedSender::is_closed) }
+
     pub(crate) fn declare(&self, capabilities: &Capabilities) { self.0.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
 
     pub(crate) fn request<R>(&self, arguments: R::Arguments) -> impl Future<Output = Result<R::Response, DerangError>> + Send

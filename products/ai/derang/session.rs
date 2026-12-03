@@ -14,16 +14,16 @@ use camino::{Utf8Path, Utf8PathBuf};
 use dap_types::messages::{Events, OtherEvent, Request as Asked};
 use dap_types::requests::{self, Request as _};
 use dap_types::{
-    AttachRequestArguments, Breakpoint, BreakpointReason, Capabilities, ConfigurationDoneArguments, ContinueArguments, DisconnectArguments, EvaluateArguments, EvaluateArgumentsContext,
-    ExceptionInfoArguments, FunctionBreakpoint, InitializeRequestArguments, InitializeRequestArgumentsPathFormat, InvalidatedAreas, LaunchRequestArguments, Module, ModuleEventReason,
-    ModulesArguments, NextArguments, OutputEventCategory, PauseArguments, Scope, ScopePresentationHint, ScopesArguments, SetBreakpointsArguments, SetExceptionBreakpointsArguments,
+    AttachRequestArguments, Breakpoint, BreakpointEvent, BreakpointEventReason, BreakpointReason, Capabilities, ConfigurationDoneArguments, ContinueArguments, DisconnectArguments, EvaluateArguments,
+    EvaluateArgumentsContext, ExceptionInfoArguments, FunctionBreakpoint, InitializeRequestArguments, InitializeRequestArgumentsPathFormat, InvalidatedAreas, LaunchRequestArguments, Module,
+    ModuleEventReason, ModulesArguments, NextArguments, OutputEventCategory, PauseArguments, Scope, ScopePresentationHint, ScopesArguments, SetBreakpointsArguments, SetExceptionBreakpointsArguments,
     SetExpressionArguments, SetFunctionBreakpointsArguments, SetVariableArguments, Source, SourceBreakpoint, SourcePresentationHint, StackFrame, StackFramePresentationHint, StackTraceArguments,
     StartDebuggingRequestArguments, StartDebuggingRequestArgumentsRequest, StepInArguments, StepOutArguments, StoppedEvent, StoppedEventReason, ThreadsArgument, Variable, VariablesArguments,
 };
 use futures::future::OptionFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
@@ -34,7 +34,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::net::{TcpStream, lookup_host};
 use tokio::process::{ChildStdin, ChildStdout, Command};
-use tokio::sync::{OnceCell, watch};
+use tokio::sync::{Mutex as AsyncMutex, OnceCell, watch};
 use tokio::time;
 use tokio_stream::wrappers::{IntervalStream, LinesStream};
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -42,7 +42,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::adapter::{Adapter, Feature, GRACE, LOOPBACK, Language, Liveness, Reach, Target};
 use crate::dap::{Connection, Received};
-use crate::tools::{Action, At, Attached, Context, Derang, Edit, Evaluate, Form, FunctionSpec, Of, Opened, Read, Resume, Spec, Start, followed};
+use crate::tools::{Action, Attached, BreakpointOptions, Context, Derang, Edit, Evaluate, Form, FunctionSpec, Of, Opened, Read, Resume, Spec, Start, followed};
 use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -117,7 +117,7 @@ enum Anchor {
     Function(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, derive_more::Display)]
+#[derive(Debug, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 enum Binding {
     Pending,
@@ -134,16 +134,29 @@ struct Placed {
     condition: Option<String> = None,
     hit: Option<String> = None,
     log: Option<String> = None,
-    binding: Binding = Binding::Pending,
-    message: Option<String> = None,
     stops: u64 = 0,
-    ids: BTreeSet<u64> = BTreeSet::new(),
+    bindings: BTreeMap<usize, Breakpoint> = BTreeMap::new(),
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Registry {
     placed: Vec<Placed>,
     exceptions: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BreakpointChanges<'places> {
+    places: &'places [Place],
+    functions: bool = false,
+    exceptions: bool = false,
+}
+
+#[derive(Debug)]
+pub(crate) struct TemporaryBreakpoint {
+    program: usize,
+    place: Place,
+    line: u32,
+    previous: Option<Placed>,
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +205,7 @@ struct Program {
     capabilities: Capabilities,
     initialized: bool = false,
     origins: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new(),
+    edits: Arc<AsyncMutex<()>>,
 }
 
 #[derive(Debug)]
@@ -274,23 +288,27 @@ impl Place {
 }
 
 impl Placed {
-    fn of(language: Language, Spec { file: given, at, condition, hit, log }: &Spec) -> Result<Self, DerangError> {
+    fn of(language: Language, spec: &Spec) -> Result<Self, DerangError> {
+        let BreakpointOptions { file: given, condition, hit, log } = match spec {
+            Spec::Statement { options, statement: _, near: _ } | Spec::Line { options, line: _ } => options,
+        };
         let place = Place::of(language, given)?;
-        let line = match (&place, at) {
-            (Place::File(_) | Place::Named(_), At::Line { line }) => *line,
-            (Place::File(file), At::Statement { statement, near }) => {
+        let line = match (&place, spec) {
+            (Place::File(_) | Place::Named(_), Spec::Line { options: _, line }) => *line,
+            (Place::File(file), Spec::Statement { options: _, statement, near }) => {
                 let source = fs_err::read_to_string(file)?;
                 let wanted = statement.trim();
-                let numbered = iter::zip(1_u32.., source.lines().map(str::trim)).collect_vec();
-                let exact = numbered.iter().filter(|(_, line)| *line == wanted).map(|(number, _)| *number).collect_vec();
-                let found = if exact.is_empty() { numbered.iter().filter(|(_, line)| line.contains(wanted)).map(|(number, _)| *number).collect_vec() } else { exact };
+                let (exact, partial): (Vec<_>, Vec<_>) = iter::zip(1_u32.., source.lines().map(str::trim))
+                    .filter(|(_, line)| line.contains(wanted))
+                    .partition_map(|(number, line)| if line == wanted { Either::Left(number) } else { Either::Right(number) });
+                let found = if exact.is_empty() { partial } else { exact };
                 match (found.as_slice(), near) {
                     ([only], _) => *only,
                     ([first, _, ..], Some(near)) => found.iter().copied().min_by_key(|line| line.abs_diff(*near)).unwrap_or(*first),
                     ([], _) | ([_, _, ..], None) => return Err(Retry::Statement { statement: wanted.to_owned(), file: file.clone(), lines: found }.into()),
                 }
             }
-            (Place::Named(name), At::Statement { statement: _, near: _ }) => return Err(Retry::Named { name: name.clone() }.into()),
+            (Place::Named(name), Spec::Statement { options: _, statement: _, near: _ }) => return Err(Retry::Named { name: name.clone() }.into()),
         };
         Ok(Self { anchor: Anchor::Line(place, line), condition: condition.clone(), hit: hit.clone(), log: log.clone(), .. })
     }
@@ -307,30 +325,43 @@ impl Placed {
         iter::zip(wanted, [Capability::FunctionBreakpoints, Capability::Conditions, Capability::HitCounts, Capability::Logpoints]).filter_map(|(wanted, capability)| wanted.then_some(capability))
     }
 
-    fn bind(&mut self, answer: Breakpoint) {
-        self.ids.extend(answer.id);
-        let line = self.line().map(|(_, line)| u64::from(line));
-        self.binding = match (answer.verified, answer.reason, &self.binding) {
-            (false, _, Binding::Bound { moved: _ }) => return,
-            (true, _, Binding::Pending | Binding::Bound { moved: _ } | Binding::Failed) => Binding::Bound { moved: answer.line.filter(|bound| line.is_some_and(|line| *bound != line)) },
-            (false, Some(BreakpointReason::Failed), Binding::Pending | Binding::Failed) => Binding::Failed,
-            (false, Some(BreakpointReason::Pending) | None, held @ (Binding::Pending | Binding::Failed)) => held.clone(),
-        };
-        self.message = answer.message.or_else(|| self.message.take());
+    fn binding(&self) -> (Binding, Option<&str>) {
+        let best = self.bindings.values().max_by_key(|answer| (answer.verified, answer.reason != Some(BreakpointReason::Failed)));
+        match best {
+            Some(answer) if answer.verified => {
+                let moved = answer.line.filter(|bound| self.line().is_some_and(|(_, line)| u64::from(line) != *bound));
+                (Binding::Bound { moved }, answer.message.as_deref())
+            }
+            Some(answer) if answer.reason == Some(BreakpointReason::Failed) => (Binding::Failed, answer.message.as_deref()),
+            Some(answer) => (Binding::Pending, answer.message.as_deref()),
+            None => (Binding::Pending, None),
+        }
     }
 
-    fn stopped(self) -> Self {
-        let binding = match self.binding {
-            Binding::Bound { moved } => Binding::Bound { moved },
-            Binding::Pending | Binding::Failed => Binding::Bound { moved: None },
-        };
-        Self { binding, stops: self.stops.saturating_add(1), ..self }
+    fn stopped(&mut self, index: usize, hit: &[i64]) {
+        if let Some(answer) = self.bindings.get_mut(&index)
+            && answer.id.and_then(|id| i64::try_from(id).ok()).is_some_and(|id| hit.contains(&id))
+        {
+            answer.verified = true;
+            self.stops = self.stops.saturating_add(1);
+        }
+    }
+
+    fn changed(&mut self, index: usize, event: &BreakpointEvent) {
+        let Some(id) = event.breakpoint.id else { return };
+        if self.bindings.get(&index).is_some_and(|answer| answer.id == Some(id)) {
+            match event.reason {
+                BreakpointEventReason::Removed => drop(self.bindings.remove(&index)),
+                _ => drop(self.bindings.insert(index, event.breakpoint.clone())),
+            }
+        }
     }
 
     fn row(&self, label: &str) -> Row {
         let conditions = [self.condition.as_ref().map(|held| format!("if {held}")), self.hit.as_ref().map(|held| format!("hit {held}")), self.log.as_ref().map(|held| format!("log {held}"))];
-        let facts = iter::chain((self.stops > 0).then(|| format!("stopped {} times", self.stops)), self.message.clone()).chain(conditions.into_iter().flatten());
-        Row::new([self.line().map_or("function", |_| label).to_owned(), self.anchor.to_string()]).value(&self.binding).facts(facts)
+        let (binding, message) = self.binding();
+        let facts = iter::chain((self.stops > 0).then(|| format!("stopped {} times", self.stops)), message.map(str::to_owned)).chain(conditions.into_iter().flatten());
+        Row::new([self.line().map_or("function", |_| label).to_owned(), self.anchor.to_string()]).value(binding).facts(facts)
     }
 }
 
@@ -345,18 +376,43 @@ impl Registry {
     }
 
     #[must_use]
-    pub(crate) fn reset(self) -> Self { Self { placed: self.placed.into_iter().map(|placed| Placed { binding: Binding::Pending, ids: BTreeSet::new(), ..placed }).collect(), ..self } }
+    pub(crate) fn reset(mut self) -> Self {
+        self.placed.iter_mut().for_each(|placed| placed.bindings.clear());
+        self
+    }
 
     #[must_use]
-    fn edited(self, clear: bool, removed: &[Anchor], added: Vec<Placed>, functions: Option<Vec<Placed>>, exceptions: Option<Vec<String>>) -> Self {
-        let kept = if clear { Self::default() } else { self };
+    fn edited(mut self, clear: bool, removed: &[Anchor], added: Vec<Placed>, functions: Option<Vec<Placed>>, exceptions: Option<Vec<String>>) -> Self {
         let replacing = functions.is_some();
         let fresh = |placed: &Placed| match &placed.anchor {
-            Anchor::Line(_, _) => !removed.contains(&placed.anchor) && !added.iter().any(|new| new.anchor == placed.anchor),
+            Anchor::Line(_, _) => !clear && !removed.contains(&placed.anchor) && !added.iter().any(|new| new.anchor == placed.anchor),
             Anchor::Function(_) => !replacing,
         };
-        let placed = kept.placed.into_iter().filter(fresh).collect_vec();
-        Self { placed: iter::chain(placed, added).chain(functions.into_iter().flatten()).collect(), exceptions: exceptions.or(kept.exceptions) }
+        self.placed.retain(fresh);
+        self.placed.extend(iter::chain(added, functions.into_iter().flatten()));
+        Self { exceptions: exceptions.or(self.exceptions), ..self }
+    }
+
+    fn bound<'requested>(&mut self, index: usize, requested: impl Iterator<Item = &'requested Placed>, answers: Vec<Breakpoint>) {
+        for (request, answer) in iter::zip(requested, answers) {
+            let matching = self.placed.iter_mut().find(|placed| placed.anchor == request.anchor && placed.condition == request.condition && placed.hit == request.hit && placed.log == request.log);
+            if let Some(placed) = matching {
+                placed.bindings.insert(index, answer);
+            }
+        }
+    }
+
+    fn temporary(&mut self, program: usize, place: Place, line: u32) -> Option<TemporaryBreakpoint> {
+        let anchor = Anchor::Line(place.clone(), line);
+        let previous = match self.placed.iter_mut().find(|item| item.anchor == anchor) {
+            Some(item) if item.condition.is_none() && item.hit.is_none() && item.log.is_none() => return None,
+            Some(item) => Some(core::mem::replace(item, Placed { anchor, .. })),
+            None => {
+                self.placed.push(Placed { anchor, .. });
+                None
+            }
+        };
+        Some(TemporaryBreakpoint { program, place, line, previous })
     }
 
     pub(crate) fn places(&self) -> Vec<Place> { self.placed.iter().filter_map(Placed::line).map(|(place, _)| place.clone()).unique().collect() }
@@ -521,8 +577,8 @@ impl Core {
             }),
             Events::Capabilities(changed) => self.update(index, |program| program.capabilities = program.capabilities.merge(changed.capabilities)),
             Events::Stopped(event) => self.state.send_modify(|held| {
-                let hit = event.hit_breakpoint_ids.iter().flatten().filter_map(|id| u64::try_from(*id).ok()).collect::<BTreeSet<_>>();
-                held.registry.placed = held.registry.placed.drain(..).map(|placed| if hit.iter().any(|id| placed.ids.contains(id)) { placed.stopped() } else { placed }).collect();
+                let hit = event.hit_breakpoint_ids.as_deref().unwrap_or_default();
+                held.registry.placed.iter_mut().for_each(|placed| placed.stopped(index, hit));
                 held.programs.get_mut(index).into_iter().for_each(|program| program.origins.clear());
                 held.stops = held.stops.saturating_add(1);
                 held.phase = Phase::Stopped(Stop { event, program: index, sequence: held.stops });
@@ -541,9 +597,7 @@ impl Core {
                 };
                 self.record(label.as_deref(), matches!(output.category, Some(OutputEventCategory::Stdout | OutputEventCategory::Stderr)), &output.output);
             }
-            Events::Breakpoint(changed) => self.state.send_modify(|held| {
-                held.registry.placed.iter_mut().filter(|placed| changed.breakpoint.id.is_some_and(|id| placed.ids.contains(&id))).for_each(|placed| placed.bind(changed.breakpoint.clone()));
-            }),
+            Events::Breakpoint(changed) => self.state.send_modify(|held| held.registry.placed.iter_mut().for_each(|placed| placed.changed(index, &changed))),
             Events::Module(changed) => self.state.send_modify(|held| {
                 held.modules.retain(|module| module.id != changed.module.id);
                 held.modules.extend((changed.reason != ModuleEventReason::Removed).then_some(changed.module));
@@ -606,7 +660,7 @@ impl Core {
         let mut index = 0;
         self.state.send_modify(|held| {
             index = held.programs.len();
-            held.programs.push(Program { name, connection, capabilities: Capabilities::default(), .. });
+            held.programs.push(Program { name, connection, capabilities: Capabilities::default(), edits: Arc::default(), .. });
         });
         let owner = Arc::clone(self);
         self.tracker.spawn(received.for_each(move |item| {
@@ -644,11 +698,12 @@ impl Core {
     async fn released(&self, terminate: bool) -> Left {
         let before = self.debuggee();
         self.shift(|held| (!held.phase.ended()).then_some(Phase::Detached));
-        let (ends, stopped) = (terminate || matches!(self.started.target, Opened::Launch(_)), before.phase.stopped().and_then(|stop| stop.event.thread_id));
+        let (ends, stopped) = (terminate || matches!(self.started.target, Opened::Launch(_)), before.phase.stopped());
         let (cleared, places) = (Registry { placed: Vec::new(), exceptions: Some(Vec::new()) }, before.registry.places());
-        for program in before.programs.iter().rev().filter(|_| !before.phase.ended()) {
-            settled("clear breakpoints", GRACE, self.apply(slice::from_ref(program), &cleared, &places)).await;
-            if let Some(thread_id) = stopped.filter(|_| !ends) {
+        for (index, program) in before.programs.iter().enumerate().rev().filter(|(_, program)| !before.phase.ended() && !program.connection.is_closed()) {
+            let changes = BreakpointChanges { places: &places, functions: true, exceptions: true };
+            settled("clear breakpoints", GRACE, self.apply(index, changes, Some(&cleared))).await;
+            if let Some(thread_id) = stopped.filter(|stop| !ends && stop.program == index).and_then(|stop| stop.event.thread_id) {
                 settled("continue", GRACE, program.connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None })).await;
             }
             let disconnect = DisconnectArguments { restart: Some(false), terminate_debuggee: Some(ends), suspend_debuggee: Some(false) };
@@ -763,8 +818,8 @@ impl Core {
         let declared = opened.connection.request::<requests::Initialize>(initialize).await?;
         opened.connection.declare(&declared);
         self.update(index, |own| own.capabilities = own.capabilities.merge(declared));
-        let (program, registry) = (self.program(index)?, self.state.borrow().registry.clone());
-        program.needs(registry.placed.iter().flat_map(Placed::needs))?;
+        let program = self.program(index)?;
+        let profile = self.adapter.language.profile();
         let started = match request {
             StartDebuggingRequestArgumentsRequest::Launch => program.connection.request::<requests::Launch>(LaunchRequestArguments { raw: configuration }).boxed(),
             StartDebuggingRequestArgumentsRequest::Attach => program.connection.request::<requests::Attach>(AttachRequestArguments { raw: configuration }).boxed(),
@@ -774,8 +829,13 @@ impl Core {
             let waited = time::timeout(HANDSHAKE, states.wait_for(|held| held.programs.get(index).is_some_and(|own| own.initialized))).await;
             waited.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })?;
             let ready = self.program(index)?;
-            ready.known(registry.exceptions.as_deref().unwrap_or_default())?;
-            self.apply(slice::from_ref(&ready), &registry, &registry.places()).await?;
+            if index > 0 || !profile.has(Feature::Delegated) {
+                let registry = self.state.borrow().registry.clone();
+                ready.needs(registry.placed.iter().flat_map(Placed::needs))?;
+                ready.known(registry.exceptions.as_deref().unwrap_or_default())?;
+                let changes = BreakpointChanges { places: &registry.places(), functions: true, exceptions: true };
+                self.apply(index, changes, None).await?;
+            }
             if ready.capabilities.supports_configuration_done_request.unwrap_or_default() {
                 ready.connection.request::<requests::ConfigurationDone>(ConfigurationDoneArguments {}).await?;
             }
@@ -793,7 +853,6 @@ impl Core {
                 ready
             }
         };
-        let profile = self.adapter.language.profile();
         self.shift(|held| (matches!(held.phase, Phase::Starting) && (index > 0 || !profile.has(Feature::Delegated))).then_some(Phase::Running));
         let attached = profile.has(Feature::Native) && index == 0 && matches!(self.started.target, Opened::Attach(Attached::Pid(_)));
         if attached && self.modules(&ready).await?.iter().any(|module| ["libcoreclr", "libmonosgen"].iter().any(|library| module.name.starts_with(library))) {
@@ -810,56 +869,92 @@ impl Core {
 
     // --- [BREAKPOINTS]
 
-    async fn apply(&self, programs: &[Program], registry: &Registry, places: &[Place]) -> Result<(), DerangError> {
-        let sources = stream::iter(places).then(async |place| match place {
-            Place::File(file) => Ok::<_, DerangError>((place, file.file_name().map(str::to_owned), self.adapter.outward(file).await?)),
-            Place::Named(name) => Ok((place, Some(name.clone()), name.clone())),
-        });
-        let sources = sources.try_collect::<Vec<_>>().await?;
-        let lined = stream::iter(programs.iter().cartesian_product(&sources)).then(async |(program, (place, name, path))| {
+    async fn apply(&self, index: usize, BreakpointChanges { places, functions, exceptions }: BreakpointChanges<'_>, replacing: Option<&Registry>) -> Result<(), DerangError> {
+        if index == 0 && self.adapter.language.profile().has(Feature::Delegated) {
+            return Ok(());
+        }
+        let program = self.program(index)?;
+        let _ordered = program.edits.lock().await;
+        if program.connection.is_closed() {
+            return Ok(());
+        }
+        let registry = replacing.cloned().unwrap_or_else(|| self.state.borrow().registry.clone());
+        for place in places {
+            let (name, path) = match place {
+                Place::File(file) => (file.file_name().map(str::to_owned), self.adapter.outward(file).await?),
+                Place::Named(name) => (Some(name.clone()), name.clone()),
+            };
+            let source_lines = |placed: &Placed| placed.line().filter(|(at, _)| *at == place).map(|(_, line)| line);
             let breakpoints = registry.placed.iter().filter_map(|placed| {
-                let (_, line) = placed.line().filter(|(at, _)| at == place)?;
-                Some(SourceBreakpoint { line: u64::from(line), column: None, condition: placed.condition.clone(), hit_condition: placed.hit.clone(), log_message: placed.log.clone(), mode: None })
+                Some(SourceBreakpoint {
+                    line: u64::from(source_lines(placed)?),
+                    column: None,
+                    condition: placed.condition.clone(),
+                    hit_condition: placed.hit.clone(),
+                    log_message: placed.log.clone(),
+                    mode: None,
+                })
             });
-            let source = Source { name: name.clone(), path: Some(path.clone()), source_reference: None, presentation_hint: None, origin: None, sources: None, adapter_data: None, checksums: None };
+            let source = Source { name, path: Some(path), source_reference: None, presentation_hint: None, origin: None, sources: None, adapter_data: None, checksums: None };
             let asked = SetBreakpointsArguments { source, breakpoints: Some(breakpoints.collect()), lines: None, source_modified: Some(false) };
             let answers = program.connection.request::<requests::SetBreakpoints>(asked).await?.breakpoints;
-            self.bound(answers, |held| held.line().is_some_and(|(at, _)| at == *place));
-            Ok::<_, DerangError>(())
-        });
-        lined.try_collect::<()>().await?;
-        let functional = stream::iter(programs.iter().filter(|program| program.can(Capability::FunctionBreakpoints))).then(async |program| {
-            let functions = registry.placed.iter().filter_map(|placed| match &placed.anchor {
+            self.state.send_modify(|held| held.registry.bound(index, registry.placed.iter().filter(|placed| source_lines(placed).is_some()), answers));
+        }
+        if functions && program.can(Capability::FunctionBreakpoints) {
+            let breakpoints = registry.placed.iter().filter_map(|placed| match &placed.anchor {
                 Anchor::Function(name) => Some(FunctionBreakpoint { name: name.clone(), condition: placed.condition.clone(), hit_condition: placed.hit.clone() }),
                 Anchor::Line(_, _) => None,
             });
-            let answers = program.connection.request::<requests::SetFunctionBreakpoints>(SetFunctionBreakpointsArguments { breakpoints: functions.collect() }).await?.breakpoints;
-            self.bound(answers.into_iter().map(|answer| Breakpoint { verified: false, ..answer }), |held| held.line().is_none());
-            Ok::<_, DerangError>(())
-        });
-        functional.try_collect::<()>().await?;
-        let filtered = stream::iter(programs.iter().filter(|program| !program.filters().is_empty())).then(async |program| {
-            let filters = self.armed(program, registry.exceptions.as_deref());
-            program.connection.request::<requests::SetExceptionBreakpoints>(SetExceptionBreakpointsArguments { filters, filter_options: None, exception_options: None }).await.map(drop)
-        });
-        filtered.try_collect().await
+            let answers = program.connection.request::<requests::SetFunctionBreakpoints>(SetFunctionBreakpointsArguments { breakpoints: breakpoints.collect() }).await?.breakpoints;
+            self.state.send_modify(|held| held.registry.bound(index, registry.placed.iter().filter(|placed| placed.line().is_none()), answers));
+        }
+        if exceptions && program.capabilities.exception_breakpoint_filters.as_ref().is_some_and(|filters| !filters.is_empty()) {
+            let filters = self.armed(&program, registry.exceptions.as_deref());
+            program.connection.request::<requests::SetExceptionBreakpoints>(SetExceptionBreakpointsArguments { filters, filter_options: None, exception_options: None }).await?;
+        }
+        Ok(())
     }
 
-    fn bound(&self, answers: impl IntoIterator<Item = Breakpoint>, holds: impl Fn(&Placed) -> bool) {
-        self.state.send_modify(|held| iter::zip(held.registry.placed.iter_mut().filter(|placed| holds(placed)), answers).for_each(|(placed, answer)| placed.bind(answer)));
+    fn queue(self: &Arc<Self>, index: usize, places: Arc<[Place]>, functions: bool, exceptions: bool) {
+        let owner = Arc::clone(self);
+        self.tracker.spawn(async move {
+            let changes = BreakpointChanges { places: &places, functions, exceptions };
+            if let Some(Err(error)) = owner.quit.run_until_cancelled(owner.apply(index, changes, None)).await {
+                owner.record(Some(NAME), false, &format!("program {index} breakpoint update failed: {}\n", Report::new(error)));
+            }
+        });
     }
 
-    pub(crate) async fn breakpoints(&self, Edit { session: _, add, remove, functions, exceptions, clear }: Edit) -> Result<Vec<Row>, DerangError> {
-        let (program, language) = (self.current(Some(0))?.0, self.adapter.language);
+    pub(crate) async fn breakpoints(self: &Arc<Self>, Edit { session: _, add, remove, functions, exceptions, clear }: Edit) -> Result<Vec<Row>, DerangError> {
+        let (program, active, _) = self.current(None)?;
+        let language = self.adapter.language;
         let added = add.iter().map(|spec| Placed::of(language, spec)).collect::<Result<Vec<_>, _>>()?;
         let removed = remove.into_iter().map(|location| Place::of(language, &location.file).map(|place| Anchor::Line(place, location.line))).collect::<Result<Vec<_>, _>>()?;
         let functions = functions.map(|listed| listed.into_iter().map(Placed::from).collect_vec());
         program.needs(iter::chain(&added, functions.iter().flatten()).flat_map(Placed::needs))?;
         program.known(exceptions.as_deref().unwrap_or_default())?;
-        let before = self.state.borrow().registry.places();
-        self.state.send_modify(|held| held.registry = held.registry.clone().edited(clear, &removed, added, functions, exceptions));
-        let state = self.debuggee();
-        self.apply(&state.programs, &state.registry, &iter::chain(before, state.registry.places()).unique().collect_vec()).await?;
+        let (places, followers) = {
+            let state = self.state.borrow();
+            let affected = state.registry.placed.iter().filter(|placed| clear || removed.contains(&placed.anchor));
+            let places: Arc<[Place]> = iter::chain(affected, &added).filter_map(|placed| placed.line().map(|(place, _)| place.clone())).unique().collect();
+            let delegated = self.adapter.language.profile().has(Feature::Delegated);
+            let followers = state
+                .programs
+                .iter()
+                .enumerate()
+                .filter(|(index, follower)| *index != active && (*index > 0 || !delegated) && follower.initialized && !follower.connection.is_closed())
+                .map(|(index, _)| index)
+                .collect_vec();
+            (places, followers)
+        };
+        let changed = BreakpointChanges { places: &places, functions: functions.is_some(), exceptions: exceptions.is_some() };
+        if !places.is_empty() || changed.functions || changed.exceptions {
+            self.state.send_modify(|held| held.registry = core::mem::take(&mut held.registry).edited(clear, &removed, added, functions, exceptions));
+            for index in followers {
+                self.queue(index, Arc::clone(&places), changed.functions, changed.exceptions);
+            }
+            self.apply(active, changed, None).await?;
+        }
         let registry = self.debuggee().registry;
         let armed = self.armed(&program, registry.exceptions.as_deref());
         let lists = [("exceptions", armed), ("filters", program.filters())].into_iter().filter(|(_, listed)| !listed.is_empty()).map(|(label, listed)| Row::new([label]).value(listed.join(", ")));
@@ -896,7 +991,7 @@ impl Core {
         };
         let exited = held.registry.placed.iter().filter(|placed| matches!(held.phase, Phase::Exited { code: _ }) && placed.line().is_some() && placed.log.is_none() && placed.stops == 0);
         let unhit = exited.map(|placed| {
-            placed.row(match placed.binding {
+            placed.row(match placed.binding().0 {
                 Binding::Bound { moved: _ } => "unhit",
                 Binding::Pending | Binding::Failed => "unbound",
             })
@@ -1073,8 +1168,8 @@ impl Core {
 
     // --- [EXECUTION]
 
-    pub(crate) async fn resume(&self, action: &Action, thread: Option<i64>, target: Option<usize>) -> Result<Option<(u64, Option<(Place, u32)>)>, DerangError> {
-        let (after, (program, _, stopped)) = (self.stops(), self.current(target)?);
+    pub(crate) async fn resume(&self, action: &Action, thread: Option<i64>, target: Option<usize>) -> Result<Option<(u64, Option<TemporaryBreakpoint>)>, DerangError> {
+        let after = self.stops();
         let idle = self.state.borrow().phase.stopped().is_none();
         let until = match (action, idle) {
             (Action::Wait, _) => return Ok(Some((after, None))),
@@ -1082,35 +1177,54 @@ impl Core {
             (Action::Until(location), false) => Some((Place::of(self.adapter.language, &location.file)?, location.line)),
             (Action::Continue | Action::Next | Action::StepIn | Action::StepOut, false) | (Action::Pause, _) => None,
         };
-        let temporary = until.filter(|(place, line)| {
-            self.state.send_if_modified(|held| {
-                let anchor = Anchor::Line(place.clone(), *line);
-                let absent = held.registry.placed.iter().all(|placed| placed.anchor != anchor);
-                held.registry.placed.extend(absent.then_some(Placed { anchor, .. }));
-                absent
-            })
-        });
-        if let Some((place, _)) = &temporary {
-            let state = self.debuggee();
-            self.apply(&state.programs, &state.registry, slice::from_ref(place)).await?;
+        let (program, index, stopped) = self.current(target)?;
+        if *action == Action::Pause && stopped.is_some() {
+            return Ok(None);
         }
         let (thread_id, connection) = (program.thread(thread.or(stopped)).await?, &program.connection);
-        let resumed = match action {
-            Action::Wait => false,
-            Action::Continue | Action::Until(_) => connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }).await.map(|_| true)?,
-            Action::Next => connection.request::<requests::Next>(NextArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true)?,
-            Action::StepIn => connection.request::<requests::StepIn>(StepInArguments { thread_id, single_thread: None, target_id: None, granularity: None }).await.map(|()| true)?,
-            Action::StepOut => connection.request::<requests::StepOut>(StepOutArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true)?,
-            Action::Pause => connection.request::<requests::Pause>(PauseArguments { thread_id }).await.map(|()| false)?,
+        let mut temporary = None;
+        if let Some((place, line)) = until {
+            self.state.send_if_modified(|held| {
+                temporary = held.registry.temporary(index, place, line);
+                temporary.is_some()
+            });
+        }
+        let advanced = async {
+            if let Some(TemporaryBreakpoint { program: _, place, line: _, previous: _ }) = &temporary {
+                self.apply(index, BreakpointChanges { places: slice::from_ref(place), .. }, None).await?;
+            }
+            match action {
+                Action::Wait => Ok(false),
+                Action::Continue | Action::Until(_) => connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }).await.map(|_| true),
+                Action::Next => connection.request::<requests::Next>(NextArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true),
+                Action::StepIn => connection.request::<requests::StepIn>(StepInArguments { thread_id, single_thread: None, target_id: None, granularity: None }).await.map(|()| true),
+                Action::StepOut => connection.request::<requests::StepOut>(StepOutArguments { thread_id, single_thread: None, granularity: None }).await.map(|()| true),
+                Action::Pause => connection.request::<requests::Pause>(PauseArguments { thread_id }).await.map(|()| false),
+            }
+        }
+        .await;
+        let resumed = match advanced {
+            Ok(resumed) => resumed,
+            Err(error) => {
+                if let Some(temporary) = temporary {
+                    self.forget(temporary).await?;
+                }
+                return Err(error);
+            }
         };
         self.shift(|held| held.phase.stopped().is_some_and(|stop| resumed && stop.sequence <= after).then_some(Phase::Running));
         Ok(Some((after, temporary)))
     }
 
-    pub(crate) async fn forget(&self, (place, line): (Place, u32)) -> Result<(), DerangError> {
-        self.state.send_modify(|held| held.registry.placed.retain(|placed| placed.line() != Some((&place, line))));
-        let state = self.debuggee();
-        self.apply(&state.programs, &state.registry, &[place]).await
+    pub(crate) async fn forget(&self, TemporaryBreakpoint { program, place, line, previous }: TemporaryBreakpoint) -> Result<(), DerangError> {
+        self.state.send_modify(|held| {
+            held.registry.placed.retain(|placed| placed.line() != Some((&place, line)));
+            held.registry.placed.extend(previous);
+        });
+        if self.state.borrow().phase.ended() {
+            return Ok(());
+        }
+        self.apply(program, BreakpointChanges { places: &[place], .. }, None).await
     }
 
     pub(crate) async fn in_program(&self) -> Result<bool, DerangError> {
@@ -1134,7 +1248,7 @@ impl Core {
             Phase::Stopped(stop) => Some(stop),
             Phase::Starting | Phase::Running => None,
         };
-        let index = target.or_else(|| stop.map(|stop| stop.program)).unwrap_or_else(|| held.programs.len().saturating_sub(1));
+        let index = target.or_else(|| stop.map(|stop| stop.program)).or_else(|| held.programs.iter().rposition(|program| !program.connection.is_closed())).unwrap_or_default();
         let program = held.programs.get(index).cloned().ok_or(Fault::Program { index })?;
         Ok((program, index, stop.filter(|stop| stop.program == index).and_then(|stop| stop.event.thread_id)))
     }
