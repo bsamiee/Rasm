@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { chdir, cwd } from 'node:process';
+import { chdir } from 'node:process';
 import { Cmake } from '@rasm/nx-cmake/executors/cmake';
 import { it as nx, pathed, targetOptions } from '@rasm/testing/nx';
 import { Record } from 'effect';
@@ -36,7 +36,7 @@ describe('inferred projects', () => {
     it('builds a project whose one list file adds its targets', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ 'CMakePresets.json': presets({ default: {} }), 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(single LANGUAGES CXX)\nadd_executable(single main.cpp)\n', 'main.cpp': 'int main() { return 0; }\n' }));
 
-        await expect(targetOptions(Cmake, graph, 'single', 'build--cmake')).resolves.toStrictEqual({ tree: '.', configure: 'default', build: 'default', targets: ['single'], outputs: ['build/default/single'] });
+        await expect(targetOptions(Cmake, graph, 'single', 'build--cmake')).resolves.toStrictEqual({ tree: '.', configure: 'default', build: { preset: 'default' }, outputs: ['build/default/single'] });
     });
 
     it.for([
@@ -74,20 +74,12 @@ describe('inferred projects', () => {
 describe('graph cache', () => {
     it('uses the workspace context for project inputs and recorded CMake trees when called from a subdirectory', async ({ workspace }) => {
         workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }), 'libs/tool/project.json': JSON.stringify({ namedInputs: { default: ['{projectRoot}/main.cpp'] } }) });
-        const previous = cwd();
-        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', '.recorded');
-        try {
-            chdir(join(workspace.root, 'libs'));
-            await typegens(workspace, await workspace.graph(cmake));
+        chdir(join(workspace.root, 'libs'));
+        await typegens(workspace, await workspace.graph(cmake));
 
-            const inferred = await cmake.createNodes[1](['CMakePresets.json'], {}, { workspaceRoot: workspace.root, nxJsonConfiguration: {} });
+        const inferred = await cmake.createNodes[1](['CMakePresets.json'], {}, { workspaceRoot: workspace.root, nxJsonConfiguration: {} });
 
-            expect(inferred[0]?.[1].projects?.['libs/tool']?.namedInputs?.['default']).toContain('{projectRoot}/main.cpp');
-            expect(readdirSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'cmake'))).toHaveLength(1);
-        } finally {
-            chdir(previous);
-            vi.unstubAllEnvs();
-        }
+        expect([inferred[0]?.[1].projects?.['libs/tool']?.namedInputs?.['default']?.[0], readdirSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'cmake')).length]).toStrictEqual(['{projectRoot}/main.cpp', 1]);
     });
 
     it('serves the graph with no process while nothing cmake read changes, and reads the reply of the next configure once a list file changes', async ({ workspace }) => {
@@ -99,21 +91,17 @@ describe('graph cache', () => {
         const edited = await configuredGraph(workspace.write({ 'libs/core/CMakeLists.txt': `${configured['libs/core/CMakeLists.txt']}add_executable(fixture_core_tool test.cpp)\n` }));
 
         expect({ nodes: bare.nodes, dependencies: bare.dependencies }).toStrictEqual({ nodes: tooled.nodes, dependencies: tooled.dependencies });
-        await expect(targetOptions(Cmake, edited, 'fixture_core', 'build--cmake').then(({ targets }) => targets)).resolves.toStrictEqual(['fixture_core', 'fixture_core_test', 'fixture_core_tool']);
+        await expect(targetOptions(Cmake, edited, 'fixture_core', 'build--cmake').then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/default/libs/core/libfixture_core.a', 'build/default/libs/core/fixture_core_test', 'build/default/libs/core/fixture_core_tool']);
     });
 });
 
 describe('hashing', () => {
-    it('hashes the project folder, the presets, and each list file and module of its configure tree', ({ graphed: graph }) => {
-        const project = graph.nodes['fixture_tool']?.data;
-        expect(project?.namedInputs?.['default']).toStrictEqual(['{projectRoot}/**/*', 'cmake']);
-        expect(project?.namedInputs?.['cmake']).toStrictEqual([
+    it('hashes the project folder, the presets, and each list file and module cmake read outside other projects', ({ graphed: graph }) => {
+        expect(graph.nodes['fixture_tool']?.data.namedInputs?.['default']).toStrictEqual([
+            '{projectRoot}/**/*',
             '{workspaceRoot}/CMakePresets.json',
             '{workspaceRoot}/CMakeLists.txt',
             '{workspaceRoot}/cmake/helpers.cmake',
-            '{workspaceRoot}/libs/core/CMakeLists.txt',
-            '{workspaceRoot}/libs/tool/CMakeLists.txt',
-            '{workspaceRoot}/examples/CMakeLists.txt',
             { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' },
             { runtime: 'cmake --version' },
             { runtime: 'node -p process.platform+process.arch' },

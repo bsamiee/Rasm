@@ -16,27 +16,18 @@ const nested = Object.fromEntries(Object.entries({ ...tree, 'CMakePresets.json':
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 describe('build--cmake', () => {
-    it.for([
-        { file: 'common/settings.cmake', included: '../../../../common/settings.cmake' },
-        { file: 'nested/proj/sibling/settings.cmake', included: '../../sibling/settings.cmake' },
-    ])('selects and rehashes a build with a custom default when its include of $file changes', async ({ file, included }, { workspace }) => {
-        const [project, target] = ['fixture_tool', 'build--cmake'];
-        const unrelatedFile = 'nested/proj/sibling/unused.cpp';
-        const tool = 'nested/proj/libs/tool/CMakeLists.txt';
-        const customInput = '{projectRoot}/tool-input.txt';
-        const customFile = 'nested/proj/libs/tool/tool-input.txt';
+    it('selects and rehashes a build when a module it includes from outside its CMake tree changes, and leaves it alone when a sibling project changes its list file', async ({ workspace }) => {
+        const [project, target, module, sibling] = ['fixture_tool', 'build--cmake', 'common/settings.cmake', 'nested/proj/sibling/CMakeLists.txt'];
         const graph = await configuredGraph(
             workspace.write({
                 ...nested,
                 'nested/proj/CMakePresets.json': presets({ default: {} }),
                 'nested/proj/CMakeLists.txt': `${tree['CMakeLists.txt']}add_subdirectory(sibling)\n`,
-                'nested/proj/libs/tool/project.json': JSON.stringify({ name: project, namedInputs: { default: [customInput] } }),
-                'nested/proj/sibling/CMakeLists.txt': 'project(fixture_sibling LANGUAGES CXX)\nadd_library(fixture_sibling STATIC unused.cpp)\n',
-                [tool]: `include("${included}")\nproject(fixture_tool LANGUAGES CXX)\nadd_executable(fixture_tool main.cpp)\n`,
+                'nested/proj/libs/tool/CMakeLists.txt': 'include("../../../../common/settings.cmake")\nproject(fixture_tool LANGUAGES CXX)\nadd_executable(fixture_tool main.cpp)\n',
                 'nested/proj/libs/tool/main.cpp': 'int main() { return 0; }\n',
-                [file]: 'set(CMAKE_CXX_STANDARD 20)\n',
-                [customFile]: 'first\n',
-                [unrelatedFile]: 'int unrelated() { return 0; }\n',
+                [sibling]: 'project(fixture_sibling LANGUAGES CXX)\nadd_library(fixture_sibling STATIC sibling.cpp)\n',
+                'nested/proj/sibling/sibling.cpp': 'int sibling() { return 0; }\n',
+                [module]: 'set(CMAKE_CXX_STANDARD 20)\n',
             }),
         );
         const nxJson = readNxJson(workspace.root);
@@ -51,14 +42,20 @@ describe('build--cmake', () => {
             const { affectedTaskIds } = await computeAffectedTasks({ projectGraph, nxJson, targets: [target], touchedFiles: calculateFileChanges([touched]) });
             return { value, affectedTaskIds };
         };
-        const module = await changed(file, 'set(CMAKE_CXX_STANDARD 23)\n');
-        const unrelated = await changed(unrelatedFile, 'int unrelated() { return 1; }\n');
-        const customized = await changed(customFile, 'second\n');
+        const included = await changed(module, 'set(CMAKE_CXX_STANDARD 23)\n');
+        const unrelated = await changed(sibling, 'project(fixture_sibling LANGUAGES CXX)\nadd_library(fixture_sibling STATIC sibling.cpp)\ntarget_compile_definitions(fixture_sibling PRIVATE FIXTURE_SIBLING)\n');
 
-        expect({ default: graph.nodes[project]?.data.namedInputs?.['default'], dependencies: graph.dependencies[project] }).toStrictEqual({ default: [customInput], dependencies: [] });
-        expect({ selected: module.affectedTaskIds.has(task.id), rehashed: module.value !== before.value }).toStrictEqual({ selected: true, rehashed: true });
-        expect(unrelated).toStrictEqual({ affectedTaskIds: new Set(['fixture_sibling:build--cmake:default']), value: module.value });
-        expect({ selected: customized.affectedTaskIds.has(task.id), rehashed: customized.value !== unrelated.value }).toStrictEqual({ selected: true, rehashed: true });
+        expect({ selected: included.affectedTaskIds.has(task.id), rehashed: included.value !== before.value }).toStrictEqual({ selected: true, rehashed: true });
+        expect(unrelated).toStrictEqual({ affectedTaskIds: new Set(['fixture_sibling:build--cmake:default']), value: included.value });
+    });
+
+    it('builds the targets its own configure lists once a list file drops a target the graph read', async ({ workspace }) => {
+        const graph = await configuredGraph(workspace.write(nested));
+        workspace.write({ 'nested/proj/libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES CXX)\nfixture_library(fixture_core core.cpp)\n' });
+
+        const { success } = await ran(workspace, graph, 'fixture_core', 'build--cmake');
+
+        expect([success, existsSync(join(workspace.root, 'nested/proj/build/default/libs/core/libfixture_core.a'))]).toStrictEqual([true, true]);
     });
 
     it.for([

@@ -36,7 +36,7 @@ describe('link edges', () => {
     it('hashes the headers of an interface library a project links, which no project of its own builds', async ({ workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...members, 'CMakeLists.txt': root, 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\ntarget_link_libraries(core PRIVATE headers)\n' }));
 
-        expect(graph.nodes['core']?.data.namedInputs?.['cmake']).toContain('{workspaceRoot}/headers/headers.hpp');
+        expect(graph.nodes['core']?.data.namedInputs?.['default']).toContain('{workspaceRoot}/headers/headers.hpp');
     });
 
     it('links a project to the project owning its interface library without inferring a build for the library', async ({ workspace }) => {
@@ -50,9 +50,11 @@ describe('link edges', () => {
             }),
         );
 
-        expect(graph.nodes['headers']?.data.root).toBe('headers');
-        expect(graph.nodes['headers']?.data.targets).not.toHaveProperty('build--cmake');
-        expect(graph.dependencies['core']).toStrictEqual([{ source: 'core', target: 'headers', type: 'static' }]);
-        expect(graph.dependencies['headers']).toStrictEqual([{ source: 'headers', target: 'base_headers', type: 'static' }]);
+        expect([graph.nodes['headers']?.data.root, 'build--cmake' in (graph.nodes['headers']?.data.targets ?? {}), graph.dependencies['core'], graph.dependencies['headers']]).toStrictEqual([
+            'headers',
+            false,
+            [{ source: 'core', target: 'headers', type: 'static' }],
+            [{ source: 'headers', target: 'base_headers', type: 'static' }],
+        ]);
     });
 });

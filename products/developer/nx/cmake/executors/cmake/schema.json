@@ -12,15 +12,15 @@
             "description": "Configure preset cmake --preset runs before every other command, recording the tree it writes for the graph"
         },
         "build": {
-            "type": "string",
-            "description": "Build preset cmake --build runs under, the build folder of the configure preset alone where absent"
-        },
-        "targets": {
-            "type": "array",
-            "description": "Targets cmake --build builds, none where absent or empty, as for a vcpkg port the configure installs",
-            "items": {
-                "type": "string"
-            }
+            "type": "object",
+            "properties": {
+                "preset": {
+                    "type": "string",
+                    "description": "Build preset cmake --build runs under, the build folder of the configure preset alone where absent"
+                }
+            },
+            "additionalProperties": true,
+            "description": "Builds with cmake --build the targets that the File API reply of the run's configure lists for the project's source folder, absent for a vcpkg port the configure installs"
         },
         "outputs": {
             "type": "array",

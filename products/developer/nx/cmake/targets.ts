@@ -17,8 +17,7 @@ interface Row {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CMAKE = executors(plugin.name, collection.executors);
-const CMAKE_INPUT = 'cmake';
-const SOURCES: NonNullable<TargetConfiguration['inputs']> = ['default', CMAKE_INPUT, '^default', { externalDependencies: [] }];
+const SOURCES: NonNullable<TargetConfiguration['inputs']> = ['default', '^default', { externalDependencies: [] }];
 const REGISTRIES = new Set<string>(Record.values(REGISTRY));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -67,7 +66,7 @@ const memberProject = (
     const contained = rows.filter(({ configuration }) => inside('.')(configuration.folder));
     const building = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayEmpty(configuration.tidy) && (Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts))));
     const configured = (row: Row) => ({ tree, configure: row.configuration.configure });
-    const built = (row: Row) => ({ ...configured(row), ...(row.configuration.build !== undefined && { build: row.configuration.build }), targets: row.member.targets });
+    const built = (row: Row) => ({ ...configured(row), ...(Array.isReadonlyArrayNonEmpty(row.member.targets) && { build: row.configuration.build === undefined ? {} : { preset: row.configuration.build } }) });
     const linted = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayNonEmpty(member.targets) && Array.isReadonlyArrayNonEmpty(configuration.tidy)));
     const roots = new Map([tree, ...configurations.flatMap(({ members }) => members.map(Struct.get('root')))].map((at) => [at, at] as const));
     const manifests = Array.dedupe(configurations.flatMap(({ manifest }) => Array.fromNullishOr(manifest))).filter((manifest) => findProjectForPath(manifest, roots) === root);
@@ -153,7 +152,7 @@ const memberProject = (
                         cache: true,
                         parallelism: false,
                         dependsOn: [...(Array.isReadonlyArrayNonEmpty(building) ? ['build--cmake'] : []), ...(Array.isReadonlyArrayNonEmpty(covered) ? [{ projects: covered, target: 'build--cmake' }] : [])],
-                        inputs: [...SOURCES, ...(Array.isReadonlyArrayNonEmpty(covered) ? ['default', CMAKE_INPUT].map((input) => ({ input, projects: covered })) : [])],
+                        inputs: [...SOURCES, ...(Array.isReadonlyArrayNonEmpty(covered) ? [{ input: 'default', projects: covered }] : [])],
                         metadata: { description: `Configures the tree of its configure preset with cmake --preset, then runs the tests of the build folder of ${name} with ctest under the test preset of its workflow`, help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
                     };
                 },
@@ -226,16 +225,13 @@ const memberProject = (
         attach: Record.getSomes({ gh: Option.as(Array.head(packing), { dependsOn: ['pack--cpack'] }) }),
     };
     const released = versioned && Array.isReadonlyArrayNonEmpty(packing);
-    const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration, member }) => [...configuration.inputs, ...member.inputs])]);
+    const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration }) => configuration.inputs.filter((file) => (findProjectForPath(file, roots) ?? tree) === tree)), ...rows.flatMap(({ member }) => member.inputs)]).filter((file) => !inside(root)(file));
     return Option.liftPredicate(
         projected(root, 'cmake', tools, declared, anchor, {
             ...(name !== undefined && { name }),
             tags: [...(Array.isReadonlyArrayNonEmpty(building) ? ['technology:cmake'] : []), ...(released ? tagged(context.nxJsonConfiguration) : [])],
             ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
-            namedInputs: {
-                default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), CMAKE_INPUT],
-                [CMAKE_INPUT]: [...files.map(templated('.')), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM],
-            },
+            namedInputs: { default: [...(getNamedInputs(resolve(context.workspaceRoot, root), context)['default'] ?? ['{projectRoot}/**/*']), ...files.map(templated('.')), { env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }, PLATFORM] },
         }),
         () => rows.some(({ member }) => member.hasAbstractTargets) || Object.values(tools).some((held) => !Record.isEmptyRecord(held)),
     );

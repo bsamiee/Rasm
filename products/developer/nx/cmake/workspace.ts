@@ -166,8 +166,10 @@ const watched = Effect.fnUntraced(function* (workspaceRoot: string, { tree, plan
     );
 });
 
+const answered = (folder: string) => Effect.flatMap(indexed(folder), Effect.fromOption).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${folder} holds no File API reply ${CLIENT} asked for`)));
+
 const cached = Effect.fnUntraced(function* (folder: string) {
-    const { reply, kinds } = yield* Effect.flatMap(indexed(folder), Effect.fromOption).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${folder} holds no File API reply ${CLIENT} asked for`)));
+    const { reply, kinds } = yield* answered(folder);
     return (yield* decoded(Cache, join(reply, kinds['cache-v2'].jsonFile))).entries;
 });
 
@@ -209,7 +211,7 @@ const ported = Effect.fnUntraced(function* ({ manifest, installed, triplet, over
     const names = yield* Array.match(searched, {
         onEmpty: () => Effect.succeed(Array.empty<string>()),
         onNonEmpty: () =>
-            spawned(['vcpkg', 'list', '--x-json', `--x-install-root=${installed}`], { cwd }).pipe(
+            spawned(['vcpkg', 'list', '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`], { cwd }).pipe(
                 Effect.flatMap((printed) => decoded(Installed, `vcpkg list --x-install-root=${installed}`, printed)),
                 Effect.map((listed) =>
                     Array.dedupe(
@@ -235,7 +237,7 @@ const ported = Effect.fnUntraced(function* ({ manifest, installed, triplet, over
     const owned = yield* Array.match(found, {
         onEmpty: () => Effect.succeed(Record.empty<string, { readonly owns: readonly string[] }>()),
         onNonEmpty: (ports) =>
-            spawned(['vcpkg', 'x-package-info', '--x-installed', '--x-json', `--x-install-root=${installed}`, ...ports.map(({ name }) => `${name}:${triplet}`)], { cwd }).pipe(
+            spawned(['vcpkg', 'x-package-info', '--x-installed', '--x-json', '--x-wait-for-lock', `--x-install-root=${installed}`, ...ports.map(({ name }) => `${name}:${triplet}`)], { cwd }).pipe(
                 Effect.flatMap((printed) => decoded(Owned, `vcpkg x-package-info --x-install-root=${installed}`, printed)),
                 Effect.map(Struct.get('results')),
             ),
@@ -259,10 +261,20 @@ const traced =
             Option.flatMapNullishOr((node) => files[nodes[node]?.file ?? -1]),
         );
 
+const modeled = Effect.fnUntraced(function* (reply: string, kinds: typeof Kinds.Type) {
+    const codemodel = yield* decoded(Codemodel, join(reply, kinds['codemodel-v2'].jsonFile));
+    const reached = Array.dedupeWith(
+        codemodel.configurations.flatMap(({ targets, abstractTargets = [] }) => [...targets, ...abstractTargets]),
+        (left, right) => left.jsonFile === right.jsonFile,
+    );
+    const targets = new Map(yield* Effect.forEach(reached, ({ jsonFile }) => Effect.map(decoded(Target, join(reply, jsonFile)), (target) => [jsonFile, target] as const), { concurrency: 'unbounded' }));
+    return { codemodel, targets };
+});
+
 const replied = Effect.fnUntraced(function* ({ folder, reply, kinds }: { readonly folder: string; readonly reply: string; readonly kinds: typeof Kinds.Type }, cwd: string) {
-    const [codemodel, files, toolchains, cache, tests] = yield* Effect.all(
+    const [model, files, toolchains, cache, tests] = yield* Effect.all(
         [
-            decoded(Codemodel, join(reply, kinds['codemodel-v2'].jsonFile)),
+            modeled(reply, kinds),
             decoded(Inputs, join(reply, kinds['cmakeFiles-v1'].jsonFile)),
             decoded(Toolchains, join(reply, kinds['toolchains-v1'].jsonFile)),
             decoded(Cache, join(reply, kinds['cache-v2'].jsonFile)),
@@ -270,23 +282,18 @@ const replied = Effect.fnUntraced(function* ({ folder, reply, kinds }: { readonl
         ],
         { concurrency: 'unbounded' },
     );
-    const reached = Array.dedupeWith(
-        codemodel.configurations.flatMap(({ targets, abstractTargets = [] }) => [...targets, ...abstractTargets]),
-        (left, right) => left.jsonFile === right.jsonFile,
-    );
-    const targets = new Map(yield* Effect.forEach(reached, ({ jsonFile }) => Effect.map(decoded(Target, join(reply, jsonFile)), (target) => [jsonFile, target] as const), { concurrency: 'unbounded' }));
     const tested = Array.dedupe(Array.getSomes(tests.tests.map(({ backtrace }) => traced(tests.backtraceGraph)(backtrace))).map(dirname));
     const variables = new Map(cache.entries.map(({ name, value }) => [name, value] as const));
     const variable = (name: string) => Option.filter(Option.fromUndefinedOr(variables.get(name)), String.isNonEmpty);
     const manifest = variable('VCPKG_MANIFEST_DIR');
     const vcpkg = yield* Effect.transposeOption(Option.map(Option.all({ manifest, installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') }), (stated) => ported({ ...stated, overlays: variables.get(OVERLAYS) ?? '' }, cwd)));
     const tidy = toolchains.toolchains.map(({ language }) => `CMAKE_${language}_CLANG_TIDY`).flatMap((name) => Option.toArray(variable(name)).map((value) => ({ variable: name, launcher: value.split(';') })));
-    return { codemodel, files, targets, tested, tidy, manifest, vcpkg };
+    return { ...model, files, tested, tidy, manifest, vcpkg };
 });
 
 const commanded = ({ isGeneratorProvided, imported, backtrace, backtraceGraph }: typeof Target.Type) => isGeneratorProvided !== true && imported !== true && (backtrace === undefined || backtraceGraph.nodes[backtrace]?.command !== undefined);
 
-const scoped = (workspaceRoot: string, { codemodel, targets }: Reading) => {
+const scoped = (workspaceRoot: string, { codemodel, targets }: Effect.Success<ReturnType<typeof modeled>>) => {
     const [source, built] = [located(workspaceRoot)(codemodel.paths.source), located(workspaceRoot)(codemodel.paths.build)];
     const folder = built('.');
     const [first, ...others] = codemodel.configurations;
@@ -368,6 +375,12 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
             };
         }),
     );
+
+const targeted = Effect.fnUntraced(function* (workspaceRoot: string, folder: string, root: string) {
+    const { reply, kinds } = yield* answered(folder);
+    const scope = scoped(workspaceRoot, yield* modeled(reply, kinds));
+    return Array.findFirst(scope.first.projects, (project, index) => Option.filter(member(scope, new Set())(project, index), (found) => found.root === root)).pipe(Option.map(Struct.get('targets')), Option.getOrElse(Array.empty<string>));
+});
 
 const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { readonly name: string; readonly configure: string; readonly build?: string | undefined; readonly test?: string | undefined; readonly package?: string | undefined }, reading: Reading) {
     const fs = yield* FileSystem.FileSystem;
@@ -506,4 +519,4 @@ const writeVersion = Effect.fnUntraced(function* (text: string, version: string,
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { cached, type Configuration, configure, type Entry, evaluated, findVersion, MANIFEST, type Member, PRESETS, REGISTRY, watched, writeVersion };
+export { cached, type Configuration, configure, type Entry, evaluated, findVersion, MANIFEST, type Member, PRESETS, REGISTRY, targeted, watched, writeVersion };
