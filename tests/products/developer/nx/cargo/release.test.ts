@@ -36,11 +36,11 @@ const PUBLISHED = 'publish --package path+file://<root>/rust/crates/app#app --lo
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('tagged', ({ workspace }) => async (release: object, tags: readonly string[], held: boolean) => {
+const it = workspaced.extend('tagged', ({ workspace }) => async (release: object, tags: readonly string[], status: number) => {
     workspace.write({ ...crates, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release }) }).committed(...tags);
     const graph = await workspace.graph(cargo);
     shimmed(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
-    vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' && held ? new Response('{"name":"app","vers":"0.2.0","yanked":false,"pubtime":"2026-01-01T00:00:00Z"}\n') : new Response(null, { status: 404 })));
+    vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false,"pubtime":"2026-01-01T00:00:00Z"}\n', { status }) : new Response(null, { status: 404 })));
     vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
     await publish(await targetOptions(Publish, graph, 'app', 'nx-release-publish'), workspace.context(graph, 'app', 'nx-release-publish'));
     return existsSync(join(workspace.root, 'cargo.txt')) ? readFileSync(join(workspace.root, 'cargo.txt'), 'utf-8').replaceAll(workspace.root, '<root>').trim().split('\n') : [];
@@ -87,13 +87,15 @@ describe('nx-release-publish', () => {
     });
 
     it.for([
-        { case: 'its own tag and the registry lacks its version', release: INDEPENDENT, tags: ['kit@0.1.0', 'app@0.2.0'], held: false, ran: [PUBLISHED] },
-        { case: 'its own tag and the registry holds its version', release: INDEPENDENT, tags: ['app@0.2.0'], held: true, ran: [] },
-        { case: 'only the tag of another project', release: INDEPENDENT, tags: ['kit@0.1.0'], held: false, ran: [] },
-        { case: 'the tag a group pattern naming its group makes', release: { groups: { crates: { ...INDEPENDENT, releaseTag: { pattern: '{releaseGroupName}/{projectName}@{version}' } } } }, tags: ['crates/app@0.2.0'], held: false, ran: [PUBLISHED] },
-        { case: 'a prerelease alone under a release tag stating strictPreid false', release: { ...INDEPENDENT, releaseTag: { strictPreid: false } }, tags: ['app@0.3.0-beta.1'], held: false, ran: [PUBLISHED] },
-        { case: 'a prerelease alone under the strict preid Nx defaults to, which reads stable tags alone', release: INDEPENDENT, tags: ['app@0.3.0-beta.1'], held: false, ran: [] },
-    ])('runs cargo with $ran where HEAD holds $case', async ({ release, tags, held, ran }, { tagged }) => {
-        await expect(tagged(release, tags, held)).resolves.toStrictEqual(ran);
+        { case: 'its own tag and the registry lacks its version', release: INDEPENDENT, tags: ['kit@0.1.0', 'app@0.2.0'], status: 404, ran: [PUBLISHED] },
+        { case: 'its own tag and the registry holds its version', release: INDEPENDENT, tags: ['app@0.2.0'], status: 200, ran: [] },
+        { case: 'its own tag and the index answering 410 Gone for the crate', release: INDEPENDENT, tags: ['app@0.2.0'], status: 410, ran: [PUBLISHED] },
+        { case: 'its own tag and the index answering 451 Unavailable For Legal Reasons for the crate', release: INDEPENDENT, tags: ['app@0.2.0'], status: 451, ran: [PUBLISHED] },
+        { case: 'only the tag of another project', release: INDEPENDENT, tags: ['kit@0.1.0'], status: 404, ran: [] },
+        { case: 'the tag a group pattern naming its group makes', release: { groups: { crates: { ...INDEPENDENT, releaseTag: { pattern: '{releaseGroupName}/{projectName}@{version}' } } } }, tags: ['crates/app@0.2.0'], status: 404, ran: [PUBLISHED] },
+        { case: 'a prerelease alone under a release tag stating strictPreid false', release: { ...INDEPENDENT, releaseTag: { strictPreid: false } }, tags: ['app@0.3.0-beta.1'], status: 404, ran: [PUBLISHED] },
+        { case: 'a prerelease alone under the strict preid Nx defaults to, which reads stable tags alone', release: INDEPENDENT, tags: ['app@0.3.0-beta.1'], status: 404, ran: [] },
+    ])('runs cargo with $ran where HEAD holds $case', async ({ release, tags, status, ran }, { tagged }) => {
+        await expect(tagged(release, tags, status)).resolves.toStrictEqual(ran);
     });
 });
