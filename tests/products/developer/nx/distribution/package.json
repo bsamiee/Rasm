@@ -20,7 +20,7 @@
                 "inputs": [
                     "...",
                     "{workspaceRoot}/products/developer/nx/**/*",
-                    "{workspaceRoot}/nx.json"
+                    "{workspaceRoot}/.github/workflows/release.yml"
                 ]
             }
         }
