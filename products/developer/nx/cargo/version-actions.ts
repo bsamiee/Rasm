@@ -5,8 +5,9 @@ import { relocked } from '@rasm/nx/versioning';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { VersionActions } from 'nx/release';
+import plugin from '#/package.json' with { type: 'json' };
 import { CRATES_IO, indexed } from '#/registry';
-import { ACTIONS, MANIFEST, Manifest } from '#/workspace';
+import { MANIFEST, Manifest } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -165,7 +166,7 @@ class CargoVersionActions extends VersionActions {
     }
 }
 
-const afterAllProjectsVersioned = relocked(ACTIONS, ['cargo', 'update', '--workspace']);
+const afterAllProjectsVersioned = relocked(`${plugin.name}/release/version-actions`, ['cargo', 'update', '--workspace']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

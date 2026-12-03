@@ -1,13 +1,12 @@
-import { dirname, join, posix, relative, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResultArray, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { getNamedInputs, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { type CreateNodesResultArray, hashArray } from '@nx/devkit';
+import { getNamedInputs, hashObject } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { aggregates, type Anchor, anchored, caching, inferring, linking } from '@rasm/nx/inference';
-import { run } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Function, flow, identity, Option, Record, Schema, String, Struct } from 'effect';
-import { crateInputs, projectTargets, released } from '#/targets';
-import { CLIPPY, CONFIG, DENY, Environment, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, type Workspace, workspaces } from '#/workspace';
+import { caching, infer } from '@rasm/nx/inference';
+import { Array, Effect, FileSystem, Function, flow, identity, Option, Record, Schema, Struct } from 'effect';
+import { inferProject } from '#/targets';
+import { CLIPPY, CONFIG, DENY, Environment, MANIFEST, type Member, NEXTEST, type Reading, resolved, workspaces } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,79 +14,45 @@ const CONFIGURED = [...CONFIG, ...CLIPPY, NEXTEST, ...Object.values(DENY).flat()
 const LAYOUT = ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'] as const;
 const PANICKING = /\bpanic\s*=\s*"/u;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const inferred = (context: CreateNodesContext, anchor: Anchor, workspace: Workspace): CreateNodesResultArray[number] => {
-    const roots = [...new Map<string, Option.Option<Member>>([[workspace.root, Option.none()], ...workspace.members.map((member) => [member.root, Option.some(member)] as const)])];
-    const present = roots.filter(([root, member]) => Option.isSome(member) || anchor.holds(root));
-    const projects = Record.fromIterableWith(present, ([root, member]): [string, ProjectConfiguration] => {
-        const declared = Option.flatMapNullishOr(member, (held) => held.crate.metadata?.nx?.targets).pipe(Option.getOrElse(Record.empty));
-        const delivery = Option.map(member, (held) => released(held, workspace));
-        const targets = Record.union(projectTargets(workspace, member, anchor, Option.match(delivery, { onNone: () => ({}), onSome: Struct.get('targets') })), { ...aggregates(declared), ...declared }, (derived, own) => mergeTargetConfigurations(own, derived));
-        const crate = Option.zipWith(member, delivery, (held, shipped) => {
-            const { default: sources } = getNamedInputs(resolve(context.workspaceRoot, root), context);
-            const { implicitDependencies: implicit, tags = [] } = held.crate.metadata?.nx ?? {};
-            return {
-                name: String.kebabToSnake(held.crate.name),
-                namedInputs: { default: crateInputs(workspace, held, sources) },
-                ...(implicit !== undefined && { implicitDependencies: [...implicit] }),
-                ...shipped,
-                tags: ['technology:rust', ...(shipped.tags ?? []), ...tags],
-                targets,
-            };
-        });
-        return [root, { root, metadata: { technologies: ['rust'] }, targets, ...Option.getOrUndefined(crate) }];
-    });
-    return [posix.join(workspace.root, MANIFEST), { projects }];
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { link, createDependencies } = linking();
-
-const createNodes: CreateNodes = [
-    `**/${MANIFEST}`,
-    inferring(Schema.Struct({}), run, function* (manifests, _, context) {
-        const { workspaceRoot } = context;
-        const anchor = anchored(workspaceRoot);
-        const { stored, loaded } = placed(workspaceRoot);
-        const [configured, stated] = yield* Effect.all([globbed(workspaceRoot, CONFIGURED), Environment], { concurrency: 'unbounded' });
-        const files = new Set([...manifests, ...configured]);
-        const pass = yield* caching<{ readonly sources: readonly string[]; readonly readings: readonly Reading[]; readonly failures: readonly [string, Error][] }>({
-            name: 'cargo.hash',
-            modules: [import.meta.resolve('#/workspace')],
-            extra: () => Effect.map(globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join)), (laid) => [...laid, hashObject(stated), platform, arch]),
-            keep: ({ failures }) => failures.length === 0,
-        });
-        const { readings, failures } = yield* pass.recall(
-            hashArray([...manifests]),
-            Effect.map(workspaces(workspaceRoot, manifests, files), (read) => {
-                const [succeeded, failed] = Array.partition(read, identity);
-                return { sources: [...manifests, ...CONFIGURED], readings: succeeded.map(stored), failures: failed };
-            }),
-        );
-        const roots = Array.dedupe(readings.flatMap(({ metadata }) => metadata.packages.map(({ manifest_path }) => normalizePath(relative(workspaceRoot, dirname(manifest_path))) || '.'))).toSorted((left, right) => right.length - left.length);
-        const sources = roots.map((root) => posix.join(root, '**/*.rs'));
-        const scanning = yield* caching<{ readonly sources: readonly string[]; readonly panicking: readonly string[] }>({ name: 'cargo-cfg.hash', modules: [import.meta.url] });
-        const { panicking } = yield* scanning.recall(
-            hashArray(sources),
-            Effect.gen(function* () {
-                const fs = yield* FileSystem.FileSystem;
-                const read = yield* globbed(workspaceRoot, sources);
-                const texts = yield* Effect.forEach(read, (file) => fs.readFileString(join(workspaceRoot, file)), { concurrency: 'unbounded' });
-                const tested = Array.zip(read, texts).filter(([, text]) => PANICKING.test(text));
-                return { sources, panicking: Array.dedupe(Array.getSomes(tested.map(([file]) => Array.findFirst(roots, flow(inside, Function.apply(file)))))) };
-            }),
-        );
-        const resolutions = readings.map((reading) => resolved(workspaceRoot, loaded(reading), files, new Set(panicking)));
-        const members = resolutions.flatMap(Struct.get('members'));
-        const located = new Map(members.map((member) => [dirname(member.crate.manifest_path), member] as const));
-        const required = members.flatMap((member) => member.pathDependencies.map((dependency) => ({ member, ...dependency })));
-        yield* link(workspaceRoot, Function.constant(Array.getSomes(required.map(({ member, path, sourceFile }) => Option.map(Option.fromUndefinedOr(located.get(path)), (linked): RawProjectGraphDependency => ({ source: member.root, target: linked.root, type: DependencyType.static, sourceFile }))))));
-        const results = resolutions.map((workspace) => inferred(context, anchor, workspace));
-        return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError([...failures], results));
-    }),
-];
+const { createNodes, createDependencies } = infer(import.meta.url, `**/${MANIFEST}`, Schema.Struct({}), function* (manifests, _, workspace) {
+    const { workspaceRoot, holds } = workspace;
+    const [configured, stated] = yield* Effect.all([globbed(workspaceRoot, CONFIGURED), Environment], { concurrency: 'unbounded' });
+    const files = new Set([...manifests, ...configured]);
+    const pass = yield* workspace.caching<{ readonly sources: readonly string[]; readonly readings: readonly Reading[]; readonly failures: readonly [string, Error][] }>({
+        modules: [import.meta.resolve('#/workspace')],
+        extra: () => Effect.map(globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join)), (laid) => [...laid, hashObject(stated), platform, arch]),
+        keep: ({ failures }) => failures.length === 0,
+    });
+    const { readings, failures } = yield* pass.recall(
+        hashArray([...manifests]),
+        Effect.map(workspaces(workspaceRoot, manifests, files), (read) => {
+            const [succeeded, failed] = Array.partition(read, identity);
+            return { sources: [...manifests, ...CONFIGURED], readings: succeeded, failures: failed };
+        }),
+    );
+    workspace.failures.push(...failures);
+    const roots = Array.dedupe(readings.flatMap(({ metadata }) => metadata.packages.map(({ manifest_path }) => posix.dirname(manifest_path)))).toSorted((left, right) => right.length - left.length);
+    const sources = roots.map((root) => posix.join(root, '**/*.rs'));
+    const scanning = yield* caching<{ readonly sources: readonly string[]; readonly panicking: readonly string[] }>({ name: 'cargo-cfg.hash', modules: [import.meta.url] });
+    const { panicking } = yield* scanning.recall(
+        hashArray(sources),
+        Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const read = yield* globbed(workspaceRoot, sources);
+            const texts = yield* Effect.forEach(read, (file) => fs.readFileString(join(workspaceRoot, file)), { concurrency: 'unbounded' });
+            const tested = Array.zip(read, texts).filter(([, text]) => PANICKING.test(text));
+            return { sources, panicking: Array.dedupe(Array.getSomes(tested.map(([file]) => Array.findFirst(roots, flow(inside, Function.apply(file)))))) };
+        }),
+    );
+    const resolutions = readings.map((reading) => resolved(reading, files, new Set(panicking)));
+    yield* workspace.link(() => resolutions.flatMap(Struct.get('dependencies')));
+    return resolutions.map((resolution): CreateNodesResultArray[number] => {
+        const members = new Map<string, Option.Option<Member>>([...[resolution.root].filter(holds).map((root) => [root, Option.none()] as const), ...resolution.members.map((member) => [member.root, Option.some(member)] as const)]);
+        return [posix.join(resolution.root, MANIFEST), { projects: Record.fromIterableWith(members, ([root, member]) => [root, inferProject(resolution, member, getNamedInputs(resolve(workspaceRoot, root), workspace)['default'])]) }];
+    });
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
