@@ -25,6 +25,7 @@
         "./uploads": "./uploads.ts",
         "./pdf-document": "./pdf-document.ts",
         "./pdf-viewer": "./pdf-viewer.tsx",
+        "./rendition": "./rendition.ts",
         "./vite": "./vite.ts",
         "./zoom-viewer": "./zoom-viewer.tsx",
         "./package.json": "./package.json"
@@ -40,6 +41,7 @@
             "./uploads": "./dist/uploads.js",
             "./pdf-document": "./dist/pdf-document.js",
             "./pdf-viewer": "./dist/pdf-viewer.js",
+            "./rendition": "./dist/rendition.js",
             "./vite": "./dist/vite.js",
             "./zoom-viewer": "./dist/zoom-viewer.js",
             "./package.json": "./package.json"
@@ -72,6 +74,18 @@
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@uppy/core": {
+            "optional": true
+        },
+        "pdfjs-dist": {
+            "optional": true
+        },
+        "react": {
+            "optional": true
+        },
+        "react-aria-components": {
+            "optional": true
+        },
         "react-zoom-pan-pinch": {
             "optional": true
         },
