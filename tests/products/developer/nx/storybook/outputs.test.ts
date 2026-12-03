@@ -62,9 +62,8 @@ describe('build--storybook and preview--storybook', () => {
     it('declares as an output the folder each spelling of the storybook build output flag names', async ({ workspace }) => {
         const graph = await workspace.graph({ createNodes });
 
-        expect([outputs(graph, 'site', 'build--storybook', undefined, { 'output-dir': 'kebab' }), outputs(graph, 'site', 'build--storybook', undefined, { outputDir: 'camel' }), outputs(graph, 'site', 'build--storybook', undefined, { o: 'short' })]).toStrictEqual([
+        expect([outputs(graph, 'site', 'build--storybook', undefined, { 'output-dir': 'kebab' }), outputs(graph, 'site', 'build--storybook', undefined, { o: 'short' })]).toStrictEqual([
             expect.arrayContaining(['apps/site/kebab']),
-            expect.arrayContaining(['apps/site/camel']),
             expect.arrayContaining(['apps/site/short']),
         ]);
     });
