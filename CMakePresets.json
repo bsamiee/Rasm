@@ -24,7 +24,14 @@
             "name": "llvm",
             "hidden": true,
             "inherits": "tree",
-            "cacheVariables": { "CMAKE_DISABLE_FIND_PACKAGE_Catch2": false, "VCPKG_MANIFEST_FEATURES": "catch2;magic-enum", "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake" }
+            "cacheVariables": {
+                "CMAKE_DISABLE_FIND_PACKAGE_Catch2": false,
+                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/llvm/vcpkg_installed",
+                "VCPKG_MANIFEST_FEATURES": "catch2;magic-enum",
+                "VCPKG_TARGET_TRIPLET": "llvm",
+                "VCPKG_HOST_TRIPLET": "llvm",
+                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake"
+            }
         },
         {
             "name": "tidy",
@@ -65,6 +72,7 @@
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_DISABLE_FIND_PACKAGE_Catch2": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
+                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode/vcpkg_installed",
                 "VCPKG_MANIFEST_FEATURES": "boost-scope;catch2;magic-enum;oidn",
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
