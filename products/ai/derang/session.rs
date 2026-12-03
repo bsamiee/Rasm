@@ -64,6 +64,7 @@ pub(crate) enum Capability {
     RestartFrame,
     LoadedSources,
     ClipboardContext,
+    ExceptionInfo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
@@ -320,6 +321,7 @@ impl Debuggee {
             Capability::RestartFrame => held.supports_restart_frame,
             Capability::LoadedSources => held.supports_loaded_sources_request,
             Capability::ClipboardContext => held.supports_clipboard_context,
+            Capability::ExceptionInfo => held.supports_exception_info_request,
         };
         declared.unwrap_or_default()
     }

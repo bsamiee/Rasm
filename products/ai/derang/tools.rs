@@ -1,5 +1,6 @@
 use core::iter;
 use core::net::SocketAddr;
+use core::num::NonZero;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -350,11 +351,15 @@ pub(crate) enum Subject {
         reference: u64,
         start: Option<u64> = None,
         count: Option<u64> = None,
+        #[schemars(description = "Levels of children read below the value, 1 when absent")]
+        depth: Option<NonZero<u8>> = None,
     },
     Threads,
     Modules {
         start: Option<u64> = None,
         count: Option<u64> = None,
+        #[schemars(description = "Text a module name holds")]
+        name: Option<String> = None,
     },
     #[schemars(description = "Sources the adapter loaded, with their source refs")]
     Sources,

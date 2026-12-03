@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use camino::Utf8PathBuf;
 use dap_types::{
-    ContinueArguments, ExceptionInfoArguments, GotoArguments, GotoTargetsArguments, Module, NextArguments, PauseArguments, RestartFrameArguments, ScopePresentationHint, SourceArguments,
-    SourcePresentationHint, StackFrame, StackFramePresentationHint, StepInArguments, StepInTargetsArguments, StepOutArguments, StoppedEventReason, Variable, requests,
+    ContinueArguments, ExceptionInfoArguments, GotoArguments, GotoTargetsArguments, Module, NextArguments, PauseArguments, RestartFrameArguments, SourceArguments, SourcePresentationHint, StackFrame,
+    StackFramePresentationHint, StepInArguments, StepInTargetsArguments, StepOutArguments, StoppedEventReason, Variable, requests,
 };
 use futures::future::OptionFuture;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
@@ -24,7 +24,7 @@ use super::breakpoints::{self, Binding, Changes};
 use super::inspection::{self, Selected, Thrown, thrown_rows, variable};
 use super::{Capability, Cause, Core, Halt, Phase, Place, State, Stop, spelled};
 use crate::adapter::GRACE;
-use crate::tools::{Action, Derang, Lifecycle, Location, Read, Resume, Subject};
+use crate::tools::{Action, Context, Derang, Lifecycle, Location, Read, Resume, Subject};
 use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,6 +49,7 @@ pub(super) struct Located {
 #[derive(Debug)]
 struct Local {
     scope: Option<String>,
+    position: usize,
     value: Variable,
 }
 
@@ -122,9 +123,17 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
         None => (Vec::new(), previous),
         Some((halt, debuggee)) => 'stopped: {
             let (program, thread) = (halt.program, halt.event.thread_id);
-            let thrown = thread.filter(|_| halt.event.reason == StoppedEventReason::Exception && debuggee.capabilities.supports_exception_info_request.unwrap_or_default());
+            let thrown = thread.filter(|_| halt.event.reason == StoppedEventReason::Exception && debuggee.can(Capability::ExceptionInfo));
             let answered = OptionFuture::from(thrown.map(|thread_id| debuggee.connection.request::<Thrown>(ExceptionInfoArguments { thread_id }))).await;
-            let exception = answered.map(|read| read.map_or_else(|error| vec![Row::new(["exception"]).value("unread").facts([Report::new(error)])], |answer| thrown_rows(&answer)));
+            let exception = answered.map(|read| {
+                read.map_or_else(
+                    |error| vec![Row::new(["exception"]).value("unread").facts([Report::new(error)])],
+                    |answer| {
+                        let rows = thrown_rows(&answer, &inspection::evaluated(session, program, thread, None, Context::Watch));
+                        rows.into_iter().map(|row| Row { rows: Vec::new(), ..row }).collect()
+                    },
+                )
+            });
             let trace = async {
                 let (frames, total) = debuggee.frames(thread, 0, None).await?;
                 let fetched: u64 = frames.len().saturating_cast();
@@ -152,13 +161,11 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
             let gathered = async {
                 let Some(located) = focused else { return Ok(Vec::new()) };
                 let scopes = inspection::scopes(session, program, debuggee, located.frame.id).await?;
-                let usable = scopes.iter().filter(|scope| scope.variables_reference > 0);
-                let (hinted, plain): (Vec<_>, Vec<_>) = usable.partition(|scope| matches!(scope.presentation_hint, Some(ScopePresentationHint::Locals | ScopePresentationHint::Arguments)));
-                let chosen = if hinted.is_empty() { plain.into_iter().filter(|scope| scope.presentation_hint.is_none()).take(1).collect_vec() } else { hinted };
+                let chosen = inspection::locals(&scopes);
                 let several = chosen.len() > 1;
                 let read = stream::iter(chosen).then(async |scope| {
                     let listed = inspection::variables(session, program, debuggee, scope.variables_reference, None, None).await?;
-                    Ok::<_, DerangError>(listed.into_iter().map(|value| Local { scope: several.then(|| scope.name.clone()), value }).collect_vec())
+                    Ok::<_, DerangError>(listed.into_iter().enumerate().map(|(position, value)| Local { scope: several.then(|| scope.name.clone()), position, value }).collect_vec())
                 });
                 Ok::<_, DerangError>(read.try_collect::<Vec<_>>().await?.into_iter().flatten().collect_vec())
             };
@@ -176,12 +183,19 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
             let stack = frames.iter().map(|located| located.frame.clone()).collect_vec();
             let visited = values.map(|held| Visited { program, thread, stack, values: held }).or(previous);
             let scopes = Call::new(Derang::read_tool_attr, &Read { session: session.id, of: Subject::Scopes { thread, frame: focus, scope: None }, program: Some(program) });
+            let whole = inspection::evaluated(session, program, thread, Some(focus), Context::Clipboard);
+            let whole = debuggee.can(Capability::ClipboardContext).then_some(&whole as &(dyn Fn(&str) -> Call + Sync));
             let shown = match (&locals, changed) {
                 (Err(error), _) => vec![Row::new(["locals"]).value("unread").facts([Report::new(error)])],
                 (Ok(_), Some(changed)) => changed,
                 (Ok(listed), None) => {
                     let more = listed.len().checked_sub(SHOWN_LOCALS).filter(|more| *more > 0).map(|more| Row::new(["locals"]).value(format!("{more} more")).call(scopes));
-                    listed.iter().take(SHOWN_LOCALS).map(|local| variable("local", &local.value).facts(local.scope.as_ref().map(|name| format!("scope {name}"))).cut(2)).chain(more).collect()
+                    listed
+                        .iter()
+                        .take(SHOWN_LOCALS)
+                        .map(|local| variable("local", local.position, &local.value, whole).facts(local.scope.as_ref().map(|name| format!("scope {name}"))).cut(2))
+                        .chain(more)
+                        .collect()
                 }
             };
             let failed = unread.first().map(|error| Row::new(["children"]).value(format!("{} unread", unread.len())).facts([Report::new(error)]));
@@ -290,7 +304,7 @@ pub(super) fn later(session: &Core, end: u64, known: u64, program: Option<usize>
     known.checked_sub(end).filter(|more| *more > 0).map(|more| Row::new(["frames"]).value(format!("{more} more")).call(read))
 }
 
-fn phase_row(session: &Core, held: &State) -> Row {
+pub(super) fn phase_row(session: &Core, held: &State) -> Row {
     let state = Row::new(["state"]).value(&held.phase);
     let resumed = |action: Action| Call::new(Derang::resume_tool_attr, &Resume { action, session: session.id, .. });
     match &held.phase {
@@ -326,7 +340,7 @@ pub(crate) async fn resume(
     cancelled: &CancellationToken,
 ) -> Result<Vec<Row>, DerangError> {
     let after = session.read(|held| held.stops);
-    let Selected { debuggee, index, thread: stopped } = inspection::current(session, program)?;
+    let Selected { debuggee, index, thread: stopped } = inspection::current(session, program, true)?;
     let limit = match action {
         Action::Pause => GRACE,
         Action::Wait | Action::Continue | Action::Next | Action::StepIn { into: _ } | Action::StepOut | Action::Until(_) | Action::Goto(_) | Action::RestartFrame { frame: _ } =>

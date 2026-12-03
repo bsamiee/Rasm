@@ -252,7 +252,7 @@ impl Registry {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) async fn edit(session: &Arc<Core>, Edit { session: _, add, remove, exceptions, clear }: Edit) -> Result<Vec<Row>, DerangError> {
-    let Selected { debuggee, index: active, thread: _ } = inspection::current(session, None)?;
+    let Selected { debuggee, index: active, thread: _ } = inspection::current(session, None, false)?;
     let language = session.adapter.language;
     let added = stream::iter(&add).then(|spec| Requested::of(language, spec)).try_collect::<Vec<_>>().await?;
     let removed = stream::iter(&remove).then(|point| Anchor::of(language, point)).try_collect::<Vec<_>>().await?;

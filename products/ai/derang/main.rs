@@ -105,6 +105,8 @@ enum DerangError {
     Thread,
     #[error("frame {frame} absent")]
     Frame { frame: usize },
+    #[error("no exception at this stop")]
+    Unthrown,
     #[error("ref {reference} read at an earlier stop")]
     Expired { reference: u64 },
     #[error("adapter connection closed{}", fmt::from_fn(|text| stranded.map_or(Ok(()), |stranded| write!(text, ", program {stranded}"))))]
@@ -261,7 +263,7 @@ impl DerangError {
             (Self::Held { holder, source: _ }, _) => Called::Session(Lifecycle::Detach { session: *holder, terminate: false }),
             (Self::Handle(_), _) => Called::Session(Lifecycle::List),
             (Self::Exited { code: _ } | Self::Failed { source: _ } | Self::Detached, Some((session, _))) => Called::Session(Lifecycle::Restart { session, .. }),
-            (Self::Thread | Self::Frame { frame: _ }, Some((session, called))) => Called::Read(Read { session, of: Subject::Frames { .. }, program: called.program() }),
+            (Self::Thread | Self::Frame { frame: _ } | Self::Unthrown, Some((session, called))) => Called::Read(Read { session, of: Subject::Frames { .. }, program: called.program() }),
             (Self::Expired { reference: _ }, Some((session, called))) => Called::Read(Read { session, of: Subject::Scopes { .. }, program: called.program() }),
             (Self::Died { stranded: _, source: _ }, Some((session, called))) => Called::Read(Read { session, of: Subject::Output { since: 0 }, program: called.program() }),
             (Self::Unpaused { waited: _ }, Some((session, called))) => Called::Resume(Resume { action: Action::Wait, session, program: called.program(), .. }),
@@ -271,6 +273,7 @@ impl DerangError {
                 | Self::Detached
                 | Self::Thread
                 | Self::Frame { frame: _ }
+                | Self::Unthrown
                 | Self::Expired { reference: _ }
                 | Self::Died { stranded: _, source: _ }
                 | Self::Unpaused { waited: _ },
@@ -327,7 +330,8 @@ impl Retry {
                     | Capability::GotoTargets
                     | Capability::RestartFrame
                     | Capability::LoadedSources
-                    | Capability::ClipboardContext => return None,
+                    | Capability::ClipboardContext
+                    | Capability::ExceptionInfo => return None,
                 };
                 called?.rearmed(|specs| specs.iter().filter_map(kept).collect(), <[Catch]>::to_vec)
             }
@@ -338,9 +342,9 @@ impl Retry {
                     session: _,
                     of:
                         Subject::Frames { thread: _, start: _, count: _ }
-                        | Subject::Value { reference: _, start: _, count: _ }
+                        | Subject::Value { reference: _, start: _, count: _, depth: _ }
                         | Subject::Threads
-                        | Subject::Modules { start: _, count: _ }
+                        | Subject::Modules { start: _, count: _, name: _ }
                         | Subject::Sources
                         | Subject::Source { reference: _ }
                         | Subject::Exception { thread: _ }
