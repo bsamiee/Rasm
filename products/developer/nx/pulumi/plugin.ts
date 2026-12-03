@@ -32,9 +32,7 @@ const RELEASE = /^https:\/\/github\.com\/(?<repository>[^/]+\/[^/]+)\/releases\/
 const Dependencies = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Package = Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 const Asset = Schema.Struct({ url: Schema.String.check(Schema.isPattern(RELEASE)), digest: Schema.String.check(Schema.isPattern(/^sha256:[\da-f]{64}$/u)) });
-const Hosts = Schema.Union([Schema.NonEmptyString, Schema.Struct({ config: Schema.NonEmptyString, buildTarget: Schema.NonEmptyString })]).annotate({
-    description: 'A config file at the hosted project root and the build target install and deploy consume. A config file name alone runs all hosted builds.',
-});
+const Hosts = Schema.Union([Schema.NonEmptyString, Schema.Struct({ config: Schema.NonEmptyString, buildTargetName: Schema.NonEmptyString })]);
 const Compiling = Schema.Struct({ options: Schema.Struct({ compiler: Schema.String, patches: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }) });
 const Manifest = Schema.fromJsonString(
     Schema.Struct({
@@ -52,7 +50,7 @@ const Manifest = Schema.fromJsonString(
     }),
 ).annotate({
     description:
-        "The name, bin, exports, main, dependencies, and nx.metadata.pulumi hosts, packages, and assets of a package.json: a package depending on @pulumi/pulumi with one bin is a Pulumi Automation API program, a workspace package holding the hosts config at its root runs the program, packages names each SDK the program generates in Pulumi.yaml's packages form, assets names each GitHub release asset the program downloads by its URL and sha256 digest, and the files exports or main name are what Node loads of a workspace package the program imports",
+        "The name, bin, exports, main, dependencies, and nx.metadata.pulumi hosts, packages, and assets of a package.json: a package depending on @pulumi/pulumi with one bin is a Pulumi Automation API program, a workspace package holding at its root the config file hosts names runs the program for itself after each of its build targets, or after the one target hosts names as buildTargetName, whose output the program reads, packages names each SDK the program generates in Pulumi.yaml's packages form, assets names each GitHub release asset the program downloads by its URL and sha256 digest, and the files exports or main name are what Node loads of a workspace package the program imports",
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -80,7 +78,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                 program,
                 folder,
                 entry: posix.join(folder, entry),
-                hosts: Option.fromUndefinedOr(Predicate.isString(hosts) ? { config: hosts, buildTarget: undefined } : hosts),
+                hosts: Option.fromUndefinedOr(Predicate.isString(hosts) ? { config: hosts, buildTargetName: undefined } : hosts),
                 sdks: Record.toEntries(nx?.metadata?.pulumi?.packages ?? {}),
                 pinned: !Record.isEmptyRecord({ ...nx?.metadata?.pulumi?.packages, ...nx?.metadata?.pulumi?.assets }),
             }));
@@ -122,7 +120,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
     const stated = yield* Effect.forEach(selected, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
     const results = Array.zipWith(selected, stated, ({ root, file, program, entry, folder, hosts, sdks, pinned }, held): readonly [string, CreateNodesResult] => {
         const [named, ran, hosted] = [namedInput(root, context), namedInput(folder, context), root !== folder];
-        const hostBuild = hosted ? Option.getOrUndefined(hosts)?.buildTarget : undefined;
+        const buildTargetName = hosted ? Option.getOrUndefined(hosts)?.buildTargetName : undefined;
         const projects = [`directory:${escapeGlob(folder)}`];
         const table = { json: '{projectRoot}/package.json', fields: [TABLE] };
         const packaged: Verbs = {
@@ -164,8 +162,8 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
         };
         const written = Record.keys(packaged['codegen'] ?? {}).map((tool) => `codegen--${tool}`);
         const generated = hosted ? written.map((target) => ({ projects, target })) : ['codegen--*'];
-        const buildEntry = !tracked.has(entry);
-        const builds = hosted ? [hostBuild ?? 'build--*'] : [...(buildEntry ? ['build--*'] : []), ...(buildEntry || built[program] === true ? ['^build--*'] : [])];
+        const compiled = !tracked.has(entry);
+        const builds = hosted ? [buildTargetName ?? 'build--*'] : [...(compiled ? ['build--*'] : []), ...(compiled || built[program] === true ? ['^build--*'] : [])];
         const verbs = Record.map(VERBS, ({ args, ordered, configurations }, verb): Readonly<Record<string, TargetConfiguration>> => {
             const command = line(['node', posix.relative(root, entry), ...args]);
             return {
@@ -184,7 +182,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                                   { input: ran, projects, dependencies: true as const },
                               ]
                             : []),
-                        ...(ordered && hostBuild !== undefined ? [{ dependentTasksOutputFiles: '**/*' }] : []),
+                        ...(ordered && buildTargetName !== undefined ? [{ dependentTasksOutputFiles: '**/*' }] : []),
                         { externalDependencies: [] },
                     ],
                     metadata: { description: `Runs the Pulumi Automation API program ${hosted ? `${program} for the project` : 'of the project'} with ${command}` },

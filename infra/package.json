@@ -38,7 +38,7 @@
             "pulumi": {
                 "hosts": {
                     "config": "hosting.config.ts",
-                    "buildTarget": "build--vite"
+                    "buildTargetName": "build--vite"
                 },
                 "packages": {
                     "hostinger": {

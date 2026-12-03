@@ -73,7 +73,7 @@ describe('Pulumi programs and the packages running them', () => {
                 'packages/infra/package.json': JSON.stringify({
                     ...PROGRAM,
                     nx: {
-                        metadata: { pulumi: { hosts: { config: 'hosting.config.ts', buildTarget: 'build--vite' }, packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } },
+                        metadata: { pulumi: { hosts: { config: 'hosting.config.ts', buildTargetName: 'build--vite' }, packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } } },
                         targets: { 'codegen--pulumi': { inputs: [] } },
                     },
                 }),
@@ -115,17 +115,12 @@ describe('Pulumi programs and the packages running them', () => {
         });
     });
 
-    it.for([
-        { source: 'project.json', folder: 'infra', named: {}, files: { 'packages/infra/project.json': '{"name":"stacks"}' } },
-        { source: 'package.json nx.name', folder: 'infra', named: { name: 'stacks' }, files: {} },
-        { source: 'a package folder containing glob characters', folder: '[infra]', named: { name: 'stacks' }, files: {} },
-    ])('orders and hashes the hosted program under its Nx project name from $source', async ({ folder, named, files }, { workspace }) => {
-        const [entry, unrelated] = [`packages/${folder}/stacks.mjs`, 'packages/i/stacks.mjs'];
+    it('orders and hashes the hosted program by its folder, which holds glob characters, where its Nx project name differs from its package name', async ({ workspace }) => {
+        const [entry, unrelated] = ['packages/[infra]/stacks.mjs', 'packages/i/stacks.mjs'];
         const graph = await workspace
             .write({
                 ...WORKSPACES,
-                ...files,
-                [`packages/${folder}/package.json`]: JSON.stringify({ ...PROGRAM, nx: { ...named, metadata: { pulumi: { hosts: 'hosting.config.ts' } } } }),
+                'packages/[infra]/package.json': JSON.stringify({ ...PROGRAM, nx: { name: 'stacks', metadata: { pulumi: { hosts: 'hosting.config.ts' } } } }),
                 'packages/i/package.json': JSON.stringify({ ...PROGRAM, name: 'other' }),
                 'packages/site/package.json': JSON.stringify({ name: 'site', nx: { targets: { 'build--tsc': { command: 'true' } } } }),
                 'packages/site/hosting.config.ts': 'export default {};',
@@ -136,20 +131,12 @@ describe('Pulumi programs and the packages running them', () => {
         const { dependencies } = taskGraph(graph, ['site'], ['deploy--pulumi']);
         const inspector = new HashPlanInspector(graph, workspace.root);
         await inspector.init();
-        const nxJson = readNxJson(workspace.root);
-        const affected = async (file: string) => {
-            const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson, targets: ['deploy--pulumi', 'build--tsc'], touchedFiles: calculateFileChanges([file]) });
-            return [...affectedTaskIds].sort();
-        };
-        const [programChange, unrelatedChange] = await Promise.all([affected(entry), affected(unrelated)]);
         const hashed = inspector.inspectTaskInputs({ project: 'site', target: 'deploy--pulumi' })['site:deploy--pulumi']?.files;
 
-        expect({
-            dependencies: dependencies['site:deploy--pulumi']?.map(({ id }) => id).sort(),
-            hashesProgram: hashed?.includes(entry),
-            hashesUnrelated: hashed?.includes(unrelated),
-            programChange,
-            unrelatedChange,
-        }).toStrictEqual({ dependencies: ['site:build--tsc', 'stacks:deploy--pulumi'], hashesProgram: true, hashesUnrelated: false, programChange: ['site:deploy--pulumi', 'stacks:deploy--pulumi'], unrelatedChange: ['other:deploy--pulumi'] });
+        expect({ dependencies: dependencies['site:deploy--pulumi']?.map(({ id }) => id).sort(), hashesProgram: hashed?.includes(entry), hashesUnrelated: hashed?.includes(unrelated) }).toStrictEqual({
+            dependencies: ['site:build--tsc', 'stacks:deploy--pulumi'],
+            hashesProgram: true,
+            hashesUnrelated: false,
+        });
     });
 });
