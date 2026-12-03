@@ -39,10 +39,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
         installed: Array.dedupe([...tools, ...installed]),
         globs: Array.dedupe([
             ...stories.map(({ directory, files }) => posix.join(directory, braced(files))).filter(inside('.')),
-            ...staticPaths
-                .map((at) => posix.normalize(normalizePath(at)))
-                .filter(within)
-                .map(escapeGlob),
+            ...staticPaths.map(normalizePath).filter(within).map(escapeGlob),
         ]),
         staticFound,
         sources: Array.dedupe(Array.getSomes(loaded.map(([url]) => local(url)))).filter(within),

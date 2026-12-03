@@ -1,8 +1,8 @@
 import { dirname, relative } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { recorded } from '@rasm/nx/worker';
-import { Array, Cause, Effect, Result, Schema } from 'effect';
-import { getDirectoryFromWorkingDir, getStorybookInfo, normalizeStories } from 'storybook/internal/common';
+import { Array, Cause, Effect, Option, Schema } from 'effect';
+import { getStorybookInfo, normalizeStories } from 'storybook/internal/common';
 import { mapStaticDir } from 'storybook/internal/core-server';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -16,17 +16,12 @@ const read = Effect.gen(function* () {
     const loaded = yield* recorded;
     const configDir = dirname(main);
     const { frameworkPackage, addons, mainConfig } = yield* Effect.tryPromise({ try: () => getStorybookInfo(configDir, workingDir), catch: (cause) => new Cause.UnknownError(cause, `getStorybookInfo refuses ${main}`) });
-    const staticPaths = (mainConfig.staticDirs ?? []).map((entry) =>
-        Result.try({
-            try: () => relative(workingDir, mapStaticDir(entry, configDir).staticPath),
-            catch: () => getDirectoryFromWorkingDir({ configDir, workingDir, directory: typeof entry === 'string' ? entry : entry.from }),
-        }),
-    );
+    const mapped = (mainConfig.staticDirs ?? []).map(Option.liftThrowable((entry: NonNullable<typeof mainConfig.staticDirs>[number]) => relative(workingDir, mapStaticDir(entry, configDir).staticPath)));
     return {
         named: [...Array.fromNullishOr(frameworkPackage), ...addons],
         stories: Array.isArray(mainConfig.stories) && mainConfig.stories.length > 0 ? normalizeStories(mainConfig.stories, { configDir, workingDir }) : [],
-        staticPaths: staticPaths.map(Result.merge),
-        staticFound: staticPaths.every(Result.isSuccess),
+        staticPaths: Array.getSomes(mapped),
+        staticFound: mapped.every(Option.isSome),
         loaded,
     };
 });
