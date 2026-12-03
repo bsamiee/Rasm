@@ -58,6 +58,7 @@
         "oxc-transform-react": "catalog:",
         "oxfmt": "catalog:",
         "oxlint": "catalog:",
+        "postcss": "catalog:",
         "publint": "catalog:",
         "storybook": "catalog:",
         "stylelint": "catalog:",

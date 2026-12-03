@@ -1,8 +1,8 @@
 diff --git a/dist/rpc/RpcSerialization.js b/dist/rpc/RpcSerialization.js
-index 03a616d..77f639d 100644
+index dc09e7c..0c9d621 100644
 --- a/dist/rpc/RpcSerialization.js
 +++ b/dist/rpc/RpcSerialization.js
-@@ -111,17 +111,19 @@ export const makeNdjson = options => {
+@@ -120,17 +120,19 @@ export const makeNdjson = options => {
        };
        return {
          decode: bytes => {
@@ -26,7 +26,7 @@ index 03a616d..77f639d 100644
              position = nlIndex + 1;
              if (line.length > 0) {
                try {
-@@ -138,9 +140,9 @@ export const makeNdjson = options => {
+@@ -148,9 +150,9 @@ export const makeNdjson = options => {
                  onDecodeError(error);
                }
              }
