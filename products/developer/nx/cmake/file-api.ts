@@ -1,5 +1,5 @@
+import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hashArray, normalizePath, type ProjectGraphProjectNode } from '@nx/devkit';
 import { spawned } from '@rasm/nx/runtime';
@@ -100,8 +100,10 @@ const readReply = Effect.fnUntraced(function* (workspaceRoot: string, tree: stri
     return { folder, failed, source, built, projects, targets: targets.filter(({ imported, backtrace = -1, backtraceGraph }) => imported !== true && backtraceGraph.nodes[backtrace]?.command !== undefined), files, variable, tidy };
 });
 
+const require = createRequire(import.meta.url);
+
 const configure = Effect.fnUntraced(function* ({ root, project }: { readonly root: string; readonly project: ProjectGraphProjectNode }, tree: string, preset: string, words: readonly string[]) {
-    yield* spawned(['cmake', '--preset', preset, '-C', fileURLToPath(import.meta.resolve('#/executors/configure/file-api.cmake')), ...words], { cwd: join(root, tree), env: { NX_CMAKE_RECORD: record(root, tree, preset) }, stdout: 'inherit', stderr: 'inherit' });
+    yield* spawned(['cmake', '--preset', preset, '-C', require.resolve('#/executors/configure/file-api.cmake'), ...words], { cwd: join(root, tree), env: { NX_CMAKE_RECORD: record(root, tree, preset) }, stdout: 'inherit', stderr: 'inherit' });
     const { folder, targets, tidy } = yield* readReply(root, tree, preset);
     const built = Array.dedupe(targets.filter((target) => target.root === project.data.root && target.abstract !== true).map(Struct.get('name')));
     return { folder, tidy, targets: Effect.fromOption(Option.liftPredicate(built, Array.isArrayNonEmpty), () => new Cause.NoSuchElementError(`${folder} holds no target of ${project.data.root}, as its configure adds none`)) };
