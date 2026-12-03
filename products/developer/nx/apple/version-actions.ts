@@ -2,7 +2,7 @@ import { extname } from 'node:path';
 import { spawned } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/versioning';
 import { type Array, Cause, Effect, Schema, Stream } from 'effect';
-import { analyzer } from '#/targets';
+import { analyzer } from '#/xcode-project';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

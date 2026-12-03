@@ -7,16 +7,22 @@
             "type": "boolean",
             "description": "Prints each change and makes none, as NX_DRY_RUN=true does"
         },
-        "package": {
-            "type": "string",
-            "description": "Package folder the plugin infers, passed as --package-path"
+        "packages": {
+            "type": "array",
+            "description": "Package folders the plugin infers, each passed as --package-path",
+            "items": {
+                "type": "string"
+            }
         },
         "requirements": {
             "type": "array",
-            "description": "Remote requirements of Package.swift whose range ends at the next major, the range from: states",
+            "description": "Remote requirements of each Package.swift whose range ends at the next major, the range from: states",
             "items": {
                 "type": "object",
                 "properties": {
+                    "package": {
+                        "type": "string"
+                    },
                     "url": {
                         "type": "string"
                     },
@@ -24,12 +30,12 @@
                         "type": "string"
                     }
                 },
-                "required": ["url", "from"],
+                "required": ["package", "url", "from"],
                 "additionalProperties": true
             }
         }
     },
-    "required": ["package", "requirements"],
+    "required": ["packages", "requirements"],
     "additionalProperties": true,
     "title": "Upgrade",
     "description": "Moves the lower bound of each requirement of Package.swift to the highest semver tag of its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update"

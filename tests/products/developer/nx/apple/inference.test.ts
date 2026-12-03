@@ -6,6 +6,7 @@ import { env } from 'node:process';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
 import { execute as installing } from '@rasm/nx-apple/executors/install';
 import { execute as install } from '@rasm/nx-apple/executors/install-application';
+import { execute as packing } from '@rasm/nx-apple/executors/package';
 import { execute } from '@rasm/nx-apple/executors/run';
 import { it as nx, outputs, targetOptions, taskGraph, unportable, type Workspace } from '@rasm/testing/nx';
 import { Array, Effect, Function, Option, Predicate, Record, Schema } from 'effect';
@@ -233,6 +234,20 @@ describe('Xcode projects and their shared schemes', () => {
         const viewer = Option.getOrThrow(Record.get(graph.nodes, 'Viewer'));
 
         expect({ technologies: viewer.data.metadata?.technologies?.toSorted(), targets: Array.intersection(['build--swift-build', 'build--xcodebuild'], Record.keys(viewer.data.targets ?? {})) }).toStrictEqual({ technologies: ['swift', 'xcode'], targets: ['build--swift-build', 'build--xcodebuild'] });
+    });
+
+    it('packs the executable of a Swift package and the application of an Xcode project in one folder through one target', async ({ workspace }) => {
+        const graph = await modular(workspace, {
+            'apps/Viewer/Package.swift': `${TOOLS}let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Viewer", path: "Probe")])\n`,
+            'apps/Viewer/Probe/Info.plist': VERSIONED,
+        }).graph({ createNodes, createDependencies }, { outputPath: 'dist' });
+        const { products, exports } = await targetOptions(packing.options, graph, 'Viewer', 'pack--ditto');
+
+        expect({ executables: products?.map(({ executable }) => basename(executable)), archives: exports?.map(({ archive }) => basename(archive)), written: outputs(graph, 'Viewer', 'pack--ditto').toSorted() }).toStrictEqual({
+            executables: ['Viewer'],
+            archives: ['Viewer.xcarchive'],
+            written: ['dist/Viewer/*.dmg', 'dist/Viewer/*.zip', 'dist/Viewer/Viewer.xcarchive', 'dist/Viewer/Viewer.zip'],
+        });
     });
 
     it('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration', ({ fixture: { root, graph, workspace } }) => {
