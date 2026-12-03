@@ -1,7 +1,7 @@
 import { join } from 'node:path';
-import { Dry } from '@rasm/nx/release';
+import { Dry, newest } from '@rasm/nx/release';
 import { dried, executor } from '@rasm/nx/runtime';
-import { Array, DateTime, Effect, FileSystem, Option, Order, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
+import { Array, DateTime, Effect, FileSystem, Option, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ASSETS, Manifest, RELEASE, TABLE } from '#/plugin';
@@ -15,7 +15,7 @@ const REGISTRY = 'registry.opentofu.org';
 
 const Upgrade = Dry.annotate({
     title: 'Upgrade',
-    description: `Moves the version of each package ${TABLE} of the project's package.json names to the newest GitHub release of its Pulumi plugin, tag v<version> of pulumi/pulumi-<source>, and the provider version of each package whose parameters name a Terraform provider address, [<host>/]<namespace>/<type>, and its version to the newest version the provider registry of that host lists, ${REGISTRY} where the address names none, prereleases included, among the releases published at or after the pinned one where the source dates them, rewriting each version in place, and the URL and digest of each release asset ${ASSETS} names to the asset of the newest release of its GitHub repository holding one of that name with the version swapped; under a dry run prints each move and writes nothing`,
+    description: `Moves the version of each package ${TABLE} of the project's package.json names to the newest GitHub release of its Pulumi plugin, tag v<version> of pulumi/pulumi-<source>, and the provider version of each package whose parameters name a Terraform provider address, [<host>/]<namespace>/<type>, and its version to the newest version the provider registry of that host lists, ${REGISTRY} where the address names none, a prerelease counting where it names no commit build and was published at or after the pinned release where the source dates both, rewriting each version in place, and the URL and digest of each release asset ${ASSETS} names to the asset of the newest release of its GitHub repository holding one of that name with the version swapped; under a dry run prints each move and writes nothing`,
 });
 const Provider = Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.SemVerFromString]);
 const Releases = Schema.Array(Schema.Struct({ tag_name: Schema.String, published_at: Schema.DateTimeUtcFromString, assets: Schema.Array(Schema.Struct({ name: Schema.String, browser_download_url: Schema.String, digest: Schema.NullOr(Schema.String) })) }));
@@ -24,22 +24,9 @@ const Versions = Schema.Struct({ versions: Schema.Array(Schema.Struct({ version:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const byVersion = Order.mapInput(SemVer.Order, ({ version }: { readonly version: SemVer.SemVer }) => version);
-
 const client = Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk);
 
 const digests = (assets: (typeof Releases.Type)[number]['assets']) => Record.fromEntries(assets.flatMap(({ name, browser_download_url: url, digest }) => Array.fromNullishOr(digest).map((held) => [name, { url, digest: held }] as const)));
-
-const newest =
-    <L extends { readonly version: SemVer.SemVer; readonly at: Option.Option<DateTime.Utc> }>(listed: readonly L[]) =>
-    <P extends { readonly current: SemVer.SemVer; readonly writes: (to: L) => Option.Option<unknown> }>(pin: P) => {
-        const since = Option.flatMap(
-            Array.findFirst(listed, ({ version }) => SemVer.equals(version, pin.current)),
-            ({ at }) => at,
-        );
-        const later = listed.filter((entry) => SemVer.isGreaterThan(entry.version, pin.current) && Option.isSome(pin.writes(entry)) && Option.match(Option.all([since, entry.at]), { onNone: () => true, onSome: ([held, published]) => DateTime.isGreaterThanOrEqualTo(published, held) }));
-        return Array.match(later, { onEmpty: Option.none, onNonEmpty: (held) => Option.some({ ...pin, to: Array.max(held, byVersion) }) });
-    };
 
 const versioned = (path: readonly (string | number)[]) => (to: { readonly version: SemVer.SemVer }) => Option.some([[path, SemVer.format(to.version)] as const]);
 
@@ -58,7 +45,7 @@ const released = (repository: string) =>
         }),
     ).pipe(
         Stream.runCollect,
-        Effect.map((releases) => Array.filterMap(releases, ({ tag_name: tag, published_at: at, assets }) => Result.map(SemVer.parse(tag.replace(/^v/u, '')), (version) => ({ version, at: Option.some(at), origin: `tag ${tag}, published ${DateTime.formatIso(at)}`, assets: digests(assets) })))),
+        Effect.map((releases) => Array.filterMap(releases, ({ tag_name: tag, published_at: published, assets }) => Result.map(SemVer.parse(tag.replace(/^v/u, '')), (version) => ({ version, published, origin: `tag ${tag}, published ${DateTime.formatIso(published)}`, assets: digests(assets) })))),
     );
 
 const provided = Effect.fnUntraced(function* (address: string) {
@@ -69,7 +56,7 @@ const provided = Effect.fnUntraced(function* (address: string) {
     const { 'providers.v1': providers } = yield* http.get(new URL('.well-known/terraform.json', site)).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Discovery)));
     const { versions } = yield* http.get(new URL(`${path}/versions`, new URL(providers, site))).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Versions)));
     return Array.filterMap(versions, ({ version, discovered }) =>
-        Result.map(SemVer.parse(version), (parsed) => ({ version: parsed, assets: digests([]), at: discovered, origin: Option.match(discovered, { onNone: () => host, onSome: (at) => `${host}, discovered ${DateTime.formatIso(at)}` }) })),
+        Result.map(SemVer.parse(version), (parsed) => ({ version: parsed, assets: digests([]), published: Option.getOrUndefined(discovered), origin: Option.match(discovered, { onNone: () => host, onSome: (at) => `${host}, discovered ${DateTime.formatIso(at)}` }) })),
     );
 });
 
@@ -97,7 +84,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, context, { data: { root
             Array.fromOption,
         ),
     ];
-    const [found, failures] = yield* Effect.partition(Record.values(Array.groupBy(pins, ({ subject }) => subject)), (held) => Effect.map(Array.headNonEmpty(held).listed, (listed) => Array.getSomes(held.map(newest(listed)))), { concurrency: 'unbounded' }).pipe(Effect.provide(FetchHttpClient.layer));
+    const [found, failures] = yield* Effect.partition(Record.values(Array.groupBy(pins, ({ subject }) => subject)), (held) => Effect.map(Array.headNonEmpty(held).listed, (listed) => Array.getSomes(held.map((pin) => Option.map(newest(pin.current, listed.filter((entry) => Option.isSome(pin.writes(entry)))), (to) => ({ ...pin, to }))))), { concurrency: 'unbounded' }).pipe(Effect.provide(FetchHttpClient.layer));
     const moves = found.flat();
     yield* Effect.forEach(moves, ({ name, subject, current, to }) => Effect.logInfo(`${name} ${subject} ${SemVer.format(current)} -> ${SemVer.format(to.version)} (${to.origin}) in ${file}`), { discard: true });
     yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
