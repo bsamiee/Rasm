@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/nx-cargo suites over Cargo workspaces in temporary folders and their inferred targets",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",

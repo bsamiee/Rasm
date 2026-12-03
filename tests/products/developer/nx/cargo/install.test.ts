@@ -1,17 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { workspaceRoot } from '@nx/devkit';
-import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import { Cargo, execute } from '@rasm/nx-cargo/executors/cargo';
 import { it, shimmed, targetOptions } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
+import { cargo, toolchain } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const cargo = { createNodes, createDependencies };
 const crates = {
-    'rust-toolchain.toml': readFileSync(join(workspaceRoot, 'rust-toolchain.toml'), 'utf-8'),
+    ...toolchain,
     'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n\n[profile.dev]\ndebug-assertions = false\n\n[profile.release]\ndebug-assertions = true\n',
     'crates/kit/Cargo.toml': '[package]\nname = "kit"\nversion = "0.1.0"\nedition = "2024"\n',
     'crates/kit/src/lib.rs': 'pub fn one() -> u32 {\n    1\n}\n',

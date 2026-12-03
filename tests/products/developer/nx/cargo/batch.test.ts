@@ -1,20 +1,19 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type ProjectGraph, workspaceRoot } from '@nx/devkit';
-import { createDependencies, createNodes } from '@rasm/nx-cargo';
+import type { ProjectGraph } from '@nx/devkit';
 import { batch, Cargo } from '@rasm/nx-cargo/executors/cargo';
 import { batch as suites } from '@rasm/nx-cargo/executors/nextest';
 import { batchInputs, it, spanned, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
+import { cargo, shared, toolchain } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const cargo = { createNodes, createDependencies };
 const UNIFIED = '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "workspace"\n';
 const crates = {
-    'rust-toolchain.toml': readFileSync(join(workspaceRoot, 'rust-toolchain.toml'), 'utf-8'),
+    ...toolchain,
     'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
     '.config/nextest.toml': '[profile.default]\nfail-fast = false\n',
     '.cargo/config.toml': UNIFIED,
@@ -22,16 +21,6 @@ const crates = {
     'crates/two/src/lib.rs': 'pub fn two() -> u32 {\n    2\n}\n\n#[test]\nfn two_is_two() {\n    assert_eq!(two(), 2);\n}\n',
     'crates/app/Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ntwo = { path = "../two", version = "0.1.0" }\n',
     'crates/app/src/main.rs': 'fn main() {\n    println!("{}", two::two());\n}\n\n#[test]\nfn reads_two() {\n    assert_eq!(two::two(), 2);\n}\n',
-};
-const shared = {
-    'rust-toolchain.toml': crates['rust-toolchain.toml'],
-    'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
-    'crates/common/Cargo.toml': '[package]\nname = "common"\nversion = "0.1.0"\nedition = "2024"\n\n[features]\nextra = []\n',
-    'crates/common/src/lib.rs': '#[cfg(feature = "extra")]\ncompile_error!("extra is on");\n\npub fn one() -> u32 {\n    1\n}\n',
-    'crates/a/Cargo.toml': '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ncommon = { path = "../common", version = "0.1.0" }\n',
-    'crates/a/src/lib.rs': 'pub fn a() -> u32 {\n    common::one()\n}\n',
-    'crates/b/Cargo.toml': '[package]\nname = "b"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ncommon = { path = "../common", version = "0.1.0", features = ["extra"] }\n',
-    'crates/b/src/lib.rs': 'pub fn b() -> u32 {\n    common::one()\n}\n',
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,8 +32,7 @@ const planned = async (graph: ProjectGraph, target: string, projects: readonly s
     return { scheduled, inputs: await batchInputs(Cargo, graph, scheduled) };
 };
 
-const settled = async (results: AsyncIterable<{ readonly task: string; readonly result: { readonly success: boolean; readonly status?: string; readonly terminalOutput?: string; readonly startTime?: number; readonly endTime?: number } }>) =>
-    Record.fromIterableWith(await Array.fromAsync(results), ({ task, result }) => [task, result] as const);
+const settled = async <A extends { readonly task: string; readonly result: unknown }>(results: AsyncIterable<A>) => Record.fromIterableWith(await Array.fromAsync(results), ({ task, result }) => [task, result] as const);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

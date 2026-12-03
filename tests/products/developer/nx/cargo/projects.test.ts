@@ -1,18 +1,15 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { workspaceRoot } from '@nx/devkit';
-import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import { refused } from '@rasm/testing/errors';
 import { it, outputs, pathed } from '@rasm/testing/nx';
 import { Effect, Predicate, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
+import { cargo, shared, toolchain } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const cargo = { createNodes, createDependencies };
 const crates = {
-    'rust-toolchain.toml': readFileSync(join(workspaceRoot, 'rust-toolchain.toml'), 'utf-8'),
+    ...toolchain,
     'Cargo.toml': '[package]\nname = "root-app"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
     'src/main.rs': 'fn main() {}\n',
     'crates/core-kit/Cargo.toml': '[package]\nname = "core-kit"\nversion = "0.1.0"\nedition = "2024"\n',
@@ -20,16 +17,6 @@ const crates = {
     'crates/cli/Cargo.toml': '[package]\nname = "cli"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ncore-kit = { path = "../core-kit", version = "0.1.0" }\n',
     'crates/cli/src/main.rs': 'fn main() {\n    println!("{}", core_kit::one());\n}\n',
     'crates/cli/notes/plan.md': '# plan\n',
-};
-const shared = {
-    'rust-toolchain.toml': crates['rust-toolchain.toml'],
-    'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
-    'crates/common/Cargo.toml': '[package]\nname = "common"\nversion = "0.1.0"\nedition = "2024"\n\n[features]\nextra = []\n',
-    'crates/common/src/lib.rs': '#[cfg(feature = "extra")]\ncompile_error!("extra is on");\n\npub fn one() -> u32 {\n    1\n}\n',
-    'crates/a/Cargo.toml': '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ncommon = { path = "../common", version = "0.1.0" }\n',
-    'crates/a/src/lib.rs': 'pub fn a() -> u32 {\n    common::one()\n}\n',
-    'crates/b/Cargo.toml': '[package]\nname = "b"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ncommon = { path = "../common", version = "0.1.0", features = ["extra"] }\n',
-    'crates/b/src/lib.rs': 'pub fn b() -> u32 {\n    common::one()\n}\n',
 };
 const Listed = Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ manifest_path: Schema.String })) }));
 

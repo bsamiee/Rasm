@@ -2,13 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assert, effect } from '@effect/vitest';
-import { DependencyType, type ProjectGraph, type readCachedProjectGraph, type Tree, workspaceRoot } from '@nx/devkit';
+import { DependencyType, type ProjectGraph, type readCachedProjectGraph, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import CargoVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-cargo/release/version-actions';
 import { it, versionActions } from '@rasm/testing/nx';
 import { Arbitrary, Effect, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
+import { cargo, toolchain } from '#/fixtures';
 
 vi.mock(import('@nx/devkit'), async (actual) => ({
     ...(await actual()),
@@ -87,7 +87,7 @@ describe('requirement edits', () => {
             'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\nedition = "2024"\n',
             'packages/unrelated/Cargo.toml': '[package]\nname = "unrelated"\nversion = "1.0.0"\nedition = "2024"\n',
         };
-        const inferred = await workspace.write({ ...manifests, 'packages/my-lib/src/lib.rs': '', 'packages/dependency/src/lib.rs': '', 'packages/unrelated/src/lib.rs': '' }).graph({ createNodes, createDependencies });
+        const inferred = await workspace.write({ ...manifests, 'packages/my-lib/src/lib.rs': '', 'packages/dependency/src/lib.rs': '', 'packages/unrelated/src/lib.rs': '' }).graph(cargo);
         const tree = written(manifests);
         const actions = await actioned(tree, 'my_lib');
 
@@ -127,7 +127,7 @@ describe('package versions', () => {
 
 describe('lock refresh', () => {
     it('brings the lock of each project these actions version in line with its manifests, leaving the locks of other version actions alone', async ({ workspace }) => {
-        workspace.write({ 'rust-toolchain.toml': readFileSync(join(workspaceRoot, 'rust-toolchain.toml'), 'utf-8'), 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["packages/*"]\n', [MANIFEST]: '[package]\nname = "my-lib"\nversion = "1.0.0"\nedition = "2024"\n', 'packages/my-lib/src/lib.rs': '' });
+        workspace.write({ ...toolchain, 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["packages/*"]\n', [MANIFEST]: '[package]\nname = "my-lib"\nversion = "1.0.0"\nedition = "2024"\n', 'packages/my-lib/src/lib.rs': '' });
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         workspace.write({ [MANIFEST]: '[package]\nname = "my-lib"\nversion = "1.1.0"\nedition = "2024"\n' });
 
