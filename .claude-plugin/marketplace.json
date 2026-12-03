@@ -32,8 +32,8 @@
             "name": "delegate",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.1.1/delegate.zip",
-                "sha256": "a97432953689c83d5fdcd23759fb8e15e0508903cca8ff92dcf30a7384694ceb"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.2.0/delegate.zip",
+                "sha256": "d8031f5460a5f7809f235799e21004f91785cd51dcfce626bff7b337a58af202"
             },
             "description": "Claude Code workflows for Antigravity and Codex runs, path audits, and reviews across models",
             "author": {
@@ -52,8 +52,8 @@
             "name": "dreamweave",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.1.3/dreamweave.zip",
-                "sha256": "a7ae5e4cc518c55a9f0c016e997642bb62a4f42e84bffb49e9d3b0da3d697b41"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.2.0/dreamweave.zip",
+                "sha256": "347d01660c7bfeb92681f3f033bbfc56bb68317b8ffa837eb66d1c4cb859f903"
             },
             "description": "Claude Code auto-memory system: a skill for writing, editing, and auditing memories, a generated MEMORY.md index with git history, memory pointers on the calls each memory names, and whole skill text after compaction",
             "author": {
@@ -124,8 +124,8 @@
             "name": "risman",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/risman%400.1.5/risman.zip",
-                "sha256": "de1754c7c3e5ca3f2cd1fcd385f8f87ca075a862dce3b846278cd9fd1dac4397"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/risman%400.2.0/risman.zip",
+                "sha256": "fc5a81e015f0c4b3e95e2807e35ca8161c2f9b55ca07f55d32a8a90149cfe005"
             },
             "description": "Claude Code hooks that bind each agent to its handle on every local MCP server built on @rasm/mcp and deliver the events of the applications it attached between tool calls",
             "author": {
@@ -141,8 +141,8 @@
             "name": "sazandeh",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.2.0/sazandeh.zip",
-                "sha256": "858cfd9e90ada87b9530281eb1f164be7cc2aed235f772f08c6a1b6cdbdbd7b9"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.3.0/sazandeh.zip",
+                "sha256": "a4dd0ac8cbc862dcbad1ace9896d0896aff317433dce072e6ccd4ed554b92477"
             },
             "description": "Skills for building Claude Code mods on @rasm/claude-code: interface placement, composition, templates, and a preview of every surface",
             "author": {
