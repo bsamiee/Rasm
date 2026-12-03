@@ -15,7 +15,7 @@ use rasm_mcp::Row;
 
 use super::{Capability, Core, NAME, Place, Program, inspection, spelled};
 use crate::adapter::{Feature, Language};
-use crate::tools::{Catch, Edit, Line, Point, Spec, Start};
+use crate::tools::{Catch, Edit, Line, Location, Point, Spec};
 use crate::{DerangError, Retry};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -34,7 +34,7 @@ pub(super) enum Anchor {
     },
 }
 
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 pub(super) enum Binding {
     Pending,
@@ -47,10 +47,9 @@ pub(super) enum Binding {
 
 #[derive(Debug, Clone)]
 pub(super) struct Requested {
+    pub(super) spec: Spec,
     pub(super) anchor: Anchor,
-    condition: Option<String> = None,
-    hit: Option<String> = None,
-    pub(super) log: Option<String> = None,
+    pub(super) until: bool = false,
     pub(super) stops: u64 = 0,
     bindings: BTreeMap<usize, Breakpoint> = BTreeMap::new(),
 }
@@ -59,6 +58,7 @@ pub(super) struct Requested {
 pub(crate) struct Registry {
     pub(super) requested: Vec<Requested>,
     pub(super) exceptions: Option<Vec<Catch>>,
+    caught: BTreeMap<usize, BTreeMap<String, Breakpoint>>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,9 +78,8 @@ pub(super) struct Temporary {
 }
 
 impl Anchor {
-    fn of(language: Language, point: &Point) -> Result<Self, DerangError> {
-        let matched = |file: &Utf8Path, wanted: &str, near: Option<u32>| -> Result<u32, DerangError> {
-            let source = fs_err::read_to_string(file)?;
+    async fn of(language: Language, point: &Point) -> Result<Self, DerangError> {
+        let matched = |source: &str, file: &Utf8Path, wanted: &str, near: Option<u32>| -> Result<u32, DerangError> {
             let (exact, partial): (Vec<_>, Vec<_>) = iter::zip(1_u32.., source.lines().map(str::trim))
                 .filter(|(_, line)| line.contains(wanted))
                 .partition_map(|(number, line)| if line == wanted { Either::Left(number) } else { Either::Right(number) });
@@ -91,35 +90,36 @@ impl Anchor {
                 ([], _) | ([_, _, ..], None) => Err(Retry::Statement { statement: wanted.to_owned(), file: file.to_owned(), lines: found }.into()),
             }
         };
-        match point {
-            Point::Source { file, line, log: _ } => {
-                let place = Place::of(language, file)?;
-                let line = match (&place, line) {
-                    (Place::File(_) | Place::Named(_), Line::Number { line }) => *line,
-                    (Place::File(path), Line::Statement { statement, near }) => matched(path, statement.trim(), *near)?,
-                    (Place::Named(name), Line::Statement { statement: _, near: _ }) => return Err(Retry::Named { name: name.clone() }.into()),
-                };
-                Ok(Self::Line(place, line))
-            }
-            Point::Function { function } => Ok(Self::Function(function.clone())),
-            Point::Data { watch, reference, frame, access } => Ok(Self::Data { watch: watch.clone(), reference: *reference, frame: *frame, access: *access }),
-        }
+        let (file, given) = match point {
+            Point::Source { file, line, log: _ } => (file, line),
+            Point::Function { function } => return Ok(Self::Function(function.clone())),
+            Point::Data { watch, reference, frame, access } => return Ok(Self::Data { watch: watch.clone(), reference: *reference, frame: *frame, access: *access }),
+        };
+        let place = Place::of(language, file)?;
+        let number = match (&place, given) {
+            (Place::File(path), Line::Number { line }) if path.is_absolute() => fs_err::tokio::metadata(path).await.map(|_| *line)?,
+            (Place::File(_) | Place::Named(_), Line::Number { line }) => *line,
+            (Place::File(path), Line::Statement { statement, near }) => matched(&fs_err::tokio::read_to_string(path).await?, path, statement.trim(), *near)?,
+            (Place::Named(name), Line::Statement { statement: _, near: _ }) => return Err(Retry::Named { name: name.clone() }.into()),
+        };
+        Ok(Self::Line(place, number))
     }
 }
 
 impl Requested {
-    fn of(language: Language, Spec { point, condition, hit }: &Spec) -> Result<Self, DerangError> {
-        let log = match point {
-            Point::Source { file: _, line: _, log } => log.clone(),
-            Point::Function { function: _ } | Point::Data { watch: _, reference: _, frame: _, access: _ } => None,
-        };
-        Ok(Self { anchor: Anchor::of(language, point)?, condition: condition.clone(), hit: hit.clone(), log, .. })
-    }
+    async fn of(language: Language, spec: &Spec) -> Result<Self, DerangError> { Ok(Self { anchor: Anchor::of(language, &spec.point).await?, spec: spec.clone(), .. }) }
 
     pub(super) const fn line(&self) -> Option<(&Place, u32)> {
         match &self.anchor {
             Anchor::Line(place, line) => Some((place, *line)),
             Anchor::Function(_) | Anchor::Data { watch: _, reference: _, frame: _, access: _ } => None,
+        }
+    }
+
+    pub(super) const fn log(&self) -> Option<&String> {
+        match &self.spec.point {
+            Point::Source { file: _, line: _, log } => log.as_ref(),
+            Point::Function { function: _ } | Point::Data { watch: _, reference: _, frame: _, access: _ } => None,
         }
     }
 
@@ -129,61 +129,70 @@ impl Requested {
             Anchor::Function(_) => Some(Capability::FunctionBreakpoints),
             Anchor::Data { watch: _, reference: _, frame: _, access: _ } => Some(Capability::DataBreakpoints),
         };
-        let stated = [(self.condition.is_some(), Capability::Conditions), (self.hit.is_some(), Capability::HitCounts), (self.log.is_some(), Capability::Logpoints)];
+        let stated = [(self.spec.condition.is_some(), Capability::Conditions), (self.spec.hit.is_some(), Capability::HitCounts), (self.log().is_some(), Capability::Logpoints)];
         iter::chain(kind, stated.into_iter().filter_map(|(wanted, capability)| wanted.then_some(capability)))
+    }
+
+    fn matches(&self, anchor: &Anchor) -> bool {
+        let bound = |line: u32| self.bindings.values().any(|answer| answer.line == Some(u64::from(line)));
+        self.anchor == *anchor || matches!((&self.anchor, anchor), (Anchor::Line(held, _), Anchor::Line(place, line)) if held == place && bound(*line))
     }
 
     pub(super) fn binding(&self) -> (Binding, Option<&str>) {
         let best = self.bindings.values().max_by_key(|answer| (answer.verified, answer.reason != Some(BreakpointReason::Failed)));
+        let moved = |answer: &Breakpoint| answer.line.filter(|bound| self.line().is_some_and(|(_, line)| u64::from(line) != *bound));
         match best {
-            Some(answer) if answer.verified => {
-                let moved = answer.line.filter(|bound| self.line().is_some_and(|(_, line)| u64::from(line) != *bound));
-                (Binding::Bound { moved }, answer.message.as_deref())
-            }
+            Some(answer) if answer.verified => (Binding::Bound { moved: moved(answer) }, answer.message.as_deref()),
+            Some(answer) if self.stops > 0 => (Binding::Bound { moved: moved(answer) }, None),
+            None if self.stops > 0 => (Binding::Bound { moved: None }, None),
             Some(answer) if answer.reason == Some(BreakpointReason::Failed) => (Binding::Failed, answer.message.as_deref()),
             Some(answer) => (Binding::Pending, answer.message.as_deref()),
             None => (Binding::Pending, None),
         }
     }
 
-    pub(super) fn row(&self, label: &str) -> Row {
+    pub(super) fn row(&self, outcome: Option<&str>) -> Row {
         let (kind, access) = match &self.anchor {
-            Anchor::Line(_, _) => (label, None),
-            Anchor::Function(_) => ("function", None),
-            Anchor::Data { watch: _, reference: _, frame: _, access } => ("data", access.as_ref().and_then(spelled)),
+            Anchor::Line(_, _) => (outcome.is_none().then_some("breakpoint"), None),
+            Anchor::Function(_) => (Some("function"), None),
+            Anchor::Data { watch: _, reference: _, frame: _, access } => (Some("data"), access.as_ref().and_then(spelled)),
         };
-        let conditions = [self.condition.as_ref().map(|held| format!("if {held}")), self.hit.as_ref().map(|held| format!("hit {held}")), self.log.as_ref().map(|held| format!("log {held}"))];
+        let Spec { point: _, condition, hit } = &self.spec;
+        let conditions = [condition.as_ref().map(|held| format!("if {held}")), hit.as_ref().map(|held| format!("hit {held}")), self.log().map(|held| format!("log {held}"))];
+        let stopped = match self.stops {
+            0 => None,
+            1 => Some("stopped 1 time".to_owned()),
+            stops => Some(format!("stopped {stops} times")),
+        };
         let (binding, message) = self.binding();
-        let facts = iter::chain((self.stops > 0).then(|| format!("stopped {} times", self.stops)), message.map(str::to_owned)).chain(access).chain(conditions.into_iter().flatten());
-        Row::new([kind.to_owned(), self.anchor.to_string()]).value(binding).facts(facts)
+        let facts = iter::chain(stopped, message.map(str::to_owned)).chain(access).chain(conditions.into_iter().flatten());
+        Row::new(iter::chain(outcome, kind).map(str::to_owned).chain([self.anchor.to_string()])).value(binding).facts(facts)
     }
 }
 
 impl Registry {
-    pub(crate) fn of<T>(start: &Start<T>) -> Result<Self, DerangError> {
-        let requested = start.breakpoints.iter().map(|spec| Requested::of(start.language, spec)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { requested, exceptions: start.exceptions.clone() })
+    pub(crate) async fn of(language: Language, specs: &[Spec], exceptions: Option<Vec<Catch>>) -> Result<Self, DerangError> {
+        let requested = stream::iter(specs).then(|spec| Requested::of(language, spec)).try_collect().await?;
+        Ok(Self { requested, exceptions, caught: BTreeMap::new() })
     }
 
-    #[must_use]
-    pub(crate) fn reset(mut self) -> Self {
-        self.requested.iter_mut().for_each(|requested| requested.bindings.clear());
-        self
-    }
+    pub(super) const fn cleared() -> Self { Self { requested: Vec::new(), exceptions: Some(Vec::new()), caught: BTreeMap::new() } }
 
-    pub(super) const fn cleared() -> Self { Self { requested: Vec::new(), exceptions: Some(Vec::new()) } }
+    pub(crate) fn specs(&self) -> Vec<Spec> { self.requested.iter().filter(|held| !held.until).map(|held| held.spec.clone()).collect() }
 
     pub(crate) fn places(&self) -> Vec<Place> { self.requested.iter().filter_map(Requested::line).map(|(place, _)| place.clone()).unique().collect() }
 
     pub(super) fn capabilities(&self) -> impl Iterator<Item = Capability> { self.requested.iter().flat_map(Requested::capabilities) }
 
-    pub(super) fn stopped(&mut self, index: usize, hit: &[i64]) {
-        self.requested.iter_mut().filter_map(|requested| requested.bindings.get_mut(&index).map(|answer| (answer, &mut requested.stops))).for_each(|(answer, stops)| {
-            if answer.id.and_then(|id| i64::try_from(id).ok()).is_some_and(|id| hit.contains(&id)) {
-                answer.verified = true;
-                *stops = stops.saturating_add(1);
-            }
-        });
+    pub(crate) fn rebound(&self, before: &Self) -> Vec<Row> {
+        let kept = |registry: &Self| registry.requested.iter().filter(|held| !held.until).collect_vec();
+        let changed = iter::zip(kept(before), kept(self)).filter(|(was, now)| was.anchor != now.anchor || was.binding().0 != now.binding().0);
+        changed.map(|(was, now)| now.row(None).facts((was.anchor != now.anchor).then(|| format!("was {}", was.anchor)))).collect()
+    }
+
+    pub(super) fn hit(&mut self, index: usize, ids: &[i64]) {
+        let hit = |answer: &Breakpoint| answer.id.is_some_and(|id| ids.contains(&id.cast_signed()));
+        self.requested.iter_mut().filter(|requested| requested.bindings.get(&index).is_some_and(hit)).for_each(|requested| requested.stops = requested.stops.saturating_add(1));
     }
 
     pub(super) fn changed(&mut self, index: usize, event: &BreakpointEvent) {
@@ -197,35 +206,37 @@ impl Registry {
 
     #[must_use]
     fn edited(mut self, clear: bool, removed: &[Anchor], added: Vec<Requested>, exceptions: Option<Vec<Catch>>) -> Self {
-        self.requested.retain(|held| !clear && !removed.contains(&held.anchor) && !added.iter().any(|new| new.anchor == held.anchor));
+        self.requested.retain(|held| !clear && !removed.iter().any(|anchor| held.matches(anchor)) && !added.iter().any(|new| new.anchor == held.anchor));
         self.requested.extend(added);
         Self { exceptions: exceptions.or(self.exceptions), ..self }
     }
 
     fn bound<'requested>(&mut self, index: usize, requested: impl Iterator<Item = &'requested Requested>, answers: Vec<Breakpoint>) {
         iter::zip(requested, answers).for_each(|(request, answer)| {
-            let matching = self.requested.iter_mut().find(|held| held.anchor == request.anchor && held.condition == request.condition && held.hit == request.hit && held.log == request.log);
+            let matching = self.requested.iter_mut().find(|held| held.anchor == request.anchor && held.spec == request.spec);
             if let Some(held) = matching {
                 held.bindings.insert(index, answer);
             }
         });
     }
 
-    pub(super) fn temporary(&mut self, program: usize, place: Place, line: u32) -> Option<Temporary> {
-        let anchor = Anchor::Line(place.clone(), line);
+    pub(super) fn temporary(&mut self, program: usize, place: Place, Location { file, line }: &Location) -> Option<Temporary> {
+        let anchor = Anchor::Line(place.clone(), *line);
+        let spec = Spec { point: Point::Source { file: file.clone(), line: Line::Number { line: *line }, log: None }, condition: None, hit: None };
+        let until = Requested { spec, anchor: anchor.clone(), until: true, .. };
         let previous = match self.requested.iter_mut().find(|held| held.anchor == anchor) {
-            Some(held) if held.condition.is_none() && held.hit.is_none() && held.log.is_none() => return None,
-            Some(held) => Some(mem::replace(held, Requested { anchor, .. })),
+            Some(held) if held.spec.condition.is_none() && held.spec.hit.is_none() && held.log().is_none() => return None,
+            Some(held) => Some(mem::replace(held, until)),
             None => {
-                self.requested.push(Requested { anchor, .. });
+                self.requested.push(until);
                 None
             }
         };
-        Some(Temporary { program, place, line, previous })
+        Some(Temporary { program, place, line: *line, previous })
     }
 
     fn forgotten(&mut self, Temporary { program: _, place, line, previous }: Temporary) {
-        self.requested.retain(|held| held.line() != Some((&place, line)));
+        self.requested.retain(|held| !held.until || held.line() != Some((&place, line)));
         self.requested.extend(previous);
     }
 }
@@ -235,16 +246,19 @@ impl Registry {
 pub(crate) async fn edit(session: &Arc<Core>, Edit { session: _, add, remove, exceptions, clear }: Edit) -> Result<Vec<Row>, DerangError> {
     let (program, active, _) = inspection::current(session, None)?;
     let language = session.adapter.language;
-    let added = add.iter().map(|spec| Requested::of(language, spec)).collect::<Result<Vec<_>, _>>()?;
-    let removed = remove.iter().map(|point| Anchor::of(language, point)).collect::<Result<Vec<_>, _>>()?;
+    let added = stream::iter(&add).then(|spec| Requested::of(language, spec)).try_collect::<Vec<_>>().await?;
+    let removed = stream::iter(&remove).then(|point| Anchor::of(language, point)).try_collect::<Vec<_>>().await?;
     program.needs(added.iter().flat_map(Requested::capabilities))?;
     program.known(exceptions.as_deref().unwrap_or_default())?;
     let (changes, followers) = {
         let state = session.state.borrow();
-        let affected = state.registry.requested.iter().filter(|held| clear || removed.contains(&held.anchor)).chain(&added).collect_vec();
-        let places = affected.iter().filter_map(|held| held.line().map(|(place, _)| place.clone())).unique().collect();
-        let functions = affected.iter().any(|held| matches!(held.anchor, Anchor::Function(_)));
-        let data = affected.iter().any(|held| matches!(held.anchor, Anchor::Data { watch: _, reference: _, frame: _, access: _ }));
+        let held = state.registry.requested.iter().filter(|requested| !requested.until).collect_vec();
+        let unmatched = removed.iter().find(|anchor| !held.iter().any(|requested| requested.matches(anchor)));
+        unmatched.map_or(Ok(()), |anchor| Err(Retry::Unmatched { breakpoint: anchor.to_string(), held: held.iter().map(|requested| requested.anchor.to_string()).collect() }))?;
+        let affected = held.iter().copied().filter(|requested| clear || removed.iter().any(|anchor| requested.matches(anchor))).chain(&added).collect_vec();
+        let places = affected.iter().filter_map(|requested| requested.line().map(|(place, _)| place.clone())).unique().collect();
+        let functions = affected.iter().any(|requested| matches!(requested.anchor, Anchor::Function(_)));
+        let data = affected.iter().any(|requested| matches!(requested.anchor, Anchor::Data { watch: _, reference: _, frame: _, access: _ }));
         let delegated = language.profile().has(Feature::Delegated);
         let followers = state
             .programs
@@ -270,13 +284,23 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { session: _, add, remove, ex
         }
         apply(session, active, changes, None).await?;
     }
-    let registry = session.state().registry;
-    let armed =
-        armed(session, &program, registry.exceptions.as_deref()).into_iter().map(|held| held.condition.map_or_else(|| held.filter.clone(), |condition| format!("{} if {condition}", held.filter)));
-    let lists =
-        [("exceptions", armed.collect_vec()), ("filters", program.filters())].into_iter().filter(|(_, listed)| !listed.is_empty()).map(|(label, listed)| Row::new([label]).value(listed.join(", ")));
-    let none = registry.requested.is_empty().then(|| Row::new(["breakpoints"]).value("none"));
-    Ok(registry.requested.iter().map(|held| held.row("breakpoint")).chain(none).chain(lists).collect())
+    let registry = session.state.borrow().registry.clone();
+    let shown = registry.requested.iter().filter(|held| !held.until).collect_vec();
+    let none = shown.is_empty().then(|| Row::new(["breakpoints"]).value("none"));
+    let caught = registry.caught.get(&active);
+    let armed = armed(session, &program, registry.exceptions.as_deref());
+    let filters = armed.iter().map(|Catch { filter, condition }| {
+        let answer = caught.and_then(|held| held.get(filter));
+        let binding = answer.map(|answer| match (answer.verified, answer.reason == Some(BreakpointReason::Failed)) {
+            (true, _) => Binding::Bound { moved: None },
+            (false, true) => Binding::Failed,
+            (false, false) => Binding::Pending,
+        });
+        let facts = iter::chain(condition.as_ref().map(|held| format!("if {held}")), answer.and_then(|held| held.message.clone()));
+        Row::new(["exception", filter.as_str()]).value(binding.map_or_else(|| "armed".to_owned(), |held| held.to_string())).facts(facts)
+    });
+    let unarmed = armed.is_empty().then(|| Row::new(["exceptions"]).value("none"));
+    Ok(shown.iter().map(|held| held.row(None)).chain(none).chain(filters).chain(unarmed).collect())
 }
 
 pub(super) async fn apply(session: &Core, index: usize, Changes { places, functions, data, exceptions }: Changes, replacing: Option<&Registry>) -> Result<(), DerangError> {
@@ -295,9 +319,9 @@ pub(super) async fn apply(session: &Core, index: usize, Changes { places, functi
             Some(SourceBreakpoint {
                 line: u64::from(at(requested)?),
                 column: None,
-                condition: requested.condition.clone(),
-                hit_condition: requested.hit.clone(),
-                log_message: requested.log.clone(),
+                condition: requested.spec.condition.clone(),
+                hit_condition: requested.spec.hit.clone(),
+                log_message: requested.log().cloned(),
                 mode: None,
             })
         });
@@ -307,7 +331,7 @@ pub(super) async fn apply(session: &Core, index: usize, Changes { places, functi
     }
     if functions && program.can(Capability::FunctionBreakpoints) {
         let named = registry.requested.iter().filter_map(|requested| match &requested.anchor {
-            Anchor::Function(name) => Some((requested, FunctionBreakpoint { name: name.clone(), condition: requested.condition.clone(), hit_condition: requested.hit.clone() })),
+            Anchor::Function(name) => Some((requested, FunctionBreakpoint { name: name.clone(), condition: requested.spec.condition.clone(), hit_condition: requested.spec.hit.clone() })),
             Anchor::Line(_, _) | Anchor::Data { watch: _, reference: _, frame: _, access: _ } => None,
         });
         let (requested, breakpoints): (Vec<_>, Vec<_>) = named.unzip();
@@ -324,8 +348,9 @@ pub(super) async fn apply(session: &Core, index: usize, Changes { places, functi
             let frame_id = OptionFuture::from(frame.map(|frame| program.frame(thread, frame))).await.transpose()?.map(|held| held.id);
             let asked = DataBreakpointInfoArguments { variables_reference: reference, name: watch.clone(), frame_id, bytes: None, as_address: None, mode: None };
             let info = program.connection.request::<requests::DataBreakpointInfo>(asked).await?;
+            let (condition, hit_condition) = (requested.spec.condition.clone(), requested.spec.hit.clone());
             let held = match info.data_id {
-                Some(data_id) => Either::Left(DataBreakpoint { data_id, access_type: access, condition: requested.condition.clone(), hit_condition: requested.hit.clone() }),
+                Some(data_id) => Either::Left(DataBreakpoint { data_id, access_type: access, condition, hit_condition }),
                 None => Either::Right(Breakpoint {
                     id: None,
                     verified: false,
@@ -359,8 +384,10 @@ pub(super) async fn apply(session: &Core, index: usize, Changes { places, functi
             None => Either::Left(filter),
             Some(condition) => Either::Right(ExceptionFilterOptions { filter_id: filter, condition: Some(condition), mode: None }),
         });
+        let order = iter::chain(filters.iter().cloned(), options.iter().map(|option| option.filter_id.clone())).collect_vec();
         let asked = SetExceptionBreakpointsArguments { filters, filter_options: (!options.is_empty()).then_some(options), exception_options: None };
-        program.connection.request::<requests::SetExceptionBreakpoints>(asked).await?;
+        let answers = program.connection.request::<requests::SetExceptionBreakpoints>(asked).await?.breakpoints.unwrap_or_default();
+        session.state.send_modify(|held| drop(held.registry.caught.insert(index, iter::zip(order, answers).collect())));
     }
     Ok(())
 }

@@ -59,7 +59,7 @@ pub(crate) const RETENTION: SignedDuration = SignedDuration::from_hours(4);
 pub(crate) struct SessionId(Uuid);
 
 #[skip_serializing_none]
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Spec {
     #[serde(flatten)]
     pub(crate) point: Point,
@@ -459,7 +459,7 @@ impl Derang {
             Lifecycle::Attach(start) => self.start(SessionId::mint(), called, start.opened()?, None, &progress, &cancelled).await,
             Lifecycle::Restart { session: id, wait_seconds } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
-                let kept = session.state().registry.reset();
+                let kept = session.state().registry;
                 session.release(false).await;
                 let start = Start { wait_seconds: wait_seconds.unwrap_or(session.start.wait_seconds), ..session.start.clone() };
                 self.start(id, called, start, Some(kept), &progress, &cancelled).await
@@ -476,8 +476,8 @@ impl Derang {
 
     #[tool(
         description = concat!(
-            "List or edit source, function, and data breakpoints and exception filters. A call with no edits lists breakpoint states and stop counts, ",
-            "the armed exception filters, and the filters the adapter declares. Conditions, hit counts, logpoints, and function and data breakpoints require adapter support",
+            "List or edit source, function, and data breakpoints and exception filters. A call with no edits lists breakpoint states and stop counts ",
+            "and the armed exception filters with their states. Conditions, hit counts, logpoints, and function and data breakpoints require adapter support",
         ),
         annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
@@ -520,7 +520,8 @@ impl Derang {
         let waited = Duration::from_secs(start.wait_seconds);
         let target = start.target.clone();
         let opened = async {
-            let registry = kept.map_or_else(|| Registry::of(&start), Ok)?;
+            let (specs, exceptions) = kept.as_ref().map_or_else(|| (start.breakpoints.clone(), start.exceptions.clone()), |before| (before.specs(), before.exceptions.clone()));
+            let registry = Registry::of(start.language, &specs, exceptions).await?;
             Session::open(id, start, &self.folder, registry, &self.tracker).await.map_err(|source| {
                 let holder = self
                     .sessions
@@ -541,7 +542,8 @@ impl Derang {
         let interpreter = system.as_ref().filter(|_| found).map(|info| Row::new(["python"]).value(&info.process.executable).facts([&info.python.version]));
         let tracer = system.as_ref().filter(|info| !info.pydevd.using_cython).map(|_| Row::new(["tracer"]).value("pure python"));
         let opening = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(interpreter).chain(tracer).chain(listener(&session));
-        Ok(opening.chain(stops::snapshot(&session).await).collect())
+        let rebound = kept.map(|before| session.state().registry.rebound(&before)).unwrap_or_default();
+        Ok(opening.chain(stops::snapshot(&session).await).chain(rebound).collect())
     }
 
     async fn within(&self, id: SessionId, called: Called, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Answer {

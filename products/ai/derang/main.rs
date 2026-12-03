@@ -143,6 +143,8 @@ enum Retry {
     Scope { name: String, held: Vec<String> },
     #[error("target {wanted}, targets {}", listed(held))]
     Target { wanted: String, held: Vec<String> },
+    #[error("breakpoint {breakpoint} unset, breakpoints {}", listed(held))]
+    Unmatched { breakpoint: String, held: Vec<String> },
     #[error("{capability} undeclared by the adapter")]
     Undeclared { capability: Capability },
     #[error("{language} takes no {target}")]
@@ -353,6 +355,7 @@ impl Retry {
             Self::Statement { statement: _, file: _, lines: _ }
             | Self::Shared { reference: _, frames: _ }
             | Self::Target { wanted: _, held: _ }
+            | Self::Unmatched { breakpoint: _, held: _ }
             | Self::Named { name: _ }
             | Self::Source { name: _, language: _ }
             | Self::Unsupported { language: _, target: _ }

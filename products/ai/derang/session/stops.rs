@@ -96,12 +96,11 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
         Some(stop) => stopped(stop).await,
         None => (Vec::new(), held.seen.previous.clone()),
     };
-    let exited = held.registry.requested.iter().filter(|requested| matches!(held.phase, Phase::Exited { code: _ }) && requested.line().is_some() && requested.log.is_none() && requested.stops == 0);
-    let unhit = exited.map(|requested| {
-        requested.row(match requested.binding().0 {
-            Binding::Bound { moved: _ } => "unhit",
-            Binding::Pending | Binding::Failed => "unbound",
-        })
+    let exited = held.registry.requested.iter().filter(|requested| matches!(held.phase, Phase::Exited { code: _ }) && !requested.until && requested.stops == 0);
+    let unhit = exited.filter_map(|requested| match (requested.binding().0, requested.log()) {
+        (Binding::Bound { moved: _ }, Some(_)) => None,
+        (Binding::Bound { moved: _ }, None) => Some(requested.row(Some("unhit"))),
+        (Binding::Pending | Binding::Failed, _) => Some(requested.row(Some("unbound"))),
     });
     let children = held.programs.iter().enumerate().skip(1).map(|(index, program)| Row::new(["child".to_owned(), index.to_string()]).value(&program.name));
     let (output, next) = output(session, held.seen.output, Row::new(["output"]));
@@ -171,11 +170,11 @@ pub(crate) async fn resume(
             Duration::from_secs(wait_seconds),
     };
     let until = match &action {
-        Action::Until(Location { file, line }) => {
-            let place = Place::of(session.adapter.language, file)?;
+        Action::Until(location) => {
+            let place = Place::of(session.adapter.language, &location.file)?;
             let mut until = None;
             session.state.send_if_modified(|held| {
-                until = held.registry.temporary(index, place, *line);
+                until = held.registry.temporary(index, place, location);
                 until.is_some()
             });
             until

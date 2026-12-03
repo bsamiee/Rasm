@@ -414,7 +414,7 @@ impl Core {
             Events::Capabilities(changed) => self.update(index, |program| program.capabilities = program.capabilities.merge(changed.capabilities)),
             Events::Stopped(event) => self.state.send_modify(|held| {
                 let hit = event.hit_breakpoint_ids.as_deref().unwrap_or_default();
-                held.registry.stopped(index, hit);
+                held.registry.hit(index, hit);
                 if let Some(program) = held.programs.get_mut(index) {
                     program.origins.clear();
                     program.threads.extend(event.thread_id);
