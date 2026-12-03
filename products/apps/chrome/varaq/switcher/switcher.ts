@@ -15,20 +15,14 @@ const Keyboard = Schema.declare((value): value is { readonly getLayoutMap: () =>
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+const opened = Deferred.makeUnsafe<typeof Message.cases.Opened.Type>();
 const released = Deferred.makeUnsafe<void>();
 const chosen = Deferred.makeUnsafe<chrome.tabs.Tab | undefined>();
+const acts = Effect.runSync(Queue.unbounded<(shown: ReturnType<typeof strip>) => Effect.Effect<unknown, Schema.SchemaError>>());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const run = <A, E>(effect: Effect.Effect<A, E>): void => {
-    Effect.runFork(Effect.ignoreCause(effect, { log: 'Warn' }));
-};
-
 // --- [OUTCOME]
-
-const release = (): void => {
-    Deferred.doneUnsafe(released, Effect.void);
-};
 
 const choose = (tab?: chrome.tabs.Tab): void => {
     Deferred.doneUnsafe(chosen, Effect.succeed(tab));
@@ -130,7 +124,7 @@ const cardOf = ({ target }: Event): Element | null => (target instanceof Element
 
 const unheld = ({ altKey, ctrlKey, metaKey }: KeyboardEvent | MouseEvent): boolean => !(altKey || ctrlKey || metaKey);
 
-const listen = ({ query }: Effect.Success<typeof views>, { tab, select, step, filter }: ReturnType<typeof strip>, signal: AbortSignal): void => {
+const listen = ({ query }: Effect.Success<typeof views>, { tab, select, step }: ReturnType<typeof strip>, signal: AbortSignal): void => {
     const toward = document.dir === 'rtl' ? -1 : 1;
     const keys: Readonly<Record<string, (event: KeyboardEvent) => void>> = {
         Enter: () => {
@@ -144,7 +138,7 @@ const listen = ({ query }: Effect.Success<typeof views>, { tab, select, step, fi
                 choose();
             } else {
                 Object.assign(query, { value: '' });
-                run(filter);
+                Queue.offerUnsafe(acts, ({ filter }) => filter);
             }
         },
         Tab: ({ shiftKey }) => step(shiftKey ? -1 : 1),
@@ -160,7 +154,7 @@ const listen = ({ query }: Effect.Success<typeof views>, { tab, select, step, fi
         'keyup',
         (event) => {
             if (unheld(event)) {
-                release();
+                Deferred.doneUnsafe(released, Effect.void);
             }
         },
         { signal },
@@ -174,8 +168,9 @@ const listen = ({ query }: Effect.Success<typeof views>, { tab, select, step, fi
                 event.preventDefault();
                 act(event);
             } else if (query.readOnly) {
-                run(
-                    Effect.gen(function* () {
+                Queue.offerUnsafe(
+                    acts,
+                    Effect.fnUntraced(function* ({ filter }) {
                         const keyboard = yield* Schema.decodeUnknownEffect(Keyboard)(Reflect.get(navigator, 'keyboard'));
                         const layout = yield* Effect.promise(() => keyboard.getLayoutMap());
                         const typed = layout.get(event.code) ?? '';
@@ -213,20 +208,19 @@ const listen = ({ query }: Effect.Success<typeof views>, { tab, select, step, fi
         },
         { signal },
     );
-    document.addEventListener('input', () => run(filter), { signal });
+    document.addEventListener(
+        'input',
+        () => {
+            Queue.offerUnsafe(acts, ({ filter }) => filter);
+        },
+        { signal },
+    );
 };
 
 // --- [SESSION]
 
 const serve = Effect.fnUntraced(
     function* ({ host, by, held }: typeof Message.cases.Opened.Type) {
-        const steps = yield* Queue.unbounded<number>();
-        browser.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
-            if (Message.guards.Step(message) && !Deferred.isDoneUnsafe(chosen)) {
-                Queue.offerUnsafe(steps, message.by);
-                respond(true);
-            }
-        });
         const view = yield* views;
         const [tabs, [factor, { accent, seed }, groups]] = yield* Effect.all([Tabs.recent(host), Effect.promise(() => Promise.all([browser.tabs.getZoom(host), browser.storage.sync.get<typeof Colors>(Colors), browser.tabGroups.query({})]))], { concurrency: 'unbounded' });
         const shown = strip(view, tabs, groups);
@@ -238,10 +232,14 @@ const serve = Effect.fnUntraced(
         listen(view, shown, yield* Effect.abortSignal);
         browser.tabs.onZoomChange.addListener(({ tabId, newZoomFactor }) => {
             if (tabId === host) {
-                run(show(newZoomFactor));
+                Queue.offerUnsafe(acts, () => show(newZoomFactor));
             }
         });
-        yield* Queue.take(steps).pipe(Effect.map(shown.step), Effect.forever, Effect.forkChild);
+        yield* Queue.take(acts).pipe(
+            Effect.flatMap((act) => Effect.ignoreCause(act(shown), { log: 'Warn' })),
+            Effect.forever,
+            Effect.forkChild,
+        );
         yield* Effect.forkChild(Effect.ignoreCause(shown.shoot, { log: 'Warn' }));
         yield* Deferred.await(released).pipe(
             Effect.map(() => (view.query.readOnly ? choose(shown.tab()) : undefined)),
@@ -265,13 +263,17 @@ const serve = Effect.fnUntraced(
 
 localize();
 
-browser.runtime.onMessage.addListener((message: unknown) => {
+browser.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
     if (Message.guards.Released(message) && message.key === KEY) {
-        release();
+        Deferred.doneUnsafe(released, Effect.void);
     }
     if (Message.guards.Opened(message) && message.key === KEY) {
-        run(serve(message));
+        Deferred.doneUnsafe(opened, Effect.succeed(message));
+    }
+    if (Message.guards.Step(message) && Deferred.isDoneUnsafe(opened) && !Deferred.isDoneUnsafe(chosen)) {
+        Queue.offerUnsafe(acts, ({ step }) => Effect.sync(() => step(message.by)));
+        respond(true);
     }
 });
 
-run(Effect.promise(() => browser.runtime.sendMessage(Message.cases.Ready.make({ key: KEY }))));
+Effect.promise(() => browser.runtime.sendMessage(Message.cases.Ready.make({ key: KEY }))).pipe(Effect.andThen(Deferred.await(opened)), Effect.flatMap(serve), Effect.ignoreCause({ log: 'Warn' }), Effect.runFork);
