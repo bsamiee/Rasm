@@ -10,14 +10,13 @@ project(rasm-rhino-runtime-tests LANGUAGES CXX)
 
 find_package(Catch2 CONFIG REQUIRED)
 find_package(magic_enum CONFIG REQUIRED)
-include(Catch)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 add_executable(rasm-rhino-runtime-tests pool.test.cpp)
 target_include_directories(rasm-rhino-runtime-tests PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp")
 target_link_libraries(rasm-rhino-runtime-tests PRIVATE Catch2::Catch2WithMain)
-catch_discover_tests(rasm-rhino-runtime-tests DISCOVERY_MODE PRE_TEST)
+add_test(NAME rasm-rhino-runtime-tests COMMAND rasm-rhino-runtime-tests)
 
 if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
     add_executable(rasm-rhino-runtime-fuzz pool.fuzz.cpp)
