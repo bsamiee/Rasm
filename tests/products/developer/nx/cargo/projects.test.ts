@@ -1,12 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { dirname, join, posix, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { env } from 'node:process';
 import { type ProjectGraph, workspaceRoot } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import { refused } from '@rasm/testing/errors';
 import { it, outputs, pathed, taskGraph, type Workspace } from '@rasm/testing/nx';
-import { Effect, Predicate, Record, Schema, Struct } from 'effect';
+import { Effect, Predicate, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
@@ -117,16 +117,6 @@ describe('inferred projects', () => {
             .graph(cargo);
 
         expect(graph.nodes['cli']?.data.targets?.['check']?.inputs).toContain('{projectRoot}/lints/**/*');
-    });
-
-    it('retains Cargo inputs alongside the project default from an Nx workspace outside the working directory', async ({ workspace }) => {
-        workspace.write(Record.mapKeys({ ...crates, 'crates/cli/project.json': '{ "namedInputs": { "default": ["{projectRoot}/lints/**/*"] } }' }, (file) => posix.join('elsewhere', file)));
-
-        const { projectGraph } = await built(join(workspace.root, 'elsewhere'), null);
-
-        const project = projectGraph.nodes['cli']?.data;
-        expect(project?.targets?.['build--cargo']?.inputs).toContain('cargo');
-        expect(project?.namedInputs?.['cargo']).toStrictEqual(expect.arrayContaining(['{projectRoot}/lints/**/*', '{workspaceRoot}/Cargo.lock']));
     });
 });
 

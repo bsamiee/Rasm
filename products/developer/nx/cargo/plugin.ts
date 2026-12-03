@@ -31,7 +31,7 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
             const { implicitDependencies: implicit, tags = [] } = held.crate.metadata?.nx ?? {};
             return {
                 name: String.kebabToSnake(held.crate.name),
-                namedInputs: crateInputs(workspace, held, sources),
+                namedInputs: { default: crateInputs(workspace, held, sources) },
                 ...(implicit !== undefined && { implicitDependencies: [...implicit] }),
                 ...shipped,
                 tags: ['technology:rust', ...(shipped.tags ?? []), ...tags],
@@ -86,30 +86,10 @@ const createNodes: CreateNodes = [
             }),
         );
         const resolutions = readings.map((reading) => resolved(workspaceRoot, loaded(reading), files, new Set(panicking)));
-        const members = resolutions.flatMap(({ root, members: crates }) => {
-            const workspaceManifest = posix.join(root, MANIFEST);
-            return crates.map((member) => ({ ...member, workspaceManifest }));
-        });
+        const members = resolutions.flatMap(Struct.get('members'));
         const located = new Map(members.map((member) => [dirname(member.crate.manifest_path), member] as const));
-        const required = members.flatMap((member) => member.crate.dependencies.map((dependency) => ({ member, dependency })));
-        yield* link(
-            workspaceRoot,
-            Function.constant(
-                Array.getSomes(
-                    required.map(({ member, dependency: { path, rename, name } }) =>
-                        Option.fromUndefinedOr(path).pipe(
-                            Option.flatMapNullishOr((at) => located.get(at)),
-                            Option.map((linked): RawProjectGraphDependency => ({
-                                source: member.root,
-                                target: linked.root,
-                                type: DependencyType.static,
-                                sourceFile: member.inherited.includes(rename ?? name) ? member.workspaceManifest : member.manifest,
-                            })),
-                        ),
-                    ),
-                ),
-            ),
-        );
+        const required = members.flatMap((member) => member.pathDependencies.map((dependency) => ({ member, ...dependency })));
+        yield* link(workspaceRoot, Function.constant(Array.getSomes(required.map(({ member, path, sourceFile }) => Option.map(Option.fromUndefinedOr(located.get(path)), (linked): RawProjectGraphDependency => ({ source: member.root, target: linked.root, type: DependencyType.static, sourceFile }))))));
         const results = yield* Effect.forEach(resolutions, (workspace) => inferred(context, anchor, workspace));
         return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError([...failures], results));
     }),

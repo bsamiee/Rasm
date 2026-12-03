@@ -1,5 +1,5 @@
 import { dirname, posix, relative } from 'node:path';
-import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
+import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { aggregated, type Anchor, executors, joined, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
@@ -16,8 +16,7 @@ const DENIED = [
 ] as const;
 const LOCKED = '--locked';
 const COMPILED = [LOCKED, '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
-const CARGO_INPUT = 'cargo';
-const SOURCES: NonNullable<TargetConfiguration['inputs']> = [CARGO_INPUT, '^default', { externalDependencies: [] }];
+const SOURCES: NonNullable<TargetConfiguration['inputs']> = ['default', '^default', { externalDependencies: [] }];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,20 +32,17 @@ const cargoTarget = (help: string, description: string, options: Cargo, extra: P
     ...extra,
 });
 
-const crateInputs = (workspace: Workspace, { crate, root }: Member, stated: TargetConfiguration['inputs']): NonNullable<ProjectConfiguration['namedInputs']> => {
+const crateInputs = (workspace: Workspace, { crate, root }: Member, stated: TargetConfiguration['inputs']): NonNullable<TargetConfiguration['inputs']> => {
     const folders = Array.dedupe(crate.targets.map(({ src_path }) => normalizePath(relative(dirname(crate.manifest_path), dirname(src_path)))));
-    return {
-        default: [CARGO_INPUT],
-        [CARGO_INPUT]: [
-            ...(stated ?? (folders.includes('') ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...[...folders.map((at) => posix.join(at, '**/*')), ...Array.fromNullishOr(crate.readme)].map((at) => templated('.')(posix.join(root, at)))])),
-            templated('.')(workspace.lock),
-            templated('.')(posix.join(workspace.root, MANIFEST)),
-            ...workspace.unified,
-            ...workspace.configs,
-            { runtime: 'rustc -vV' },
-            ...workspace.compiler.map((env) => ({ env })),
-        ],
-    };
+    return [
+        ...(stated ?? (folders.includes('') ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...[...folders.map((at) => posix.join(at, '**/*')), ...Array.fromNullishOr(crate.readme)].map((at) => templated('.')(posix.join(root, at)))])),
+        templated('.')(workspace.lock),
+        templated('.')(posix.join(workspace.root, MANIFEST)),
+        ...workspace.unified,
+        ...workspace.configs,
+        { runtime: 'rustc -vV' },
+        ...workspace.compiler.map((env) => ({ env })),
+    ];
 };
 
 const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }: Member): Verbs => {

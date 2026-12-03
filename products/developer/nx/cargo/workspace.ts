@@ -76,16 +76,10 @@ const Metadata = Schema.fromJsonString(
 const Crate = Schema.Struct({ root: Schema.String, name: Schema.String }).annotate({ description: 'Workspace crate by its folder, relative to the Nx workspace root, and package name' });
 const Unification = Schema.Literals(['selected', 'workspace', 'package']).annotate({ description: 'Cargo resolver.feature-unification: features unify over the packages one invocation selects, over every workspace member, or per package' });
 const Table = Schema.Record(Schema.String, Schema.Unknown);
-const DependencyTables = Schema.Struct({
-    dependencies: Schema.optionalKey(Table),
-    'dev-dependencies': Schema.optionalKey(Table),
-    'build-dependencies': Schema.optionalKey(Table),
-    dev_dependencies: Schema.optionalKey(Table),
-    build_dependencies: Schema.optionalKey(Table),
+const RootManifest = Schema.Struct({
+    profile: Schema.Record(Schema.String, Schema.Struct({ inherits: Schema.optionalKey(Schema.String), panic: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    workspace: Schema.optionalKey(Schema.Struct({ dependencies: Schema.optionalKey(Table) })),
 });
-const MemberManifest = DependencyTables.mapFields(Struct.assign({ target: Schema.optionalKey(Schema.Record(Schema.String, DependencyTables)) }));
-const InheritedDependency = Schema.Struct({ workspace: Schema.Literal(true) });
-const Profiles = Schema.Struct({ profile: Schema.Record(Schema.String, Schema.Struct({ inherits: Schema.optionalKey(Schema.String), panic: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
 const Settings = Schema.Struct({
     env: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ value: Schema.optionalKey(Schema.String), force: Schema.optionalKey(Schema.Boolean), relative: Schema.optionalKey(Schema.Boolean) })])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     unstable: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
@@ -106,8 +100,6 @@ const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
         Effect.flatMap(Schema.decodeUnknownEffect(schema)),
     );
 
-const inheritedAliases = ({ target, ...tables }: typeof MemberManifest.Type) => Array.dedupe([tables, ...Object.values(target ?? {})].flatMap((group) => Object.values(group)).flatMap((dependencies) => Record.keys(Record.filter(dependencies, Schema.is(InheritedDependency)))));
-
 const pinned = (cwd: string, toolchains: readonly string[]) =>
     Array.isReadonlyArrayNonEmpty(toolchains)
         ? spawned(['rustup', 'show', 'active-toolchain'], { cwd }).pipe(
@@ -122,9 +114,9 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     const types = Array.difference(Array.dedupe(metadata.packages.flatMap(({ targets }) => targets.flatMap((target) => target.crate_types))), ['lib', 'rlib']);
     const found = (stems: readonly string[]) => above(root).flatMap((at) => stems.map((stem) => posix.join(at, stem)).filter((file) => files.has(file)));
     const settings = found(SETTINGS);
-    const [{ profile }, host, toolchain, denied, layers, exported, resolving, gated, directed, relocated, inheritedDependencies] = yield* Effect.all(
+    const [{ profile, workspace }, host, toolchain, denied, layers, exported, resolving, gated, directed, relocated] = yield* Effect.all(
         [
-            decoded(Profiles, join(metadata.workspace_root, MANIFEST)),
+            decoded(RootManifest, join(metadata.workspace_root, MANIFEST)),
             Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd: metadata.workspace_root }), String.trim),
             pinned(metadata.workspace_root, found(TOOLCHAIN)),
             Effect.transposeOption(Option.map(nearest(files, root, DENY.config), (file) => Effect.map(decoded(Table, join(workspaceRoot, file)), (tables) => ({ files: [file, ...Option.toArray(nearest(files, root, DENY.exceptions))], tables: Record.keys(tables) })))),
@@ -134,11 +126,6 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
             Config.option(Config.Boolean('CARGO_UNSTABLE_FEATURE_UNIFICATION')),
             Config.option(Config.String('CLIPPY_CONF_DIR')),
             Config.option(Config.String('CARGO_RESOLVER_LOCKFILE_PATH')),
-            Effect.forEach(
-                metadata.packages.filter(({ manifest_path, dependencies }) => dirname(manifest_path) !== metadata.workspace_root && dependencies.some(({ path }) => path !== undefined)),
-                ({ name, manifest_path }) => Effect.map(decoded(MemberManifest, manifest_path), (held) => [name, inheritedAliases(held)] as const),
-                { concurrency: 'unbounded' },
-            ),
         ],
         { concurrency: 'unbounded' },
     );
@@ -163,7 +150,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     return {
         metadata,
         profile,
-        inherited: Record.fromEntries(inheritedDependencies),
+        inheritable: Record.keys(Record.filter(workspace?.dependencies ?? {}, (row) => Predicate.hasProperty(row, 'path'))),
         host,
         toolchain,
         configs: found(CONFIG),
@@ -198,13 +185,13 @@ const placed = (workspaceRoot: string) => ({ stored: (reading: Reading) => moved
 
 const variable = (key: string) => key.toUpperCase().replaceAll(/[-.]/gu, '_');
 
-const resolved = (workspaceRoot: string, { metadata, profile, inherited, host, toolchain, configs, lock, clippy, unstable, unification, layouts, deny }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
+const resolved = (workspaceRoot: string, { metadata, profile, inheritable, host, toolchain, configs, lock, clippy, unstable, unification, layouts, deny }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
     const within = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const root = within(metadata.workspace_root);
     const profiles = Record.keys(Record.filter(profile, ({ inherits }) => inherits !== undefined));
     const strategy = (name: string): string => profile[name]?.panic ?? UndefinedOr.map(profile[name]?.inherits, strategy) ?? 'unwind';
     const strategies = Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev'));
-    const crates = metadata.packages.map((crate) => ({ crate, root: within(dirname(crate.manifest_path)), manifest: within(crate.manifest_path), inherited: inherited[crate.name] ?? [], versioned: crate.version !== '0.0.0' || crate.publish === null }));
+    const crates = metadata.packages.map((crate) => ({ crate, root: within(dirname(crate.manifest_path)), manifest: within(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null }));
     const positions = new Map(crates.map(({ crate }, index) => [crate.name, index] as const));
     const edges = crates.flatMap(({ crate }, source) => crate.dependencies.filter(({ path: to }) => to !== undefined).flatMap(({ name }) => Array.fromNullishOr(positions.get(name)).map((target) => ({ source, target, data: undefined }))));
     const graph = Graph.fromSnapshot({ type: 'directed', nodes: crates.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, index })) });
@@ -217,6 +204,7 @@ const resolved = (workspaceRoot: string, { metadata, profile, inherited, host, t
                 ...member,
                 packages: reachable.map((other) => ({ root: other.root, name: other.crate.name })),
                 packable: reachable.every(({ crate }) => crate.publish?.length !== 0),
+                pathDependencies: Array.filterMap(member.crate.dependencies, ({ path, rename, name }) => Result.map(Result.fromNullishOr(path, Function.constVoid), (at) => ({ path: at, sourceFile: inheritable.includes(rename ?? name) ? posix.join(root, MANIFEST) : member.manifest }))),
                 linted: Option.toArray(nearest(files, clippy[0] ?? member.root, CLIPPY)).map(templated('.')),
                 strategies: panicking.has(member.root) ? strategies : [],
             };
@@ -268,4 +256,4 @@ const workspaces = (workspaceRoot: string, manifests: readonly string[], files: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, DependencyTables, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, Table, Target, Unification, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, Table, Target, Unification, type Workspace, workspaces };
