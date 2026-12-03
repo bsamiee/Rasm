@@ -3,11 +3,11 @@ import { createDependencies, createNodes } from '@rasm/nx-cmake';
 import { Cmake, execute } from '@rasm/nx-cmake/executors/cmake';
 import { Configure, execute as configure } from '@rasm/nx-cmake/executors/configure';
 import { targetOptions, type Workspace } from '@rasm/testing/nx';
-import { Option, Record } from 'effect';
+import { Record } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const cmake = { createNodes: Option.getOrThrow(Option.fromUndefinedOr(createNodes)), createDependencies: Option.getOrThrow(Option.fromUndefinedOr(createDependencies)) };
+const cmake = { createNodes, createDependencies };
 const tree = {
     'CMakeLists.txt': `cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX)\nenable_testing()\ninclude(cmake/helpers.cmake)\nforeach(member IN ITEMS core tool)\n    add_subdirectory(libs/\${member})\nendforeach()\noption(FIXTURE_EXAMPLES "" OFF)\nif(FIXTURE_EXAMPLES)\n    add_subdirectory(examples)\nendif()\n`,
     'cmake/helpers.cmake': `function(fixture_library name)\n    add_library(\${name} STATIC \${ARGN})\nendfunction()\n`,
