@@ -44,7 +44,15 @@ const bounded: Vite.Plugin = {
 };
 
 const suites = (root: string, { name, devDependencies = {}, peerDependencies = {} }: PackageJson): TestProjectInlineConfiguration[] => {
-    const test = { name, testTimeout: LIMIT, hookTimeout: LIMIT, restoreMocks: true, unstubGlobals: true, execArgv: ['--disable-warning=ExperimentalWarning'], env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) } };
+    const test = {
+        name,
+        testTimeout: LIMIT,
+        hookTimeout: LIMIT,
+        restoreMocks: true,
+        unstubGlobals: true,
+        execArgv: ['--disable-warning=ExperimentalWarning'],
+        env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) },
+    };
     return 'vitest' in peerDependencies
         ? []
         : Match.value(devDependencies).pipe(

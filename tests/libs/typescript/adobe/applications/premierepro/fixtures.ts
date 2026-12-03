@@ -64,8 +64,7 @@ const hosted = (answer: boolean) => {
     return {
         sequences,
         exportSequenceFrame,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-            Effect.sync(() => vi.stubGlobal('require', required)).pipe(Effect.andThen(Effect.provide(effect, Layer.merge(Premiere.layer, Path.layer))), Effect.scoped),
+        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', required)).pipe(Effect.andThen(Effect.provide(effect, Layer.merge(Premiere.layer, Path.layer))), Effect.scoped),
     };
 };
 const requested = (target: string) => Schema.decodeEffect(Render)({ target });

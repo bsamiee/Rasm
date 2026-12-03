@@ -444,9 +444,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let (mut unseen, mut foreign, mut shared) = (FxHashSet::default(), FxHashSet::default(), FxHashSet::default());
         while let Some((source_file, source_path, sibling_modules, walked)) = pending.pop() {
             let Some(source) = &source_file.src else { continue };
-            let names = tokenize_with_text(source)
-                .filter(|(kind, ..)| matches!(kind, TokenKind::Ident | TokenKind::RawIdent))
-                .map(|(_, text, span)| (text.trim_prefix(RAW_IDENTIFIER_PREFIX), span.end));
+            let names =
+                tokenize_with_text(source).filter(|(kind, ..)| matches!(kind, TokenKind::Ident | TokenKind::RawIdent)).map(|(_, text, span)| (text.trim_prefix(RAW_IDENTIFIER_PREFIX), span.end));
             if walked {
                 unseen.extend(names.filter(|&(name, end)| !walk.seen.contains(&source_file.absolute_position(RelativeBytePos::from_usize(end - name.len())))).map(|(name, _)| Symbol::intern(name)));
             } else {

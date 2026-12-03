@@ -74,8 +74,7 @@ const hosted = (accepts: boolean) => {
         queue,
         added,
         completing,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-            Effect.sync(() => vi.stubGlobal('require', required)).pipe(Effect.andThen(Effect.provide(effect, MediaEncoder.layer)), Effect.scoped),
+        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', required)).pipe(Effect.andThen(Effect.provide(effect, MediaEncoder.layer)), Effect.scoped),
     };
 };
 
