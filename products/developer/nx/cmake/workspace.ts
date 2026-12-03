@@ -170,10 +170,20 @@ const watched = Effect.fnUntraced(function* (workspaceRoot: string, { tree, plan
 
 const answered = (folder: string) => Effect.flatMap(indexed(folder), (found) => Effect.mapError(Effect.fromOption(found), (cause) => new Cause.UnknownError(cause, `${folder} holds no File API reply ${CLIENT} asked for`)));
 
-const cached = Effect.fnUntraced(function* (folder: string) {
-    const { reply, kinds } = yield* answered(folder);
-    return (yield* loaded(Cache, join(reply, kinds['cache-v2'].jsonFile))).entries;
+const cached = Effect.fnUntraced(function* (reply: string, kinds: typeof Kinds.Type) {
+    const [toolchains, cache] = yield* Effect.all([loaded(Toolchains, join(reply, kinds['toolchains-v1'].jsonFile)), loaded(Cache, join(reply, kinds['cache-v2'].jsonFile))], { concurrency: 'unbounded' });
+    const variables = new Map(cache.entries.map(({ name, value }) => [name, value] as const));
+    const variable = (name: string) => Option.filter(Option.fromUndefinedOr(variables.get(name)), String.isNonEmpty);
+    const tidy = toolchains.toolchains.map(({ language }) => `CMAKE_${language}_CLANG_TIDY`).flatMap((name) => Option.toArray(variable(name)).map((value) => ({ variable: name, launcher: value.split(';') })));
+    return { variable, tidy };
 });
+
+const launched = (folder: string) => Effect.flatMap(answered(folder), ({ reply, kinds }) => Effect.map(cached(reply, kinds), Struct.get('tidy')));
+
+const flag = (launcher: readonly string[], name: string) => {
+    const pattern = new RegExp(`^--?${RegExp.escape(name)}(?:=(?<value>.*))?$`, 'u');
+    return Array.findFirst(launcher, (word, index) => Option.flatMapNullishOr(Option.fromUndefinedOr(pattern.exec(word)?.groups), ({ value }) => value ?? launcher[index + 1]));
+};
 
 const configure = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string, words: readonly string[]) {
     const [fs, stdio] = yield* Effect.all([FileSystem.FileSystem, Stdio.Stdio]);
@@ -267,22 +277,18 @@ const modeled = Effect.fnUntraced(function* (reply: string, kinds: typeof Kinds.
 });
 
 const replied = Effect.fnUntraced(function* ({ folder, reply, kinds }: { readonly folder: string; readonly reply: string; readonly kinds: typeof Kinds.Type }, cwd: string) {
-    const [model, files, toolchains, cache, tests] = yield* Effect.all(
+    const [model, files, { variable, tidy }, tests] = yield* Effect.all(
         [
             modeled(reply, kinds),
             loaded(Inputs, join(reply, kinds['cmakeFiles-v1'].jsonFile)),
-            loaded(Toolchains, join(reply, kinds['toolchains-v1'].jsonFile)),
-            loaded(Cache, join(reply, kinds['cache-v2'].jsonFile)),
+            cached(reply, kinds),
             Effect.flatMap(spawned(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), decoded(Tests, `ctest --test-dir ${folder}`)),
         ],
         { concurrency: 'unbounded' },
     );
     const tested = Array.dedupe(Array.getSomes(tests.tests.map(({ backtrace }) => traced(tests.backtraceGraph)(backtrace))).map(dirname));
-    const variables = new Map(cache.entries.map(({ name, value }) => [name, value] as const));
-    const variable = (name: string) => Option.filter(Option.fromUndefinedOr(variables.get(name)), String.isNonEmpty);
     const manifest = variable('VCPKG_MANIFEST_DIR');
-    const vcpkg = yield* Effect.transposeOption(Option.map(Option.all({ manifest, installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') }), (stated) => ported({ ...stated, overlays: variables.get(OVERLAYS) ?? '' }, cwd)));
-    const tidy = toolchains.toolchains.map(({ language }) => `CMAKE_${language}_CLANG_TIDY`).flatMap((name) => Option.toArray(variable(name)).map((value) => ({ variable: name, launcher: value.split(';') })));
+    const vcpkg = yield* Effect.transposeOption(Option.map(Option.all({ manifest, installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') }), (stated) => ported({ ...stated, overlays: Option.getOrElse(variable(OVERLAYS), () => '') }, cwd)));
     return { ...model, files, tested, tidy, manifest, vcpkg };
 });
 
@@ -514,4 +520,4 @@ const writeVersion = Effect.fnUntraced(function* (text: string, version: string,
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { cached, type Configuration, configure, type Entry, evaluated, findVersion, MANIFEST, type Member, PRESETS, REGISTRY, targeted, watched, writeVersion };
+export { type Configuration, configure, type Entry, evaluated, findVersion, flag, launched, MANIFEST, type Member, PRESETS, REGISTRY, targeted, watched, writeVersion };

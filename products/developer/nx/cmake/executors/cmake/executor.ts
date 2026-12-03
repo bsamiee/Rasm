@@ -1,6 +1,6 @@
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Path, Predicate, Schema } from 'effect';
-import { cached, configure, targeted } from '#/workspace';
+import { configure, flag, launched, targeted } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,12 +35,7 @@ const Cmake = Schema.Struct({
             archives: Schema.String.annotate({ description: 'Folder the archives go to, relative to the workspace root, emptied before cpack runs' }),
         }),
     ).annotate({ description: 'Packs the built project with cpack' }),
-    fixes: Schema.optionalKey(
-        Schema.Struct({
-            variables: Schema.NonEmptyArray(Schema.String).annotate({ description: 'CMAKE_<LANG>_CLANG_TIDY cache variables of the tree, each holding the clang-tidy command its language compiles under' }),
-            style: Schema.optionalKey(Schema.String).annotate({ description: 'Style clang-apply-replacements formats changed lines in, its file default where absent' }),
-        }),
-    ).annotate({ description: `Builds the targets in a tree of their own under ${FIXES} of the build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format` }),
+    fixes: Schema.optionalKey(Schema.Literal(true)).annotate({ description: `Builds the targets in a tree of their own under ${FIXES} of the build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format` }),
     __unparsed__: Words,
 }).annotate({
     title: 'Cmake',
@@ -63,17 +58,16 @@ const execute = executor(Cmake, function* ({ tree, configure: preset, build, tes
         ...Array.fromNullishOr(install).map(({ directory }) => ['cmake', '--install', path.join(context.root, directory)] as const),
         ...Array.fromNullishOr(packed).map(({ preset: named, config, archives }) => ['cpack', '--preset', named, '--config', path.join(context.root, config), '-B', path.dirname(path.join(context.root, config)), '-D', `CPACK_OUTPUT_FILE_PREFIX=${path.join(context.root, archives)}`] as const),
     ];
-    yield* Option.match(Option.fromUndefinedOr(fixes), {
-        onNone: () => Effect.forEach(steps, (argv, index) => ran(argv, index === steps.length - 1), { discard: true }),
-        onSome: Effect.fnUntraced(function* ({ variables, style }) {
-            const [fixing, exported] = [path.join(folder, FIXES), path.join(folder, FIXES, 'fixes')];
-            const launchers = (yield* cached(folder)).filter(({ name }) => variables.includes(name));
-            yield* ran(['cmake', '--preset', preset, '-B', fixing, ...launchers.flatMap(({ name, value }) => [`-D${name}=${value};--warnings-as-errors=-*`, `-D${name}_EXPORT_FIXES_DIR=${exported}`])], false);
-            yield* Effect.when(ran(['cmake', '--build', fixing, '--target', ...targets], false), Effect.succeed(Array.isReadonlyArrayNonEmpty(targets)));
-            yield* fs.makeDirectory(exported, { recursive: true });
-            yield* ran(['clang-apply-replacements', '--format', ...Array.fromNullishOr(style).map((held) => `--style=${held}`), '--remove-change-desc-files', exported], true);
-        }),
-    });
+    yield* fixes === undefined
+        ? Effect.forEach(steps, (argv, index) => ran(argv, index === steps.length - 1), { discard: true })
+        : Effect.gen(function* () {
+              const [fixing, exported] = [path.join(folder, FIXES), path.join(folder, FIXES, 'fixes')];
+              const launchers = yield* launched(folder);
+              yield* ran(['cmake', '--preset', preset, '-B', fixing, ...launchers.flatMap(({ variable, launcher }) => [`-D${variable}=${launcher.join(';')};--warnings-as-errors=-*`, `-D${variable}_EXPORT_FIXES_DIR=${exported}`])], false);
+              yield* Effect.when(ran(['cmake', '--build', fixing, '--target', ...targets], false), Effect.succeed(Array.isReadonlyArrayNonEmpty(targets)));
+              yield* fs.makeDirectory(exported, { recursive: true });
+              yield* ran(['clang-apply-replacements', '--format', ...Option.toArray(Array.findFirst(launchers, ({ launcher }) => flag(launcher, 'format-style'))).map((style) => `--style=${style}`), '--remove-change-desc-files', exported], true);
+          });
     return { success: true };
 });
 

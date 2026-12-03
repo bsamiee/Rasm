@@ -5,7 +5,7 @@ import { above, type Anchor, below, EXECUTORS, executors, inside, line, PLATFORM
 import { Array, Option, Record, Schema, Struct } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
-import { type Configuration, type Entry, type Member, REGISTRY } from '#/workspace';
+import { type Configuration, type Entry, flag, type Member, REGISTRY } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,11 +33,6 @@ const grouped = ({ configurations }: Entry) =>
             ({ member }) => member.root,
         ),
     );
-
-const flag = (launcher: readonly string[], name: string) => {
-    const pattern = new RegExp(`^--?${RegExp.escape(name)}(?:=(?<value>.*))?$`, 'u');
-    return Array.findFirst(launcher, (word, index) => Option.flatMapNullishOr(Option.fromUndefinedOr(pattern.exec(word)?.groups), ({ value }) => value ?? launcher[index + 1]));
-};
 
 const preferred = <R extends Row>(held: readonly R[]) => [...held.filter(({ member }) => member.tested), ...held.filter(({ member }) => !member.tested)];
 
@@ -113,18 +108,7 @@ const memberProject = (
         }),
         fix: Record.getSomes({
             'clang-tidy': Option.map(
-                varied(linted, (row) => ({
-                    ...built(row),
-                    fixes: {
-                        variables: row.configuration.tidy.map(Struct.get('variable')),
-                        ...Option.getOrUndefined(
-                            Option.map(
-                                Array.findFirst(row.configuration.tidy, ({ launcher }) => flag(launcher, 'format-style')),
-                                (style) => ({ style }),
-                            ),
-                        ),
-                    },
-                })),
+                varied(linted, (row) => ({ ...built(row), fixes: true })),
                 (row): TargetConfiguration => ({
                     executor: CMAKE.cmake,
                     ...row,
