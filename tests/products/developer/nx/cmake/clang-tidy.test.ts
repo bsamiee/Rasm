@@ -48,4 +48,14 @@ describe('clang-tidy targets', () => {
 
         expect([success, readFileSync(join(workspace.root, 'libs/core/core.cpp'), 'utf-8'), readFileSync(join(workspace.root, 'build/default/CMakeCache.txt'), 'utf-8').includes('EXPORT_FIXES_DIR')]).toStrictEqual([true, 'int *none() { return nullptr; }\n', false]);
     });
+
+    it('fix--clang-tidy applies the fixes of a language whose launcher the preset gains after the graph was read', async ({ workspace }) => {
+        const launcher = 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=*';
+        const graph = await configuredGraph(workspace.write({ ...tree, 'libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES C CXX)\nadd_library(fixture_core STATIC core.cpp none.c)\n', 'libs/core/none.c': 'int *none(void) { return 0; }\n', 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: launcher } }) }));
+        workspace.write({ 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: launcher, CMAKE_C_CLANG_TIDY: `${launcher};--extra-arg=-std=c23` } }) });
+
+        const { success } = await ran(workspace, graph, 'fixture_core', 'fix--clang-tidy');
+
+        expect([success, readFileSync(join(workspace.root, 'libs/core/none.c'), 'utf-8')]).toStrictEqual([true, 'int *none(void) { return nullptr; }\n']);
+    });
 });
