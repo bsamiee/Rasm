@@ -25,7 +25,7 @@ describe('declared outputs of build--vite', () => {
         vi.stubEnv('NODE_ENV', 'test');
         const test = await workspace.graph({ createNodes });
 
-        expect([production, test].map((graph) => graph.nodes['web']?.data.targets?.['build--vite']?.outputs)).toStrictEqual([['{projectRoot}/production'], ['{projectRoot}/other']]);
+        expect([production, test].map((graph) => graph.nodes['web']?.data.targets?.['build--vite']?.outputs)).toStrictEqual([['{workspaceRoot}/apps/web/production'], ['{workspaceRoot}/apps/web/other']]);
     });
 
     it('infers the output again as an ignored dotenv file appears, changes, and disappears', async ({ workspace }) => {
@@ -40,7 +40,7 @@ describe('declared outputs of build--vite', () => {
         const edited = await workspace.write({ [file]: 'VITE_RASM_FIXTURE_OUT_DIR=second\n' }).graph({ createNodes });
         const deleted = await workspace.remove(file).graph({ createNodes });
 
-        expect([absent, added, edited, deleted].map((graph) => graph.nodes['web']?.data.targets?.['build--vite']?.outputs)).toStrictEqual([['{projectRoot}/dist'], ['{projectRoot}/first'], ['{projectRoot}/second'], ['{projectRoot}/dist']]);
+        expect([absent, added, edited, deleted].map((graph) => graph.nodes['web']?.data.targets?.['build--vite']?.outputs)).toStrictEqual([['{workspaceRoot}/apps/web/dist'], ['{workspaceRoot}/apps/web/first'], ['{workspaceRoot}/apps/web/second'], ['{workspaceRoot}/apps/web/dist']]);
     });
 
     it.for([

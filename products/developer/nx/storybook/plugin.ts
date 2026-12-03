@@ -1,84 +1,64 @@
 import { dirname, posix } from 'node:path';
-import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { type Anchor, extended, inferringFiles, namedInput, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
-import { line, run } from '@rasm/nx/runtime';
-import { Array, Effect, Option, Schema } from 'effect';
+import { caching, infer } from '@rasm/nx/inference';
+import { line } from '@rasm/nx/runtime';
+import { Array, Effect, Schema } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
 import storybook from 'storybook/package.json' with { type: 'json' };
 import { read } from '#/config';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Resolved = Effect.Success<ReturnType<typeof read>>;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const targets = (root: string, { packages, linked, globs, sources }: Resolved, chain: Effect.Success<ReturnType<typeof extended>>, production: boolean, output: Option.Option<string>, exec: string): Verbs => {
-    const inputs = [
-        ...(production ? ['production', '{workspaceRoot}/{projectRoot}/.storybook/**/*', '^production'] : ['default', '^default']),
-        ...[...globs, ...sources.filter((at) => posix.dirname(at) !== root)].map((at) => posix.join('{workspaceRoot}', at)),
-        ...chain,
-        ...(Array.isReadonlyArrayNonEmpty(linked)
-            ? [
-                  { input: 'default', projects: [...linked] },
-                  { input: 'default', projects: [...linked], dependencies: true as const },
-              ]
-            : []),
-        { externalDependencies: [...packages] },
-    ];
-    const written = Option.getOrElse(output, () => posix.join(root, 'storybook-static'));
-    const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };
-    return {
-        build: {
-            storybook: {
-                command: line([storybook.name, 'build', ...Option.match(output, { onNone: () => [], onSome: (at) => ['--output-dir', posix.relative(root, at)] })]),
-                ...needs,
-                cache: true,
-                outputs: [templated(root)(written), ...['output-dir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
-                metadata: { description: `Builds the static Storybook of the project stories with ${storybook.name} build`, help: { command: `${exec} ${storybook.name} build --help`, example: { args: ['--test'] } } },
-            },
-        },
-        preview: {
-            storybook: {
-                executor: `${web.name}:file-server`,
-                dependsOn: ['build--storybook'],
-                continuous: true,
-                readyWhen: { signal: true },
-                inputs,
-                options: { staticFilePath: written, watch: false, cors: false },
-                metadata: { description: `Serves the static Storybook build--storybook writes with ${web.name}:file-server`, help: { command: `${exec} nx run --help`, example: { options: { port: 4400 } } } },
-            },
-        },
-        serve: {
-            storybook: {
-                command: `${storybook.name} dev`,
-                ...needs,
-                continuous: true,
-                readyWhen: { logMatches: 'Storybook ready!' },
-                metadata: { description: `Serves the project stories with ${storybook.name} dev`, help: { command: `${exec} ${storybook.name} dev --help`, example: { args: ['--port=<port>'] } } },
-            },
-        },
-    };
-};
-
-const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
-    const root = dirname(dirname(file));
-    const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
-    const chain = yield* extended(anchor, root);
-    return { projects: { [root]: projected(root, storybook.name, targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), anchor) } };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes: CreateNodes = [
-    `**/.storybook/main{${supportedExtensions.join(',')}}`,
-    inferringFiles(Options, run, { name: 'storybook.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')], keep: ({ staticFound }: Resolved) => staticFound }, (files, { holds }) => Effect.succeed(files.filter((file) => holds(dirname(dirname(file))))), inferred),
-];
+const createNodes = infer(import.meta.url, `**/.storybook/main{${supportedExtensions.join(',')}}`, Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
+    const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')] });
+    return yield* workspace.forEach(
+        files.filter((file) => workspace.holds(dirname(dirname(file)))),
+        Effect.fnUntraced(function* (file) {
+            const root = dirname(dirname(file));
+            const { packages, linked, globs, loaded } = yield* pass.recall(file, read(workspace.workspaceRoot, file));
+            const inputs = [
+                ...(workspace.input(root) === 'production' ? ['production', '{workspaceRoot}/{projectRoot}/.storybook/**/*', '^production'] : ['default', '^default']),
+                ...[...globs, ...loaded.filter((at) => posix.dirname(at) !== root)].map((at) => posix.join('{workspaceRoot}', at)),
+                ...(yield* workspace.compilerOptions(root)),
+                ...(Array.isReadonlyArrayNonEmpty(linked)
+                    ? [
+                          { input: 'default', projects: linked },
+                          { input: 'default', projects: linked, dependencies: true as const },
+                      ]
+                    : []),
+                { externalDependencies: packages },
+            ];
+            const written = outputPath ?? posix.join(root, 'storybook-static');
+            const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };
+            const targets = {
+                'build--storybook': {
+                    command: line([storybook.name, 'build', ...(outputPath === undefined ? [] : ['--output-dir', posix.relative(root, outputPath)])]),
+                    ...needs,
+                    cache: true,
+                    outputs: [posix.join('{workspaceRoot}', written), ...['output-dir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
+                    metadata: { description: `Builds the static Storybook of the project stories with ${storybook.name} build`, help: { command: `${workspace.exec} ${storybook.name} build --help`, example: { args: ['--test'] } } },
+                },
+                'preview--storybook': {
+                    executor: `${web.name}:file-server`,
+                    dependsOn: ['build--storybook'],
+                    continuous: true,
+                    readyWhen: { signal: true as const },
+                    inputs,
+                    options: { staticFilePath: written, watch: false, cors: false },
+                    metadata: { description: `Serves the static Storybook build--storybook writes with ${web.name}:file-server`, help: { command: `${workspace.exec} nx run --help`, example: { options: { port: 4400 } } } },
+                },
+                'serve--storybook': {
+                    command: `${storybook.name} dev`,
+                    ...needs,
+                    continuous: true,
+                    readyWhen: { logMatches: 'Storybook ready!' },
+                    metadata: { description: `Serves the project stories with ${storybook.name} dev`, help: { command: `${workspace.exec} ${storybook.name} dev --help`, example: { args: ['--port=<port>'] } } },
+                },
+            };
+            return { projects: { [root]: { metadata: { technologies: [storybook.name] }, targets } } };
+        }),
+    );
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

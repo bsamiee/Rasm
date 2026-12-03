@@ -1,9 +1,9 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import { aggregated, type Anchor, EXECUTORS, joined, PLATFORM, type Verbs } from '@rasm/nx/inference';
+import { EXECUTORS, type Workspace } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
-import { Array, Glob, identity, Option, pipe, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Glob, identity, Option, Record, Schema, UndefinedOr } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import type { Member } from '#/workspace';
 
@@ -116,7 +116,7 @@ class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schem
 
 const flagged = (flag: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [flag, value]);
 
-const targets = (member: Member, { outputPath, environmentPath }: Options, anchor: Anchor, pruning: boolean): Record<string, TargetConfiguration> => {
+const targets = (member: Member, { outputPath, environmentPath }: Options, platform: Workspace['platform'], pruning: boolean): Record<string, TargetConfiguration> => {
     const distributions = Option.fromUndefinedOr(outputPath);
     const folder = Option.getOrElse(distributions, () => posix.join(member.workspace, 'dist'));
     const environed = Option.fromUndefinedOr(environmentPath);
@@ -151,7 +151,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, ancho
             ),
         ];
         const resolving = [
-            PLATFORM,
+            platform,
             '^default',
             ...Array.match(
                 stated.projects.filter((name) => name !== member.name),
@@ -176,106 +176,79 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, ancho
                 { runtime: line(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', member.workspace]) },
                 ...project,
                 ...(row.resolves ? resolving : []),
-                { externalDependencies: [] },
             ],
             metadata: { description: row.description, help: { command: `uv run ${row.help}`, example: {} } },
         };
-        return { verb: row.verb, key: stated.key, target };
+        return [`${row.verb}--${stated.key}`, target] as const;
     });
-    const locking: NonNullable<TargetConfiguration['inputs']> = [...member.manifests, ...project, { externalDependencies: [] }];
-    const rooted: Verbs =
-        member.root === member.workspace
-            ? {
-                  check: {
-                      uv: {
-                          command: 'uv lock --check',
-                          options: { cwd: member.root },
-                          cache: true,
-                          inputs: [...locking, UV.version, { env: 'UV_PREVIEW_FEATURES' }],
-                          metadata: { description: 'Checks that uv.lock holds every change the manifests state with uv lock --check, writing nothing', help: { command: 'uv lock --help', example: { args: ['--offline'] } } },
-                      },
-                  },
-                  upgrade: {
-                      uv: {
-                          executor: EXECUTORS.upgrade,
-                          options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade'], preview: ['uv', 'lock', '--upgrade', '--dry-run'] }] },
-                          inputs: locking,
-                          metadata: {
-                              description: 'Moves every locked package to its newest allowed release with uv lock --upgrade',
-                              help: { command: 'uv lock --help', example: { options: { dryRun: true } } },
-                          },
-                      },
-                  },
-              }
-            : {};
-    const tools: Verbs = pipe(
-        Array.groupBy(checked, ({ verb }): string => verb),
-        Record.map(Record.fromIterableWith(({ key, target }) => [key, target] as const)),
-        joined(rooted),
-        joined({
-            build: {
-                ...(member.packaged && {
-                    uv: {
-                        command: line(['uv', 'build', '--package', member.name, '--no-sources', ...Option.match(distributions, { onNone: () => [], onSome: (at) => ['--out-dir', posix.relative(member.workspace, at), '--clear', '--no-create-gitignore'] })]),
-                        options: { cwd: member.workspace },
-                        cache: true,
-                        inputs: ['default', ...built, posix.join('{workspaceRoot}', escapeGlob(member.workspace), 'pyproject.toml'), ...settings, UV.version, { externalDependencies: [] }],
-                        outputs: Option.match(distributions, {
-                            onNone: () => [...['.tar.gz', '-*.whl'].map((suffix) => posix.join('{workspaceRoot}', escapeGlob(folder), `${member.distribution}${suffix}`)), posix.join('{workspaceRoot}', escapeGlob(folder), '.gitignore')],
-                            onSome: (at) => [posix.join('{workspaceRoot}', at)],
-                        }),
-                        metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
-                    },
-                }),
-            },
-            install: {
-                ...(member.scripted && {
-                    uv: {
-                        command: `${line(['uv', '--color', 'never', 'export', '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${line(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((name) => ['--reinstall-package', name]), ...flagged('--python', member.python), '.'])}`,
-                        options: { cwd: member.root },
-                        inputs: ['default', ...built, ...project, { externalDependencies: [] }],
-                        metadata: {
-                            description: "Installs the member scripts from the checkout into uv's tool folder at the versions uv.lock pins, on an interpreter its requires-python accepts, with uv export piped to uv tool install --constraints",
-                            help: { command: 'uv tool install --help', example: { args: ['--editable'] } },
-                        },
-                    },
-                }),
-            },
-        }),
-    );
+    const locking: NonNullable<TargetConfiguration['inputs']> = [...member.manifests, ...project];
     const emptied = Option.toArray(Option.filter(environed, () => Array.isReadonlyArrayNonEmpty(member.checks))).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
     const scattered = member.leaf ? [posix.join(Glob.escape(member.root), '**', '__pycache__')] : [];
     const pruned = pruning ? [['uv', 'cache', 'prune']] : [];
-    const environment = member.root === member.workspace ? [Glob.escape(posix.join(member.root, '.venv'))] : [];
-    const verbs: Verbs = {
-        ...tools,
-        clean: {
-            ...([...emptied, ...scattered, ...pruned, ...environment].length > 0 && {
-                uv: {
-                    options: { commands: pruned, cwd: member.root },
-                    configurations: { cache: { folders: emptied, patterns: [...scattered, ...environment] } },
-                    metadata: {
-                        description: [
-                            ...(pruned.length > 0 ? ['Removes the unused entries and cached environments of the uv cache every uv root of the workspace shares with uv cache prune, on the uv root nearest the workspace root alone'] : []),
-                            'under configuration cache empties the folder environmentPath names for the project (its environments and the caches of its checkers and tests) and removes each __pycache__ folder under a project holding no other and the .venv a uv root syncs',
-                        ].join(', and '),
-                    },
+    const rooted = member.root === member.workspace;
+    const environment = rooted ? [Glob.escape(posix.join(member.root, '.venv'))] : [];
+    return {
+        ...Record.fromEntries(checked),
+        ...(rooted && {
+            'check--uv': {
+                command: 'uv lock --check',
+                options: { cwd: member.root },
+                cache: true,
+                inputs: [...locking, UV.version, { env: 'UV_PREVIEW_FEATURES' }],
+                metadata: { description: 'Checks that uv.lock holds every change the manifests state with uv lock --check, writing nothing', help: { command: 'uv lock --help', example: { args: ['--offline'] } } },
+            },
+            'upgrade--uv': {
+                options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade'], preview: ['uv', 'lock', '--upgrade', '--dry-run'] }] },
+                inputs: locking,
+                metadata: { description: 'Moves every locked package to its newest allowed release with uv lock --upgrade', help: { command: 'uv lock --help', example: { options: { dryRun: true } } } },
+            },
+        }),
+        ...(member.packaged && {
+            'build--uv': {
+                command: line(['uv', 'build', '--package', member.name, '--no-sources', ...Option.match(distributions, { onNone: () => [], onSome: (at) => ['--out-dir', posix.relative(member.workspace, at), '--clear', '--no-create-gitignore'] })]),
+                options: { cwd: member.workspace },
+                cache: true,
+                inputs: ['default', ...built, posix.join('{workspaceRoot}', escapeGlob(member.workspace), 'pyproject.toml'), ...settings, UV.version],
+                outputs: Option.match(distributions, {
+                    onNone: () => [...['.tar.gz', '-*.whl'].map((suffix) => posix.join('{workspaceRoot}', escapeGlob(folder), `${member.distribution}${suffix}`)), posix.join('{workspaceRoot}', escapeGlob(folder), '.gitignore')],
+                    onSome: (at) => [posix.join('{workspaceRoot}', at)],
+                }),
+                metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
+            },
+            'attach--gh': { dependsOn: ['build--uv'] },
+        }),
+        ...(member.scripted && {
+            'install--uv': {
+                command: `${line(['uv', '--color', 'never', 'export', '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${line(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((name) => ['--reinstall-package', name]), ...flagged('--python', member.python), '.'])}`,
+                options: { cwd: member.root },
+                inputs: ['default', ...built, ...project],
+                metadata: {
+                    description: "Installs the member scripts from the checkout into uv's tool folder at the versions uv.lock pins, on an interpreter its requires-python accepts, with uv export piped to uv tool install --constraints",
+                    help: { command: 'uv tool install --help', example: { args: ['--editable'] } },
                 },
-            }),
-        },
-        attach: { ...(member.packaged && { gh: { dependsOn: ['build--uv'] } }) },
-    };
-    return aggregated(verbs, 'python', anchor, {
+            },
+        }),
+        ...([...emptied, ...scattered, ...pruned, ...environment].length > 0 && {
+            'clean--uv': {
+                options: { commands: pruned, cwd: member.root },
+                configurations: { cache: { folders: emptied, patterns: [...scattered, ...environment] } },
+                metadata: {
+                    description: [
+                        ...(pruned.length > 0 ? ['Removes the unused entries and cached environments of the uv cache every uv root of the workspace shares with uv cache prune, on the uv root nearest the workspace root alone'] : []),
+                        'under configuration cache empties the folder environmentPath names for the project (its environments and the caches of its checkers and tests) and removes each __pycache__ folder under a project holding no other and the .venv a uv root syncs',
+                    ].join(', and '),
+                },
+            },
+        }),
         ...(member.published && {
             'nx-release-publish': {
                 executor: EXECUTORS.publish,
                 options: { publish: ['uv', 'publish', ...flagged('--index', member.index)], preview: ['--dry-run'], credential: 'ACTIONS_ID_TOKEN_REQUEST_URL' },
                 dependsOn: ['build--uv', '^nx-release-publish'],
-                inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
                 metadata: { description: 'Publishes the distributions build--uv wrote with uv publish through trusted publishing, where GitHub Actions grants an OIDC token', help: { command: 'uv publish --help', example: { options: { dryRun: true } } } },
             },
         }),
-    });
+    };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

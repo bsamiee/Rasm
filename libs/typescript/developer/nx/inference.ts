@@ -3,11 +3,16 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { cwd } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import type { NodeServices } from '@effect/platform-node/NodeServices';
 import {
+    AggregateCreateNodesError,
     type CreateDependencies,
     type CreateDependenciesContext,
+    type CreateNodes,
     type CreateNodesContext,
+    type CreateNodesFunction,
     type CreateNodesResult,
+    type CreateNodesResultArray,
     createNodesFromFiles,
     DependencyType,
     detectPackageManager,
@@ -20,9 +25,23 @@ import {
     readJsonFile,
     type TargetConfiguration,
 } from '@nx/devkit';
-import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getNamedInputs, hashFile, hashObject, mergeTargetConfigurations, type PackageJson, PluginCache, parseExecutor, readModulePackageJson } from '@nx/devkit/internal';
+import {
+    buildPackageJsonPatterns,
+    buildPackageJsonWorkspacesMatcher,
+    createProjectRootMappingsFromProjectConfigurations,
+    findProjectForPath,
+    getDaemonClientEnvGeneration,
+    getNamedInputs,
+    hashFile,
+    hashObject,
+    mergeTargetConfigurations,
+    type PackageJson,
+    PluginCache,
+    parseExecutor,
+    readModulePackageJson,
+} from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Clock, Context, Effect, Equal, FileSystem, Function, flow, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
+import { Array, Clock, Context, Effect, Equal, FileSystem, Function, flow, identity, Match, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
@@ -32,11 +51,13 @@ import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-contex
 import collection from '#/executors.json' with { type: 'json' };
 import { inside, within } from '#/files';
 import plugin from '#/package.json' with { type: 'json' };
+import { run } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Verbs = Readonly<Record<string, Readonly<Record<string, TargetConfiguration>>>>;
 type Anchor = ReturnType<typeof anchored>;
+type Workspace = ReturnType<typeof opened>;
 interface Read {
     readonly sources: readonly string[];
     readonly installed?: readonly string[];
@@ -59,6 +80,7 @@ const Named = Schema.fromJsonString(Schema.Struct({ name: Schema.String })).anno
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const Root = Context.Reference<string>('@rasm/nx/Root', { defaultValue: cwd });
+const Plugin = Context.Reference<{ readonly name: string; readonly settings: unknown }>('@rasm/nx/Plugin', { defaultValue: () => ({ name: plugin.name, settings: undefined }) });
 const evaluated = Effect.runSync(Clock.currentTimeMillis);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -135,11 +157,11 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     modules,
     options,
     extra = () => Effect.succeed([]),
-    steady = Function.constUndefined,
-    keep = Function.constTrue,
-    depth = 1,
+    steady = getDaemonClientEnvGeneration,
+    keep = ({ sources, installed = [] }) => sources.length + installed.length > 0,
+    depth = 2,
 }: {
-    readonly name: string;
+    readonly name?: string;
     readonly modules: readonly string[];
     readonly options?: unknown;
     readonly extra?: (entry: C, root: string) => Effect.Effect<readonly string[], X>;
@@ -147,13 +169,13 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     readonly keep?: (entry: C) => boolean;
     readonly depth?: number;
 }) {
-    const root = yield* Root;
+    const [root, owner] = yield* Effect.all([Root, Plugin]);
     const files = [import.meta.filename, ...modules.map((module) => fileURLToPath(module))];
-    const digest = hashArray([...files.flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options })]);
+    const digest = hashArray([...files.flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options: options ?? owner.settings })]);
     const current = yield* Effect.sync(() => files.every((file) => statSync(file).mtimeMs <= evaluated));
     const [stored, reading] = [MutableRef.make(false), steady()];
     const cache = yield* Effect.acquireRelease(
-        Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectoryForWorkspace(root), name))),
+        Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectoryForWorkspace(root), name ?? `${posix.basename(owner.name)}.hash`))),
         (opened) => Effect.sync(() => opened.writeToDisk()).pipe(Effect.when(Effect.sync(() => MutableRef.get(stored) && steady() === reading))),
     );
     const slot = (key: string) => hashArray([root, digest, key]);
@@ -286,6 +308,79 @@ const aggregated = (verbs: Verbs, technology: string, anchor: Anchor, own: Reado
 
 const projected = (root: string, technology: string, verbs: Verbs, anchor: Anchor, extra: Partial<ProjectConfiguration> = {}) => ({ root, metadata: { technologies: [technology] }, ...extra, targets: aggregated(verbs, technology, anchor) }) satisfies ProjectConfiguration;
 
+const opened = (context: CreateNodesContext) => {
+    const anchor = anchored(context.workspaceRoot);
+    const failures: [file: string | null, error: Error][] = [];
+    return {
+        ...context,
+        ...Struct.pick(anchor, ['exec', 'holds', 'executed']),
+        failures,
+        platform: PLATFORM,
+        input: (root: string) => namedInput(root, context),
+        compilerOptions: (root: string, folders?: readonly string[]) => extended(anchor, root, folders),
+        forEach: <A, E extends Error, R>(files: readonly string[], infer: (file: string) => Effect.Effect<A, E, R>) =>
+            Effect.partition(files, (file) => Effect.mapBoth(infer(file), { onFailure: (error): [string, Error] => [file, error], onSuccess: (value): readonly [string, A] => [file, value] }), { concurrency: 'unbounded' }).pipe(
+                Effect.map(([results, refused]) => {
+                    failures.push(...refused);
+                    return results;
+                }),
+            ),
+    };
+};
+
+const completed =
+    (workspace: Workspace, { name: owner, exports }: PackageJson) =>
+    ({ targets: stated = {}, release, ...project }: NonNullable<CreateNodesResult['projects']>[string]) => {
+        const written = Record.keys(Record.filter(stated, ({ outputs = [] }) => outputs.length > 0));
+        const tools = Array.dedupe(written.map((target) => target.slice(target.indexOf('--') + '--'.length)));
+        const [technology = tools[0]] = project.metadata?.technologies ?? [];
+        const derived: Record<string, TargetConfiguration> = written.length === 0 || Record.keys(stated).some((target) => target.startsWith('clean--')) ? {} : { [`clean--${Predicate.isTupleOf(tools, 1) ? tools[0] : technology}`]: {} };
+        const defaults = Match.type<string>().pipe(
+            Match.when('clean', (): TargetConfiguration => ({ options: { ...(written.length > 0 && { targets: written }) }, inputs: [], metadata: { description: 'Removes the outputs of the targets its options name', help: { command: `${workspace.exec} nx run --help`, example: {} } } })),
+            Match.when('attach', (): TargetConfiguration => ({
+                inputs: [{ dependentTasksOutputFiles: '**/*' }],
+                metadata: { description: "Uploads the files its dependencies wrote to the GitHub release of the project's tag at the checked-out commit", help: { command: 'gh release upload --help', example: { options: { dryRun: true } } } },
+            })),
+            Match.when('nx-release-publish', (): TargetConfiguration => ({ inputs: [{ dependentTasksOutputFiles: '**/*' }] })),
+            Match.orElse((): TargetConfiguration => ({})),
+        );
+        const rows = Record.filter({ ...stated, ...derived }, ({ executor }, name) => executor !== undefined || name.includes('--'));
+        const targets = Record.map(rows, (target, name): TargetConfiguration => {
+            const [verb = name] = name.split('--');
+            const held = mergeTargetConfigurations(target, { ...(target.command === undefined && Object.hasOwn(collection.executors, verb) && { executor: `${plugin.name}:${verb}` }), ...defaults(verb) });
+            const modules = UndefinedOr.match(held.executor, { onUndefined: Array.empty<string>, onDefined: workspace.executed });
+            const inputs = held.inputs === undefined || held.inputs.some(Predicate.hasProperty('externalDependencies')) ? held.inputs : [...held.inputs, { externalDependencies: [] }];
+            return {
+                ...held,
+                ...((inputs !== undefined || modules.length > 0) && { inputs: [...(inputs ?? ['default', '^default']), ...modules] }),
+                metadata: { ...(technology !== undefined && { technologies: [technology] }), ...held.metadata },
+            };
+        });
+        return {
+            ...project,
+            ...(release !== undefined && {
+                tags: [...(project.tags ?? []), ...tagged(workspace.nxJsonConfiguration)],
+                release: Predicate.hasProperty(exports, './release/version-actions') ? { ...release, version: { versionActions: `${owner}/release/version-actions`, ...release.version } } : release,
+            }),
+            targets: { ...stated, ...aggregates(targets), ...targets },
+        };
+    };
+
+const infer = <S extends Schema.Decoder<unknown>>(module: string, pattern: string, options: S, body: (files: readonly string[], settings: S['Type'], workspace: Workspace) => Effect.fn.Return<CreateNodesResultArray, Error, NodeServices | Scope.Scope>) => {
+    const inferred = Effect.fnUntraced(body);
+    const nodes: CreateNodesFunction = (files, raw, context) =>
+        run(
+            Effect.gen(function* () {
+                const [manifest, settings] = yield* Effect.all([Effect.fromNullishOr(findPackageJSON(module)), Schema.decodeEffect(options)(raw ?? {})]);
+                const [workspace, owner] = [opened(context), readJsonFile<PackageJson>(manifest)];
+                const inputs = yield* inferred(files, settings, workspace).pipe(Effect.provideService(Root, context.workspaceRoot), Effect.provideService(Plugin, { name: owner.name, settings }));
+                const results = inputs.map(([file, { projects = {}, ...result }]): CreateNodesResultArray[number] => [file, { ...result, projects: Record.map(projects, completed(workspace, owner)) }]);
+                return workspace.failures.length === 0 ? results : yield* Effect.fail(new AggregateCreateNodesError(workspace.failures, results));
+            }),
+        );
+    return [pattern, nodes] satisfies CreateNodes;
+};
+
 const linking = () => {
     const held = new Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>();
     const createDependencies: CreateDependencies = (_, context) => {
@@ -310,4 +405,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { aggregated, aggregates, type Anchor, anchored, caching, EXECUTORS, executors, extended, hashable, inferring, inferringFiles, joined, linking, Named, namedInput, parsed, type Pass, PLATFORM, projected, required, Root, tagged, templated, type Verbs };
+export { aggregated, aggregates, type Anchor, anchored, caching, EXECUTORS, executors, extended, hashable, infer, inferring, inferringFiles, joined, linking, Named, namedInput, parsed, type Pass, PLATFORM, projected, required, Root, tagged, templated, type Verbs, type Workspace };

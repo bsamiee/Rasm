@@ -1,5 +1,6 @@
 import { basename, join, posix, relative } from 'node:path';
-import { escapeGlob, normalizePath } from '@nx/devkit';
+import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
+import type { PackageJson } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Cause, Effect, FileSystem, Function, Graph, Option, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
@@ -71,8 +72,10 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const sited = Record.filterMap(resolution, ({ source }) => Result.fromNullishOr(UndefinedOr.map(source.editable ?? source.virtual ?? source.directory ?? source.path, rooted), Function.constVoid));
     const extended = (id: string) => [id, ...(resolution[id]?.optional_dependencies ?? []).map(Struct.get('id'))];
     const workspace = rooted(metadata.workspace.path);
-    const listed = metadata.members.map(({ name, id, path }) => ({ name, id, root: rooted(path), listed: true }));
-    const members = listed.some(({ root }) => root === workspace) ? listed : [...listed, { name: basename(join(workspaceRoot, workspace)), id: metadata.workspace.id, root: workspace, listed: false }];
+    const listed = metadata.members.map(({ name, id, path }) => ({ name, id, root: rooted(path) }));
+    const manifest = posix.join(workspace, 'package.json');
+    const title = Option.flatMapNullishOr(Option.liftThrowable(readJsonFile<Partial<PackageJson>>)(join(workspaceRoot, manifest)), ({ name }) => name);
+    const members = listed.some(({ root }) => root === workspace) ? listed : [...listed, { name: Option.getOrElse(title, () => basename(join(workspaceRoot, workspace))), id: metadata.workspace.id, root: workspace }];
     const candidates = Array.cartesianWith(Array.dedupe([...members.map(({ root }) => root), ...Record.values(sited)].flatMap((root) => ancestorDirectories(posix.join(root, MANIFEST)))), CONFIGS, posix.join);
     const files = new Set(yield* globbed(workspaceRoot, candidates.map(escapeGlob)));
     const present = candidates.filter((at) => files.has(at));
@@ -109,7 +112,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const holding = (root: string) => members.some((other) => other.root !== root && inside(root)(other.root));
     const leaves = listed.filter(({ root }) => !holding(root));
     const placed = members.map((member) => {
-        const [owning, leaf, own] = [member.root === workspace, member.listed && !holding(member.root), resolution[member.id]?.dependency_groups ?? []];
+        const [owning, leaf, own] = [member.root === workspace, leaves.some(({ id }) => id === member.id), resolution[member.id]?.dependency_groups ?? []];
         return {
             ...member,
             folders: ancestorDirectories(posix.join(member.root, MANIFEST)),
@@ -159,7 +162,6 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
         const project = Option.getOrUndefined(declaring(member.id));
         return {
             name: member.name,
-            listed: member.listed,
             leaf: member.leaf,
             distribution: `${member.name.replaceAll('-', '_')}-${resolution[member.id]?.version ?? '*'}`,
             root: member.root,
@@ -183,7 +185,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             checks: Option.toArray(Record.get(checks, member.root)).flat(),
         };
     });
-    return { lock, sources: [lock, ...candidates, ...members.map(({ root }) => posix.join(root, '__init__.py'))].map(escapeGlob), members: shaped };
+    return { sources: [lock, manifest, ...candidates, ...members.map(({ root }) => posix.join(root, '__init__.py'))].map(escapeGlob), members: shaped };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

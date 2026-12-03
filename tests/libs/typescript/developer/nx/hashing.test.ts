@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, utimesSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { CreateNodes } from '@nx/devkit';
-import { aggregated, anchored, caching, EXECUTORS, inferring, inferringFiles, namedInput, Root } from '@rasm/nx/inference';
-import { run } from '@rasm/nx/runtime';
+import type { TargetConfiguration } from '@nx/devkit';
+import { caching, infer } from '@rasm/nx/inference';
+import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { it } from '@rasm/testing/nx';
-import { Effect, Schema } from 'effect';
+import { Cause, Effect, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -30,39 +30,33 @@ const provider = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const executing = (executor: string): { readonly createNodes: CreateNodes } => ({
-    createNodes: [
-        'app/package.json',
-        (matched, _, context) =>
-            matched.map((file) => [
-                file,
-                {
-                    projects: {
-                        app: {
-                            root: 'app',
-                            targets: aggregated({ check: { runner: { executor, inputs: ['default'] }, shell: { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] } } }, 'fixture', anchored(context.workspaceRoot), { 'nx-release-publish': { executor, inputs: ['default'] } }),
-                        },
-                    },
-                },
-            ]),
-    ],
+const stating = (targets: Readonly<Record<string, TargetConfiguration>>) =>
+    infer(import.meta.url, 'app/package.json', Schema.Struct({}), function* (files) {
+        yield* Effect.void;
+        return files.map((file) => [file, { projects: { app: { root: 'app', metadata: { technologies: ['fixture'] }, targets: { ...targets } } } }]);
+    });
+
+const executing = (executor: string) => ({ createNodes: stating({ 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } }) });
+
+const reading = (sources: readonly string[], modules: readonly string[]) => ({
+    createNodes: infer(import.meta.url, 'tool.lock', Schema.Struct({}), function* (files, _, { workspaceRoot }) {
+        const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: string }>({ modules: modules.map((at) => pathToFileURL(join(workspaceRoot, at)).href) });
+        const { read } = yield* pass.recall(
+            'tool.lock',
+            Effect.sync(() => ({ sources, read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
+        );
+        return files.map((file) => [file, { projects: { lib: { root: 'lib', name: 'lib', metadata: { description: read } } } }]);
+    }),
 });
 
-const reading = (sources: readonly string[], modules: readonly string[]): { readonly createNodes: CreateNodes } => ({
-    createNodes: [
-        'tool.lock',
-        inferring(Schema.Struct({}), run, function* (files, _, { workspaceRoot }) {
-            const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: string }>({ name: 'suite.hash', modules: modules.map((at) => pathToFileURL(join(workspaceRoot, at)).href) });
-            const { read } = yield* pass.recall(
-                'tool.lock',
-                Effect.sync(() => ({ sources, read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
-            );
-            return files.map((file) => [file, { projects: { lib: { root: 'lib', name: 'lib', metadata: { description: read } } } }] as const);
-        }),
-    ],
-});
+const inferred = async ([, nodes]: ReturnType<typeof stating>, workspaceRoot: string) => {
+    const [[, { projects }] = ['', {}]] = await nodes(['app/package.json'], {}, { workspaceRoot, nxJsonConfiguration: {} });
+    return projects?.['app']?.targets ?? {};
+};
 
-const withContext = inferringFiles(Schema.Struct({}), run, { name: 'context.hash', modules: [] }, Effect.succeed, (_file, _pass, _options, context) => Effect.map(Root, (root) => ({ projects: { lib: { root: 'lib', metadata: { inferenceRoot: root, namedInput: namedInput('lib', context) } } } })));
+const refusing = infer(import.meta.url, '**/project.json', Schema.Struct({}), function* (files, _, workspace) {
+    return yield* workspace.forEach(files, (file) => (file.startsWith('refused/') ? new Cause.NoSuchElementError(file) : Effect.succeed({ projects: { [dirname(file)]: { metadata: { description: workspace.input(dirname(file)) } } } })));
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -90,7 +84,7 @@ describe('executor inputs', () => {
     });
 
     it.for([
-        { case: 'installed from outside the workspace', base: {}, executor: EXECUTORS.clean, installed: [fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))] },
+        { case: 'installed from outside the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))] },
         { case: 'installed in node_modules with a project.json', base: { 'node_modules/@fixture/runner/package.json': '{ "name": "@fixture/runner" }', 'node_modules/@fixture/runner/project.json': '{}' }, executor: '@fixture/runner:run', installed: [] },
         { case: 'held by no workspace member', base: { 'package.json': '{ "name": "repo", "private": true, "workspaces": ["app"] }' }, executor: '@fixture/runner:run', installed: ['tools/runner/package.json'] },
         { case: 'resolving nowhere', base: {}, executor: '@fixture/absent:run', installed: [] },
@@ -100,7 +94,7 @@ describe('executor inputs', () => {
             .install(...installed.map((at) => pathToFileURL(resolve(workspace.root, at)).href))
             .graph(executing(executor));
 
-        expect(['check', 'check--runner', 'nx-release-publish'].map((target) => graph.nodes['app']?.data.targets?.[target]?.inputs)).toStrictEqual([['default'], ['default'], ['default']]);
+        expect(['check', 'check--runner', 'nx-release-publish'].map((target) => graph.nodes['app']?.data.targets?.[target]?.inputs)).toStrictEqual(Array.from({ length: 3 }, () => ['default', { externalDependencies: [] }]));
     });
 });
 
@@ -113,7 +107,7 @@ describe('cache passes', () => {
         onTestFinished(() => {
             vi.unstubAllEnvs();
         });
-        const [, read] = reading([], []).createNodes;
+        const [, read] = reading(['tool.lock'], []).createNodes;
         const inWorkspace = (workspaceRoot: string) => read(['tool.lock'], {}, { workspaceRoot, nxJsonConfiguration: {} });
 
         const initial = await inWorkspace(first);
@@ -122,57 +116,48 @@ describe('cache passes', () => {
         const warm = await inWorkspace(first);
 
         expect([initial, other, warm].map((rows) => rows[0]?.[1].projects?.['lib']?.metadata?.description)).toStrictEqual(['first', 'second', 'first']);
-        expect([workspace.root, first, second].map((root) => existsSync(join(root, directory, 'suite.hash')))).toStrictEqual(location === 'shared' ? [true, false, false] : [false, true, true]);
+        expect([workspace.root, first, second].map((root) => existsSync(join(root, directory, 'test-nx.hash')))).toStrictEqual(location === 'shared' ? [true, false, false] : [false, true, true]);
     });
 
     it.for([
-        { sources: [], modules: [], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, rereads: false },
-        { sources: [], modules: [], edited: { 'pnpm-lock.yaml': 'lockfileVersion: 9.1\n' }, rereads: false },
-        { sources: ['tools/shared/index.ts'], modules: [], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, rereads: false },
-        { sources: ['tools/shared/index.ts'], modules: [], edited: { 'tools/shared/index.ts': 'export const shared = 2;\n' }, rereads: true },
-        { sources: [], modules: ['plugin/index.ts'], edited: { 'plugin/nested/index.ts': 'export const nested = 1;\n' }, rereads: false },
-        { sources: [], modules: ['plugin/index.ts'], edited: { 'plugin/index.ts': 'export const plugin = 2;\n' }, rereads: true },
-    ])('reads an entry holding $sources and keyed by $modules anew ($rereads) after writing $edited', async ({ sources, modules, edited, rereads }, { workspace }) => {
+        { modules: [], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, rereads: false },
+        { modules: [], edited: { 'pnpm-lock.yaml': 'lockfileVersion: 9.1\n' }, rereads: false },
+        { modules: [], edited: { 'tools/shared/index.ts': 'export const shared = 2;\n' }, rereads: true },
+        { modules: ['plugin/index.ts'], edited: { 'plugin/nested/index.ts': 'export const nested = 1;\n' }, rereads: false },
+        { modules: ['plugin/index.ts'], edited: { 'plugin/index.ts': 'export const plugin = 2;\n' }, rereads: true },
+    ])('reads an entry holding tools/shared/index.ts and keyed by $modules anew ($rereads) after writing $edited', async ({ modules, edited, rereads }, { workspace }) => {
         workspace.write({ ...provider, 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n', 'tool.lock': 'first\n', 'read.txt': 'first', 'lib/index.ts': '', 'plugin/index.ts': 'export const plugin = 1;\n' });
         utimesSync(join(workspace.root, 'plugin/index.ts'), 0, 0);
-        await workspace.graph(reading(sources, modules));
-        const kept = await workspace.write({ 'read.txt': 'second' }).graph(reading(sources, modules));
+        await workspace.graph(reading(['tools/shared/index.ts'], modules));
+        const kept = await workspace.write({ 'read.txt': 'second' }).graph(reading(['tools/shared/index.ts'], modules));
 
-        const graph = await workspace.write(edited).graph(reading(sources, modules));
+        const graph = await workspace.write(edited).graph(reading(['tools/shared/index.ts'], modules));
 
         expect([kept.nodes['lib']?.data.metadata?.description, graph.nodes['lib']?.data.metadata?.description]).toStrictEqual(['first', rereads ? 'second' : 'first']);
     });
 });
 
-describe('inference context', () => {
-    it('supplies Nx’s root and locally named inputs to each matched file', async ({ workspace }) => {
-        workspace.write({
-            'lib/project.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
-            'nested/nx.json': '{}',
-            'nested/lib/project.json': '{ "namedInputs": { "production": ["{projectRoot}/src/**"] } }',
-        });
-        const workspaceRoot = join(workspace.root, 'nested');
-        const rows = await withContext(['lib/project.json'], {}, { workspaceRoot, nxJsonConfiguration: {} });
+describe('inferred projects', () => {
+    it('keeps the projects of every other file beside each file it refuses, read under the root and named inputs of its Nx context', async ({ workspace }) => {
+        workspace.write({ 'lib/project.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }', 'nested/nx.json': '{}', 'nested/lib/project.json': '{ "namedInputs": { "production": ["{projectRoot}/src/**"] } }' });
 
-        expect(rows[0]?.[1].projects?.['lib']?.metadata).toStrictEqual({ inferenceRoot: workspaceRoot, namedInput: 'production' });
+        const failure = await Promise.resolve(refusing[1](['lib/project.json', 'refused/project.json'], {}, { workspaceRoot: join(workspace.root, 'nested'), nxJsonConfiguration: {} })).catch((error: unknown) => error);
+
+        expect(failure).toMatchObject({ errors: [['refused/project.json', { message: 'refused/project.json' }]], partialResults: [['lib/project.json', { projects: { lib: { metadata: { description: 'production' } } } }]] });
     });
-});
 
-describe('aggregate targets', () => {
-    it("gives each verb one target running its tool targets with the run's parameters forwarded and hashing what Nx hashes for each", () => {
-        const targets = aggregated({ check: { tsc: { inputs: ['production', { externalDependencies: ['typescript'] }] }, oxlint: { command: 'oxlint' } }, build: { tsc: { inputs: ['default', { dependentTasksOutputFiles: '**/*.d.ts' }] } } }, 'typescript', anchored(import.meta.dirname));
+    it("gives each verb one target running its tool targets with the run's parameters forwarded and hashing what Nx hashes for each", async ({ workspace }) => {
+        const targets = await inferred(stating({ 'check--tsc': { command: 'tsc', inputs: ['production', { externalDependencies: ['typescript'] }] }, 'check--oxlint': { command: 'oxlint' }, 'build--tsc': { command: 'tsc', inputs: [{ dependentTasksOutputFiles: '**/*.d.ts' }] } }), workspace.write(provider).root);
 
         expect([targets['check'], targets['build']]).toStrictEqual([
             { dependsOn: [{ target: 'check--*', params: 'forward' }], inputs: ['...', 'production', { externalDependencies: ['typescript'] }, 'default', '^default'] },
-            { dependsOn: [{ target: 'build--*', params: 'forward' }], inputs: ['...', 'default', { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }] },
+            { dependsOn: [{ target: 'build--*', params: 'forward' }], inputs: ['...', { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }, { externalDependencies: [] }] },
         ]);
     });
-});
 
-describe('clean targets', () => {
-    it('derives one clean target naming each target whose tool declares outputs, by verb then tool, under the technology where tools differ', () => {
-        const targets = aggregated({ build: { tsc: { outputs: ['{projectRoot}/dist'] }, vite: {} }, test: { vitest: { outputs: [] } }, pack: { npm: { outputs: ['{projectRoot}/*.tgz'] } } }, 'typescript', anchored(import.meta.dirname));
+    it('gives a project whose targets declare outputs one clean target naming each of them, under the technology where their tools differ', async ({ workspace }) => {
+        const targets = await inferred(stating({ 'build--tsc': { command: 'tsc', outputs: ['{projectRoot}/dist'] }, 'build--vite': { command: 'vite' }, 'test--vitest': { command: 'vitest', outputs: [] }, 'pack--npm': { command: 'npm', outputs: ['{projectRoot}/*.tgz'] } }), workspace.write(provider).root);
 
-        expect(targets['clean--typescript']?.options).toStrictEqual({ targets: ['build--tsc', 'pack--npm'] });
+        expect(targets['clean--fixture']?.options).toStrictEqual({ targets: ['build--tsc', 'pack--npm'] });
     });
 });

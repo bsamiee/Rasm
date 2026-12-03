@@ -56,7 +56,7 @@ describe('uv roots without a project table', () => {
 
 describe('uv workspace members', () => {
     it('gives each member the delivery targets its manifest allows', async ({ workspace }) => {
-        locked(workspace.write(MEMBERS));
+        locked(workspace.write({ ...MEMBERS, 'nx.json': '{"release":{"projects":["tag:release"]}}' }));
 
         const graph = await workspace.graph({ createNodes });
 

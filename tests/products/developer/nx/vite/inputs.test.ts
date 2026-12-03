@@ -170,7 +170,7 @@ describe('resolving the config across graph passes', () => {
             })
             .graph({ createNodes });
 
-        expect({ outputs: graph.nodes['late']?.data.targets?.['build--vite']?.outputs, written: env['VITE_OUT'], mode: env['NODE_ENV'] }).toStrictEqual({ outputs: ['{projectRoot}/dist'], written: undefined, mode: before['NODE_ENV'] });
+        expect({ outputs: graph.nodes['late']?.data.targets?.['build--vite']?.outputs, written: env['VITE_OUT'], mode: env['NODE_ENV'] }).toStrictEqual({ outputs: ['{workspaceRoot}/apps/late/dist'], written: undefined, mode: before['NODE_ENV'] });
     });
 
     it('loads the config once while edits reach no file it loads, and again with the new value after one does', async ({ workspace, onTestFinished }) => {
@@ -183,6 +183,6 @@ describe('resolving the config across graph passes', () => {
         const reused = loads();
         const graph = await workspace.write({ 'tools/vite/base.ts': "export const outDir = 'out';\n" }).graph({ createNodes });
 
-        expect({ reused, reloaded: loads(), outputs: graph.nodes['web']?.data.targets?.['build--vite']?.outputs }).toStrictEqual({ reused: 1, reloaded: 2, outputs: ['{projectRoot}/out'] });
+        expect({ reused, reloaded: loads(), outputs: graph.nodes['web']?.data.targets?.['build--vite']?.outputs }).toStrictEqual({ reused: 1, reloaded: 2, outputs: ['{workspaceRoot}/apps/web/out'] });
     });
 });

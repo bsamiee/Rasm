@@ -1,13 +1,12 @@
 import { join, posix } from 'node:path';
-import { AggregateCreateNodesError, type CreateNodes, escapeGlob, type ProjectConfiguration } from '@nx/devkit';
+import { escapeGlob } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { anchored, caching, inferring, Named } from '@rasm/nx/inference';
-import { run, spawned } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Option, Order, type Record, Schema, String, Struct } from 'effect';
+import { caching, infer } from '@rasm/nx/inference';
+import { spawned } from '@rasm/nx/runtime';
+import { Array, Effect, FileSystem, Option, Order, Schema, String, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
-import plugin from '#/package.json' with { type: 'json' };
 import { Options, targets } from '#/targets';
 import { LOCK, located, Metadata, SCHEMA } from '#/workspace';
 
@@ -38,45 +37,39 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, lock: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes: CreateNodes = [
-    `**/${LOCK}`,
-    inferring(Options, run, function* (locks, settings, context) {
-        const fs = yield* FileSystem.FileSystem;
-        const found = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
-        const stats = yield* Effect.forEach(found, (at) => fs.stat(at));
-        const binary = [...found, ...stats.flatMap(({ size, mtime }) => [`${size}`, ...Option.toArray(mtime).map(globalThis.String)])];
-        const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({ name: 'uv.hash', modules: [import.meta.url, import.meta.resolve('#/workspace'), import.meta.resolve('#/targets')], options: settings, extra: () => Effect.succeed(binary) });
-        const [models, refused] = yield* Effect.partition(locks, (lock) => Effect.mapError(pass.recall(lock, read(context.workspaceRoot, lock)), (error): [string, Error] => [lock, error]), { concurrency: 'unbounded' });
-        const members = models.flatMap((model) => model.members);
-        const patterns = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap((check) => check.patterns)));
-        const listed = yield* Effect.promise(() => multiGlobWithWorkspaceContext(context.workspaceRoot, patterns));
-        const held = patterns.filter((_, index) => Array.isReadonlyArrayNonEmpty(listed[index] ?? []));
-        const [roots, anchor] = [new Set(members.map(({ root }) => root)), anchored(context.workspaceRoot)];
-        const owners = members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root'));
-        const pruning = Option.map(Option.liftPredicate(owners, Array.isArrayNonEmpty), Array.min(Order.mapInput(Order.Number, (root: string) => ancestorDirectories(posix.join(root, LOCK)).length)));
-        const unnamed = yield* Effect.filter(members, ({ root, listed: own }) => (own ? Effect.succeed(false) : Effect.isSuccess(Effect.flatMap(fs.readFileString(join(context.workspaceRoot, root, 'package.json')), Schema.decodeEffect(Named)))));
-        const results = members.map((member): [string, { readonly projects: Record<string, ProjectConfiguration> }] => {
-            const checks = member.checks.filter((check) => Array.isReadonlyArrayNonEmpty(Array.intersection(check.patterns, held)));
-            return [
-                member.lock,
-                {
-                    projects: {
-                        [member.root]: {
-                            root: member.root,
-                            ...(!unnamed.includes(member) && { name: member.name }),
-                            metadata: { technologies: ['python'] },
-                            ...(member.packaged && { tags: ['release'], release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { lock: member.lock } } } }),
-                            implicitDependencies: member.linked.filter((root) => root !== member.root && roots.has(root)).map((root) => `directory:${escapeGlob(root)}`),
-                            targets: targets({ ...member, checks }, settings, anchor, Option.contains(pruning, member.root)),
-                        },
-                    },
+const createNodes = infer(import.meta.url, `**/${LOCK}`, Options, function* (locks, settings, workspace) {
+    const fs = yield* FileSystem.FileSystem;
+    const found = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
+    const stats = yield* Effect.forEach(found, (at) => fs.stat(at));
+    const binary = [...found, ...stats.flatMap(({ size, mtime }) => [`${size}`, ...Option.toArray(mtime).map(globalThis.String)])];
+    const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.url, import.meta.resolve('#/workspace'), import.meta.resolve('#/targets')], extra: () => Effect.succeed(binary) });
+    const models = yield* workspace.forEach(locks, (lock) => pass.recall(lock, read(workspace.workspaceRoot, lock)));
+    const members = models.flatMap(([, model]) => model.members);
+    const patterns = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap((check) => check.patterns)));
+    const listed = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspace.workspaceRoot, patterns));
+    const held = patterns.filter((_, index) => Array.isReadonlyArrayNonEmpty(listed[index] ?? []));
+    const roots = new Set(members.map(({ root }) => root));
+    const owners = members.filter(({ root, workspace: owner }) => root === owner).map(Struct.get('root'));
+    const pruning = Option.map(Option.liftPredicate(owners, Array.isArrayNonEmpty), Array.min(Order.mapInput(Order.Number, (root: string) => ancestorDirectories(posix.join(root, LOCK)).length)));
+    yield* Effect.forEach(
+        models.flatMap(([, { refused }]) => refused),
+        (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)),
+    );
+    return members.map((member) => [
+        member.lock,
+        {
+            projects: {
+                [member.root]: {
+                    name: member.name,
+                    metadata: { technologies: ['python'] },
+                    ...(member.packaged && { release: { version: { versionActionsOptions: { lock: member.lock } } } }),
+                    implicitDependencies: member.linked.filter((root) => root !== member.root && roots.has(root)).map((root) => `directory:${escapeGlob(root)}`),
+                    targets: targets({ ...member, checks: member.checks.filter(({ patterns: globs }) => Array.isReadonlyArrayNonEmpty(Array.intersection(globs, held))) }, settings, workspace.platform, Option.contains(pruning, member.root)),
                 },
-            ];
-        });
-        yield* Effect.forEach(models.flatMap(Struct.get('refused')), (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)));
-        return yield* Array.match(refused, { onEmpty: () => Effect.succeed(results), onNonEmpty: (errors) => Effect.fail(new AggregateCreateNodesError(errors, results)) });
-    }),
-];
+            },
+        },
+    ]);
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
