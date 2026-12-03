@@ -3,18 +3,17 @@ import { resolve } from 'node:path';
 import { argv, platform } from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Array, Cause, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Option, Path, Record, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
-import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Association = Schema.Struct({ EngineAssociation: Schema.OptionFromOptionalKey(Schema.String) });
-const Engined = Schema.fromJsonString(Association);
+const Project = Schema.fromJsonString(Schema.Struct({ EngineAssociation: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(''))) }));
 const Launcher = Schema.fromJsonString(Schema.Struct({ InstallationList: Schema.Array(Schema.Struct({ AppName: Schema.String, InstallLocation: Schema.String })) }));
-const Registered = Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) });
+const Registry = Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) });
 const Sdk = Schema.fromJsonString(Schema.Struct({ MainVersion: Schema.String }));
-const Built = Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int }));
+const Version = Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int }));
 
 // --- [HOSTS] ---------------------------------------------------------------------------
 
@@ -24,9 +23,9 @@ const UNREAL: Partial<Record<NodeJS.Platform, { readonly name: string; readonly 
         name: 'Linux',
         settings: ['.config', 'Epic'],
         compiler: Effect.fnUntraced(function* (root: string) {
-            const [fs, path, stated] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'))]);
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const bundled = Effect.map(Effect.flatMap(fs.readFileString(path.join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json')), Schema.decodeEffect(Sdk)), ({ MainVersion }) => path.join(root, 'Engine', 'Extras', 'ThirdPartyNotUE', 'SDKs', 'HostLinux', 'Linux_x64', MainVersion));
-            const sdk = yield* Option.match(stated, { onNone: () => bundled, onSome: Effect.succeed });
+            const sdk = yield* Effect.catch(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'), () => bundled);
             return [path.join(sdk, 'x86_64-unknown-linux-gnu', 'bin', 'clang')] as const;
         }),
     },
@@ -35,51 +34,40 @@ const UNREAL: Partial<Record<NodeJS.Platform, { readonly name: string; readonly 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const findEngine = Effect.fnUntraced(function* (descriptor: string) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
     const host = yield* Effect.mapError(Effect.fromNullishOr(UNREAL[platform]), (cause) => new Cause.UnknownError(cause, `${platform} is no supported Unreal Engine host; supported: ${Object.keys(UNREAL).join(', ')}`));
     const settings = path.join(homedir(), ...host.settings);
-    const { EngineAssociation } = yield* Effect.flatMap(fs.readFileString(descriptor), Schema.decodeEffect(Engined));
-    const named = Option.filter(EngineAssociation, String.isNonEmpty);
-    const [registered, launched] = yield* Effect.all([Effect.option(fs.readFileString(path.join(settings, 'UnrealEngine', 'Install.ini'))), Effect.option(fs.readFileString(path.join(settings, 'UnrealEngineLauncher', 'LauncherInstalled.dat')))]);
-    const local = yield* Option.match(named, {
-        onNone: () =>
-            Effect.findFirst(
-                Array.unfold(
-                    Option.some(path.dirname(descriptor)),
-                    Option.map((at: string) => [at, Option.liftPredicate(path.dirname(at), (up) => up !== at)] as const),
-                ),
-                (at) => fs.exists(path.join(at, 'Engine', 'Build', 'Build.version')),
-            ),
-        onSome: (key) => Effect.succeed(Option.liftPredicate(path.resolve(path.dirname(descriptor), key), () => /[/\\]/u.test(key))),
-    });
-    const root = yield* Option.firstSomeOf([
-        local,
-        Option.flatMap(Option.all([named, Option.flatMap(registered, (text) => Schema.decodeUnknownOption(Registered)(Ini.parse(text)))]), ([key, { Installations }]) => Option.orElse(Record.get(Installations, key), () => Record.get(Installations, `UE_${key}`))),
-        Option.flatMap(Option.all([named, Option.flatMap(launched, Schema.decodeOption(Launcher))]), ([key, { InstallationList }]) => Array.findFirst(InstallationList, ({ AppName, InstallLocation }) => (AppName === `UE_${key}` ? Option.some(InstallLocation) : Option.none()))),
-    ]).pipe(
-        Effect.fromOption(
-            () => new Cause.UnknownError(named, Option.match(named, { onNone: () => `${descriptor} names no engine, and no engine tree encloses it`, onSome: (key) => `${descriptor} names engine "${key}", which the engine tree around it, Install.ini, and LauncherInstalled.dat under ${settings} do not list` })),
-        ),
+    const { EngineAssociation: association } = yield* Effect.flatMap(fs.readFileString(descriptor), Schema.decodeEffect(Project));
+    const { Installations } = yield* fs.readFileString(path.join(settings, 'UnrealEngine', 'Install.ini')).pipe(
+        Effect.flatMap((text) => Schema.decodeUnknownEffect(Registry)(Ini.parse(text))),
+        Effect.orElseSucceed(() => ({ Installations: {} })),
     );
-    const stamp = yield* Effect.mapError(fs.readFileString(path.join(root, 'Engine', 'Build', 'Build.version')), (cause) => new Cause.UnknownError(cause, `${descriptor} associates the engine at ${root}, which holds no Engine/Build/Build.version`));
-    const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(Built)(stamp);
+    const { InstallationList } = yield* fs.readFileString(path.join(settings, 'UnrealEngineLauncher', 'LauncherInstalled.dat')).pipe(
+        Effect.flatMap(Schema.decodeEffect(Launcher)),
+        Effect.orElseSucceed(() => ({ InstallationList: [] })),
+    );
+    const listed: Readonly<Record<string, string>> = { ...Record.fromIterableWith(InstallationList, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...Installations };
+    const stamped = (at: string) => path.join(at, 'Engine', 'Build', 'Build.version');
+    const enclosing = descriptor.split(path.sep).map((_, depth) => path.resolve(descriptor, ...Array.makeBy(depth + 1, () => '..')));
+    const named = /[/\\]/u.test(association) ? path.resolve(path.dirname(descriptor), association) : (listed[association] ?? listed[`UE_${association}`]);
+    const found = association === '' ? yield* Effect.findFirst(enclosing, (at) => fs.exists(stamped(at))) : Option.fromUndefinedOr(named);
+    const refusal = association === '' ? 'names no engine, and no engine tree encloses it' : `names engine "${association}", which Install.ini and LauncherInstalled.dat under ${settings} do not list`;
+    const root = yield* Effect.mapError(Effect.fromOption(found), (cause) => new Cause.UnknownError(cause, `${descriptor} ${refusal}`));
+    const stamp = yield* Effect.mapError(fs.readFileString(stamped(root)), (cause) => new Cause.UnknownError(cause, `${descriptor} associates the engine at ${root}, which holds no Engine/Build/Build.version`));
+    const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(Version)(stamp);
     const version = `${MajorVersion}.${MinorVersion}`;
-    const installed = yield* fs.exists(path.join(root, 'Engine', 'Build', 'InstalledBuild.txt'));
-    const user = installed ? path.join(settings, 'UnrealEngine', version) : path.join(root, 'Engine');
-    const identity = Effect.gen(function* () {
-        const [spawner, compiler] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, host.compiler(root)]);
-        const command = Array.append(compiler, '--version');
-        const reported = yield* Stream.runHead(spawner.streamLines(ChildProcess.make(Array.headNonEmpty(command), Array.tailNonEmpty(command))));
-        return `${stamp}${yield* Effect.fromOption(reported, () => new Cause.UnknownError(command, `${CommandLine.display(command)} printed no line`))}`;
-    });
-    return { root, identity, platform: host.name, version, saved: path.join(user, 'Saved'), binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles') };
+    const user = (yield* fs.exists(path.join(root, 'Engine', 'Build', 'InstalledBuild.txt'))) ? path.join(settings, 'UnrealEngine', version) : path.join(root, 'Engine');
+    const compiler = Effect.flatMap(host.compiler(root), ([command, ...args]) => spawner.lines(ChildProcess.make(command, [...args, '--version'])));
+    const identity = Effect.map(compiler, (lines) => [stamp, ...Array.take(lines, 1)].join(''));
+    return { project: descriptor, association, root, identity, platform: host.name, version, saved: path.join(user, 'Saved'), binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles') };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (import.meta.main) {
     runMain(
-        Effect.flatMap(findEngine(resolve(argv[2] ?? '')), Struct.get('identity')).pipe(
+        findEngine(resolve(argv[2] ?? '')).pipe(
+            Effect.flatMap(({ association, identity }) => Effect.map(identity, (read) => [association, read].join('\n'))),
             Effect.orElseSucceed(() => 'absent'),
             Effect.flatMap(Console.log),
             Effect.provide(layer),
@@ -89,4 +77,4 @@ if (import.meta.main) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Association, findEngine, UNREAL };
+export { findEngine, UNREAL };
