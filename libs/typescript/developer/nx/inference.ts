@@ -22,7 +22,7 @@ import {
 } from '@nx/devkit';
 import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, createProjectRootMappingsFromProjectConfigurations, getDaemonClientEnvGeneration, getNamedInputs, hashFile, hashObject, mergeTargetConfigurations, type PackageJson, PluginCache, parseExecutor, readModulePackageJson } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Cause, Clock, Effect, type FileSystem, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, type FileSystem, flow, identity, MutableRef, Option, Predicate, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { findImports } from 'nx/src/native';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
@@ -32,7 +32,7 @@ import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-contex
 import collection from '#/executors.json' with { type: 'json' };
 import { inside, isWorkspacePath } from '#/files';
 import plugin from '#/package.json' with { type: 'json' };
-import { request, run } from '#/runtime';
+import { run } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -46,7 +46,6 @@ const PLATFORM = { runtime: 'node -p process.platform+process.arch' } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.StructWithRest(Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)]);
-const Loaded = Schema.Struct({ loaded: Schema.Array(Schema.String) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -87,7 +86,7 @@ const openCache = Effect.fnUntraced(function* (module: string, worker: readonly 
     );
     const readCode = yield* Effect.cached(
         Effect.sync(() => {
-            const files = resolveImports(workspaceRoot, [fileURLToPath(module), ...worker]);
+            const files = resolveImports(workspaceRoot, [fileURLToPath(module), fileURLToPath(new URL('worker.ts', import.meta.url)), ...worker]);
             return { code: hashObject([owner.version, plugin.version, ...Array.map(files, hashFile)]), current: files.every((file) => statSync(file).mtimeMs <= loadTime) };
         }),
     );
@@ -152,12 +151,15 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
             Effect.sync(() => {
                 links.set(workspaceRoot, edges);
             }),
-        load: Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(file: string, answer: S, task: object = {}) {
-            const started = Effect.map(Effect.fromOption(Array.head(worker)), (at) => new Worker(at, { workerData: { entry: join(workspaceRoot, file), workspaceRoot, ...task } }));
-            const message = yield* request(started, Schema.Unknown, file);
-            const [config, { loaded }] = yield* Effect.all([Schema.decodeUnknownEffect(answer)(message), Schema.decodeUnknownEffect(Loaded)(message)]);
-            return { ...config, loaded: Array.dedupe([file, ...loaded.map(relativize)]).filter(isWorkspacePath) };
-        }),
+        load: Effect.fnUntraced(function* <F extends (task: never, edges: never) => Effect.Effect<object, Error>>(file: string, task: Omit<Parameters<F>[0], 'entry' | 'workspaceRoot'>) {
+            const started = Effect.map(Effect.fromOption(Array.head(worker)), (module) => new Worker(new URL('worker.ts', import.meta.url), { workerData: { module, task: { entry: join(workspaceRoot, file), workspaceRoot, ...task } } }));
+            const peer = yield* Effect.acquireDisposable(started);
+            const reply = yield* Effect.callback<Effect.Success<ReturnType<F>> & { readonly loaded: readonly string[] }, Error>((resume) => {
+                const end = (cause: unknown) => resume(Effect.fail(new Cause.UnknownError(cause, `${file}: its worker ends before it answers`)));
+                peer.once('message', flow(Effect.succeed, resume)).once('error', end).once('exit', end);
+            });
+            return { ...reply, loaded: Array.dedupe([file, ...reply.loaded.map(relativize)]).filter(isWorkspacePath) };
+        }, Effect.scoped),
         findPackages: (file: string, specifiers: readonly string[], files: readonly string[] = []) => {
             const entry = join(workspaceRoot, file);
             const imports = [...specifiers.map((specifier) => [specifier, entry] as const), ...readImports(files.map((at) => join(workspaceRoot, at)))];

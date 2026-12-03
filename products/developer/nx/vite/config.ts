@@ -3,27 +3,15 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inside, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
-import { Array, Effect, Option, Schema, Struct } from 'effect';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Config = Schema.Struct({
-    page: Schema.String,
-    cache: Schema.String,
-    library: Schema.Boolean,
-    buildable: Schema.Boolean,
-    signals: Schema.Boolean,
-    served: Schema.Boolean,
-    written: Schema.Array(Schema.String),
-    env: Schema.Struct({ directory: Schema.OptionFromNullOr(Schema.String), files: Schema.Array(Schema.String), prefixes: Schema.Array(Schema.String) }),
-});
+import { Array, Effect, Option, Struct } from 'effect';
+import type { evaluate } from '#/worker';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = Effect.fnUntraced(function* ({ workspaceRoot, load, relativize, findPackages }: Workspace, file: string, outDir: string | undefined) {
-    const build = yield* load(file, Config, { outDir, command: 'build' });
+    const build = yield* load<typeof evaluate>(file, { outDir, command: 'build' });
     const { page, cache, library, buildable, signals, served, written, env } = build;
-    const serve = yield* load(file, Config, { outDir, command: 'serve' }).pipe(Effect.when(Effect.succeed(buildable && !served)), Effect.orElseSucceed(Option.none));
+    const serve = yield* load<typeof evaluate>(file, { outDir, command: 'serve' }).pipe(Effect.when(Effect.succeed(buildable && !served)), Effect.orElseSucceed(Option.none));
     const loads = [build, ...Option.toArray(serve)];
     const loaded = Array.dedupe(loads.flatMap(Struct.get('loaded')));
     const { packages, installed } = findPackages(file, ['vite'], loaded);
@@ -34,7 +22,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, load, relativize, fin
         packages,
         cache: Option.getOrUndefined(Option.liftPredicate(relativize(cache), inside('.'))),
         installed: Array.dedupe([...installed, ...loads.map(Struct.get('env')).flatMap(Struct.get('files'))]),
-        env: { directory: env.directory.pipe(Option.map(relativize), Option.filter(isWorkspacePath), Option.getOrUndefined), prefixes: env.prefixes },
+        env: { directory: Option.fromUndefinedOr(env.directory).pipe(Option.map(relativize), Option.filter(isWorkspacePath), Option.getOrUndefined), prefixes: env.prefixes },
         sources: [...loaded, relativize(page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(join(workspaceRoot, file)))).map(relativize)],
         ...(buildable && {
             built: {

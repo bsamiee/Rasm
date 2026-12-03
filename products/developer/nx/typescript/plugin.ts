@@ -8,7 +8,6 @@ import { findProjectForPath, getCatalogManager, getLockFileName, hashFile, isRel
 import { globParent, globFiles, inside, isWorkspacePath } from '@rasm/nx/files';
 import { infer, type Workspace } from '@rasm/nx/inference';
 import { joinShellArgs, spawn } from '@rasm/nx/runtime';
-import { importFrom } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
@@ -125,7 +124,8 @@ const resolveProgram = ({ relativize }: Workspace, entry: Entry, members: readon
 const readPrograms = Effect.fnUntraced(function* (workspace: Workspace, compiler: string, roots: ReadonlySet<string>, manifests: ReadonlyMap<string, { readonly linked: readonly { readonly path: string }[] }>, configs: Array.NonEmptyReadonlyArray<string>) {
     const { workspaceRoot, relativize } = workspace;
     const unopened = (cause: unknown) => new Cause.UnknownError(cause, `${compiler}/sync opens no snapshot of ${workspaceRoot}`);
-    const native = yield* importFrom<{ readonly API: typeof API }>(`${compiler}/sync`, resolve(workspaceRoot, Array.headNonEmpty(configs)));
+    const load: (specifier: `${string}/sync`) => { readonly API: typeof API } = createRequire(resolve(workspaceRoot, Array.headNonEmpty(configs)));
+    const native = yield* Effect.try({ try: () => load(`${compiler}/sync`), catch: unopened });
     const api = yield* Effect.acquireDisposable(Effect.sync(() => new native.API({ cwd: workspaceRoot })));
     const fs = yield* FileSystem.FileSystem;
     const parsedConfigs = new Map<string, ParsedCommandLine>();

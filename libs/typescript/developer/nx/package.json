@@ -28,7 +28,6 @@
         "./install": "./install.ts",
         "./runtime": "./runtime.ts",
         "./versioning": "./versioning.ts",
-        "./worker": "./worker.ts",
         "./executors.json": "./executors.json",
         "./generators.json": "./generators.json",
         "./executors/*": "./executors/*/executor.ts",

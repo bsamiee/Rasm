@@ -3,6 +3,7 @@ import { isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
 import { Array, Effect, Result, Schema, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
+import type { evaluate } from '#/worker';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,20 +12,12 @@ const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Config = Schema.Struct({
-    environment: Schema.Array(Schema.String),
-    scripts: Schema.Array(Schema.String),
-    routes: Schema.Array(Schema.String),
-    reported: Schema.Array(Schema.String),
-    commands: Schema.Array(Schema.String),
-    suites: Schema.Array(Schema.Struct({ name: Schema.String, outputDir: Schema.String, testDir: Schema.String, default: Schema.Boolean, closure: Schema.Array(Schema.String), found: Schema.Boolean })),
-});
 const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = Effect.fnUntraced(function* ({ options: { outputPath }, load, relativize, findPackages }: Workspace, file: string) {
-    const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load(file, Config, { outputPath });
+    const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load<typeof evaluate>(file, { outputPath });
     const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
     const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
     return {

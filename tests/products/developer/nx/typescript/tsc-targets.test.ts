@@ -50,6 +50,6 @@ describe('projects nx check type-checks', () => {
     it('refuses the graph when the compiler package does not resolve, naming it', async ({ workspace }) => {
         workspace.install(typescript).write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': '{"files":["index.ts"]}', 'libs/lib/index.ts': 'export {};' });
 
-        await expect(workspace.graph({ createNodes }, { compiler: '@absent/compiler' })).rejects.toSatisfy(refused(/resolves no @absent\/compiler\/sync$/u));
+        await expect(workspace.graph({ createNodes }, { compiler: '@absent/compiler' })).rejects.toSatisfy(refused(/@absent\/compiler\/sync opens no snapshot/u));
     });
 });

@@ -157,7 +157,7 @@ describe('resolving the config across graph passes', () => {
     it('refuses a config that throws in build mode, naming the config and the reason', async ({ workspace }) => {
         const graphed = workspace.write({ 'apps/web/vite.config.ts': "throw new Error('config refused');\n" }).graph({ createNodes });
 
-        await expect(graphed).rejects.toSatisfy(refused(/^apps\/web\/vite\.config\.ts: its process ends before it answers: Error: config refused/u));
+        await expect(graphed).rejects.toSatisfy(refused(/^apps\/web\/vite\.config\.ts: its worker ends before it answers: Error: config refused/u));
     });
 
     it("never lets one config's env writes reach another config or the process inferring them", async ({ workspace }) => {

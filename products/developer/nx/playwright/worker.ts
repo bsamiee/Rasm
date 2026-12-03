@@ -3,7 +3,6 @@ import { isAbsolute, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { getCallSites } from 'node:util';
-import { answer, importFrom } from '@rasm/nx/worker';
 import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -37,11 +36,10 @@ const Loader = Schema.Struct({
 });
 const ReporterOptions = Schema.Struct({ outputFile: Schema.optionalKey(Schema.String), outputDir: Schema.optionalKey(Schema.String), outputFolder: Schema.optionalKey(Schema.String) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-await answer(Schema.Struct({ entry: Schema.String, outputPath: Schema.optional(Schema.String) }), function* ({ entry, outputPath }) {
-    const playwright = createRequire(entry).resolve('@playwright/test');
-    const modules = yield* Effect.forEach(['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'], (at) => importFrom<unknown>(at, playwright));
+const evaluate = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly entry: string; readonly outputPath: string | undefined }) {
+    const modules: readonly unknown[] = ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map(createRequire(createRequire(entry).resolve('@playwright/test')));
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
     const environment = new Set<string | symbol>();
     const trackRead = (key: string | symbol) => {
@@ -90,3 +88,7 @@ await answer(Schema.Struct({ entry: Schema.String, outputPath: Schema.optional(S
         })),
     };
 });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { evaluate };

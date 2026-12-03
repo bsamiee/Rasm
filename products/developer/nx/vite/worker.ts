@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
-import { answer, importFrom } from '@rasm/nx/worker';
 import { Array, Effect, MutableRef, Predicate, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
@@ -10,10 +10,11 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 
 const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-await answer(Schema.Struct({ entry: Schema.String, outDir: Schema.optional(Schema.String), command: Schema.Literals(['build', 'serve']) }), function* ({ entry, outDir, command }, edges) {
-    const vite = yield* importFrom<{ readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix }>('vite', entry);
+const evaluate = Effect.fnUntraced(function* ({ entry, outDir, command }: { readonly entry: string; readonly outDir: string | undefined; readonly command: 'build' | 'serve' }, edges: readonly (readonly [url: string, specifier: string])[]) {
+    const require: (specifier: 'vite') => { readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);
+    const vite = require('vite');
     yield* Effect.sync(() => Object.assign(process, { cwd: () => dirname(entry) }));
     const serves = MutableRef.make(false);
     const capture = {
@@ -33,7 +34,7 @@ await answer(Schema.Struct({ entry: Schema.String, outDir: Schema.optional(Schem
             plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
         }),
     );
-    const directory = config.envDir === false ? null : config.envDir;
+    const directory = config.envDir === false ? undefined : config.envDir;
     const env = {
         directory,
         files: Array.fromNullishOr(directory).flatMap((folder) => ['.env', '.env.local', `.env.${config.mode}`, `.env.${config.mode}.local`].map((name) => join(folder, name))),
@@ -59,3 +60,7 @@ await answer(Schema.Struct({ entry: Schema.String, outDir: Schema.optional(Schem
         loaded: config.configFileDependencies,
     };
 });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { evaluate };

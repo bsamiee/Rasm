@@ -1,13 +1,12 @@
 import { dirname, relative } from 'node:path';
-import { answer } from '@rasm/nx/worker';
-import { Array, Effect, Option, Schema } from 'effect';
+import { Array, Effect, Option } from 'effect';
 import { Channel } from 'storybook/internal/channels';
 import { getStorybookInfo, loadAllPresets, normalizeStories } from 'storybook/internal/common';
 import { mapStaticDir } from 'storybook/internal/core-server';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-await answer(Schema.Struct({ entry: Schema.String, workspaceRoot: Schema.String }), function* ({ entry, workspaceRoot: workingDir }) {
+const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot: workingDir }: { readonly entry: string; readonly workspaceRoot: string }) {
     const configDir = dirname(entry);
     const { frameworkPackage, addons } = yield* Effect.promise(() => getStorybookInfo(configDir, workingDir));
     const presets = yield* Effect.promise(() => loadAllPresets({ configDir, configType: 'PRODUCTION', corePresets: [], overridePresets: [], channel: new Channel({}) }));
@@ -18,3 +17,7 @@ await answer(Schema.Struct({ entry: Schema.String, workspaceRoot: Schema.String 
         statics: staticDirs.map((directory) => Option.getOrNull(Option.map(Option.liftThrowable(mapStaticDir)(directory, configDir), ({ staticPath }) => relative(workingDir, staticPath)))),
     };
 });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { evaluate };

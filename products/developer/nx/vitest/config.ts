@@ -3,25 +3,14 @@ import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { inside, isWorkspacePath } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
-import { Array, Cause, Effect, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Record, Result, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Config = Schema.Struct({
-    suite: Schema.Struct({
-        attachmentsDir: Schema.String,
-        reports: Schema.Array(Schema.String),
-        triggers: Schema.Array(Schema.String),
-        listed: Schema.Boolean,
-        projects: Schema.Array(Schema.Struct({ project: Schema.String, base: Schema.String, setup: Schema.Array(Schema.String), written: Schema.Array(Schema.String), providers: Schema.Array(Schema.String) })),
-    }).pipe(Schema.optionalKey),
-});
+import type { evaluate } from '#/worker';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath }, isProject, load, relativize, findPackages }: Workspace, file: string) {
-    const { suite, loaded } = yield* load(file, Config);
+    const { suite, loaded } = yield* load<typeof evaluate>(file, {});
     if (suite === undefined) {
         return { suites: [], installed: findPackages(file, ['vite']).installed, sources: loaded };
     }

@@ -1,8 +1,8 @@
+import { createRequire } from 'node:module';
 import { dirname, parse, resolve } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
-import { answer, importFrom } from '@rasm/nx/worker';
 import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
@@ -12,22 +12,21 @@ import plugin from '#/package.json' with { type: 'json' };
 
 const ReporterOptions = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey(Schema.String), outputDir: Schema.OptionFromOptionalKey(Schema.String) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-await answer(Schema.Struct({ entry: Schema.String }), function* ({ entry }) {
+const evaluate = Effect.fnUntraced(function* ({ entry }: { readonly entry: string }) {
     yield* Effect.sync(() => Object.assign(process.env, { NODE_ENV: 'test', ...process.env, TEST: 'true', VITEST: 'true' }));
     const folder = dirname(entry);
+    const require: { (specifier: 'vite'): typeof Vite; (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig }; (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults } } = createRequire(entry);
     if (parse(entry).name === 'vite.config') {
-        const vite = yield* importFrom<typeof Vite>('vite', entry);
-        const plain = yield* Effect.promise(() => retryOnRequireEsmRace(() => vite.resolveConfig({ configFile: entry, root: folder, logLevel: 'silent' }, 'serve', 'test')));
+        const plain = yield* Effect.promise(() => retryOnRequireEsmRace(() => require('vite').resolveConfig({ configFile: entry, root: folder, logLevel: 'silent' }, 'serve', 'test')));
         if (!Object.hasOwn(plain, 'test')) {
-            return { loaded: plain.configFileDependencies };
+            return { loaded: plain.configFileDependencies, suite: undefined };
         }
     }
-    const [runner, defaults] = yield* Effect.all([importFrom<{ readonly resolveConfig: typeof resolveConfig }>('vitest/node', entry), importFrom<{ readonly configDefaults: typeof configDefaults }>('vitest/config', entry)]);
     const config = yield* Effect.promise(() =>
         retryOnRequireEsmRace(() =>
-            runner.resolveConfig(
+            require('vitest/node').resolveConfig(
                 { config: entry, watch: false },
                 { logLevel: 'silent', plugins: [{ name: plugin.name, enforce: 'pre', config: { order: 'pre', handler: ({ root: base, test }) => ({ root: resolve(folder, base ?? '.'), ...(test?.root !== undefined && { test: { root: resolve(folder, test.root) } }) }) } }] },
             ),
@@ -47,7 +46,7 @@ await answer(Schema.Struct({ entry: Schema.String }), function* ({ entry }) {
                     resolve(root, at),
                 ),
             ),
-            triggers: Array.difference(forceRerunTriggers, defaults.configDefaults.forceRerunTriggers),
+            triggers: Array.difference(forceRerunTriggers, require('vitest/config').configDefaults.forceRerunTriggers),
             listed: Predicate.isNotNullish(listed),
             projects: declared
                 .filter(({ hidden }) => hidden !== true)
@@ -61,3 +60,7 @@ await answer(Schema.Struct({ entry: Schema.String }), function* ({ entry }) {
         },
     };
 });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { evaluate };

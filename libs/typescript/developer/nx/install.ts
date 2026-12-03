@@ -1,21 +1,15 @@
 import type { dlopen } from 'node:ffi';
 import { constants, cp } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { platform } from 'node:process';
-import { Worker } from 'node:worker_threads';
-import { Effect, FileSystem, Schema, Struct } from 'effect';
-import { request } from '#/runtime';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Swaps = Schema.Array(Schema.Boolean);
+import { execPath } from 'node:process';
+import { Effect, FileSystem, Struct } from 'effect';
+import { spawn } from '#/runtime';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const exchange = (open: typeof dlopen, { darwin, pairs }: { readonly darwin: boolean; readonly pairs: readonly (readonly [from: string, to: string])[] }): readonly boolean[] => {
+const exchange = (open: typeof dlopen, darwin: boolean, from: string, to: string) => {
     const [RENAME_SWAP, AT_FDCWD] = [2, darwin ? -2 : -100];
-    const rename = open(null).lib.getFunction(darwin ? 'renameatx_np' : 'renameat2', { arguments: ['i32', 'string', 'i32', 'string', 'u32'], return: 'i32' });
-    return pairs.map(([from, to]) => rename(AT_FDCWD, from, AT_FDCWD, to, RENAME_SWAP) === 0);
+    return open(null).lib.getFunction(darwin ? 'renameatx_np' : 'renameat2', { arguments: ['i32', 'string', 'i32', 'string', 'u32'], return: 'i32' })(AT_FDCWD, from, AT_FDCWD, to, RENAME_SWAP);
 };
 
 const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string, to: string])[], prepare: (staged: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
@@ -30,20 +24,10 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             return { from: at, to, replaced: yield* fs.exists(to) };
         }),
     );
-    const replaced = staged.filter(Struct.get('replaced'));
-    const source = `import { dlopen } from 'node:ffi'; import { parentPort, workerData } from 'node:worker_threads'; parentPort.postMessage((${exchange.toString()})(dlopen, workerData));`;
-    const workerData = { darwin: platform === 'darwin', pairs: replaced.map(({ from, to }) => [from, to] as const) };
-    const exchanged =
-        platform === 'win32' || replaced.length === 0
-            ? []
-            : yield* request(
-                  Effect.sync(() => new Worker(source, { eval: true, execArgv: ['--disable-warning=ExperimentalWarning'], workerData })),
-                  Swaps,
-                  replaced.map(Struct.get('to')).join(' '),
-              );
-    const refused = replaced.filter((_, index) => exchanged[index] !== true);
+    const source = `import { dlopen } from 'node:ffi'; process.exitCode = (${exchange.toString()})(dlopen, process.platform === 'darwin', ...process.argv.slice(1));`;
+    const [, refused] = yield* Effect.partition(staged.filter(Struct.get('replaced')), (pair) => Effect.mapError(spawn([execPath, '--disable-warning=ExperimentalWarning', '--input-type=module', '--eval', source, pair.from, pair.to]), () => pair));
     yield* Effect.forEach(refused, ({ from, to }) => fs.rename(to, `${from}.replaced`), { discard: true });
-    yield* Effect.forEach([...refused, ...staged.filter(({ replaced: held }) => !held)], ({ from, to }) => fs.rename(from, to), { discard: true });
+    yield* Effect.forEach([...refused, ...staged.filter(({ replaced }) => !replaced)], ({ from, to }) => fs.rename(from, to), { discard: true });
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

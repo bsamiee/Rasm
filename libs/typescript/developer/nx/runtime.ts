@@ -1,8 +1,6 @@
 import { ChildProcess as NodeChildProcess } from 'node:child_process';
-import { once } from 'node:events';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId, emitPluginWorkerLog, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
@@ -124,15 +122,6 @@ const spawn = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<str
     return code === 0 ? stdout : yield* new Cause.UnknownError(code, [`${CommandLine.display(argv)} exited ${code}`, tee === undefined ? stdout.trim() : '', stderr.trim()].filter(String.isNonEmpty).join('\n'));
 }, Effect.scoped);
 
-const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess, Error>, reply: S, subject: string) => {
-    const failed = (cause: unknown) => new Cause.UnknownError(cause, `${subject}: its process ends before it answers`);
-    return Effect.acquireDisposable(start).pipe(
-        Effect.flatMap((peer) => Effect.raceFirst(Effect.tryPromise({ try: (signal) => once(peer, 'message', { signal }), catch: failed }), Effect.flatMap(Effect.tryPromise({ try: (signal) => once(peer, 'exit', { signal }), catch: failed }), failed))),
-        Effect.flatMap(([message]) => Schema.decodeUnknownEffect(reply)(message)),
-        Effect.scoped,
-    );
-};
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batchExecutor, DryRun, executor, Folder, joinShellArgs, request, run, spawn, UnparsedArguments };
+export { batchExecutor, DryRun, executor, Folder, joinShellArgs, run, spawn, UnparsedArguments };
