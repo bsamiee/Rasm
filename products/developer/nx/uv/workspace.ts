@@ -65,12 +65,12 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
     const { resolution } = metadata;
     const locate = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const root = locate(metadata.workspace.path);
-    const listed = metadata.members.map(({ name, id, path }) => ({ name, id, root: locate(path) }));
+    const members = metadata.members.map(({ name, id, path }) => ({ name, id, root: locate(path) }));
     const title = Option.flatMapNullishOr(Option.liftThrowable(readJsonFile<Partial<PackageJson>>)(join(workspaceRoot, root, 'package.json')), ({ name }) => name);
-    const members = listed.some((member) => member.root === root) ? listed : [...listed, { name: Option.getOrElse(title, () => basename(metadata.workspace.path)), id: metadata.workspace.id, root }];
+    const projects = members.some((member) => member.root === root) ? members : [...members, { name: Option.getOrElse(title, () => basename(metadata.workspace.path)), id: metadata.workspace.id, root }];
     const locals = Record.filterMap(resolution, ({ source }) => Result.map(Result.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory ?? source?.path, Function.constVoid), locate));
-    const folders = Array.dedupe([...members.map((member) => member.root), ...Record.values(locals)].flatMap((at) => ancestorDirectories(posix.join(at, MANIFEST))));
-    const sources = [lock, posix.join(root, 'package.json'), ...Array.cartesianWith(folders, Record.keys(PYTEST), posix.join), ...members.map((member) => posix.join(member.root, '__init__.py'))].map(escapeGlob);
+    const folders = Array.dedupe([...projects.map((member) => member.root), ...Record.values(locals)].flatMap((at) => ancestorDirectories(posix.join(at, MANIFEST))));
+    const sources = [lock, posix.join(root, 'package.json'), ...Array.cartesianWith(folders, Record.keys(PYTEST), posix.join), ...projects.map((member) => posix.join(member.root, '__init__.py'))].map(escapeGlob);
     const files = yield* globbed(workspaceRoot, sources);
     const tables = new Map(
         yield* Effect.validate(
@@ -85,24 +85,24 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
     const extras = (id: string) => [id, ...(resolution[id]?.optional_dependencies ?? []).map(Struct.get('id'))];
     const names = (ids: Iterable<string>) => Array.dedupe(Array.fromIterable(ids).flatMap((id) => (id in locals ? Array.fromNullishOr(resolution[id]?.name) : []))).toSorted();
     const reach = (ids: ReadonlySet<string>): ReadonlySet<string> => {
-        const reached = ids.union(new Set(Array.fromIterable(ids).flatMap(dependencies)));
-        return reached.size === ids.size ? ids : reach(reached);
+        const next = ids.union(new Set(Array.fromIterable(ids).flatMap(dependencies)));
+        return next.size === ids.size ? ids : reach(next);
     };
-    const shared = members.flatMap((member) => (member.root === root ? (resolution[member.id]?.dependency_groups ?? []) : []));
+    const shared = projects.flatMap((member) => (member.root === root ? (resolution[member.id]?.dependency_groups ?? []) : []));
     return {
         lock,
         root,
         sources,
         index: Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<(typeof Indexes.Type)[number]>).find((row) => row['publish-url'] !== undefined)?.name,
-        leaves: listed.map((member) => member.root).filter((at) => !members.some((other) => other.root !== at && inside(at)(other.root))),
+        leaves: members.map((member) => member.root).filter((at) => !projects.some((other) => other.root !== at && inside(at)(other.root))),
         manifests: [...tables.keys()].filter((at) => posix.basename(at) === MANIFEST),
         warnings: Result.isFailure(reply) ? [`${lock} gives uv no workspace metadata, so its members hold no checker, test, or build target until \`uv lock\` rewrites it: ${reply.failure.message}`] : [],
-        members: members.map((member) => {
+        projects: projects.map((member) => {
             const { dependency_groups: own = [], source, version = '*' } = { ...resolution[member.id] };
             const owner = member.root === root;
             const groups = [...own, ...shared];
             const ancestors = ancestorDirectories(posix.join(member.root, MANIFEST));
-            const installed = reach(new Set([member.id, ...(owner ? listed.map(Struct.get('id')) : [])].flatMap(extras)));
+            const closure = reach(new Set([member.id, ...(owner ? members.map(Struct.get('id')) : [])].flatMap(extras)));
             const settings = Option.getOrUndefined(Array.findFirst(Array.cartesian(ancestors, Record.toEntries(PYTEST)), ([folder, [file, keys]]) => Schema.decodeUnknownOption(Settings)(read(posix.join(folder, file), keys))));
             const patterns = settings?.python_files ?? settings?.ini_options?.python_files ?? settings?.pytest?.python_files ?? ['test_*.py', '*_test.py'];
             return {
@@ -113,7 +113,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
                 project: project(member.id),
                 base: files.includes(posix.join(member.root, '__init__.py')) ? posix.dirname(member.root) : member.root,
                 tests: Predicate.isString(patterns) ? patterns.split(/\s+/u).filter(String.isNonEmpty) : patterns,
-                linked: Array.dedupe(
+                dependencies: Array.dedupe(
                     extras(member.id)
                         .flatMap(dependencies)
                         .flatMap((id) => Array.fromNullishOr(locals[id])),
@@ -122,7 +122,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
                 configuration: (tool: string) => ancestors.map((folder) => posix.join(folder, MANIFEST)).find((file) => read(file, ['tool', tool]) !== undefined),
                 environment: (tool: string, loads: Predicate.Predicate<string>) => {
                     const providers = new Set(Record.keys(Record.filter(resolution, ({ name }, id) => name === tool && !(id in locals))));
-                    const included = !installed.isDisjointFrom(providers);
+                    const included = !closure.isDisjointFrom(providers);
                     const direct = groups.values().filter(({ id }) => !providers.isDisjointFrom(new Set(dependencies(id))));
                     const indirect = (included ? [] : groups).values().filter(({ id }) => !reach(new Set([id])).isDisjointFrom(providers));
                     const { value: group } = Iterator.concat(direct, indirect).next();

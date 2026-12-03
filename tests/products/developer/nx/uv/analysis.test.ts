@@ -17,6 +17,7 @@ const ADDED = {
     'nested/proj/pyproject.toml': '[tool.uv.workspace]\nmembers = ["library", "added"]\n',
     'nested/proj/added/pyproject.toml': '[project]\nname = "added"\nversion = "0.1.0"\n',
 };
+const PACKAGED = { ...NESTED, 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n${BUILT}` };
 const SCRIPTED = { 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n\n[project.scripts]\nlibrary = "library:main"\n${BUILT}` };
 const ROOTED = {
     'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n',
@@ -72,12 +73,11 @@ describe('uv workspace metadata', () => {
         expect(graph.nodes['added']?.data.root).toBe('nested/proj/added');
     });
 
-    it('reads the workspace again once a member manifest declares scripts', async ({ workspace }) => {
-        locked(workspace.write(NESTED), 'nested/proj');
+    it('reads the workspace again once a member manifest declares scripts, which no lock states', async ({ workspace }) => {
+        locked(workspace.write(PACKAGED), 'nested/proj');
         const before = await workspace.graph({ createNodes });
-        locked(workspace.write(SCRIPTED), 'nested/proj');
 
-        const after = await workspace.graph({ createNodes });
+        const after = await workspace.write(SCRIPTED).graph({ createNodes });
 
         expect([before, after].map((graph) => 'install--uv' in (graph.nodes['library']?.data.targets ?? {}))).toStrictEqual([false, true]);
     });

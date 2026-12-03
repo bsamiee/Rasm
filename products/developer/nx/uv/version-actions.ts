@@ -1,10 +1,10 @@
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
-import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
+import { joinPathFragments, type ProjectGraph, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
 import { run, spawned } from '@rasm/nx/runtime';
 import { relocked } from '@rasm/nx/versioning';
-import { clean, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
-import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, SemVer, Stream, String, Struct } from 'effect';
+import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
+import { Array, Cause, Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { VersionActions } from 'nx/release';
 import plugin from '#/package.json' with { type: 'json' };
@@ -12,121 +12,68 @@ import { MANIFEST } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PRERELEASES = { a: 'alpha', b: 'beta', rc: 'rc' } as const;
+const CLAUSE = new RegExp(RANGE_PATTERN, 'iu');
+const LOWER_BOUNDS = new Set(['==', '===', '~=', '>=']);
+const PRERELEASES: Readonly<Record<string, string>> = { a: 'alpha', b: 'beta', rc: 'rc' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Project = Schema.Struct({
-    project: Schema.Struct({
-        name: Schema.String,
-        version: Schema.String,
-        dependencies: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        'optional-dependencies': Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    }),
-    'dependency-groups': Schema.Record(Schema.String, Schema.Array(Schema.Unknown)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-});
-const Raw = Schema.Struct({ project: Schema.Record(Schema.String, Schema.Unknown) });
-const Pylock = Schema.Struct({ packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String) })) });
-const Semantic = Schema.Struct({
-    epoch: Schema.Literal(0),
-    release: Schema.Tuple([Schema.Int, Schema.optionalKey(Schema.Int), Schema.optionalKey(Schema.Int)]),
-    pre: Schema.NullOr(Schema.Tuple([Schema.Literals(Record.keys(PRERELEASES)), Schema.Int])),
-    post: Schema.Null,
-    dev: Schema.Null,
-    local: Schema.Null,
-});
-const WithoutPost = Semantic.mapFields(Struct.pick(['post']));
+const Table = Schema.Record(Schema.String, Schema.Unknown);
+const Manifest = (requirement: Schema.Codec<string>) =>
+    Schema.StructWithRest(
+        Schema.Struct({
+            project: Schema.StructWithRest(
+                Schema.Struct({
+                    name: Schema.String,
+                    version: Schema.String,
+                    dependencies: Schema.Array(requirement).pipe(Schema.optionalKey),
+                    'optional-dependencies': Schema.Record(Schema.String, Schema.Array(requirement)).pipe(Schema.optionalKey),
+                }),
+                [Table],
+            ),
+            'dependency-groups': Schema.Record(Schema.String, Schema.Array(Schema.Union([requirement, Table]))).pipe(Schema.optionalKey),
+        }),
+        [Table],
+    );
+const Pylock = Schema.Struct({ packages: Schema.Tuple([Schema.Struct({ version: Schema.String })]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const normalized = (name: string) => name.toLowerCase().replaceAll(/[-_.]+/gu, '-');
+const normalize = (name: string) => name.toLowerCase().replaceAll(/[-_.]+/gu, '-');
 
 const semver = (version: string) =>
-    Schema.decodeUnknownEffect(Semantic)(explain(version)).pipe(
-        Effect.flatMap(({ release: [major, minor = 0, micro = 0], pre }) => Effect.fromResult(SemVer.fromInput({ major, minor, patch: micro, prerelease: pre === null ? [] : [PRERELEASES[pre[0]], pre[1]] }))),
-        Effect.mapBoth({ onFailure: (cause) => new Cause.UnknownError(cause, `${version}: has an epoch, post, dev, or local part, or more than three release numbers, which SemVer cannot state`), onSuccess: SemVer.format }),
+    Option.fromNullishOr(explain(version)).pipe(
+        Option.flatMap(({ release: [major = 0, minor = 0, micro = 0], pre }) => Option.getSuccess(SemVer.fromInput({ major, minor, patch: micro, prerelease: Array.fromNullishOr(pre).flatMap(([id = '', number = 0]) => [PRERELEASES[id] ?? id, number]) }))),
+        Option.map(SemVer.format),
+        Option.filter((form) => eq(form, version)),
+        Effect.fromOption(() => new Cause.UnknownError(version, `${version}: has an epoch, post, dev, or local part, or more than three release numbers, which SemVer cannot state`)),
     );
 
-const pep440 = (version: string) => Effect.fromOption(Option.filter(Option.fromNullishOr(clean(version)), Function.flow(explain, Schema.is(WithoutPost))), () => new Cause.UnknownError(version, `${version}: has no PEP 440 form; use a prerelease id of alpha, beta, or rc`));
-
-const required = (requirement: string) =>
-    Option.flatMap(Option.fromNullishOr(/^\s*(?<name>[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)\s*(?:\[[^\]]*\])?(?<specifier>[^;]*)/iu.exec(requirement)?.groups), ({ name, specifier = '' }) => Option.map(Option.fromNullishOr(name), (stated) => ({ name: normalized(stated), specifier: specifier.trim() })));
-
-const raised = (floors: ReadonlyMap<string, string>, row: string) =>
-    Option.match(
-        Option.flatMap(required(row), ({ name, specifier }) => Option.filter(Option.fromUndefinedOr(floors.get(name)), () => String.isNonEmpty(specifier))),
-        {
-            onNone: () => Effect.succeed(row),
-            onSome: (version) => {
-                const marked = row.indexOf(';');
-                const written = [...row.matchAll(new RegExp(RANGE_PATTERN, 'giu'))].reduceRight((text, clause) => {
-                    const { operator, version: stated } = clause.groups ?? {};
-                    const [held, next] = [explain(stated)?.release ?? [], explain(version)?.release ?? []];
-                    const moved = held.length < next.length ? next.slice(0, held.length).join('.') : version;
-                    return stated !== undefined && operator !== undefined && ['==', '===', '~=', '>='].includes(operator) && (marked === -1 || clause.index < marked) ? `${text.slice(0, clause.index)}${clause[0].replace(stated, moved)}${text.slice(clause.index + clause[0].length)}` : text;
-                }, row);
-                return Option.exists(required(written), ({ specifier }) => satisfies(version, specifier)) ? Effect.succeed(written) : Effect.fail(new Cause.UnknownError(row, `${row}: excludes the released ${version} once each lower bound moves to it`));
-            },
-        },
+const pep440 = (version: string) =>
+    Effect.fromOption(
+        Option.filter(Option.fromNullishOr(clean(version)), (form) => explain(form)?.is_postrelease === false),
+        () => new Cause.UnknownError(version, `${version}: has no PEP 440 form; use a prerelease id of alpha, beta, or rc`),
     );
 
-const project = Effect.fnUntraced(function* (tree: Tree, at: string) {
-    const text = yield* Effect.fromNullishOr(tree.read(at, 'utf-8'));
-    const parsed = yield* Effect.fromResult(Toml.parse(text));
-    const [decoded, raw] = yield* Effect.all([Schema.decodeUnknownEffect(Project)(parsed), Schema.decodeUnknownEffect(Raw)(parsed)]);
-    const rows = [...decoded.project.dependencies, ...Object.values(decoded.project['optional-dependencies']).flat(), ...Object.values(decoded['dependency-groups']).flat().filter(Predicate.isString)];
-    return { text, parsed, project: decoded.project, groups: decoded['dependency-groups'], table: raw.project, names: new Set(Array.getSomes(rows.map(required)).map(({ name }) => name)) };
-});
+const parseRequirement = (row: string) => {
+    const { head = '', name = '', specifier = '', marker = '' } = /^(?<head>\s*(?<name>[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)\s*(?:\[[^\]]*\])?)(?<specifier>[^;]*)(?<marker>.*)$/isu.exec(row)?.groups ?? {};
+    return { head, name: normalize(name), specifier, marker, bounded: String.isNonEmpty(specifier.trim()) };
+};
 
-const named = Effect.fnUntraced(function* (tree: Tree, projectGraph: ProjectGraph, name: string, manifest: string) {
-    const { names } = yield* project(tree, manifest);
-    const manifests = (projectGraph.dependencies[name] ?? []).flatMap((dependency) => Array.fromNullishOr(projectGraph.nodes[dependency.target]).map((node) => ({ dependency, at: joinPathFragments(node.data.root, MANIFEST) })));
-    const held = yield* Effect.filter(
-        manifests.filter(({ at }) => tree.exists(at)),
-        ({ at }) => Effect.map(project(tree, at), (target) => names.has(normalized(target.project.name))),
+const parse = (text: string, requirement: Schema.Codec<string> = Schema.String) => Effect.flatMap(Effect.fromResult(Toml.parse(text)), Schema.decodeUnknownEffect(Manifest(requirement)));
+
+const read = (tree: Tree, node: ProjectGraphProjectNode | undefined) =>
+    Effect.fromNullishOr(node).pipe(
+        Effect.flatMap(({ data }) => Effect.fromNullishOr(tree.read(joinPathFragments(data.root, MANIFEST), 'utf-8'))),
+        Effect.flatMap((text) => parse(text)),
+        Effect.map(({ project: { name, version, dependencies = [], 'optional-dependencies': extras = {} }, 'dependency-groups': groups = {} }) => ({
+            name: normalize(name),
+            version,
+            requirements: Record.toEntries({ dependencies, ...Record.mapKeys(extras, (extra) => `optional-dependencies.${extra}`), ...Record.mapKeys(groups, (group) => `dependency-groups.${group}`) }).flatMap(([collection, rows]) =>
+                rows.filter(Predicate.isString).map((row) => ({ collection, ...parseRequirement(row) })),
+            ),
+        })),
     );
-    return held.map(({ dependency }) => dependency);
-}, run);
-
-const released = Effect.fnUntraced(function* (tree: Tree, manifest: string) {
-    const { project: stated } = yield* project(tree, manifest);
-    const compile = ['uv', '--color', 'never', 'pip', 'compile', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
-    const stdout = yield* spawned(compile, { cwd: join(tree.root, dirname(manifest)), stdin: Stream.encodeText(Stream.make(stated.name)) });
-    const { packages } = yield* Effect.flatMap(Effect.fromResult(Toml.parse(stdout)), Schema.decodeUnknownEffect(Pylock));
-    const found = Array.findFirst(packages, ({ name, version }) => (normalized(name) === normalized(stated.name) ? Option.fromUndefinedOr(version) : Option.none()));
-    const latest = yield* Effect.fromOption(found, () => new Cause.NoSuchElementError(`${compile.join(' ')} locks no version of ${stated.name}`));
-    return { currentVersion: yield* semver(latest), logText: compile.join(' ') };
-}, run);
-
-const depended = Effect.fnUntraced(function* (tree: Tree, projectGraph: ProjectGraph, manifest: string, dependencyProjectName: string) {
-    const node = yield* Effect.fromNullishOr(projectGraph.nodes[dependencyProjectName]);
-    const [{ project: dependent, groups }, { project: dependency }] = yield* Effect.all([project(tree, manifest), project(tree, joinPathFragments(node.data.root, MANIFEST))]);
-    const collections = [['dependencies', dependent.dependencies] as const, ...Record.collect(dependent['optional-dependencies'], (extra, rows) => [`optional-dependencies.${extra}`, rows] as const), ...Record.collect(groups, (group, rows) => [`dependency-groups.${group}`, rows.filter(Predicate.isString)] as const)];
-    const floors = (row: string) => Option.exists(required(row), ({ name, specifier }) => String.isNonEmpty(specifier) && name === normalized(dependency.name));
-    return yield* Option.match(
-        Array.findFirst(collections, ([, rows]) => rows.some(floors)),
-        {
-            onNone: () => Effect.succeed<{ readonly currentVersion: string | null; readonly dependencyCollection: string | null }>({ currentVersion: null, dependencyCollection: null }),
-            onSome: ([dependencyCollection]) => Effect.map(semver(dependency.version), (currentVersion) => ({ currentVersion, dependencyCollection })),
-        },
-    );
-}, run);
-
-const bounded = Effect.fnUntraced(function* (tree: Tree, projectGraph: ProjectGraph, manifests: readonly { readonly manifestPath: string }[], dependenciesToUpdate: Record<string, string>) {
-    const versions = yield* Effect.forEach(Record.toEntries(dependenciesToUpdate), ([dependency, version]) => Effect.all([Effect.flatMap(Effect.fromNullishOr(projectGraph.nodes[dependency]), (node) => project(tree, joinPathFragments(node.data.root, MANIFEST))), pep440(version)]));
-    const floors = new Map(versions.map(([held, version]) => [normalized(held.project.name), version] as const));
-    const moved = (row: unknown) => (Predicate.isString(row) ? raised(floors, row) : Effect.succeed(row));
-    const logs = yield* Effect.forEach(
-        manifests,
-        Effect.fnUntraced(function* ({ manifestPath }) {
-            const { text, parsed, table, project: dependent, groups } = yield* project(tree, manifestPath);
-            const [dependencies, optional, grouped] = yield* Effect.all([Effect.forEach(dependent.dependencies, moved), Effect.all(Record.map(dependent['optional-dependencies'], Effect.forEach(moved))), Effect.all(Record.map(groups, Effect.forEach(moved)))]);
-            tree.write(manifestPath, patch(text, { ...parsed, project: { ...table, ...Record.filter({ dependencies, 'optional-dependencies': optional }, (_, key) => key in table) }, ...Record.filter({ 'dependency-groups': grouped }, (_, key) => key in parsed) }));
-            return [...floors].map(([name, floor]) => `Lower bound of ${name} moved to ${floor} in ${manifestPath}`);
-        }),
-    );
-    return logs.flat();
-}, run);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -134,46 +81,93 @@ class UvVersionActions extends VersionActions {
     override readonly validManifestFilenames = [MANIFEST];
     override readonly excludeManifestsFromFormatting = true;
 
-    get manifest() {
-        return joinPathFragments(this.projectGraphNode.data.root, MANIFEST);
-    }
-
-    override readCurrentVersionFromSourceManifest(tree: Tree) {
-        const { manifest: manifestPath } = this;
-        return project(tree, manifestPath).pipe(
-            Effect.flatMap((held) => semver(held.project.version)),
-            Effect.map((currentVersion) => ({ currentVersion, manifestPath })),
-            run,
-        );
-    }
-
-    override readCurrentVersionFromRegistry(tree: Tree) {
-        return released(tree, this.manifest);
-    }
-
-    override readDependencies(tree: Tree, projectGraph: ProjectGraph) {
-        return named(tree, projectGraph, this.projectGraphNode.name, this.manifest);
-    }
-
-    override readCurrentVersionOfDependency(tree: Tree, projectGraph: ProjectGraph, dependencyProjectName: string) {
-        return depended(tree, projectGraph, this.manifest, dependencyProjectName);
-    }
-
-    override updateProjectVersion(tree: Tree, newVersion: string) {
+    readCurrentVersionFromSourceManifest(tree: Tree) {
+        const manifestPath = joinPathFragments(this.projectGraphNode.data.root, MANIFEST);
         return run(
-            Effect.forEach(
-                this.manifestsToUpdate,
-                Effect.fnUntraced(function* ({ manifestPath }) {
-                    const [{ text, parsed, table }, version] = yield* Effect.all([project(tree, manifestPath), pep440(newVersion)]);
-                    tree.write(manifestPath, patch(text, { ...parsed, project: { ...table, version } }));
-                    return `New version ${version} written to manifest: ${manifestPath}`;
-                }),
+            read(tree, this.projectGraphNode).pipe(
+                Effect.flatMap(({ version }) => semver(version)),
+                Effect.map((currentVersion) => ({ currentVersion, manifestPath })),
             ),
         );
     }
 
-    override updateProjectDependencies(tree: Tree, projectGraph: ProjectGraph, dependenciesToUpdate: Record<string, string>) {
-        return bounded(tree, projectGraph, Record.isEmptyRecord(dependenciesToUpdate) ? [] : this.manifestsToUpdate, dependenciesToUpdate);
+    readCurrentVersionFromRegistry(tree: Tree) {
+        return run(
+            Effect.gen({ self: this }, function* () {
+                const { name } = yield* read(tree, this.projectGraphNode);
+                const compile = ['uv', '--color', 'never', 'pip', 'compile', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
+                const stdout = yield* spawned(compile, { cwd: join(tree.root, this.projectGraphNode.data.root), stdin: Stream.encodeText(Stream.make(name)) });
+                const { packages } = yield* Effect.flatMap(Effect.fromResult(Toml.parse(stdout)), Schema.decodeUnknownEffect(Pylock));
+                return { currentVersion: yield* semver(packages[0].version), logText: compile.join(' ') };
+            }),
+        );
+    }
+
+    override readDependencies(tree: Tree, { nodes, dependencies }: ProjectGraph) {
+        return run(
+            Effect.gen({ self: this }, function* () {
+                const { requirements } = yield* read(tree, this.projectGraphNode);
+                const names = new Set(requirements.map(Struct.get('name')));
+                return yield* Effect.filter(dependencies[this.projectGraphNode.name] ?? [], ({ target }) =>
+                    Effect.map(
+                        Effect.catchNoSuchElement(read(tree, nodes[target])),
+                        Option.exists(({ name }) => names.has(name)),
+                    ),
+                );
+            }),
+        );
+    }
+
+    readCurrentVersionOfDependency(tree: Tree, { nodes }: ProjectGraph, dependencyProjectName: string) {
+        return run(
+            Effect.gen({ self: this }, function* () {
+                const [{ requirements }, dependency] = yield* Effect.all([read(tree, this.projectGraphNode), read(tree, nodes[dependencyProjectName])]);
+                const requirement = requirements.find(({ name, bounded }) => bounded && name === dependency.name);
+                return { currentVersion: requirement === undefined ? null : yield* semver(dependency.version), dependencyCollection: requirement?.collection ?? null };
+            }),
+        );
+    }
+
+    updateProjectVersion(tree: Tree, newVersion: string) {
+        const write = Effect.fnUntraced(function* ({ manifestPath }: VersionActions['manifestsToUpdate'][number]) {
+            const text = yield* Effect.fromNullishOr(tree.read(manifestPath, 'utf-8'));
+            const [manifest, version] = yield* Effect.all([parse(text), pep440(newVersion)]);
+            tree.write(manifestPath, patch(text, { ...manifest, project: { ...manifest.project, version } }));
+            return `New version ${version} written to manifest: ${manifestPath}`;
+        });
+        return run(Effect.forEach(this.manifestsToUpdate, write));
+    }
+
+    updateProjectDependencies(tree: Tree, { nodes }: ProjectGraph, dependenciesToUpdate: Record<string, string>) {
+        return run(
+            Effect.gen({ self: this }, function* () {
+                const floors = new Map(yield* Effect.forEach(Record.toEntries(dependenciesToUpdate), ([dependency, version]) => Effect.all([Effect.map(read(tree, nodes[dependency]), Struct.get('name')), pep440(version)])));
+                const raise = SchemaGetter.transformEffect((row: string, options) => {
+                    const { head, name, specifier, marker, bounded } = parseRequirement(row);
+                    const version = floors.get(name);
+                    if (version === undefined || !bounded) {
+                        return Effect.succeed(row);
+                    }
+                    const { release = [] } = explain(version) ?? {};
+                    const next = specifier
+                        .split(',')
+                        .map((clause) => {
+                            const { operator = '', version: bound = version } = CLAUSE.exec(clause)?.groups ?? {};
+                            const { length } = explain(bound)?.release ?? release;
+                            return LOWER_BOUNDS.has(operator) ? clause.replace(bound, length < release.length ? release.slice(0, length).join('.') : version) : clause;
+                        })
+                        .join(',');
+                    return satisfies(version, next) ? Effect.succeed(`${head}${next}${marker}`) : Effect.fail(new SchemaIssue.InvalidValue({ message: `${row}: excludes the released ${version} once each lower bound moves to it` }, row, options));
+                });
+                const requirement = Schema.String.pipe(Schema.decode({ decode: raise, encode: SchemaGetter.passthrough() }));
+                const write = Effect.fnUntraced(function* ({ manifestPath }: VersionActions['manifestsToUpdate'][number]) {
+                    const text = yield* Effect.fromNullishOr(tree.read(manifestPath, 'utf-8'));
+                    tree.write(manifestPath, patch(text, yield* parse(text, requirement)));
+                    return Array.fromIterable(floors).map(([name, floor]) => `Lower bound of ${name} moved to ${floor} in ${manifestPath}`);
+                });
+                return (yield* Effect.forEach(floors.size === 0 ? [] : this.manifestsToUpdate, write)).flat();
+            }),
+        );
     }
 }
 

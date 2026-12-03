@@ -21,12 +21,12 @@ const option = (name: string, value: string | undefined): readonly string[] => (
 
 const input = (folder: string, ...globs: readonly string[]) => posix.join('{workspaceRoot}', escapeGlob(folder), ...globs);
 
-const inferTargets = (workspace: Workspace, member: Workspace['members'][number], { outputPath, environmentPath }: Options, platform: NonNullable<TargetConfiguration['inputs']>[number]) => {
+const inferTargets = (workspace: Workspace, member: Workspace['projects'][number], { outputPath, environmentPath }: Options, platform: NonNullable<TargetConfiguration['inputs']>[number]) => {
     const { name, root, base, owner, packaged, distribution, project: { scripts = {}, classifiers = [], dynamic = [], 'requires-python': range = '' } = {} } = member;
     const version = { runtime: 'uv self version --short' };
     const folder = outputPath ?? posix.join(workspace.root, 'dist');
-    const unbuilt = [folder].filter(inside(root)).map((at) => `!${input(at, '**', '*')}`);
-    const packed = [posix.join('{projectRoot}', '**', '*'), ...unbuilt];
+    const exclusions = [folder].filter(inside(root)).map((at) => `!${input(at, '**', '*')}`);
+    const files = [posix.join('{projectRoot}', '**', '*'), ...exclusions];
     const settings = ['.python-version', '.python-versions', 'uv.toml'].map((file) => input(workspace.root, file));
     const resolution = [...settings, input(workspace.lock)];
     const locking = [...workspace.manifests.map((file) => input(file)), ...resolution];
@@ -110,7 +110,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['members'][number]
                     cache: true,
                     inputs: [
                         ...Array.cartesianWith(paths, sources, (at, glob) => input(at, '**', glob)),
-                        ...unbuilt,
+                        ...exclusions,
                         ...Array.cartesianWith(Array.dedupe([cwd, ...paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), configs, (at, file) => input(at, file)),
                         ...variables.map((env) => ({ env })),
                         { runtime: line(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', workspace.root]) },
@@ -153,7 +153,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['members'][number]
                 command: line(['uv', 'build', '--package', name, '--no-sources', ...(outputPath === undefined ? [] : ['--out-dir', posix.relative(workspace.root, outputPath), '--clear', '--no-create-gitignore'])]),
                 options: { cwd: workspace.root },
                 cache: true,
-                inputs: [...packed, input(workspace.root, MANIFEST), ...settings, version],
+                inputs: [...files, input(workspace.root, MANIFEST), ...settings, version],
                 outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => input(folder, file)) : [posix.join('{workspaceRoot}', outputPath)],
                 metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
             },
@@ -164,7 +164,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['members'][number]
                 'install--uv': {
                     command: `${line(['uv', '--color', 'never', 'export', '--locked', '--package', name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${line(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((local) => ['--reinstall-package', local]), ...option('--python', range || undefined), '.'])}`,
                     options: { cwd: root },
-                    inputs: [...packed, ...resolution],
+                    inputs: [...files, ...resolution],
                     metadata: {
                         description: "Installs the member scripts from the checkout into uv's tool folder at the versions uv.lock pins, on an interpreter its requires-python accepts, with uv export piped to uv tool install --constraints",
                         help: { command: 'uv tool install --help', example: { args: ['--editable'] } },

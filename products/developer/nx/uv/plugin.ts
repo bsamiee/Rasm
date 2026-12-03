@@ -13,13 +13,13 @@ import { readWorkspace } from '#/workspace';
 
 const { createNodes } = infer(import.meta.url, '**/uv.lock', Options, function* (locks, settings, workspace) {
     const fs = yield* FileSystem.FileSystem;
-    const found = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
-    const binary = yield* Effect.forEach(found, (at) => Effect.map(fs.stat(at), ({ size, mtime }) => `${at} ${size} ${Option.getOrUndefined(mtime)?.valueOf()}`));
+    const paths = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
+    const binary = yield* Effect.forEach(paths, (at) => Effect.map(fs.stat(at), ({ size, mtime }) => `${at} ${size} ${Option.getOrUndefined(mtime)?.valueOf()}`));
     const read = (lock: string) =>
         Effect.map(readWorkspace(workspace.workspaceRoot, lock), (uv) => ({
             sources: uv.sources,
             warnings: uv.warnings,
-            members: uv.members.map((member) => ({ lock, name: member.name, root: member.root, linked: member.linked, ...inferTargets(uv, member, settings, workspace.platform) })),
+            members: uv.projects.map((member) => ({ lock, name: member.name, root: member.root, dependencies: member.dependencies, ...inferTargets(uv, member, settings, workspace.platform) })),
         }));
     const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.filename, '#/workspace', '#/targets'], extra: () => Effect.succeed(binary) });
     const workspaces = yield* workspace.forEach(locks, (lock) => pass.recall(lock, read(lock)));
@@ -35,7 +35,7 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', Options, function* 
           )
         : '';
     yield* Effect.sync(() => workspaces.flatMap(([, { warnings }]) => warnings).forEach((warning) => emitPluginWorkerLog('warn', warning)));
-    return members.map(({ lock, name, root, linked, checks, patterns, targets }) => {
+    return members.map(({ lock, name, root, dependencies, checks, patterns, targets }) => {
         const applicable = Record.filter(checks, (check) => !populated.isDisjointFrom(new Set(check.patterns)));
         const folders = Record.isEmptyRecord(applicable) ? [] : Array.fromNullishOr(settings.environmentPath).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
         const commands = root === posix.dirname(shallowest) ? [['uv', 'cache', 'prune']] : [];
@@ -48,7 +48,7 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', Options, function* 
                         name,
                         metadata: { technologies: ['python'] },
                         ...('build--uv' in targets && { release: { version: { versionActionsOptions: { lock } } } }),
-                        implicitDependencies: linked.filter((at) => roots.has(at)).map((at) => `directory:${escapeGlob(at)}`),
+                        implicitDependencies: dependencies.filter((at) => roots.has(at)).map((at) => `directory:${escapeGlob(at)}`),
                         targets: {
                             ...targets,
                             ...Record.map(applicable, Struct.get('target')),
