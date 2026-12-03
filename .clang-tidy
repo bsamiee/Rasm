@@ -15,6 +15,7 @@ Checks:
     - misc-*
     - modernize-*
     - objc-*
+    # `performance-unnecessary-value-param` reads a parameter a template moves into a designated initializer beside a type-dependent value as unchanged, so that value goes into a local first
     - performance-*
     - portability-*
     - readability-*
@@ -139,6 +140,8 @@ CheckOptions:
     readability-identifier-naming.ParameterCase: lower_case
     readability-identifier-naming.MemberCase: lower_case
     readability-identifier-naming.PrivateMemberSuffix: _
+    readability-identifier-naming.ObjcIvarCase: camelBack
+    readability-identifier-naming.ObjcIvarPrefix: _
     readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
     # Iterator aliases name a pointer under libc++ and a class under Microsoft's STL
     readability-qualified-auto.IgnoreAliasing: false
@@ -225,7 +228,7 @@ CustomChecks:
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
-    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected borrow (a reference, `reference_wrapper`, or span) decodes a host's nullable result, a `noexcept` unary void call operator is a deleter taking the pointer it frees, and a caller of a lambda states its parameters
+    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected borrow (a reference, `reference_wrapper`, or span) decodes a host's nullable result, a `noexcept` unary void call operator is a deleter taking the pointer it frees, a caller of a lambda states its parameters, and a function type inside a parameter takes the parameters of the function it binds
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
@@ -235,7 +238,7 @@ CustomChecks:
           let borrow namedDecl(hasAnyName("::std::optional", "::std::expected"))
           let lent anyOf(refersToType(referenceType()), refersToType(hasDeclaration(namedDecl(hasAnyName("::std::reference_wrapper", "::std::span")))))
           let lifted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(anyOf(returns(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(borrow, hasTemplateArgument(0, lent))))), returns(templateSpecializationType(hasDeclaration(borrow), hasTemplateArgument(0, lent)))))))
-          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(counted), unless(lifted)).bind("parameter")
+          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(hasAncestor(parmVarDecl())), unless(counted), unless(lifted)).bind("parameter")
           match functionDecl(signature, returns(pointer)).bind("return")
       Diagnostic:
           - BindName: parameter
