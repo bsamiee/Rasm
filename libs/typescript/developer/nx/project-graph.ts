@@ -1,8 +1,9 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { ProjectConfiguration, ProjectGraph, ProjectGraphProjectNode, TargetConfiguration, TargetDependencyConfig } from '@nx/devkit';
-import { Array, Cache, Cause, Config, Duration, Effect, Exit, FileSystem, Match, Option, Path, Predicate, Record, Schema, Trie } from 'effect';
+import { Array, Cache, Cause, Duration, Effect, Exit, FileSystem, Match, Option, Path, Predicate, Record, Schema, Trie } from 'effect';
 import type { createTaskId, getOutputs, normalizeDependencyConfigDefinition } from 'nx/src/tasks-runner/utils';
+import type { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -99,11 +100,12 @@ const graphs = Effect.runSync(
 
 const tasks = Effect.fnUntraced(function* (root: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const folder = yield* Config.String('NX_WORKSPACE_DATA_DIRECTORY').pipe(
-        Config.orElse(() => Config.String('NX_PROJECT_GRAPH_CACHE_DIRECTORY')),
-        Config.withDefault('.nx/workspace-data'),
-    );
-    const file = path.resolve(root, folder, 'project-graph.json');
+    const nx = yield* Effect.tryPromise({
+        try: (): Promise<{ readonly workspaceDataDirectoryForWorkspace: typeof workspaceDataDirectoryForWorkspace }> => import(pathToFileURL(createRequire(path.join(root, 'package.json')).resolve('nx/src/utils/cache-directory')).href),
+        catch: (cause) => new Cause.UnknownError(cause, `${root} resolves no nx`),
+    });
+    const folder = yield* Effect.try({ try: () => nx.workspaceDataDirectoryForWorkspace(root), catch: (cause) => new Cause.UnknownError(cause, `nx refuses the workspace data directory of ${root}`) });
+    const file = path.join(folder, 'project-graph.json');
     const { mtime, size } = yield* fs.stat(file);
     return yield* Cache.get(graphs, [root, file, Option.match(mtime, { onNone: () => 0, onSome: (date) => date.getTime() }), size]);
 });
