@@ -6,7 +6,8 @@
     "ignoreDependencies": ["@effect/language-service", "adobe", "claude-code", "indesign-uxp-types"],
     "ignoreExportsUsedInFile": true,
     "ignoreIssues": {
-        "package.json": ["dependencies", "devDependencies", "optionalPeerDependencies"]
+        "package.json": ["dependencies", "devDependencies", "optionalPeerDependencies"],
+        "products/apps/chrome/*/package.json": ["subpaths"]
     },
     "wrangler": {
         "entry": ["cloudflare.config.ts"]
@@ -31,6 +32,9 @@
         },
         "products/apps/adobe/atelier/server": {
             "ignoreDependencies": ["es5-shim"]
+        },
+        "products/apps/chrome/varaq": {
+            "ignoreDependencies": ["@material-symbols/svg-400"]
         },
         "products/web/*": {
             "entry": ["server/main.ts"]
