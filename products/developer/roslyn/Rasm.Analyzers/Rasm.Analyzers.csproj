@@ -40,10 +40,6 @@
         <None Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/$(TargetFramework)/*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Release Tracking">
-        <AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" />
-    </ItemGroup>
-
     <ItemGroup Label="Help Links">
         <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)/blob/$(PackageId)@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(MSBuildProjectDirectory)/').Replace('\', '/'))" />
     </ItemGroup>
