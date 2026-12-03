@@ -39,7 +39,7 @@ package actor SessionRegistry {
     private let staleTableRemoval: ApplicationFailure?
 
     package init() {
-        let timed: AXError = axSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds: Float(messagingTimeout / .seconds(1)))
+        let timed: AXError = AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(messagingTimeout / .seconds(1)))
         windowServer = Result { () throws(ApplicationFailure) in
             guard timed == .success else { throw ApplicationFailure(timed, subject: "system-wide AX messaging timeout", process: nil) }
             return try WindowServerConnection()

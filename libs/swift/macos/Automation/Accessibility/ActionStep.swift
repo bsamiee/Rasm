@@ -405,10 +405,7 @@ extension ActionStep {
 
     fileprivate static func window(holding sample: Input.Sample, of process: pid_t, among numbers: [CGWindowID] = []) throws(ApplicationFailure) -> HitTarget? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
-        let hit = { (root: AXUIElement) -> AXUIElement? in
-            var found: AXUIElement?
-            return axCopyElementAtPosition(root, x: Float(point.x), y: Float(point.y)) { found = $0 } == .success ? found : nil
-        }
+        let hit = { (root: AXUIElement) -> AXUIElement? in axElementAtPosition(of: root, x: Float(point.x), y: Float(point.y)).element }
         let within = { (element: AXUIElement) -> AXUIElement? in element.actualProcess.flatMap { serving in hit(AXUIElementCreateApplication(serving)) } }
         let first: AXUIElement? = hit(AXUIElementCreateApplication(process))
         let entered: AXUIElement? = first.flatMap { first in first.actualProcess == process ? nil : within(first) }
@@ -498,7 +495,7 @@ extension ActionStep {
             case (.press(_, let action), _) where accessible || action != .press:
                 let named: NSAccessibility.Action? =
                     read.element.actions.contains(action) ? action : read.element.descriptions.first { _, text in text == action.rawValue }?.key
-                let answer: AXError = named.map { named in axPerformAction(element, action: named) } ?? .actionUnsupported
+                let answer: AXError = named.map { named in AXUIElementPerformAction(element, named.rawValue as CFString) } ?? .actionUnsupported
                 let refusal = ApplicationFailure(answer, subject: action.rawValue, process: answering, call: .action)
                 switch (answer, action == .press, click) {
                     case (.success, _, _): return (read.element.window, .proven(.answer), [])
@@ -517,7 +514,7 @@ extension ActionStep {
                     throw ApplicationFailure(subject: "frame value", reason: .refused)
                 }
                 let writes: [(attribute: NSAccessibility.Attribute, value: AXValue)] = [(.size, extent), (.position, position), (.size, extent)]
-                let answer: AXError? = writes.map { attribute, value in axSetAttributeValue(element, attribute: attribute, value: value) }.first { answer in answer != .success }
+                let answer: AXError? = writes.map { attribute, value in AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, value) }.first { answer in answer != .success }
                 let after: CGRect? = try element.value(.position)?.point.flatMap { origin throws(ApplicationFailure) in
                     try element.value(.size)?.size.map { size in CGRect(origin: origin, size: size) }
                 }
@@ -540,7 +537,7 @@ extension ActionStep {
             ancestor.role.flatMap { role in selections[role] }.map { attribute in (ancestor, attribute) }
         }.first
         let written: AXError? = try owner.flatMap { owner throws(ApplicationFailure) in
-            try owner.element.settable(owner.attribute) ? axSetAttributeValue(owner.element, attribute: owner.attribute, value: [row] as CFArray) : nil
+            try owner.element.settable(owner.attribute) ? AXUIElementSetAttributeValue(owner.element, owner.attribute.rawValue as CFString, [row] as CFArray) : nil
         }
         let selected: Bool = try owner.map { owner throws(ApplicationFailure) in try owner.element.elements(owner.attribute).contains { chosen in CFEqual(chosen, row) } } ?? false
         guard !(written == .success && selected) else { return (read.element.window, .proven(.value), []) }
@@ -556,10 +553,9 @@ extension ActionStep {
     }
 
     private func select(_ range: TextRange, in element: AXUIElement, read: Read, replacing text: String?) throws(ApplicationFailure) -> Plan {
-        var names: [String] = []
-        let listed: AXError = axCopyParameterizedAttributeNames(element) { names = $0 }
-        guard [.success, .noValue, .attributeUnsupported, .notImplemented].contains(listed) else { throw element.failure(listed, reading: "parameterized attributes") }
-        let parameterized: [NSAccessibility.ParameterizedAttribute] = names.map(NSAccessibility.ParameterizedAttribute.init(rawValue:))
+        let listed = axParameterizedAttributeNames(of: element)
+        guard [.success, .noValue, .attributeUnsupported, .notImplemented].contains(listed.error) else { throw element.failure(listed.error, reading: "parameterized attributes") }
+        let parameterized: [NSAccessibility.ParameterizedAttribute] = listed.names.map(NSAccessibility.ParameterizedAttribute.init(rawValue:))
         let unmatched = ApplicationFailure(subject: "text of \(element.name)", reason: .unmatched(Unmatched(subject: "text", query: "\(range)", candidates: [])))
         if case .text(let sought) = range, parameterized.contains(.selectTextWithCriteria) {
             let replacing: [String: Any] = text.map { text in [kAXSelectTextActivity: kAXSelectTextActivityFindAndReplace, kAXSelectTextReplacementString: text] } ?? [:]
@@ -580,9 +576,12 @@ extension ActionStep {
         }
         let window: AXUIElement? = read.element.values[.window]?.element.map { id in read.handles[id] }
         let main: AXError =
-            try window.map { window throws(ApplicationFailure) -> AXError in try window.settable(.main) ? axSetAttributeValue(window, attribute: .main, value: true as NSNumber) : .success }
-            ?? .success
-        let focused: AXError = main != .success || read.element.values[.focused]?.bool == true ? main : axSetAttributeValue(element, attribute: .focused, value: true as NSNumber)
+            try window.map { window throws(ApplicationFailure) -> AXError in
+                try window.settable(.main) ? AXUIElementSetAttributeValue(window, NSAccessibility.Attribute.main.rawValue as CFString, true as NSNumber) : .success
+            } ?? .success
+        let focused: AXError =
+            main != .success || read.element.values[.focused]?.bool == true
+            ? main : AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, true as NSNumber)
         let marked: Bool = parameterized.contains(.textMarkerRangeForUIElement)
         let whole: Any? = try marked ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
         let start: AXTextMarker? = whole.flatMap(castAXTextMarkerRange).map(AXTextMarkerRangeCopyStartMarker)
@@ -594,13 +593,12 @@ extension ActionStep {
         let marking: AXTextMarkerRange? = markers.count == 2 ? AXTextMarkerRangeCreate(nil, markers[0], markers[1]) : nil
         let selected: AXError =
             switch (focused, marked, marking) {
-                case (.success, false, _): axSetAttributeValue(element, attribute: .selectedTextRange, value: boxed)
-                case (.success, true, .some(let marking)): axSetAttributeValue(element, attribute: .selectedTextMarkerRange, value: marking)
+                case (.success, false, _): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextRange.rawValue as CFString, boxed)
+                case (.success, true, .some(let marking)): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextMarkerRange.rawValue as CFString, marking)
                 case (.success, true, .none): .noValue
                 case (let refused, _, _): refused
             }
-        let currentRead = marked ? element.attribute(.selectedTextMarkerRange) : (.attributeUnsupported, nil)
-        let selection: AXTextMarkerRange? = currentRead.answer == .success ? currentRead.value.flatMap(castAXTextMarkerRange) : nil
+        let selection: AXTextMarkerRange? = marked ? axAttributeValue(of: element, attribute: .selectedTextMarkerRange).value.flatMap(castAXTextMarkerRange) : nil
         let ends: [AXTextMarker] = selection.map { selection in [AXTextMarkerRangeCopyStartMarker(selection), AXTextMarkerRangeCopyEndMarker(selection)] } ?? []
         let indexes: [Int] = try ends.map { marker throws(ApplicationFailure) in (try element.parameterized(.indexForTextMarker, marker) as? NSNumber)?.intValue }.compactMap(\.self)
         let shown: (location: Int, length: Int)? =
@@ -626,7 +624,7 @@ extension ActionStep {
         guard try window?.value(.document)?.text == nil else {
             return (read.element.window, keyed, [ActionOutcome.Attempt(route: .accessibility, failure: ApplicationFailure(subject: "document undo", reason: .refused))])
         }
-        let written: AXError = axSetAttributeValue(element, attribute: .selectedText, value: text as NSString)
+        let written: AXError = AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedText.rawValue as CFString, text as CFString)
         let after: String = try element.value(.value)?.text ?? ""
         guard written != .success || after != expected else { return (read.element.window, .proven(.value), []) }
         let attempt = ActionOutcome.Attempt(
@@ -659,7 +657,7 @@ extension ActionStep {
             ?? area.frame.flatMap { frame in
                 InstanceState.Window.all(.optionOnScreenOnly, of: process).first { row in row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }?.number
             }
-        let scrollBar = { (axis: Int) -> AXUIElement? in area.element.attribute(bars[axis]).value.flatMap(castAXUIElement) }
+        let scrollBar = { (axis: Int) -> AXUIElement? in axAttributeValue(of: area.element, attribute: bars[axis]).value.flatMap(castAXUIElement) }
         let showing = { () throws(ApplicationFailure) -> ActionOutcome.Scrolled? in
             guard scrolling != .reading else { return nil }
             let values: [Double?] = try bars.indices.map { axis throws(ApplicationFailure) in try scrollBar(axis)?.value(.value)?.number }
@@ -670,7 +668,7 @@ extension ActionStep {
                 let visibleRows: [AXUIElement] = try current.elements(.visibleRows)
                 if !visibleRows.isEmpty {
                     let countResult = axAttributeValueCount(current, attribute: .rows)
-                    list = (rows: visibleRows, total: countResult.error == .success ? countResult.count : nil)
+                    list = (rows: visibleRows, total: countResult.error == .success ? Int(countResult.count) : nil)
                 } else if current.role.map(holders.contains) == true {
                     queue.append(contentsOf: try current.elements(.children))
                 }
@@ -700,7 +698,7 @@ extension ActionStep {
         let settable: [Bool] = try (scrolling == .writing ? pending : []).map { axis throws(ApplicationFailure) in try axis.bar.settable(.value) }
         guard scrolling == .writing, settable.allSatisfy(\.self) else { return (window, host, position, nil, [], try scrolling == .reporting ? showing() : nil) }
         let moved: [Bool] = try pending.map { axis throws(ApplicationFailure) in
-            let answer: AXError = axSetAttributeValue(axis.bar, attribute: .value, value: axis.goal as NSNumber)
+            let answer: AXError = AXUIElementSetAttributeValue(axis.bar, NSAccessibility.Attribute.value.rawValue as CFString, axis.goal as NSNumber)
             let after: Double? = try answer == .success ? axis.bar.value(.value)?.number : nil
             return after.map { after in after != axis.before } ?? false
         }
@@ -765,7 +763,7 @@ extension ActionStep {
         switch (settable, target.text, accessible && (!menus.isEmpty || opening != nil), stepping) {
             case (true, _, _, _):
                 guard let boxed = value.accessibility else { throw ApplicationFailure(subject: "value \(value)", reason: .refused) }
-                let answer = axSetAttributeValue(element, attribute: attribute, value: boxed)
+                let answer = AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, boxed as CFTypeRef)
                 let after: AttributeValue.Scalar? = try answer == .success ? current() : nil
                 let attempt = ActionOutcome.Attempt(
                     route: .accessibility,
@@ -785,7 +783,7 @@ extension ActionStep {
                 var held: Double? = shown?.number
                 var answer: AXError = .success
                 while let reached = held, reached != goal, answer == .success {
-                    answer = axPerformAction(element, action: reached < goal ? .increment : .decrement)
+                    answer = AXUIElementPerformAction(element, (reached < goal ? NSAccessibility.Action.increment : .decrement).rawValue as CFString)
                     let next = try answer == .success ? current()?.number ?? reached : reached
                     held = answer != .success || abs(goal - next) < abs(goal - reached) ? next : nil
                 }
@@ -815,7 +813,7 @@ extension ActionStep {
                 let titled: String? =
                     if let title = values[.title]?.text ?? values[.description]?.text, !title.isEmpty {
                         title
-                    } else if let titleElement = entry.attribute(.titleUIElement).value.flatMap(castAXUIElement) {
+                    } else if let titleElement = axAttributeValue(of: entry, attribute: .titleUIElement).value.flatMap(castAXUIElement) {
                         try titleElement.value(.value)?.text
                     } else {
                         nil
@@ -828,7 +826,9 @@ extension ActionStep {
             return try labeled(entries)
         }
         let unmatched = { (cancelling: [AXUIElement], candidates: [String]) -> ApplicationFailure in
-            let cancelled: (menu: AXUIElement, answer: AXError)? = cancelling.map { menu in (menu, axPerformAction(menu, action: .cancel)) }.first { held in held.answer != .success }
+            let cancelled: (menu: AXUIElement, answer: AXError)? = cancelling.map { menu in
+                (menu, AXUIElementPerformAction(menu, NSAccessibility.Action.cancel.rawValue as CFString))
+            }.first { held in held.answer != .success }
             return cancelled.map { held in
                 ApplicationFailure(held.answer, subject: "\(NSAccessibility.Action.cancel.rawValue) on \(held.menu.name)", process: held.menu.process, call: .action)
             } ?? ApplicationFailure(subject: "items of \(element.name)", reason: .unmatched(Unmatched(subject: "item", query: item, candidates: candidates)))
@@ -847,7 +847,7 @@ extension ActionStep {
                 throw unmatched(cancelling, shown.compactMap(\.label))
             }
             let target: AXUIElement = match.element
-            let answer: AXError = axPerformAction(target, action: .press)
+            let answer: AXError = AXUIElementPerformAction(target, NSAccessibility.Action.press.rawValue as CFString)
             guard answer == .success else { throw ApplicationFailure(answer, subject: "press of \(target.name)", process: target.process, call: .action) }
             let chosen: ExecutionPlan = read.element.role == .menuButton ? .proven(.answer) : .answered(.value(attribute: .value, before: before, after: .text(item)))
             return (read.element.window, chosen, [])
@@ -877,9 +877,10 @@ extension ActionStep {
         let window: AXUIElement? = read.element.values[.window]?.element.map { id in read.handles[id] }
         let main: AXError =
             try window.map { window throws(ApplicationFailure) -> AXError in
-                try (accessible ? window.settable(.main) : false) ? axSetAttributeValue(window, attribute: .main, value: true as NSNumber) : .success
+                try (accessible ? window.settable(.main) : false) ? AXUIElementSetAttributeValue(window, NSAccessibility.Attribute.main.rawValue as CFString, true as NSNumber) : .success
             } ?? .success
-        let written: AXError = accessible && main == .success ? axSetAttributeValue(element, attribute: .focused, value: true as NSNumber) : main
+        let written: AXError =
+            accessible && main == .success ? AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, true as NSNumber) : main
         let application: AXUIElement? = written == .success && accessible ? element.process.map(AXUIElementCreateApplication) : nil
         let holder: AXUIElement? = try application?.elements(.focusedUIElement).first
         let editor: AXUIElement? = holder?.parent
@@ -1279,12 +1280,12 @@ extension ActionStep {
                 let content: CGSize? = values[.contentSize]?.size
                 guard let frame, let content, !frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) else { continue }
                 let moved: [Double?] = try bars.indices.map { axis throws(ApplicationFailure) -> Double? in
-                    guard let bar = ancestor.attribute(bars[axis]).value.flatMap(castAXUIElement) else { return nil }
+                    guard let bar = axAttributeValue(of: ancestor, attribute: bars[axis]).value.flatMap(castAXUIElement) else { return nil }
                     let (start, size, extent, center): (Double, Double, Double, Double) =
                         axis == 0 ? (frame.minX, frame.width, content.width, aimed.midX) : (frame.minY, frame.height, content.height, aimed.midY)
                     guard extent > size, let value = try bar.value(.value)?.number else { return nil }
                     let goal: Double = min(max((center - start + value * (extent - size) - size / 2) / (extent - size), 0), 1)
-                    let answer: AXError = axSetAttributeValue(bar, attribute: .value, value: goal as NSNumber)
+                    let answer: AXError = AXUIElementSetAttributeValue(bar, NSAccessibility.Attribute.value.rawValue as CFString, goal as NSNumber)
                     return answer == .success ? try bar.value(.value)?.number : nil
                 }
                 if moved.contains(where: { $0 != nil }) {
@@ -1295,7 +1296,7 @@ extension ActionStep {
         let values = element.attributes([.activationPoint, .position, .size]).values
         let frame: CGRect? = values[.position]?.point.flatMap { origin in values[.size]?.size.map { size in CGRect(origin: origin, size: size) } }
         let revealed: AXError =
-            revealing && element.actions().actions.contains(.showAlternateUI) ? axPerformAction(element, action: .showAlternateUI) : .success
+            revealing && element.actions().actions.contains(.showAlternateUI) ? AXUIElementPerformAction(element, NSAccessibility.Action.showAlternateUI.rawValue as CFString) : .success
         guard let point = values[.activationPoint]?.point ?? frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
             throw ApplicationFailure(subject: "position of \(element.name)", reason: .absent)
         }

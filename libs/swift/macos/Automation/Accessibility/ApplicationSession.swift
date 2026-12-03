@@ -190,7 +190,7 @@ package actor ApplicationSession {
             if created.status == .success { .success(created) } else {
                 .failure(ApplicationFailure(created.status, subject: "AX notifications of \(instance.application.name)", process: process))
             }
-        let spoken: String? = applicationElement.attribute(.preferredLanguage).value as? String
+        let spoken: String? = axAttributeValue(of: applicationElement, attribute: .preferredLanguage).value as? String
         language = spoken.map { spoken in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
         observer?[case: \.success]?.startOnMainRunLoop()
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
@@ -266,7 +266,7 @@ package actor ApplicationSession {
     }
 
     private func manuallyAccessible(_ enabled: Bool) -> ApplicationFailure? {
-        let answer = axSetAttributeValue(applicationElement, attribute: .manualAccessibility, value: enabled as NSNumber)
+        let answer = AXUIElementSetAttributeValue(applicationElement, NSAccessibility.Attribute.manualAccessibility.rawValue as CFString, enabled as NSNumber)
         return [.success, .attributeUnsupported].contains(answer) ? nil : applicationElement.failure(answer, reading: NSAccessibility.Attribute.manualAccessibility.rawValue)
     }
 
@@ -895,10 +895,9 @@ package actor ApplicationSession {
                 let positions: [(bar: AXUIElement, value: AttributeValue.Scalar?)] = try bars.map { (bar: AXUIElement) throws(ApplicationFailure) in
                     (bar, try bar.value(.value)?.scalar)
                 }
-                var listed: [Any] = []
-                let answer = axCopyAttributeValues(element, attribute: .rows, index: from, maxValues: count) { listed = $0 }
-                guard answer == .success else { throw element.failure(answer, reading: NSAccessibility.Attribute.rows.rawValue) }
-                let rows: [Int] = AttributeValue(listed, interning: intern)?.elements ?? []
+                let listed = axAttributeValues(of: element, attribute: .rows, index: Int64(from), maxValues: Int64(count))
+                guard listed.error == .success else { throw element.failure(listed.error, reading: NSAccessibility.Attribute.rows.rawValue) }
+                let rows: [Int] = AttributeValue(listed.values, interning: intern)?.elements ?? []
                 let tree = InterfaceTree(try snapshot(of: try application(), full: [root], page: AccessibilitySnapshot.Page(collection: collection, rows: rows)), sequence: sequence, ref: intern)
                 locate(tree)
                 for (bar, value) in positions {
@@ -906,7 +905,8 @@ package actor ApplicationSession {
                         let now: AttributeValue.Scalar? = try bar.value(.value)?.scalar
                         guard let value, let boxed = value.accessibility, now != value else { return }
                         let subject = "scroll position of \(bar.name)"
-                        try bar.write(.value, boxed, subject: subject)
+                        let written: AXError = AXUIElementSetAttributeValue(bar, NSAccessibility.Attribute.value.rawValue as CFString, boxed as CFTypeRef)
+                        guard written == .success else { throw ApplicationFailure(written, subject: subject, process: bar.process, call: .action) }
                         let after: AttributeValue.Scalar? = try bar.value(.value)?.scalar
                         guard after == value else { throw ApplicationFailure(subject: subject, reason: .readBack(after)) }
                     }
@@ -1221,7 +1221,7 @@ package actor ApplicationSession {
     private func cancel(_ level: Int?, clock: some Clock<Duration>) async throws(ApplicationFailure) {
         guard let level, open[level] != nil, let element = located[level].flatMap({ id in handles[id] }) else { return }
         let events = messages()
-        let answer = axPerformAction(element, action: .cancel)
+        let answer = AXUIElementPerformAction(element, NSAccessibility.Action.cancel.rawValue as CFString)
         guard try await next({ change in change[case: \.closed]?.container == level ? () : nil }, in: events, clock: clock) != nil else {
             let subject = "\(NSAccessibility.Action.cancel.rawValue) on \(element.name)"
             throw answer == .success
@@ -1300,10 +1300,10 @@ package actor ApplicationSession {
 
     @discardableResult
     nonisolated static func press(_ element: AXUIElement, action: NSAccessibility.Action) throws(ApplicationFailure) -> AXError {
-        let shortened: AXError = axSetMessagingTimeout(element, seconds: Float(messagingTimeout / 2 / .seconds(1)))
+        let shortened: AXError = AXUIElementSetMessagingTimeout(element, Float(messagingTimeout / 2 / .seconds(1)))
         guard shortened == .success else { throw ApplicationFailure(shortened, subject: "AX timeout of \(element.name)", process: element.process) }
-        let answer: AXError = axPerformAction(element, action: action)
-        let restored: AXError = axSetMessagingTimeout(element, seconds: 0)
+        let answer: AXError = AXUIElementPerformAction(element, action.rawValue as CFString)
+        let restored: AXError = AXUIElementSetMessagingTimeout(element, 0)
         guard [.success, .cannotComplete].contains(answer) else { throw ApplicationFailure(answer, subject: "\(action.rawValue) on \(element.name)", process: element.process) }
         guard restored == .success else { throw ApplicationFailure(restored, subject: "restoring AX timeout of \(element.name)", process: element.process) }
         return answer
@@ -1365,12 +1365,11 @@ package actor ApplicationSession {
         }
         let list: AXUIElement? = row.flatMap { row in self.lists[row.control.ref] }.flatMap { list in self.located[list] }.flatMap { id in self.handles[id] }
         if live() == nil, let row, let index = row.control.index, let list {
-            var rows: [Any] = []
-            let read: AXError = axCopyAttributeValues(list, attribute: .rows, index: index, maxValues: 1) { rows = $0 }
-            guard read == .success else { throw list.failure(read, reading: NSAccessibility.Attribute.rows.rawValue) }
-            let fetched: AXUIElement? = AttributeValue(rows, interning: intern)?.elements.first.flatMap { id in self.handles[id] }
+            let read = axAttributeValues(of: list, attribute: .rows, index: Int64(index), maxValues: 1)
+            guard read.error == .success else { throw list.failure(read.error, reading: NSAccessibility.Attribute.rows.rawValue) }
+            let fetched: AXUIElement? = AttributeValue(read.values, interning: intern)?.elements.first.flatMap { id in self.handles[id] }
             let scrolling: NSAccessibility.Action = .scrollToVisibleAction
-            let shown: AXError? = fetched.map { row in axPerformAction(row, action: scrolling) }
+            let shown: AXError? = fetched.map { row in AXUIElementPerformAction(row, scrolling.rawValue as CFString) }
             if let fetched, let shown, shown != .success { throw ApplicationFailure(shown, subject: "\(scrolling.rawValue) on \(fetched.name)", process: fetched.process, call: .action) }
             if shown == .success { _ = try await model(.container(ref: row.container)) }
         }

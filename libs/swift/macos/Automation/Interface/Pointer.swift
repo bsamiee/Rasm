@@ -65,36 +65,8 @@ extension Pointer.Cursor {
         let scaled: Float? = scaleRead.error == .success ? scaleRead.scale : nil
         let names: [SHA256.Digest: String] = Self.catalogs.withLock { catalogs in
             if let built = catalogs[scaled] { return built }
-            var named: [(name: String, cursor: NSCursor)] = []
-            enumerateStandardCursors { name, cursor in named.append((name, cursor)) }
-            let columns: [(name: String, cursor: NSCursor)] = NSHorizontalDirection.allCases.map { direction in
-                ("\(NSStringFromSelector(#selector(getter: NSCursor.columnResize))) \(direction)", NSCursor.columnResize(directions: NSHorizontalDirection.Set(direction)))
-            }
-            let rows: [(name: String, cursor: NSCursor)] = NSVerticalDirection.allCases.map { direction in
-                ("\(NSStringFromSelector(#selector(getter: NSCursor.rowResize))) \(direction)", NSCursor.rowResize(directions: NSVerticalDirection.Set(direction)))
-            }
-            let directions: [[NSCursor.FrameResizeDirection]] = NSCursor.FrameResizeDirection.allCases.map { [$0] } + [NSCursor.FrameResizeDirection.allCases]
-            let frames: [(name: String, cursor: NSCursor)] = NSCursor.FrameResizePosition.allCases.flatMap { position in
-                let edge: String =
-                    switch position {
-                        case .top: "top"
-                        case .left: "left"
-                        case .bottom: "bottom"
-                        case .right: "right"
-                        case .topLeft: "topLeft"
-                        case .topRight: "topRight"
-                        case .bottomLeft: "bottomLeft"
-                        case .bottomRight: "bottomRight"
-                    }
-                return directions.map { set in
-                    let resized = NSCursor.FrameResizeDirection.Set(set.map(NSCursor.FrameResizeDirection.Set.init))
-                    let words: [String] = ["frameResizeCursor", edge] + set.map { "\($0)" }
-                    return (words.joined(separator: " "), NSCursor.frameResize(position: position, directions: resized))
-                }
-            }
-            let members: [(name: String, cursor: NSCursor)] = named + columns + rows + frames
             let types: [Int: (order: Int, name: String)] = Dictionary(
-                members.enumerated()
+                standardCursors().enumerated()
                     .map { order, member in (member.cursor.coreCursorType(), (order: order, name: member.name)) }
                     .filter { type, _ in type != NSNotFound },
                 uniquingKeysWith: { first, _ in first },

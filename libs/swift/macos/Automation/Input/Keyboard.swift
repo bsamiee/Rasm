@@ -155,45 +155,20 @@ struct KeyboardLayout: Sendable {
 
     @MainActor
     static func current(keyboardType: CGEventSourceKeyboardType) -> Self {
+        let source: String? = CKeyboardLayout.currentSourceID()
+        if let kept, kept.source == source, kept.keyboardType == keyboardType { return kept.layout }
         let native = CKeyboardLayout.current(forKeyboardType: keyboardType)
-        let identifier: String? = native.sourceID
-        if let kept, kept.source == identifier, kept.keyboardType == keyboardType { return kept.layout }
-        typealias Press = (held: Set<Modifier>, code: CGKeyCode, flags: CGEventFlags, state: UInt32)
-        typealias Output = (text: String, dead: UInt32)
-        typealias Row = (held: Set<Modifier>, character: Character, strokes: [Stroke])
-        let translate = { (code: CGKeyCode, state: UInt32, dead: UInt32) -> Output? in
-            var output: Output?
-            guard native.translateKeyCode(code, modifierState: state, deadKeyState: dead, handler: { text, next in output = (text, next) }) else { return nil }
-            return output
-        }
-        let typing: [Set<Modifier>] = [[], [.shift], [.option], [.shift, .option]]
-        let presses: [Press] = [[], [.command]].flatMap { (held: Set<Modifier>) -> [Press] in
-            typing.flatMap { (set: Set<Modifier>) -> [Press] in
-                let flags = CGEventFlags(set.map(\.key.flag))
-                let state: UInt32 = held.union(set).reduce(UInt32.zero) { state, modifier in state | modifier.key.state }
-                return (0..<native.keyTableSize).map { (code: CGKeyCode) -> Press in (held, code, flags, state) }
-            }
-        }
-        let translated: [(press: Press, output: Output)] = presses.compactMap { press in translate(press.code, press.state, 0).map { output in (press, output) } }
-        let sharing: [Set<Modifier>: [Press]] = Dictionary(grouping: presses, by: \.held)
-        let rows: [Row] = translated.flatMap { (lead: Press, output: Output) -> [Row] in
-            let follows: [(strokes: [Stroke], press: Press, output: Output?)] =
-                if output.text.isEmpty, output.dead != 0 {
-                    sharing[lead.held, default: []].map { press in ([Stroke(code: lead.code, flags: lead.flags, text: "")], press, translate(press.code, press.state, output.dead)) }
-                } else {
-                    [([], lead, output)]
-                }
-            return follows.compactMap { strokes, press, output in
-                guard let output, output.text.count == 1 else { return nil }
-                return (press.held, Character(output.text), strokes + [Stroke(code: press.code, flags: press.flags, text: output.text)])
-            }
-        }
-        let tables: [Set<Modifier>: [Character: [Stroke]]] = rows.reduce(into: [:]) { built, row in
-            let shortest: [Stroke] = built[row.held]?[row.character] ?? row.strokes
-            built[row.held, default: [:]][row.character] = row.strokes.count < shortest.count ? row.strokes : shortest
+        let tables: [Set<Modifier>: [Character: [Stroke]]] = native.mappings.reduce(into: [:]) { built, mapping in
+            guard mapping.text.count == 1 else { return }
+            let held: Set<Modifier> = mapping.requiresCommand ? [.command] : []
+            let character = Character(mapping.text)
+            let lead: [Stroke] = mapping.hasLeadStroke ? [Stroke(code: mapping.leadKeyCode, flags: CGEventFlags(rawValue: mapping.leadEventFlags), text: "")] : []
+            let strokes: [Stroke] = lead + [Stroke(code: mapping.keyCode, flags: CGEventFlags(rawValue: mapping.eventFlags), text: mapping.text)]
+            let shortest: [Stroke] = built[held]?[character] ?? strokes
+            built[held, default: [:]][character] = strokes.count < shortest.count ? strokes : shortest
         }
         let layout = Self(strokes: tables)
-        kept = (identifier, keyboardType, layout)
+        kept = (native.sourceID, keyboardType, layout)
         return layout
     }
 
@@ -202,18 +177,10 @@ struct KeyboardLayout: Sendable {
     @MainActor
     static var symbolicHotKeys: Set<SIMD2<Int>> {
         get throws(ApplicationFailure) {
-            var rows: [[String: Any]] = []
-            let status: OSStatus = copySymbolicHotKeys { rows = $0 }
-            guard status == noErr else { throw ApplicationFailure(subject: "Symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
+            let result = copySymbolicHotKeys()
+            guard result.status == noErr else { throw ApplicationFailure(subject: "Symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(result.status)))) }
             let carbon: Int = Modifier.allCases.reduce(kEventKeyModifierFnMask) { mask, modifier in mask | Int(modifier.key.state) << 8 }
-            return Set(
-                rows.compactMap { row in
-                    switch (row[kHISymbolicHotKeyEnabled as String] as? Bool, row[kHISymbolicHotKeyCode as String] as? Int, row[kHISymbolicHotKeyModifiers as String] as? Int) {
-                        case (true?, let code?, let state?): SIMD2(code, state & carbon)
-                        case (_, _, _): nil
-                    }
-                }
-            )
+            return Set(result.hotKeys.compactMap { key in key.enabled ? SIMD2(Int(key.keyCode), Int(key.modifiers) & carbon) : nil })
         }
     }
 }
