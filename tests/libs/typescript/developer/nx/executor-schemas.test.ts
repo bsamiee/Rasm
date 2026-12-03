@@ -41,6 +41,12 @@ describe('executor-schemas sync generator', () => {
         expect(readJson<{ readonly executors: Readonly<Record<string, { readonly description: string }>> }>(tree, 'packages/plugin/executors.json').executors['run']?.description).toBe('Runs the command in its folder');
     });
 
+    it('refuses a row whose implementation exports no options schema, naming the row', async ({ workspace, tree }) => {
+        workspace.write({ 'packages/plugin/executor.js': 'export const execute = () => Promise.resolve({ success: true });\n' });
+
+        await expect(generate(tree)).rejects.toThrow(/^packages\/plugin\/executors\.json run: /u);
+    });
+
     it('names each missing or stale file in the details Nx prints', async ({ tree }) => {
         const { outOfSyncDetails } = await generate(tree);
 
