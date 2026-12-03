@@ -14,13 +14,13 @@ const REPORTS: Readonly<Record<string, string>> = { html: 'playwright-report', b
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Task = Schema.Tuple([Schema.String, Schema.Boolean]).annotate({ description: 'The absolute path of a Playwright config and whether its run routes under outputPath the built-in reporters whose default file name lets PLAYWRIGHT_<NAME>_OUTPUT_DIR alone place their files, which json and junit lack' });
+const Task = Schema.Tuple([Schema.String, Schema.Boolean]);
 const Server = Schema.Struct({
     command: Schema.optional(Schema.String),
     reuseExistingServer: Schema.optional(Schema.Boolean),
     env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     wait: Schema.optional(Schema.Struct({ stdout: Schema.optional(Schema.Unknown), stderr: Schema.optional(Schema.Unknown) })),
-}).annotate({ description: 'A webServer row: the command Playwright starts, whether it reuses a server already listening, and the env and output wait that bind it to the process Playwright starts' });
+});
 const Project = Schema.Struct({ default: Schema.Boolean, project: Schema.Struct({ name: Schema.String, outputDir: Schema.String, testDir: Schema.String, webServer: Schema.Array(Server) }) }).pipe(Schema.is, Schema.declare);
 const Full = Schema.Struct({
     configDir: Schema.String,
@@ -29,9 +29,6 @@ const Full = Schema.Struct({
     webServers: Schema.Array(Server),
     config: Schema.Struct({ reporter: Schema.Array(Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Unknown)])) }),
     projects: Schema.Array(Project),
-}).annotate({
-    description:
-        'The FullConfigInternal loadConfigFromFile returns: config folder, global setup and teardown scripts, webServer rows, resolved reporters, and each FullProjectInternal row kept whole for collectFilesForProject and buildProjectsClosure, holding whether a run without --project selects it and the name, output folder, test folder, and webServer rows of its project',
 });
 const Loader = Schema.Struct({
     configLoader: Schema.Struct({ loadConfigFromFile: Schema.declare((input: unknown): input is (file: string) => Promise<unknown> => Predicate.isFunction(input)) }),
@@ -40,13 +37,8 @@ const Loader = Schema.Struct({
         collectFilesForProject: Schema.declare((input: unknown): input is (project: typeof Project.Type, fsCache: Map<string, unknown>) => Promise<readonly string[]> => Predicate.isFunction(input)),
         buildProjectsClosure: Schema.declare((input: unknown): input is (projects: readonly (typeof Project.Type)[]) => ReadonlyMap<typeof Project.Type, unknown> => Predicate.isFunction(input)),
     }),
-}).annotate({
-    description:
-        'The configLoader member of playwright/lib/common, the loader playwright test resolves its configuration with, the resolveReporterOutputPath member of playwright/lib/util, which resolves the folder a reporter states against the config folder and places the default folder of a built-in reporter beside the package.json nearest the config, and the projectUtils member of playwright/lib/runner, whose collectFilesForProject lists the test files a project runs through its testDir, testMatch, and testIgnore, walking each testDir once across the projects sharing its fsCache, and whose buildProjectsClosure lists the projects a run of given projects reaches through their dependencies and teardown',
 });
-const Reported = Schema.Struct({ outputFile: Schema.optionalKey(Schema.String), outputDir: Schema.optionalKey(Schema.String), outputFolder: Schema.optionalKey(Schema.String) }).annotate({
-    description: 'The file and folder options of a resolved [reporter, options] Playwright entry',
-});
+const Reported = Schema.Struct({ outputFile: Schema.optionalKey(Schema.String), outputDir: Schema.optionalKey(Schema.String), outputFolder: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
