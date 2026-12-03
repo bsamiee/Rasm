@@ -5,7 +5,7 @@ import { normalizePath } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { required, within } from '@rasm/nx/inference';
 import { NxError, request } from '@rasm/nx/runtime';
-import { Array, Effect, Filter, flow, Option, Result, Schema, String, Struct } from 'effect';
+import { Array, Effect, Filter, flow, Option, Result, Schema, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -36,7 +36,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, r
         Loaded,
         NxError.of({ _tag: 'Unloaded', tool: 'playwright' }, file),
     );
-    const workspaced = (url: string) => Option.liftPredicate(url, String.startsWith('file:')).pipe(Option.map(flow(fileURLToPath, local)), Option.filter(within));
+    const workspaced = flow(Option.liftThrowable(fileURLToPath), Option.map(local), Option.filter(within));
     const loaded = Array.dedupe([
         file,
         ...Array.filterMap(

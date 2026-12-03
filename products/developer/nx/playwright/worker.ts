@@ -48,7 +48,7 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
     const environment = new Set<string | symbol>();
     const noted = (key: string | symbol) => {
         const script = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url)?.scriptName ?? '';
-        const caller = URL.canParse(script) && script.startsWith('file:') ? fileURLToPath(script) : script;
+        const caller = Option.getOrElse(Option.liftThrowable(fileURLToPath)(script), () => script);
         if (isAbsolute(caller) && !caller.split(sep).includes('node_modules')) {
             environment.add(key);
         }
