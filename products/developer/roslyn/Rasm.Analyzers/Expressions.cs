@@ -27,7 +27,7 @@ public sealed class DiscardedAwaitableAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Await each awaitable value or return it to an awaiting caller in place of a `_ =` discard, outside a call whose declaring type raises an event carrying the awaited result.",
-        Link("RASM3003"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -69,7 +69,7 @@ public sealed class TypeParameterTestAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Static virtual constraint members replace type-parameter tests (pattern, `is`, `as`, `typeof` equality outside external overrides) for concrete project types.",
-        Link("RASM3007"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -142,7 +142,7 @@ public sealed class UnvisitedRecursionAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Successors read from an indexer or function keyed by the current node form a graph that can cycle, so recursion over them tests a set of visited nodes or walks a graph traversal.",
-        Link("RASM3114"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -211,7 +211,7 @@ public sealed class EscapeCharacterAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "C# 13 and later write U+001B as `\\e` in character and string literals, in place of a `\\u001B`, `\\U0000001B`, or `\\x1B` escape, a cast of its code point to `char`, `Convert.ToChar`, or `char.ConvertFromUtf32`.",
-        Link("RASM3116"));
+        Link());
 
     private static readonly Regex Escape = new(@"\\(?:u(?<code>[0-9A-Fa-f]{4})|U(?<code>[0-9A-Fa-f]{8})|x(?<code>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
 
@@ -266,7 +266,7 @@ public sealed class TrailingCommaAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         Description,
-        Link("RASM3117"));
+        Link());
 
     private static readonly DiagnosticDescriptor Stray = new(
         "RASM3117",
@@ -276,7 +276,7 @@ public sealed class TrailingCommaAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         Description,
-        Link("RASM3117"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Missing, Stray];
 

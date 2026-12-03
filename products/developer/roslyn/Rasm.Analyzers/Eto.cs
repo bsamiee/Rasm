@@ -50,7 +50,7 @@ public sealed class CachedFontAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`SystemFonts` fonts reach no `Dispose`, `using`, `use`, `release`, acquire, or retaining call, directly or through bindings.",
-        Link("RASM2201"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Cached];
@@ -89,7 +89,7 @@ public sealed class ContainerDisposeAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Plain-dispose acquires and retaining calls of `Eto.Forms.Container` detach earlier-held or `StackLayout` children before `Dispose`.",
-        Link("RASM2202"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Framed];
@@ -255,7 +255,7 @@ public sealed class RetainedTransferAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`Products.Transfer` takes no `Eto.Widget` value a retaining call handed to an owner earlier on one path.",
-        Link("RASM2203"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Twice];
@@ -331,7 +331,7 @@ public sealed class NativeCallbackAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Nonempty native callbacks (Objective-C, `AddMethod`, `[UnmanagedFunctionPointer]`, `[Export]`, `[UnmanagedCallersOnly]`, `NSObject`) are one `Session` call or a constant return, Eto overrides read host members inside `Session`, and the type declaring the entry point starts Rhino before any `Session` exists.",
-        Link("RASM2204"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Escaped];
@@ -450,7 +450,7 @@ public sealed class PlatformHandlerAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`Eto.Platform.Add<T>` and `Find<T>` take as `T` a handler interface each platform implements in place of a delegate.",
-        Link("RASM2205"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Handler];
 

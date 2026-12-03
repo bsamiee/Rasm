@@ -22,7 +22,7 @@ public sealed class NamespaceOwnerAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Declare types under project namespaces, outside every namespace a referenced assembly declares.",
-        Link("RASM3005"));
+        Link());
 
     private static readonly DiagnosticDescriptor Clash = new(
         "RASM3006",
@@ -32,7 +32,7 @@ public sealed class NamespaceOwnerAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Name namespace-level types apart from public imported types and public types of project references, of equal arity.",
-        Link("RASM3006"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Borrowed, Clash];
 
@@ -110,7 +110,7 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Rename each project type, member, parameter, or local shadowing a package or statically imported name, then import its owner.",
-        Link("RASM3009"));
+        Link());
 
     private static readonly DiagnosticDescriptor Qualified = new(
         "RASM3010",
@@ -120,7 +120,7 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Import package namespaces and write simple names when no namespace type clashes with project declarations or file simple names.",
-        Link("RASM3010"));
+        Link());
 
     private static readonly DiagnosticDescriptor Renamed = new(
         "RASM3014",
@@ -130,7 +130,7 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Write types and delegates at each use: where two imported namespaces hold one simple name, import the namespace the file names simply and write the other type through its namespace; a namespace alias keeps the namespace's own name, and a tuple alias stays only where more than one use reads its shape.",
-        Link("RASM3014"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Shadowed, Qualified, Renamed];
 

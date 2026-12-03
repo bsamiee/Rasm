@@ -24,7 +24,7 @@ public sealed class DefaultValidationErrorAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Thinktecture `Validate` and `TryCreate` calls outside validation hooks and object factories reach no type raising default `ValidationError`.",
-        Link("RASM1102"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -73,7 +73,7 @@ public sealed class ValidationMessageAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`ValidationError.Message` reaches no `Error` factory or constructor.",
-        Link("RASM1103"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -107,7 +107,7 @@ public sealed class ThrowingFactoryAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Generated `Create` on validating value objects and smart enums takes no caller data outside static initializers, and `ValidateFactoryArguments` holds no `throw`, exception throw helper, throwing `Create`, `Get`, or `Parse`, or explicit conversion from a key.",
-        Link("RASM1104"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -173,7 +173,7 @@ public sealed class DataFreeSmartEnumAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`[SmartEnum]` items hold a key or data, and code in the assembly reads member-name keys (key, `Get`, `TryGet`, `Validate`, `Parse`) of a `[SmartEnum<string>]` no other assembly can read.",
-        Link("RASM1105"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -253,7 +253,7 @@ public sealed class HostPickingUnionAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`[Union]` types no other assembly can read, with every `Switch` or `Map` lambda one lifted or direct host call or construction over case data.",
-        Link("RASM1106"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -324,7 +324,7 @@ public sealed class OneSidedBoundAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Relational tests on a floating value hold for the infinity past their open side, a validated value takes a bound on each side or a finiteness test.",
-        Link("RASM1107"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 

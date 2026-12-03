@@ -25,7 +25,7 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Return callback values in the call's result instead of assigning captured locals or mutating captured collections and reading them afterward outside the callback that wrote them.",
-        Link("RASM3104"));
+        Link());
 
     private static readonly ImmutableArray<string> Atoms = ["Atom", "AtomHashMap", "AtomSeq", "AtomQue", "Ref", "VersionHashMap"];
 

@@ -22,7 +22,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Switches over Thinktecture unions or smart enums with an arm naming a case hold no catch-all arm.",
-        Link("RASM1101"));
+        Link());
 
     private static readonly DiagnosticDescriptor Covered = new(
         "RASM3002",
@@ -32,7 +32,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Switch expressions over non-`[Flags]` enums with arms naming every member hold no catch-all arm.",
-        Link("RASM3002"));
+        Link());
 
     private static readonly DiagnosticDescriptor Fallback = new(
         "RASM3004",
@@ -42,7 +42,7 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Switch expressions over non-`[Flags]` enums name every member in arms joined by `or` with no catch-all arm, and `==` or `is` chains over one enum value end in no fallback branch once two tests or all members but one are named.",
-        Link("RASM3004"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Closed, Covered, Fallback];
 

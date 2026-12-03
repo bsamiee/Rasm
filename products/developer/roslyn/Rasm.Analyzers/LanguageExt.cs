@@ -24,7 +24,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Implicit conversions replace `Fin` or `Validation` factory calls, case constructions, and arm casts when overloads and arm types hold.",
-        Link("RASM1001"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -167,7 +167,7 @@ public sealed class ErrorTypeTestAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`.",
-        Link("RASM1003"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -238,7 +238,7 @@ public sealed class ValidationRoundTripAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Compose `Fin` operands as `Fin` over a parameterless `Validation` round trip, direct or through `Apply` or `Traverse`.",
-        Link("RASM1004"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -296,7 +296,7 @@ public sealed class SeqSpreadAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`Seq` fold accumulators and loop locals append through `Add` in place of `[.. <seq>, <item>]`.",
-        Link("RASM1005"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -334,7 +334,7 @@ public sealed class RedundantNarrowingAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Delete parameterless narrowing calls on a `K<F, A>` conversion returning the converted value's type.",
-        Link("RASM1007"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -366,7 +366,7 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Call a member taking the non-identity handler alone with `Match` result type over `Match` with an identity handler.",
-        Link("RASM1008"));
+        Link());
 
     private static readonly DiagnosticDescriptor Nullable = new(
         "RASM1009",
@@ -376,7 +376,7 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`Option` converts to a nullable through `ValueUnsafe` for a reference element and `ToNullable` for a value element. `Match`, `Case` casts, and `IsSome` or `IsNone` conditionals restate the conversion, and `ValueUnsafe` on a value element returns `default` for `None`.",
-        Link("RASM1009"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Passed, Nullable];
 
@@ -488,7 +488,7 @@ public sealed class RecordLensAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`Lens<A, B>.New` getters and `with` setters over one positional record property path become `with` at the edit.",
-        Link("RASM1010"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -552,7 +552,7 @@ public sealed class LiftedContinuationAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`IO` `Bind` and `SelectMany` continuations return no `IO.lift` thunk or `IO.pure` value as their whole result, a body with no call or side effect becomes `Map` under `Bind` and `let` in a later `from` clause, a body returning its parameter leaves the `Bind` receiver, a `Fin` or `Either` thunk lifts its value.",
-        Link("RASM1011"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -637,7 +637,7 @@ public sealed class MapFlattenAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "LanguageExt `Map` over a one-parameter function followed by `Flatten` restates `Bind`, a lambda return type over untyped parameters binds the continuation once against the `Bind` overloads.",
-        Link("RASM1012"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -670,7 +670,7 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`IO` failure cases bypass the predicate passed to `Catch`, the catch operator applies the predicate before invoking recovery.",
-        Link("RASM1013"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -738,7 +738,7 @@ public sealed class HandPairedExclusionAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`SemaphoreSlim` and `ConcurrentExclusiveSchedulerPair` leave each wait and release to the caller, a LanguageExt `Conduit` under `Fork` serializes the work and an `AsyncSemaphore` scope releases on every path.",
-        Link("RASM1014"));
+        Link());
 
     private static readonly ImmutableArray<string> Pairs = ["System.Threading.SemaphoreSlim", "System.Threading.Tasks.ConcurrentExclusiveSchedulerPair"];
 

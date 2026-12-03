@@ -22,7 +22,7 @@ public sealed class UncheckedCountAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "RhinoCommon delete, remove, set, and attach counts over a collection reach `==` or `!=`.",
-        Link("RASM2002"));
+        Link());
 
     private static readonly ImmutableArray<(string Owner, string Member)> Counts = [
         ("Rhino.DocObjects.Tables.ObjectTable", "Delete"),
@@ -71,7 +71,7 @@ public sealed class OffUiThreadAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Lambdas passed to `Task`, `TaskFactory`, `Parallel`, `ThreadPool`, or `Thread` read no `RhinoDoc` expression.",
-        Link("RASM2003"));
+        Link());
 
     private static readonly ImmutableArray<string> Schedulers = [
         "System.Threading.Tasks.Parallel", "System.Threading.ThreadPool", "System.Threading.Thread", "System.Threading.Tasks.TaskFactory", "System.Threading.Tasks.TaskFactory`1", "System.Threading.Tasks.Task",
@@ -114,7 +114,7 @@ public sealed class ActiveDocumentAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Read an in-scope `RhinoDoc` parameter, local, field, or property over `RhinoDoc.ActiveDoc` outside `==` or `!=` comparisons.",
-        Link("RASM2004"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -160,7 +160,7 @@ public sealed class ScriptRunnerAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`Command` subclasses calling `RhinoApp.RunScript` declare `Style.ScriptRunner` in `[CommandStyle]`.",
-        Link("RASM2005"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -196,7 +196,7 @@ public sealed class UiMarshalAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Libraries and plug-ins compose UI-thread calls into one `OnUiThread()` `IO` over `RhinoApp.InvokeOnUiThread` and `InvokeAndWait`, delegate-taking Eto `Application`, main `DispatchQueue`, or `NSObject` main-thread calls outside `Session`, and the type declaring the entry point owns the process main thread.",
-        Link("RASM2006"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -246,7 +246,7 @@ public sealed class DisplayModeOverrideAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`ObjectAttributes.SetDisplayModeOverride` results go to a discard or an expression statement.",
-        Link("RASM2007"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -275,7 +275,7 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`NamedViewTable.RestoreWithAspectRatio` and `Environment.GetCommandLineArgs` run in an `IsMacOS()` conditional's false branch, after `!IsMacOS() &&`, or after `IsMacOS() ||`.",
-        Link("RASM2008"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -324,7 +324,7 @@ public sealed class GrayscaleCaptureAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`ZBufferCapture.GrayscaleDib` results enter as first argument of `Optional` or a null-checking acquire.",
-        Link("RASM2009"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -359,7 +359,7 @@ public sealed class PageControlAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`ObjectPropertiesPage.PageControl` getters create no Eto control, call no acquire or `Rasm.Rhino.UI` `Open` or `Realize`, directly or through type members.",
-        Link("RASM2010"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -448,7 +448,7 @@ public sealed class PropertyWriteAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`RhinoView.Floating` takes no `false` assignment.",
-        Link("RASM2011"));
+        Link());
 
     private static readonly DiagnosticDescriptor Toggled = new(
         "RASM2104",
@@ -458,7 +458,7 @@ public sealed class PropertyWriteAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`DisplayConduit.Enabled` writes run inside `Conduits`.",
-        Link("RASM2104"));
+        Link());
 
     private static readonly DiagnosticDescriptor Rendering = new(
         "RASM2105",
@@ -468,7 +468,7 @@ public sealed class PropertyWriteAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`RhinoDoc.RenderSettings` assignments run inside `RenderSettingsSources`.",
-        Link("RASM2105"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Docked, Toggled, Rendering];
 
@@ -500,7 +500,7 @@ public sealed class OwnedDisplayModeAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`DisplayModeDescription.GetDisplayMode`, `FindByName`, and `RhinoViewport.DisplayMode` copies reach `Dispose`, `using`, `use`, `release`, acquire, or retaining call.",
-        Link("RASM2012"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -533,7 +533,7 @@ public sealed class DefaultedSettingAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Read `PersistentSettings` keys through `TryGet<Kind>` over `Get<Kind>` overloads taking a default value.",
-        Link("RASM2101"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -579,7 +579,7 @@ public sealed class RedrawOwnerAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`ViewTable.Redraw`, `ViewTable.EnableRedraw`, and `RhinoView.Redraw` calls and `ViewTable.RedrawEnabled` writes run inside `Commits`.",
-        Link("RASM2102"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -613,7 +613,7 @@ public sealed class NarrowedDuplicateAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`GeometryBase.Duplicate` and `DuplicateShallow` results reach no narrowing cast, type test, or switch.",
-        Link("RASM2103"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -672,7 +672,7 @@ public sealed class TextRoundTripAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "RhinoCommon JSON, encoded-string, Base64, and Draco string conversions rebuild native objects per decode, one held object serves every host call.",
-        Link("RASM2014"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 

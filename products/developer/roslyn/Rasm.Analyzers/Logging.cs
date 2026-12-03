@@ -22,7 +22,7 @@ public sealed class HandWrittenLogAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`ILogger.Log` and `ILogger.BeginScope` calls run only in generated code and types implementing `ILogger`, and `LoggerMessage.Define` delegates give way to `[LoggerMessage]` members.",
-        Link("RASM1202"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
@@ -60,7 +60,7 @@ public sealed class DoubleReportAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`IfFail`, `Catch`, and `|` fallbacks report through `ILogger`, `[LoggerMessage]`, or a member handing an exception to an event its type raises, on receiver or handler side alone.",
-        Link("RASM1203"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -132,7 +132,7 @@ public sealed class StaticSinkAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`Debug`, `Trace`, `TraceSource`, and `Debugger.Log` write to process-wide sinks no caller configures, an `ILogger` from the composition root carries the output.",
-        Link("RASM1204"));
+        Link());
 
     private static readonly DiagnosticDescriptor Console = new(
         "RASM1206",
@@ -142,7 +142,7 @@ public sealed class StaticSinkAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "A compilation with no entry point writes no `Console` output, the application composes a console sink behind the `ILogger` it hands down.",
-        Link("RASM1206"));
+        Link());
 
     private static readonly ImmutableArray<string> Sinks = ["System.Diagnostics.Debug", "System.Diagnostics.Trace", "System.Diagnostics.TraceSource"];
 
@@ -182,7 +182,7 @@ public sealed class LoggerCategoryAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Logger categories derive from the type that logs through `ILoggerFactory` `CreateLogger<T>()` or `CreateLogger(Type)`, a string category drifts from the type it names.",
-        Link("RASM1205"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 

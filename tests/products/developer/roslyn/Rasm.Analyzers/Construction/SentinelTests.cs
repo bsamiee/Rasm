@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
@@ -7,6 +8,10 @@ namespace Rasm.Analyzers.Tests.Construction;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, EmptyCodeFixProvider> {
+
+    // --- [EXPECTED]
+
+    private static readonly DiagnosticResult Reported = new("RASM3102", DiagnosticSeverity.Error);
 
     // --- [RECORDS]
 
@@ -59,13 +64,13 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
             RASM3102.sentinels = RhinoCommon:Unset
             """), }, },
         ExpectedDiagnostics = {
-            Diagnostic().WithLocation(0).WithArguments("Entry", "Guid.Empty"),
-            Diagnostic().WithLocation(1).WithArguments("Entry", "default"),
-            Diagnostic().WithLocation(2).WithArguments("Entry", "Guid.Empty"),
-            Diagnostic().WithLocation(3).WithArguments("Entry", "Guid.Empty"),
-            Diagnostic().WithLocation(4).WithArguments("NumericEntry", "RhinoMath.UnsetValue"),
-            Diagnostic().WithLocation(5).WithArguments("NumericEntry", "Point3d.Unset"),
-            Diagnostic().WithLocation(6).WithArguments("Entry", "Guid.Empty"),
+            Reported.WithLocation(0).WithArguments("Entry", "Guid.Empty"),
+            Reported.WithLocation(1).WithArguments("Entry", "default"),
+            Reported.WithLocation(2).WithArguments("Entry", "Guid.Empty"),
+            Reported.WithLocation(3).WithArguments("Entry", "Guid.Empty"),
+            Reported.WithLocation(4).WithArguments("NumericEntry", "RhinoMath.UnsetValue"),
+            Reported.WithLocation(5).WithArguments("NumericEntry", "Point3d.Unset"),
+            Reported.WithLocation(6).WithArguments("Entry", "Guid.Empty"),
         },
     }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -96,7 +101,7 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
             }
             """),
         }, },
-        ExpectedDiagnostics = { Diagnostic().WithLocation(0).WithArguments("Entry", "\"\"") },
+        ExpectedDiagnostics = { Reported.WithLocation(0).WithArguments("Entry", "\"\"") },
     }.RunAsync(TestContext.Current.CancellationToken);
 
     // --- [FALLBACKS]
@@ -120,9 +125,9 @@ public sealed class SentinelTests : CSharpCodeFixVerifier<SentinelAnalyzer, Empt
             private static string Lookup(string key, string defaultValue) => key.Length > 0 ? key : defaultValue;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("text ?? \"\"", "\"\""),
-        Diagnostic().WithLocation(1).WithArguments("""text.IfNone("")""", "\"\""),
-        Diagnostic().WithLocation(2).WithArguments("""text.Match(None: () => "", Some: value => value.Trim())""", "() => \"\""),
-        Diagnostic().WithLocation(3).WithArguments("Lookup", "\"\""),
-        Diagnostic().WithLocation(4).WithArguments("Log", "\"\""));
+        Reported.WithLocation(0).WithArguments("text ?? \"\"", "\"\""),
+        Reported.WithLocation(1).WithArguments("""text.IfNone("")""", "\"\""),
+        Reported.WithLocation(2).WithArguments("""text.Match(None: () => "", Some: value => value.Trim())""", "() => \"\""),
+        Reported.WithLocation(3).WithArguments("Lookup", "\"\""),
+        Reported.WithLocation(4).WithArguments("Log", "\"\""));
 }

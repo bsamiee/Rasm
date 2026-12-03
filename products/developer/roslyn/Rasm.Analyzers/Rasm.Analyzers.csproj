@@ -12,6 +12,7 @@
 
     <PropertyGroup Label="Package Files">
         <IncludeBuildOutput>false</IncludeBuildOutput>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackAnalyzers</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
@@ -30,12 +31,16 @@
         <Using Include="Rasm.Analyzers.Semantics" Static="true" />
     </ItemGroup>
 
+    <ItemGroup Label="Package Files">
+        <None Include="README.md" Pack="true" PackagePath="/" />
+    </ItemGroup>
+
     <ItemGroup Label="Release Tracking">
         <AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" />
     </ItemGroup>
 
     <ItemGroup Label="Help Links">
-        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)/blob/main/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(MSBuildProjectDirectory)/AnalyzerReleases.Unshipped.md').Replace('\', '/'))" />
+        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)/blob/$(PackageId)@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(MSBuildProjectDirectory)/').Replace('\', '/'))" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

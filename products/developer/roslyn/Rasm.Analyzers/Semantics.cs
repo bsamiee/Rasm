@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
@@ -82,7 +83,7 @@ internal static class Semantics {
 
     private static readonly string Help = typeof(Semantics).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static held => held.Key is nameof(Help)).Value;
 
-    internal static string Link(string id) => $"{Help}#{id}";
+    internal static string Link([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) => $"{Help}{Path.GetFileName(file)}#L{line.ToString(CultureInfo.InvariantCulture)}";
 
     internal static ImmutableArray<string> Option(AnalyzerOptions options, string key) =>
         options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(key, out string? value) ? [.. value.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static held => held.Trim())] : [];

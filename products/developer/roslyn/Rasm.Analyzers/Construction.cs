@@ -25,7 +25,7 @@ public sealed class TypeNameTextAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Records and errors hold a `Type` or value in place of a CLR type name, rendered where a person reads it, and a type converting implicitly from `string` holds text by design.",
-        Link("RASM3101"),
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -121,18 +121,34 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
+    private const string Title = "Sentinel stands for absence, state absence in the type";
+
+    private const string Message = "`{1}` stands for absence in `{0}`, state absence through `Option`, a nullable, or a case holding only the facts its path supplies";
+
+    private const string Description = "Absence is `Option`, a nullable, or a case holding only the facts its path supplies. Record members receive no sentinel (`RASM3102.sentinels` naming an assembly's sentinel member prefix as `<assembly>:<prefix>`), and no coalesce, `IfNone`, `None` arm, fallback argument, or string parameter default yields an empty string for absence, outside a method whose whole body converts its one `Option` parameter for a host.";
+
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM3102",
-        "Sentinel stands for absence, state absence in the type",
-        "`{1}` stands for absence in `{0}`, state absence through `Option`, a nullable, or a case holding only the facts its path supplies",
+        Title,
+        Message,
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Absence is `Option`, a nullable, or a case holding only the facts its path supplies. Record members receive no sentinel (`RASM3102.sentinels` naming an assembly's sentinel member prefix as `<assembly>:<prefix>`), and no coalesce, `IfNone`, `None` arm, fallback argument, or string parameter default yields an empty string for absence, outside a method whose whole body converts its one `Option` parameter for a host.",
-        Link("RASM3102"),
+        Description,
+        Link());
+
+    private static readonly DiagnosticDescriptor Ended = new(
+        "RASM3102",
+        Title,
+        Message,
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        Description,
+        Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule, Ended];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -257,7 +273,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
                                                           .OfType<ISimpleAssignmentOperation>().Where(static assignment => assignment.Target is IMemberReferenceOperation)
                                                           .Select(static assignment => (assignment.Value, Member: (ISymbol?)((IMemberReferenceOperation)assignment.Target).Member)))
                                                   from absent in values.Select(value => Absent(value.Value, value.Member, models, end.CancellationToken)).OfType<IOperation>().Take(1)
-                                                  select Diagnostic.Create(Rule, site.Syntax.GetLocation(), site.Type!.Name, absent.Syntax))
+                                                  select Diagnostic.Create(Ended, site.Syntax.GetLocation(), site.Type!.Name, absent.Syntax))
                     end.ReportDiagnostic(diagnostic);
             });
         });
@@ -277,7 +293,7 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "A member annotated to return null states that its result can be absent. `!` on that result hides the absence and fails later with a null dereference; `Optional(...)` names the outcome. A result an override or interface implementation passes to a host signature that cannot carry null is exempt.",
-        Link("RASM3105"));
+        Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
 
