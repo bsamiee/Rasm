@@ -6,7 +6,6 @@ import { executors, PLATFORM, type Verbs } from '@rasm/nx/inference';
 import { Cause, Effect, FileSystem, Schema } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import collection from '#/executors.json' with { type: 'json' };
-import generated from '#/generators.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,7 +24,6 @@ interface Part {
 
 const PLUGIN = plugin.name;
 const EXECUTORS = executors(PLUGIN, collection.executors);
-const GENERATORS = executors(PLUGIN, generated.generators);
 const CORE = `${PLUGIN}-${platform}-${arch}`;
 const BUILDER = 'mise deps install nx-apple';
 const INPUTS: NonNullable<TargetConfiguration['inputs']> = [{ runtime: 'swift -print-target-info | plutil -extract compilerVersion raw - && xcrun --show-sdk-build-version' }, PLATFORM, { externalDependencies: [] }];
@@ -46,4 +44,4 @@ const templated = (at: string) => (isContainedRelativePath(at) ? [join('{workspa
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ATTACH, analyzer, BUILDER, CORE, EXECUTORS, GENERATORS, INPUTS, Options, type Part, PLUGIN, templated };
+export { ATTACH, analyzer, BUILDER, CORE, EXECUTORS, INPUTS, Options, type Part, PLUGIN, templated };

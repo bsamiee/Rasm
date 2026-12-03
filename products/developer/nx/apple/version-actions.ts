@@ -18,23 +18,22 @@ const piped = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => spaw
 
 const versioned = (text: string, marketing: readonly string[]) => Effect.flatMap(analyzer, (core) => piped([core, 'version', ...marketing], text)).pipe(Effect.flatMap(Schema.decodeEffect(Versioned)));
 
-const stated = Effect.fnUntraced(
-    function* (text: string, at: string) {
-        return extname(at) === '.plist' ? (yield* piped(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text)).trim() : yield* Effect.mapError(Effect.fromNullishOr((yield* versioned(text, [])).version), (cause) => new Cause.UnknownError(cause, 'it states no MARKETING_VERSION'));
-    },
-    (effect, _, at) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${at}`)),
-);
-
-const restated = Effect.fnUntraced(
-    function* (text: string, version: string, at: string) {
-        return extname(at) === '.plist' ? yield* piped(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text) : (yield* versioned(text, ['--marketing-version', version])).project;
-    },
-    (effect, _, __, at) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot update ${at}`)),
-);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class AppleVersionActions extends versionActions({ read: stated, write: restated }) {}
+class AppleVersionActions extends versionActions({
+    read: Effect.fnUntraced(
+        function* (text: string, at: string) {
+            return extname(at) === '.plist' ? (yield* piped(['plutil', '-extract', SHORT_VERSION, 'raw', '-o', '-', '-'], text)).trim() : yield* Effect.mapError(Effect.fromNullishOr((yield* versioned(text, [])).version), (cause) => new Cause.UnknownError(cause, 'it states no MARKETING_VERSION'));
+        },
+        (effect, _, at) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot read the version of ${at}`)),
+    ),
+    write: Effect.fnUntraced(
+        function* (text: string, version: string, at: string) {
+            return extname(at) === '.plist' ? yield* piped(['plutil', '-replace', SHORT_VERSION, '-string', version, '-o', '-', '-'], text) : (yield* versioned(text, ['--marketing-version', version])).project;
+        },
+        (effect, _, __, at) => Effect.mapError(effect, (cause) => new Cause.UnknownError(cause, `Cannot update ${at}`)),
+    ),
+}) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

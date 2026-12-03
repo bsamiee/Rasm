@@ -2,10 +2,11 @@ import { machine } from 'node:os';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import { EXECUTORS as SHARED, type Verbs } from '@rasm/nx/inference';
-import { Array, Glob, Option, Predicate, Record, Schema, Struct } from 'effect';
-import { pruneExclusions, RESOLVED } from '#/swift-package';
-import { ATTACH, EXECUTORS, GENERATORS, INPUTS, type Options, type Part, PLUGIN, templated } from '#/targets';
+import { EXECUTORS as SHARED, executors, type Verbs } from '@rasm/nx/inference';
+import { Array, Glob, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import generated from '#/generators.json' with { type: 'json' };
+import { pruneExclusions } from '#/swift-package';
+import { ATTACH, EXECUTORS, INPUTS, type Options, type Part, PLUGIN, templated } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,7 +36,7 @@ class Analyzed extends Schema.Struct({ containers: Schema.Array(Container), fail
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const xcodeParts = (options: Options, file: string, container: Analyzed['containers'][number], name: string, inputs: readonly string[], built: string, located: Option.Option<string>, packaged: (at: string) => Option.Option<string>, data: string): Part => {
+const xcodePart = (options: Options, file: string, container: Analyzed['containers'][number], name: string, inputs: readonly string[], built: string, located: Option.Option<string>, packaged: (at: string) => Option.Option<string>, data: string): Part => {
     const workspace = extname(built) === '.xcworkspace';
     const lock = join(built, workspace ? 'xcshareddata/swiftpm/Package.resolved' : 'project.xcworkspace/xcshareddata/swiftpm/Package.resolved');
     const flags = [workspace ? '-workspace' : '-project', built, '-skipMacroValidation', '-skipPackagePluginValidation'];
@@ -47,7 +48,7 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
     const listing = extname(container.path) === '.xcworkspace';
     const root = listing ? container.path : dirname(container.path);
     const locals = Array.dedupe(Array.getSomes(container.projects.map(packaged)));
-    const seed = Array.findFirst(container.projects, (at) => Option.as(packaged(at), join(at, RESOLVED)));
+    const seed = Array.findFirst(container.projects, (at) => Option.as(packaged(at), join(at, 'Package.resolved')));
     const archives = schemes.flatMap(({ name: scheme, archive, launch }) => Array.fromNullishOr(archive).map((held) => ({ scheme, launch, ...held })));
     const archived = Array.cartesianWith(Array.fromNullishOr(options.outputPath), archives, (at, { scheme, configuration, feed }) => {
         const folder = join(at, scheme);
@@ -65,7 +66,7 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
         ({ plan }) => plan.join('').toLowerCase(),
     );
     const ran = (rows: typeof primary) => rows.map(({ scheme, plan }) => invoke('test', scheme, [...destination, ...plan.flatMap((named) => ['-testPlan', named])]));
-    const bundled = (rows: typeof primary) => Option.map(Option.fromUndefinedOr(options.outputPath), (at) => (configuration: readonly string[]) => rows.map(({ scheme, plan }) => join(at, `${[scheme, ...plan, ...configuration].join('-')}.xcresult`)));
+    const bundled = (rows: typeof primary, ...configuration: readonly string[]) => UndefinedOr.map(options.outputPath, (at) => ({ results: rows.map(({ scheme, plan }) => join(at, `${[scheme, ...plan, ...configuration].join('-')}.xcresult`)) }));
     const runs = ran(primary);
     const builds = schemes.map((scheme) => invoke('build', scheme.name, destination));
     const installs = archives.map(({ scheme, configuration }) => invoke('archive', scheme, [...generic, '-configuration', configuration]));
@@ -75,16 +76,16 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
     );
     const launches = Array.dedupe(schemes.flatMap(({ launch }) => Array.fromNullishOr(launch)));
     const configured = container.configurations.map((configuration) => [configuration, ['-configuration', configuration]] as const);
-    const modes = (performed: typeof builds, results: ReturnType<typeof bundled>, variants: readonly (readonly [string, readonly string[]])[], idle: readonly string[] = []): Partial<TargetConfiguration> => ({
+    const modes = (performed: typeof builds, variants: readonly (readonly [string, readonly string[]])[], results: (variant: string) => ReturnType<typeof bundled> = () => undefined, idle: readonly string[] = []): Partial<TargetConfiguration> => ({
         configurations: {
-            ...Record.fromIterableWith(variants, ([variant, added]) => [variant.toLowerCase(), { runs: performed.map((run) => [...run, ...added]), ...Option.getOrUndefined(Option.map(results, (named) => ({ results: named([variant]) }))) }]),
+            ...Record.fromIterableWith(variants, ([variant, added]) => [variant.toLowerCase(), { runs: performed.map((run) => [...run, ...added]), ...results(variant) }]),
             ...Record.fromIterableWith(idle, (configuration) => [configuration, { runs: [], results: [] }]),
         },
         ...(Predicate.isTupleOf(launches, 1) && { defaultConfiguration: launches[0].toLowerCase() }),
     });
     const purged = Option.filter(located, () => built === container.path);
-    const synced = schemes.some(({ containers }) => containers.every((at) => Option.isSome(packaged(at)))) && { syncGenerators: [GENERATORS['package-schemes']] };
-    const work: Verbs = {
+    const synced = schemes.some(({ containers }) => containers.every((at) => Option.isSome(packaged(at)))) && { syncGenerators: [executors(PLUGIN, generated.generators)['package-schemes']] };
+    const tools: Verbs = {
         ...(schemes.length > 0 && {
             build: {
                 xcodebuild: {
@@ -95,7 +96,7 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
                     ...(!listing && { dependsOn: ['^build--*'] }),
                     inputs: read,
                     options: { runs: builds },
-                    ...modes(builds, Option.none(), configured),
+                    ...modes(builds, configured),
                     metadata: {
                         description: 'Builds each shared scheme with xcodebuild build for the architecture of this Mac, as app builds do, so a package scheme reuses the modules app builds compiled, pack--ditto archiving the schemes with installed products',
                         help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
@@ -118,6 +119,22 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
                     metadata: {
                         description: `Removes the checkouts and state of ${name}'s upgrade package folder, keeping its git mirrors, links ${name}'s Package.resolved to the one of the local package it names, which upgrade--swift-package of that package moves, or removes it where ${name} names none, then resolves its package references with xcodebuild -resolvePackageDependencies, which keeps each pin their requirements allow and so resolves the versions the local package resolved, else the newest releases their requirements allow`,
                         help: { command: 'xcodebuild -resolvePackageDependencies -help', example: { options: { dryRun: true } } },
+                    },
+                },
+            },
+            clean: {
+                xcodebuild: {
+                    parallelism: false,
+                    options: { commands: schemes.map(({ name: scheme }) => invoke('clean', scheme, [])), cwd: '.' },
+                    configurations: {
+                        cache: {
+                            commands: Option.toArray(Option.map(purged, (scheme) => ['sh', '-c', 'set -eo pipefail; root=$("$@" | jq -er ".[0].buildSettings.BUILD_ROOT"); rm -rf "$(dirname "$(dirname "$root")")"', 'sh', ...invoke('-showBuildSettings', scheme, [...generic, '-json'])])),
+                            patterns: [Glob.escape(cloned)],
+                        },
+                    },
+                    metadata: {
+                        description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints for the first scheme building an Xcode project through the workspace, as it prints no settings for a scheme building Swift packages alone, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
+                        help: { command: 'xcodebuild clean -help', example: { args: ['-quiet'] } },
                     },
                 },
             },
@@ -148,9 +165,9 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
                     ...synced,
                     dependsOn: ['build--xcodebuild'],
                     inputs: read,
-                    options: { runs, ...Option.getOrUndefined(Option.map(bundled(primary), (named) => ({ results: named([]) }))) },
-                    ...Option.getOrUndefined(Option.as(bundled(primary), { outputs: primary.map((_, index) => `{options.results.${index}}`) })),
-                    ...modes(runs, bundled(primary), [...configured, ...Record.toEntries(SANITIZERS)], Record.keys(planned)),
+                    options: { runs, ...bundled(primary) },
+                    ...(options.outputPath !== undefined && { outputs: primary.map((_, index) => `{options.results.${index}}`) }),
+                    ...modes(runs, [...configured, ...Record.toEntries(SANITIZERS)], (variant) => bundled(primary, variant), Record.keys(planned)),
                     metadata: {
                         description: `Tests the default test plan of each shared scheme with xcodebuild, or the scheme's own testables where it references no plan, each run first removing the result bundle an earlier run or cache restore left at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, then writing its own there, ${Record.collect(SANITIZERS, (variant, added) => `under configuration ${variant} adding ${added.join(' ')}`).join(', ')}, and runs nothing under the configuration of another plan's name, which test--xcodebuild-plans runs`,
                         help: { command: 'xcodebuild test -help', example: { args: ['-parallel-testing-enabled', 'YES'] } },
@@ -164,8 +181,8 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
                         dependsOn: ['build--xcodebuild'],
                         inputs: read,
                         options: { runs: [] },
-                        ...Option.getOrUndefined(Option.as(Option.fromUndefinedOr(options.outputPath), { outputs: Array.makeBy(Math.max(...Record.values(planned).map((rows) => rows.length)), (index) => `{options.results.${index}}`) })),
-                        configurations: Record.map(planned, (rows) => ({ runs: ran(rows), ...Option.getOrUndefined(Option.map(bundled(rows), (named) => ({ results: named([]) }))) })),
+                        ...(options.outputPath !== undefined && { outputs: Array.makeBy(Math.max(...Record.values(planned).map((rows) => rows.length)), (index) => `{options.results.${index}}`) }),
+                        configurations: Record.map(planned, (rows) => ({ runs: ran(rows), ...bundled(rows) })),
                         metadata: {
                             description:
                                 "Tests each test plan a shared scheme references beside its default one with xcodebuild -testPlan, under the configuration of the plan's name in lowercase and never cached, as performance plans measure this Mac alone, writing <outputPath>/<scheme>-<plan>.xcresult, and runs nothing with no configuration",
@@ -194,27 +211,6 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
         }),
         ...(released && { attach: { gh: ATTACH } }),
     };
-    const tools: Verbs = {
-        ...work,
-        ...(schemes.length > 0 && {
-            clean: {
-                xcodebuild: {
-                    parallelism: false,
-                    options: { commands: schemes.map(({ name: scheme }) => invoke('clean', scheme, [])), cwd: '.' },
-                    configurations: {
-                        cache: {
-                            commands: Option.toArray(Option.map(purged, (scheme) => ['sh', '-c', 'set -eo pipefail; root=$("$@" | jq -er ".[0].buildSettings.BUILD_ROOT"); rm -rf "$(dirname "$(dirname "$root")")"', 'sh', ...invoke('-showBuildSettings', scheme, [...generic, '-json'])])),
-                            patterns: [Glob.escape(cloned)],
-                        },
-                    },
-                    metadata: {
-                        description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints for the first scheme building an Xcode project through the workspace, as it prints no settings for a scheme building Swift packages alone, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
-                        help: { command: 'xcodebuild clean -help', example: { args: ['-quiet'] } },
-                    },
-                },
-            },
-        }),
-    };
     return {
         root,
         name,
@@ -240,4 +236,4 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Analyzed, xcodeParts };
+export { Analyzed, xcodePart };

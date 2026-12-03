@@ -2,7 +2,6 @@ import { join, relative } from 'node:path';
 import { DependencyType, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
 import type { Verbs } from '@rasm/nx/inference';
-import { spawned } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Graph, Option, Predicate, Schema, SemVer, Struct } from 'effect';
 import { ATTACH, EXECUTORS, INPUTS, type Options, type Part, PLUGIN } from '#/targets';
 
@@ -22,15 +21,10 @@ interface Package {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'Package.swift';
-const PACKAGED = 'package.json';
-const INFO = 'Info.plist';
-const ENTITLEMENTS = '.entitlements';
-const RESOLVED = 'Package.resolved';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Listed = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const Tests = Schema.Literal('test');
 class Described extends Schema.Struct({
     name: Schema.String,
     targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, path: Schema.String, target_dependencies: Listed, product_dependencies: Listed, resources: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })),
@@ -49,17 +43,9 @@ class Declared extends Schema.Struct({
         }),
     ),
     targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, exclude: Listed, dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })) })),
-}).pipe(Schema.fromJsonString, Schema.Opaque<Declared>()) {
-    static readonly read = (workspaceRoot: string, root: string) => Effect.flatMap(swift(workspaceRoot, root)('package', 'dump-package'), Schema.decodeEffect(Declared));
-}
-const Shipped = Schema.fromJsonString(Schema.Struct({ files: Listed }));
+}).pipe(Schema.fromJsonString, Schema.Opaque<Declared>()) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const swift =
-    (workspaceRoot: string, root: string) =>
-    (command: string, ...argv: readonly string[]) =>
-        spawned(['swift', command, '--package-path', root, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot });
 
 const locals = ({ dependencies }: Declared, described: ReadonlyMap<string, Package>) =>
     dependencies.flatMap(({ fileSystem }) => fileSystem?.flatMap(({ identity, path, nameForTargetDependencyResolutionOnly }) => Array.fromNullishOr(described.get(path)).map((held) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), held }))) ?? []);
@@ -69,26 +55,15 @@ const productsOf = ({ targets }: Declared, linked: ReturnType<typeof locals>) =>
         linked.flatMap(({ key, held }) => held.manifest.products.map((product) => ({ key, held, product }))),
         ({ product }) => product.name,
     );
-    const qualified = new Map(
-        targets.map(
-            ({ name, dependencies }) =>
-                [
-                    name,
-                    Map.groupBy(
-                        dependencies.flatMap(({ product }) => Array.fromNullishOr(product)),
-                        ([product]) => product,
-                    ),
-                ] as const,
-        ),
-    );
+    const stated = new Map(targets.map(({ name, dependencies }) => [name, dependencies.flatMap(({ product }) => Array.fromNullishOr(product))] as const));
     return ({ name, product_dependencies }: Described['targets'][number]) =>
         product_dependencies.flatMap((product) => {
-            const choices = qualified.get(name)?.get(product) ?? [];
+            const choices = (stated.get(name) ?? []).filter(([choice]) => choice === product);
             return (named.get(product) ?? []).filter(({ key }) => choices.length === 0 || choices.some(([, owner]) => owner === null || owner.toLowerCase() === key));
         });
 };
 
-const modules = ({ name: named, targets }: Described) => targets.filter(({ name, type }) => !Schema.is(Tests)(type) && name !== named);
+const modules = ({ name: named, targets }: Described) => targets.filter(({ name, type }) => type !== 'test' && name !== named);
 
 const sources = ({ root, manifest, declared }: Package, described: ReadonlyMap<string, Package>, products: Option.Option<readonly string[]>): readonly string[] => {
     const indexed = new Map(manifest.targets.map(({ name }, index) => [name, index] as const));
@@ -119,8 +94,8 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
     const { file, root, plists, entitled, manifest, declared, bins, shipped } = local;
     const { name: compiled, root: home } = owners.get(local) ?? { name: manifest.name, root };
     const whole = Array.isReadonlyArrayNonEmpty(manifest.products) && manifest.products.every(({ type }) => 'executable' in type) && manifest.targets.every(({ resources }) => resources.length === 0);
-    const suites = manifest.targets.filter(({ type }) => Schema.is(Tests)(type));
-    const inputs = pruneExclusions([...sources(local, described, Option.none()), join('{workspaceRoot}', root, RESOLVED), ...INPUTS]);
+    const suites = manifest.targets.filter(({ type }) => type === 'test');
+    const inputs = pruneExclusions([...sources(local, described, Option.none()), join('{workspaceRoot}', root, 'Package.resolved'), ...INPUTS]);
     const pinned = ['--package-path', root, '--force-resolved-versions', '--disable-index-store'];
     const build = ['swift', 'build', ...pinned];
     const release = [...build, '--configuration', 'release'];
@@ -246,4 +221,4 @@ const packageEdges = (local: Package, described: ReadonlyMap<string, Package>, o
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, pruneExclusions, RESOLVED, Shipped, sources, swift, Tests };
+export { Declared, Described, MANIFEST, type Package, packageEdges, packageParts, pruneExclusions, sources };
