@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createNodes } from '@rasm/nx-playwright';
-import { execute } from '@rasm/nx/executors/clean';
-import { environment, it as nx } from '@rasm/testing/nx';
+import { Clean, execute } from '@rasm/nx/executors/clean';
+import { environment, it as nx, targetOptions } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -162,9 +162,8 @@ describe('clean--playwright', () => {
         vi.stubEnv('PLAYWRIGHT_TRANSFORM_CACHE_DIR', cache);
         vi.stubEnv('PATH', environment(workspace.root).PATH);
         const graph = await workspace.write({ 'apps/e2e/typed.spec.ts': "import { test } from '@playwright/test';\n\ntest('typed', () => {});\n", 'apps/e2e/playwright.config.js': config('media') }).graph({ createNodes });
-        const target = graph.nodes['e2e']?.data.targets?.['clean--playwright'];
         const cleaned = async (configuration?: 'cache') => {
-            await execute({ commands: [], cwd: '.', folders: [], ...target?.options, ...(configuration === undefined ? {} : target?.configurations?.[configuration]) }, workspace.context(graph, 'e2e', 'clean--playwright', configuration));
+            await execute(await targetOptions(Clean, graph, 'e2e', 'clean--playwright', configuration), workspace.context(graph, 'e2e', 'clean--playwright', configuration));
             return existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0;
         };
 

@@ -224,7 +224,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         const install = await targetOptions(Install, graph, 'Signer', 'install--swift-package');
 
         expect({ install, packHashesPlist: signer?.targets?.['pack--ditto']?.inputs?.includes('{workspaceRoot}/packages/signer/Sources/Signer/Info.plist'), version: signer?.release?.version?.versionActionsOptions }).toStrictEqual({
-            install: { package: 'packages/signer', product: 'signer-cli', entitlements: 'packages/signer/Sources/Signer/Signer.entitlements' },
+            install: { package: 'packages/signer', product: 'signer-cli', entitlements: 'packages/signer/Sources/Signer/Signer.entitlements', __unparsed__: [] },
             packHashesPlist: true,
             version: { manifest: 'Sources/Signer/Info.plist' },
         });

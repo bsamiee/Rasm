@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-vitest';
 import { batch, execute, Test } from '@rasm/nx-vitest/executors/test';
-import { spanned, targetOptions, taskGraph, type Workspace } from '@rasm/testing/nx';
+import { batchInputs, spanned, targetOptions, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
@@ -118,7 +118,7 @@ describe('batched test--vitest tasks', () => {
             .graph({ createNodes }, { outputPath: '.artifacts/vitest/{projectName}' });
         const tasks = taskGraph(graph, ['a', 'b'], ['test--vitest']);
 
-        const results = await Array.fromAsync(batch(tasks, { 'a:test--vitest': await targetOptions(Test, graph, 'a', 'test--vitest'), 'b:test--vitest': await targetOptions(Test, graph, 'b', 'test--vitest') }, {}, workspace.context(graph, 'a', 'test--vitest')));
+        const results = await Array.fromAsync(batch(tasks, await batchInputs(Test, graph, tasks), {}, workspace.context(graph, 'a', 'test--vitest')));
 
         expect(results.map(({ task, result: { success } }) => [task, success])).toStrictEqual([
             ['a:test--vitest', true],
@@ -143,7 +143,7 @@ describe('batched test--vitest tasks', () => {
         const before = vi.getRealSystemTime();
 
         const results = Record.fromIterableWith(
-            await Array.fromAsync(batch(tasks, { 'a:test--vitest': await targetOptions(Test, graph, 'a', 'test--vitest'), 'b:test--vitest': await targetOptions(Test, graph, 'b', 'test--vitest') }, {}, workspace.context(graph, 'a', 'test--vitest'))),
+            await Array.fromAsync(batch(tasks, await batchInputs(Test, graph, tasks), {}, workspace.context(graph, 'a', 'test--vitest'))),
             ({ task, result }) => [task, result] as const,
         );
 

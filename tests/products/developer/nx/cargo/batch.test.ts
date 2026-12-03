@@ -5,8 +5,8 @@ import { type ProjectGraph, workspaceRoot } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import { batch, Cargo } from '@rasm/nx-cargo/executors/cargo';
 import { batch as suites } from '@rasm/nx-cargo/executors/nextest';
-import { it, spanned, targetOptions, taskGraph } from '@rasm/testing/nx';
-import { Effect, Record } from 'effect';
+import { batchInputs, it, spanned, taskGraph } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,8 +40,7 @@ const ran = (test: string) => `#[test]\nfn ${test}() {\n    let at = std::time::
 
 const planned = async (graph: ProjectGraph, target: string, projects: readonly string[] = ['app', 'two']) => {
     const scheduled = taskGraph(graph, projects, [target]);
-    const inputs = await Effect.runPromise(Effect.all(Record.map(scheduled.tasks, ({ target: { project } }) => Effect.promise(() => targetOptions(Cargo, graph, project, target)))));
-    return { scheduled, inputs };
+    return { scheduled, inputs: await batchInputs(Cargo, graph, scheduled) };
 };
 
 const settled = async (results: AsyncIterable<{ readonly task: string; readonly result: { readonly success: boolean; readonly status?: string; readonly terminalOutput?: string; readonly startTime?: number; readonly endTime?: number } }>) =>

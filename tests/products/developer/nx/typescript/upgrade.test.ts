@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-typescript';
-import { execute } from '@rasm/nx-typescript/executors/upgrade';
-import { it, shimmed } from '@rasm/testing/nx';
+import { execute, Upgrade } from '@rasm/nx-typescript/executors/upgrade';
+import { it, shimmed, targetOptions } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -53,7 +53,7 @@ describe('upgrade pins', () => {
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
         const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph({ createNodes });
 
-        const { success } = await execute({ supported: {}, ...graph.nodes['root']?.data.targets?.['upgrade--pnpm']?.options }, workspace.context(graph, 'root', 'upgrade--pnpm'));
+        const { success } = await execute(await targetOptions(Upgrade, graph, 'root', 'upgrade--pnpm'), workspace.context(graph, 'root', 'upgrade--pnpm'));
 
         expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, catalog, []]);
     });
@@ -70,7 +70,7 @@ describe('upgrade lock and store steps', () => {
         shimmed(join(workspace.root, '.bin'), answering(workspace.root, store.replace('<root>', workspace.root), manager, 'npm'));
         const graph = await workspace.write({ ...files, ...published('@react-aria/live-announcer', ANNOUNCER) }).graph({ createNodes });
 
-        const { success } = await execute({ supported: {}, ...graph.nodes['root']?.data.targets?.[`upgrade--${manager}`]?.options }, workspace.context(graph, 'root', `upgrade--${manager}`));
+        const { success } = await execute(await targetOptions(Upgrade, graph, 'root', `upgrade--${manager}`), workspace.context(graph, 'root', `upgrade--${manager}`));
 
         expect([success, readFileSync(join(workspace.root, file), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, text, commands]);
     });

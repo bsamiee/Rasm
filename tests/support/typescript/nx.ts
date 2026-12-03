@@ -7,14 +7,14 @@ import { devNull, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { type ExecutorContext, getOutputsForTargetAndConfiguration, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, type TaskGraph, type Tree } from '@nx/devkit';
+import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type TaskGraph, type Tree } from '@nx/devkit';
 import { below } from '@rasm/nx/inference';
 import { NxError } from '@rasm/nx/runtime';
-import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema } from 'effect';
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
-import { LoadedNxPlugin, resolveNxTokensInOptions, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
+import { LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
@@ -41,15 +41,7 @@ const REPORTING = Duration.seconds(5);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Configured = Schema.Struct({
-    options: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    configurations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
-}).annotate({ description: 'The options and configurations of a target as the project graph holds them' });
-
-const Runnable = Schema.Struct({
-    executor: Schema.optionalKey(Schema.Literal('nx:run-commands')),
-    command: Schema.optionalKey(Schema.String),
-}).annotate({ description: 'The executor and command of an nx:run-commands target as the project graph holds them' });
+const Runnable = Schema.Struct({ executor: Schema.Literal('nx:run-commands') }).annotate({ description: 'A target of the project graph that nx:run-commands runs' });
 
 const Manifest = Schema.Struct({
     name: Schema.String,
@@ -109,17 +101,9 @@ const graphed = Effect.fnUntraced(function* <T>(root: string, { createNodes, cre
     return yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, files, [loaded], read.sourceMaps));
 });
 
-const configured = Effect.fnUntraced(function* (graph: ProjectGraph, project: string, target: string, configuration: string | undefined) {
-    const found = Option.flatMapNullishOr(Option.fromNullishOr(graph.nodes[project]), (node) => UndefinedOr.map(node.data.targets?.[target], (stated) => ({ node, stated })));
-    const { node, stated } = yield* Effect.fromOption(found, () => new Cause.NoSuchElementError(`${project} has no target ${target} in the graph`));
-    const { options = {}, configurations = {} } = yield* Schema.decodeEffect(Configured)(stated);
-    return { node, stated, options: { ...options, ...(configuration === undefined ? {} : configurations[configuration]) } };
-});
-
 const ran = Effect.fnUntraced(function* (context: ExecutorContext, graph: ProjectGraph, project: string, target: string) {
-    const { node, stated, options } = yield* configured(graph, project, target, context.configurationName);
-    const { command } = yield* Schema.decodeUnknownEffect(Runnable)(stated);
-    const task = yield* Effect.promise(() => runCommands(resolveNxTokensInOptions({ __unparsed__: [], ...(command === undefined ? {} : { command }), ...options }, node.data, `${project}:${target}`), context));
+    yield* Schema.decodeUnknownEffect(Runnable)(graph.nodes[project]?.data.targets?.[target]);
+    const task = yield* Effect.promise(() => runCommands(readTargetOptions({ project, target, ...(context.configurationName === undefined ? {} : { configuration: context.configurationName }) }, context), context));
     const { code, terminalOutput } = yield* Effect.promise(() => task.getResults());
     return { success: code === 0, terminalOutput };
 });
@@ -132,17 +116,12 @@ const tasked = (tasks: TaskGraph, project: string, target: string) =>
         () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
     );
 
-const outputs = (graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) =>
-    configured(graph, project, target, configuration).pipe(
-        Effect.map(({ node }) => getOutputsForTargetAndConfiguration({ project, target, ...(configuration === undefined ? {} : { configuration }) }, { ...overrides }, node)),
-        Effect.runSync,
-    );
+const outputs = (graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => tasked(taskGraph(graph, [project], [target], configuration, overrides), project, target).outputs;
 
 const targetOptions = <A>(schema: Schema.Decoder<A>, graph: ProjectGraph, project: string, target: string, configuration?: string) =>
-    configured(graph, project, target, configuration).pipe(
-        Effect.flatMap(({ node, options }) => Schema.decodeEffect(schema)(resolveNxTokensInOptions(options, node.data, `${project}:${target}`))),
-        Effect.runPromise,
-    );
+    Schema.decodeUnknownPromise(schema)(readTargetOptions({ project, target, ...(configuration === undefined ? {} : { configuration }) }, { root: workspaceRoot, cwd: workspaceRoot, isVerbose: false, projectGraph: graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph), nxJsonConfiguration: readNxJson(workspaceRoot) }));
+
+const batchInputs = <A>(schema: Schema.Decoder<A>, graph: ProjectGraph, tasks: TaskGraph) => Effect.runPromise(Effect.all(Record.map(tasks.tasks, ({ target }) => Effect.promise(() => targetOptions(schema, graph, target.project, target.target, target.configuration)))));
 
 const versionActions = async <A extends VersionActions>(Actions: new (...args: ConstructorParameters<typeof VersionActions>) => A, tree: Tree, graph: ProjectGraph, project: string, release: NxJsonConfiguration['release'] = { projects: [project], projectsRelationship: 'independent' }) => {
     const { error, nxReleaseConfig } = await createNxReleaseConfig(graph, {}, release);
@@ -331,4 +310,4 @@ const it = test
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { bounded, environment, it, listen, outputs, pathed, refusing, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, versionActions, Workspace };
+export { batchInputs, bounded, environment, it, listen, outputs, pathed, refusing, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, versionActions, Workspace };

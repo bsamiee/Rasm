@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createNodes } from '@rasm/nx-uv';
-import { execute } from '@rasm/nx/executors/clean';
+import { Clean, execute } from '@rasm/nx/executors/clean';
 import { targetOptions } from '@rasm/testing/nx';
-import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/fixtures';
 
@@ -14,12 +13,6 @@ const TESTED = {
     'proj/library/src/library/__init__.py': 'def one() -> int:\n    return 1\n',
     'proj/library/tests/test_library.py': 'from library import one\n\n\ndef test_one() -> None:\n    assert one() == 1\n',
 };
-
-const UNSET = { commands: [], cwd: '.', folders: [] };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Stated = Schema.Record(Schema.String, Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,9 +33,9 @@ describe('clean--uv', () => {
         const runs = [await workspace.run(graph, 'library', 'check--mypy'), await workspace.run(graph, 'library', 'test--pytest')];
         const written = [...workspace.files().difference(before)].filter(kept);
 
-        await execute({ ...UNSET, ...(await targetOptions(Stated, graph, 'library', 'clean--uv')) }, workspace.context(graph, 'library', 'clean--uv'));
+        await execute(await targetOptions(Clean, graph, 'library', 'clean--uv'), workspace.context(graph, 'library', 'clean--uv'));
         const plain = [...workspace.files()].filter(kept);
-        await execute({ ...UNSET, ...(await targetOptions(Stated, graph, 'library', 'clean--uv', 'cache')) }, workspace.context(graph, 'library', 'clean--uv', 'cache'));
+        await execute(await targetOptions(Clean, graph, 'library', 'clean--uv', 'cache'), workspace.context(graph, 'library', 'clean--uv', 'cache'));
         const emptied = [...workspace.files()].filter(kept);
 
         expect(runs.map(({ success }) => success)).toStrictEqual([true, true]);
