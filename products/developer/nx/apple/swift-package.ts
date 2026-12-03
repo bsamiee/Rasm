@@ -50,8 +50,8 @@ const Shipped = Schema.fromJsonString(Schema.Struct({ files: Listed }));
 
 const swift =
     (workspaceRoot: string, root: string) =>
-    (...argv: readonly string[]) =>
-        spawned(['swift', ...argv, '--package-path', root, '--experimental-skip-acquiring-lock'], { cwd: workspaceRoot });
+    (command: string, ...argv: readonly string[]) =>
+        spawned(['swift', command, '--package-path', root, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot });
 
 const locals = ({ dependencies }: Declared, described: ReadonlyMap<string, Package>) =>
     dependencies.flatMap(({ fileSystem }) => fileSystem?.flatMap(({ identity, path, nameForTargetDependencyResolutionOnly }) => Array.fromNullishOr(described.get(path)).map((held) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), held }))) ?? []);

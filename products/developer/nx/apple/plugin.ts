@@ -56,7 +56,7 @@ const analyze = Effect.fnUntraced(function* (
     const marker = (container: string) => markers.get(container) ?? container;
     const listed = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
-        const shown = (...argv: readonly string[]) => Effect.map(swift(workspaceRoot, root)(...argv), (at) => relative(workspaceRoot, at.trim()));
+        const shown = (...argv: readonly string[]) => Effect.map(swift(workspaceRoot, root)('build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));
         const packaged = fs.readFileString(join(workspaceRoot, root, PACKAGED)).pipe(
             Effect.flatMap(Schema.decodeEffect(Shipped)),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ files: [] })),
@@ -65,8 +65,8 @@ const analyze = Effect.fnUntraced(function* (
             {
                 manifest: Described.read(workspaceRoot, root),
                 declared: Declared.read(workspaceRoot, root),
-                debug: shown('build', '--show-bin-path'),
-                release: shown('build', '--configuration', 'release', '--show-bin-path'),
+                debug: shown(),
+                release: shown('--configuration', 'release'),
                 shipped: packaged,
             },
             { concurrency: 'unbounded', mode: 'result' },
