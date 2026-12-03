@@ -3,7 +3,7 @@ import { dirname, join, relative } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
 import { Dry, executor, spawned } from '@rasm/nx/runtime';
-import { Array, Boolean, Cause, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
+import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import npa from 'npm-package-arg';
 import { packageRegistryView, parseRegistryViewJson } from 'nx/src/utils/package-manager';
@@ -128,8 +128,7 @@ const execute = executor(Upgrade, function* ({ supported, dryRun: dry }, context
     const [resolutions, failures] = yield* Effect.partition(Record.toEntries(grouped), ([registry, pins]) => resolved(registry, pins, bounds), { concurrency: 16 });
     const moves = resolutions.flat();
     const moved = new Set(moves.map(({ file }) => file));
-    yield* Effect.forEach(moves, ({ file, name, version, head }) => Effect.logInfo(`${name} ${SemVer.format(version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.at)}) in ${file}`), { discard: true });
-    yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
+    yield* Effect.forEach(moves, ({ file, name, version, head }) => Console.log(`${name} ${SemVer.format(version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.at)}) in ${file}`), { discard: true });
     const manager = detectPackageManager(context.root);
     const { lock, prune, stored } = MANAGERS[manager];
     const shell = { cwd: context.root, stdout: 'inherit', stderr: 'inherit' } as const;
@@ -147,11 +146,11 @@ const execute = executor(Upgrade, function* ({ supported, dryRun: dry }, context
     );
     yield* Match.value({ store, dry }).pipe(
         Match.when({ store: Option.isNone }, () => Effect.void),
-        Match.when({ store: { value: isContainedRelativePath } }, ({ store: { value } }) => Effect.logInfo(`Keeps ${value} whole, as ${manager} registers no workspace holding its store and ${CommandLine.display(pruning)} there removes every package the workspace installed`)),
-        Match.when({ dry: true }, () => Effect.logInfo(`Would run ${CommandLine.display(pruning)}`)),
+        Match.when({ store: { value: isContainedRelativePath } }, ({ store: { value } }) => Console.log(`Keeps ${value} whole, as ${manager} registers no workspace holding its store and ${CommandLine.display(pruning)} there removes every package the workspace installed`)),
+        Match.when({ dry: true }, () => Console.log(`Would run ${CommandLine.display(pruning)}`)),
         Match.orElse(() => spawned(pruning, shell)),
     );
-    return Array.isReadonlyArrayEmpty(failures);
+    yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { Dry, executor } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
-import { Array, DateTime, Effect, FileSystem, flow, Option, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, flow, Option, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ASSETS, Manifest, RELEASE, TABLE } from '#/plugin';
@@ -83,15 +83,14 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const [listings, failures] = yield* Effect.partition(Record.toEntries(Record.fromIterableWith(pins, ({ subject, listed }) => [subject, listed])), ([subject, listed]) => Effect.map(listed, (releases) => [subject, releases] as const), { concurrency: 'unbounded' }).pipe(Effect.provide(FetchHttpClient.layer));
     const releases = new Map(listings);
     const moves = Array.getSomes(pins.map((pin) => Option.map(newest(pin.current, (releases.get(pin.subject) ?? []).filter(flow(pin.writes, Option.isSome))), (to) => ({ ...pin, to }))));
-    yield* Effect.forEach(moves, ({ name, subject, current, to }) => Effect.logInfo(`${name} ${subject} ${SemVer.format(current)} -> ${SemVer.format(to.version)} (${to.origin}) in ${file}`), { discard: true });
-    yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
+    yield* Effect.forEach(moves, ({ name, subject, current, to }) => Console.log(`${name} ${subject} ${SemVer.format(current)} -> ${SemVer.format(to.version)} (${to.origin}) in ${file}`), { discard: true });
     const edits = moves.flatMap(({ writes, to }) => Option.getOrElse(writes(to), Array.empty));
     const rewritten = applyEdits(
         text,
         edits.flatMap(([path, value]) => modify(text, [...path], value, {})),
     );
     yield* Effect.when(fs.writeFileString(join(context.root, file), rewritten), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dryRun));
-    return Array.isReadonlyArrayEmpty(failures);
+    yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

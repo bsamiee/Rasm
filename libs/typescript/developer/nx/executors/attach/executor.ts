@@ -1,4 +1,4 @@
-import { Effect, Option, Record, Struct } from 'effect';
+import { Console, Effect, Option, Record, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { deliver } from '#/deliver';
 import { Dry, spawned, Words } from '#/runtime';
@@ -22,7 +22,7 @@ const execute = deliver(Attach, function* ({ dryRun, __unparsed__: words }, { fi
     const name = Option.match(tag, { onNone: () => '<tag>', onSome: Struct.get('tag') });
     const commands = Record.map({ upload: '--clobber', create: '--verify-tag' }, (flag, verb) => ['gh', 'release', verb, name, flag, ...packed, ...words] as const);
     const release = spawned(['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${name}`, '-f', `query=${QUERY}`, '--jq', '.data.repository.release.tagName'], { cwd });
-    yield* dryRun ? Effect.annotateLogs(Effect.logInfo('skipped'), { ...Record.map(commands, (argv) => CommandLine.display(argv)), dryRun }) : Effect.flatMap(release, (held) => spawned(held.trim() === name ? commands.upload : commands.create, { cwd }));
+    yield* dryRun ? Console.log(`Would run ${CommandLine.display(commands.upload)}, or ${CommandLine.display(commands.create)} where GitHub holds no release of the tag`) : Effect.flatMap(release, (held) => spawned(held.trim() === name ? commands.upload : commands.create, { cwd }));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

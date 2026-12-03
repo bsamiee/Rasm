@@ -6,7 +6,7 @@ import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { createTaskId, killChildOnHostExit, quoteShellArg } from '@nx/devkit/internal';
-import { Array, Boolean, Cause, Config, ConfigProvider, Effect, Formatter, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, References, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
+import { Array, Boolean, Cause, Config, ConfigProvider, Effect, Formatter, Layer, ManagedRuntime, Option, type PlatformError, Predicate, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -62,20 +62,18 @@ const legible = (error: unknown): Error =>
               error.errors.map(([file, each]) => [file, legible(each)]),
               error.partialResults,
           )
-        : new Cause.UnknownError(error, (Error.isError(error) ? [error.message, ...[error.cause].filter(Error.isError).map((cause) => Formatter.format(cause))] : []).filter(Predicate.isTruthy).join(': ') || Formatter.format(error));
+        : new Cause.UnknownError(
+              error,
+              Array.ensure(error)
+                  .map((each) => (Error.isError(each) ? [each.message, ...[each.cause].filter(Error.isError).map((cause) => Formatter.format(cause))] : []).filter(Predicate.isTruthy).join(': ') || Formatter.format(each))
+                  .join('\n'),
+          );
 
-const formatted = (value: unknown) => (Predicate.isString(value) ? value : Formatter.format(value));
-
-const labeled = (fields: object): readonly string[] =>
-    Object.entries(fields).flatMap(([label, value]: readonly [string, unknown]) => (value === true ? [String.noCase(label)] : Array.match(Array.ensure(value).filter(Predicate.isTruthy), { onEmpty: Array.empty, onNonEmpty: (items) => [`${String.noCase(label)}: ${items.map(formatted).join(' ')}`] })));
-
-const reported = Logger.withConsoleLog(Logger.make(({ message, cause, fiber }) => [...Array.ensure<unknown>(message).map(formatted), labeled(fiber.getRef(References.CurrentLogAnnotations)).join(', '), ...(cause.reasons.length > 0 ? [Cause.pretty(cause)] : [])].filter(String.isNonEmpty).join(' ')));
-
-const runtime = ManagedRuntime.make(Layer.mergeAll(hosted, Logger.layer([reported])));
+const runtime = ManagedRuntime.make(hosted);
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => runtime.runPromise(effect.pipe(Effect.mapError(legible), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())));
 
-const executor = <S extends Schema.Decoder<unknown>, A>(options: S, body: (stated: S['Type'], context: ExecutorContext & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError> }) => Effect.fn.Return<A, Error, NodeServices | Scope.Scope>) => {
+const executor = <S extends Schema.Decoder<unknown>>(options: S, body: (stated: S['Type'], context: ExecutorContext & { readonly project: ProjectGraphProjectNode; readonly files: Effect.Effect<readonly string[], Error> }) => Effect.fn.Return<unknown, Error | readonly Error[], NodeServices | Scope.Scope>) => {
     const stated = Effect.fnUntraced(body);
     const execute = (raw: unknown, context: ExecutorContext) =>
         run(

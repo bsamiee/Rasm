@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { deliver } from '@rasm/nx/deliver';
 import { Dry, spawned, Words } from '@rasm/nx/runtime';
 import cf from 'cf/package.json' with { type: 'json' };
-import { Array, Cause, Config, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Application } from '#/executors/package/executor';
 import { APPCAST, NOTARY } from '#/targets';
 
@@ -38,7 +38,7 @@ const execute = deliver(Publish, function* ({ exports, dryRun, __unparsed__: wor
         yield* Effect.forEach(names, (name) => fs.copyFile(path.join(cwd, path.dirname(archive), name), path.join(staging, name)), { discard: true });
         yield* spawned(['generate_appcast', '--ed-key-file', '-', '--download-url-prefix', new URL('.', asset.url).href, '-o', path.join(staging, 'appcast.xml'), ...words, staging], { cwd, stdin: Stream.encodeText(Stream.make(key)) });
         yield* spawned([fileURLToPath(new URL(cf.bin.cf, import.meta.resolve('cf/package.json'))), 'r2', 'objects', 'put', feed.pathname.slice(1), '--bucket-name', bucket, '--file', path.join(staging, 'appcast.xml'), '--content-type', 'application/xml'], { cwd });
-        return yield* Effect.logInfo(`Published the Sparkle feed of ${names.join(', ')} at ${feed.href}`);
+        return yield* Console.log(`Published the Sparkle feed of ${names.join(', ')} at ${feed.href}`);
     });
     yield* Effect.forEach(
         exports,
@@ -46,11 +46,11 @@ const execute = deliver(Publish, function* ({ exports, dryRun, __unparsed__: wor
             Array.match(
                 packed.filter((file) => path.dirname(file) === path.dirname(archive) && path.extname(file) === '.dmg').map((image) => path.basename(image)),
                 {
-                    onEmpty: () => Effect.logWarning(`Skipped the Sparkle feed of ${archive}: no disk image sits beside it, which pack--ditto writes where ${NOTARY.key}, ${NOTARY.keyId}, and ${NOTARY.issuer} are set`),
+                    onEmpty: () => Console.log(`Skipped the Sparkle feed of ${archive}: no disk image sits beside it, which pack--ditto writes where ${NOTARY.key}, ${NOTARY.keyId}, and ${NOTARY.issuer} are set`),
                     onNonEmpty: (names) =>
                         Result.match(Result.all(held), {
-                            onFailure: () => Effect.logWarning(`Skipped the Sparkle feed of ${names.join(', ')}: ${Array.getFailures(Object.values(held)).join(' and ')} not set`),
-                            onSuccess: (keyed) => (dryRun ? Effect.logInfo(`Would publish the Sparkle feed of ${names.join(', ')} for ${tag} through generate_appcast and cf r2 objects put`) : uploaded(archive, names, keyed)),
+                            onFailure: () => Console.log(`Skipped the Sparkle feed of ${names.join(', ')}: ${Array.getFailures(Object.values(held)).join(' and ')} not set`),
+                            onSuccess: (keyed) => (dryRun ? Console.log(`Would publish the Sparkle feed of ${names.join(', ')} for ${tag} through generate_appcast and cf r2 objects put`) : uploaded(archive, names, keyed)),
                         }),
                 },
             ),

@@ -1,4 +1,4 @@
-import { Effect, Option, Path, Schema, Struct } from 'effect';
+import { Console, Effect, Option, Path, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { Dry, executor, spawned } from '#/runtime';
 
@@ -25,7 +25,7 @@ const execute = executor(Upgrade, function* ({ commands, cwd, dryRun: dry }, con
         commands,
         ({ apply, preview, env = {} }) =>
             Option.match(dry ? Option.fromUndefinedOr(preview) : Option.some(apply), {
-                onNone: () => Effect.annotateLogs(Effect.logInfo('skipped'), { command: CommandLine.display(apply), dry }),
+                onNone: () => Console.log(`Would run ${CommandLine.display(apply)}`),
                 onSome: (argv) => spawned(argv, { cwd: path.join(context.root, cwd), env, stdout: 'inherit', stderr: 'inherit' }),
             }),
         { discard: true },

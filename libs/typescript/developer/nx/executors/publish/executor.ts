@@ -1,4 +1,4 @@
-import { Array, Config, Effect, Option, Schema, Struct } from 'effect';
+import { Array, Config, Console, Effect, Option, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { deliver } from '#/deliver';
 import { Dry, spawned, Words } from '#/runtime';
@@ -27,7 +27,7 @@ const execute = deliver(Publish, function* ({ publish, preview, credential, flag
     const command = Array.appendAll(publish, [...packed, ...words]);
     const added = dryRun ? Option.fromUndefinedOr(preview) : Option.map(token, (value): readonly string[] => (flag === undefined ? [] : [flag, value]));
     yield* Option.match(added, {
-        onNone: () => Effect.annotateLogs(Effect.logWithLevel(dryRun ? 'Info' : 'Warn')('skipped'), { command: CommandLine.display(command), dryRun, unset: !dryRun && credential }),
+        onNone: () => Console.log(dryRun ? `Would run ${CommandLine.display(command)}` : `Skipped ${CommandLine.display(command)}: ${credential} is not set`),
         onSome: (more) => spawned(Array.appendAll(command, more), { cwd, stdout: 'inherit', stderr: 'inherit' }),
     });
 });

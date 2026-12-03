@@ -44,8 +44,8 @@ const it = workspaced
             return Promise.resolve(served[url]?.clone() ?? Response.json({ message: 'Not Found' }, { status: 404 }));
         });
         const graph = await workspace.write({ ...WORKSPACE, 'packages/infra/package.json': program(pulumi) }).graph({ createNodes });
-        const { success } = await execute({ ...(await targetOptions(Upgrade, graph, 'infra', 'upgrade--pulumi')), ...options }, workspace.context(graph, 'infra', 'upgrade--pulumi'));
-        return { success, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };
+        const [ended] = await Promise.allSettled([execute({ ...(await targetOptions(Upgrade, graph, 'infra', 'upgrade--pulumi')), ...options }, workspace.context(graph, 'infra', 'upgrade--pulumi'))]);
+        return { ...ended, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };
     });
 
 describe('upgrade--pulumi', () => {
@@ -116,7 +116,7 @@ describe('upgrade--pulumi', () => {
     ])('moves $case, keeping every other byte of package.json', async ({ pinned, served, moved }, { upgraded }) => {
         const result = await upgraded(pinned, served);
 
-        expect(result).toStrictEqual({ success: true, written: program(moved) });
+        expect(result).toMatchObject({ value: { success: true }, written: program(moved) });
     });
 
     it('prints each move and writes nothing under a dry run', async ({ upgraded, log }) => {
@@ -124,13 +124,16 @@ describe('upgrade--pulumi', () => {
 
         const result = await upgraded(pinned, PAGED, { dryRun: true });
 
-        expect(result).toStrictEqual({ success: true, written: program(pinned) });
+        expect(result).toMatchObject({ value: { success: true }, written: program(pinned) });
         expect(log).toHaveBeenCalledWith(expect.stringContaining('random pulumi/pulumi-random 4.16.0 -> 4.18.0'));
     });
 
     it('fails the run where a source refuses its listing, still moving the pins every other source lists', async ({ upgraded }) => {
         const result = await upgraded('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } } }', { ...BRIDGE, ...OPENTOFU });
 
-        expect(result).toStrictEqual({ success: false, written: program('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } } }') });
+        expect(result).toMatchObject({
+            reason: { message: expect.stringContaining('pulumi/pulumi-random/releases') as unknown },
+            written: program('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } } }'),
+        });
     });
 });

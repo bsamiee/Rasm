@@ -1,6 +1,6 @@
 import { deliver } from '@rasm/nx/deliver';
 import { Dry, Folder, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, Option, Schema, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, Option, Schema, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { built } from '#/host-packages';
 
@@ -33,11 +33,11 @@ const execute = deliver(Publish, function* ({ credential, dryRun, nativeSdks = [
                 onSome: (held) => push(found, store, held, words),
             },
         );
-        return yield* Option.match(skipped, { onNone: () => Effect.logInfo(`Published ${found.at} to ${store} with ${command}`), onSome: (reason) => Effect.logWarning(`Skipped ${found.at} for ${store}: ${reason}`) });
+        return yield* Option.match(skipped, { onNone: () => Console.log(`Published ${found.at} to ${store} with ${command}`), onSome: (reason) => Console.log(`Skipped ${found.at} for ${store}: ${reason}`) });
     }, Effect.provide(FetchHttpClient.layer));
     yield* Array.match(stored, {
         onEmpty: () => new Cause.NoSuchElementError(`${context.project.name}: its dependency tasks wrote no host package a store takes`),
-        onNonEmpty: Effect.forEach((row) => (dryRun ? Effect.logInfo(`Would publish ${row.found.at} to ${row.store} through ${row.command}`) : pushed(row)), { discard: true }),
+        onNonEmpty: Effect.forEach((row) => (dryRun ? Console.log(`Would publish ${row.found.at} to ${row.store} through ${row.command}`) : pushed(row)), { discard: true }),
     });
 });
 

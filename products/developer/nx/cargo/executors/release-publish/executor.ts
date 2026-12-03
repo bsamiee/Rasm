@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { deliver } from '@rasm/nx/deliver';
 import { Dry, spawned, Words } from '@rasm/nx/runtime';
-import { Config, Effect, Option, Path, Schema, SemVer, Struct } from 'effect';
+import { Config, Console, Option, Path, Schema, SemVer, Struct } from 'effect';
 import { CRATES_IO, indexed } from '#/registry';
 import { Crate, variable } from '#/workspace';
 
@@ -34,7 +34,7 @@ const execute = deliver(Publish, function* ({ dryRun, cwd: at, package: named, p
     const published = Option.filter(Option.map(tag, Struct.get('extractedVersion')), (version) => versions.some((held) => SemVer.format(held.version) === version));
     yield* dryRun || (Option.isSome(token) && Option.isNone(published))
         ? spawned(['cargo', 'publish', ...selected, ...(dryRun ? ['--dry-run'] : []), '--locked', ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
-        : Effect.annotateLogs(Effect.logWarning('skipped'), { package: named, unset: Option.isNone(token) && credential, published: Option.getOrUndefined(published) });
+        : Console.log(`Skipped ${named}: ${Option.match(published, { onNone: () => `${credential} is not set`, onSome: (version) => `registry holds ${version}` })}`);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

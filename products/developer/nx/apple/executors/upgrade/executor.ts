@@ -1,6 +1,6 @@
 import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
-import { Array, Cause, DateTime, Effect, FileSystem, Option, Path, Result, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Console, DateTime, Effect, FileSystem, Option, Path, Result, Schema, SemVer, Struct } from 'effect';
 import { invoke } from '#/executors/run/executor';
 import { Declared, MANIFEST } from '#/swift-package';
 
@@ -57,7 +57,7 @@ const execute = executor(Upgrade, function* ({ package: root, dryRun: dry }, con
             return bound.test(text) ? Effect.succeed(text.replace(bound, (_, call: string) => `${call}${JSON.stringify(SemVer.format(head.version))}`)) : new Cause.UnknownError(url, `${file} states no "${SemVer.format(lowerBound)}" lower bound inside the .package call naming "${url}"`);
         },
     );
-    yield* Effect.forEach(moves, ({ url, lowerBound, head }) => Effect.logInfo(`${url} ${SemVer.format(lowerBound)} -> ${SemVer.format(head.version)} (tag ${head.tag}, published ${DateTime.formatIso(head.published)}) in ${file}`), { discard: true });
+    yield* Effect.forEach(moves, ({ url, lowerBound, head }) => Console.log(`${url} ${SemVer.format(lowerBound)} -> ${SemVer.format(head.version)} (tag ${head.tag}, published ${DateTime.formatIso(head.published)}) in ${file}`), { discard: true });
     yield* dry || moves.length === 0 ? Effect.void : fs.writeFileString(file, rewritten);
     yield* invoke(['swift', 'package', '--package-path', root, 'update', ...(dry ? ['--dry-run'] : [])], { cwd: context.root });
 });

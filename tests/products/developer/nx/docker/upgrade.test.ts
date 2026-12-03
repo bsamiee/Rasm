@@ -41,22 +41,21 @@ describe('upgrade--docker', () => {
         expect([success, readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8'), log.mock.calls]).toStrictEqual([true, manifest('docker.io/library/postgres:17.2'), [[expect.stringContaining('docker.io/library/postgres:17.3')]]]);
     });
 
-    it('moves each image whose tags regctl lists and fails the run, printing the repository whose listing failed', async ({ workspace, log }) => {
+    it('moves each image whose tags regctl lists and fails the run, naming the repository whose listing failed', async ({ workspace }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2', 'ghcr.io/acme/gone:1.0.0') }).graph({ createNodes });
         shimmed(join(workspace.root, '.bin'), { regctl: `if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi\nprintf '%s\\n' 17.2 17.3` });
 
-        const { success } = await execute({}, workspace.context(graph, 'stack', 'upgrade--docker'));
+        await expect(execute({}, workspace.context(graph, 'stack', 'upgrade--docker'))).rejects.toThrow(/ghcr\.io\/acme\/gone .*\nunauthorized/u);
 
-        expect([success, readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')]).toStrictEqual([false, manifest('docker.io/library/postgres:17.3', 'ghcr.io/acme/gone:1.0.0')]);
-        expect(log.mock.calls).toContainEqual([expect.stringContaining('ghcr.io/acme/gone')]);
+        expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', 'ghcr.io/acme/gone:1.0.0'));
     });
 
     it.for(refusing('regctl'))('fails the run and writes nothing with $case of regctl', async ({ scripts }, { workspace }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph({ createNodes });
         pathed(join(workspace.root, '.bin'), scripts);
 
-        const { success } = await execute({}, workspace.context(graph, 'stack', 'upgrade--docker'));
+        await expect(execute({}, workspace.context(graph, 'stack', 'upgrade--docker'))).rejects.toThrow('regctl');
 
-        expect([success, readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')]).toStrictEqual([false, manifest('docker.io/library/postgres:17.2')]);
+        expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.2'));
     });
 });

@@ -1,6 +1,6 @@
 import { platform } from 'node:process';
 import { executor, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Schema } from 'effect';
+import { Array, Cause, Console, Effect, Schema } from 'effect';
 import { built } from '#/host-packages';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -18,7 +18,7 @@ const execute = executor(Install, function* ({ __unparsed__: words }, context) {
     yield* Effect.forEach(loaded, ({ found, install: { platforms = [platform] } }) => (platforms.includes(platform) ? Effect.void : new Cause.UnknownError(platforms, `${found.at}: ${found.host.technology} installs on ${platforms.join(', ')}, and this machine runs ${platform}`)), { discard: true });
     yield* Array.match(loaded, {
         onEmpty: () => new Cause.NoSuchElementError(`${context.project.name}: build wrote nothing a host on this platform installs`),
-        onNonEmpty: Effect.forEach(({ found, install }) => Effect.andThen(install.run(found, words), Effect.logInfo(`Installed ${found.at} through ${install.command}, a running host loads it at its next start`)), { discard: true }),
+        onNonEmpty: Effect.forEach(({ found, install }) => Effect.andThen(install.run(found, words), Console.log(`Installed ${found.at} through ${install.command}, which its host loads at its next start`)), { discard: true }),
     });
 });
 

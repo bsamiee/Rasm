@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { Dry, executor, spawned } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Filter, Option, Order, Record, Schema, String } from 'effect';
+import { Array, Console, Effect, FileSystem, Filter, Option, Order, Record, Schema, String } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Imaged } from '#/plugin';
 
@@ -55,11 +55,10 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
         listed,
         Filter.fromPredicateOption(({ name, repository, current, tags }) => Option.map(newest(current, tags), (to) => ({ name, from: `${repository}:${current.tag}`, to: `${repository}:${to.tag}` }))),
     );
-    yield* Effect.forEach(moves, ({ name, from, to }) => Effect.logInfo(`${name} ${from} -> ${to} in ${file}`), { discard: true });
-    yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
+    yield* Effect.forEach(moves, ({ name, from, to }) => Console.log(`${name} ${from} -> ${to} in ${file}`), { discard: true });
     const edits = moves.flatMap(({ name, to }) => modify(text, [...IMAGES, name], to, {}));
     yield* Effect.when(fs.writeFileString(join(context.root, file), applyEdits(text, edits)), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dryRun));
-    return Array.isReadonlyArrayEmpty(failures);
+    yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

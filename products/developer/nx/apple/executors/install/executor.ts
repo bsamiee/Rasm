@@ -1,6 +1,6 @@
 import { install } from '@rasm/nx/install';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Config, Effect, Path, Schema } from 'effect';
+import { Array, Config, Console, Effect, Path, Schema } from 'effect';
 import { invoke } from '#/executors/run/executor';
 import { SIGNED, SWIFTPM } from '#/targets';
 
@@ -25,7 +25,7 @@ const execute = executor(Install, function* ({ package: root, product, entitleme
     yield* invoke(build, { cwd: context.root });
     const bin = yield* invoke(Array.append(build, '--show-bin-path'), { cwd: context.root, stdout: 'pipe' });
     yield* install([[path.join(bin.trim(), product), at]], (staged) => spawned(['codesign', '--force', '--sign', SIGNED.development, '--options', 'runtime', ...(entitlements === undefined ? [] : ['--entitlements', entitlements]), staged], { cwd: context.root }));
-    yield* Effect.logInfo(`Executable product \`${product}\` was signed and replaced at ${at} by rename, so a running process keeps the image it started from`);
+    yield* Console.log(`Replaced ${at} by rename, so a running process keeps the image it started from`);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

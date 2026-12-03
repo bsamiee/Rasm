@@ -7,7 +7,7 @@ import { createTaskId, quoteShellArg } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Equivalence, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Console, Effect, Equivalence, FileSystem, Function, Glob, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { engine, identity } from '#/engine';
 import { ANALYSIS, FOLDERS, Linked, Project, zipped } from '#/host-packages';
@@ -63,7 +63,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
     const tool = (command: string, given: readonly string[], named: readonly (typeof operation)[]) => Effect.asVoid(spawned([command, ...given, ...(named.includes(operation) ? words : [])], { cwd: workspaceRoot }));
     const located = (at: string) => Effect.map(engine(absolute(at)), (found) => ({ ...found, project: absolute(at) }));
     const [loading, absent] = yield* Effect.partition(editor ? [descriptor] : hosts, (at) => Effect.mapError(located(at), (error) => ({ at, error })));
-    yield* Effect.forEach(absent, ({ at, error }) => (editor ? Effect.fail(error) : Effect.logWarning(`Skipped host ${at}: ${error.message}`)), { discard: true });
+    yield* Effect.forEach(absent, ({ at, error }) => (editor ? Effect.fail(error) : Console.log(`Skipped ${at}: ${error.message}`)), { discard: true });
     const engines = yield* pipe(
         Array.dedupeWith(loading, Equivalence.mapInput(Equivalence.String, Struct.get('root'))),
         Option.liftPredicate(Array.isReadonlyArrayNonEmpty),

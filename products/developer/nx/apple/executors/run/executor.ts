@@ -3,7 +3,7 @@ import { env } from 'node:process';
 import { inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Config, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Config, Console, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { type ChildProcess, CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -62,7 +62,7 @@ const execute = executor(Run, function* ({ runs, applications = [], results = []
             runs,
             (invocation, index) =>
                 dry
-                    ? Effect.logInfo(`Would run ${CommandLine.display(invocation)}`)
+                    ? Console.log(`Would run ${CommandLine.display(invocation)}`)
                     : invoke([...invocation, ...words, ...Option.match(archives, { onNone: () => [], onSome: (at) => ['-archivePath', join(at, `${index}.xcarchive`)] }), ...Option.match(Array.get(bundles, index), { onNone: () => [], onSome: ({ written }) => ['-resultBundlePath', written] })], { cwd: root }),
             { discard: true },
         ),
@@ -126,7 +126,7 @@ const execute = executor(Run, function* ({ runs, applications = [], results = []
     yield* Effect.forEach(registering, ([, to]) => spawned(['open', '-n', '-g', '-j', '-W', to], { cwd: root }), { discard: true });
     const running = staged.length === 0 ? '' : yield* spawned(['ps', '-axo', 'comm='], { cwd: root });
     const stale = staged.filter(([, to]) => running.split('\n').some(inside(join(to, 'Contents', 'MacOS'))));
-    yield* stale.length === 0 ? Effect.void : Effect.logInfo(`${stale.map(([, to]) => basename(to, '.app')).join(', ')} runs the build it launched from, relaunch it to run this one`);
+    yield* stale.length === 0 ? Effect.void : Console.log(`${stale.map(([, to]) => basename(to, '.app')).join(', ')} runs the build it launched from, relaunch it to run this one`);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
