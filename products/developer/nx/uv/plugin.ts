@@ -93,6 +93,8 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             const outside = isContainedRelativePath(posix.relative(workspace.root, cwd)) ? [] : ['--project', posix.relative(cwd, workspace.root)];
             const run = ['uv', 'run', '--frozen', '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
             const row: TargetConfiguration = {
+                executor: 'nx:run-commands',
+                cache: true,
                 options: { command: [...run, ...command, ...list(paths.map((at) => posix.relative(cwd, at) || '.'))], cwd, ...(environment !== undefined && { env: { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) } }) },
                 inputs: [
                     ...Array.cartesianWith(paths, sources, (at, glob) => input(at, '**', glob)),
@@ -113,6 +115,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             'check--uv': {
                 command: 'uv lock --check',
                 options: { cwd: root },
+                cache: true,
                 inputs: [...locking, version, { env: 'UV_PREVIEW_FEATURES' }],
                 metadata: { description: 'Checks that uv.lock holds every change the manifests state with uv lock --check, writing nothing', help: { command: 'uv lock --help', example: { args: ['--offline'] } } },
             },
@@ -124,6 +127,8 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
         }),
         ...(packaged && {
             'build--uv': {
+                executor: 'nx:run-commands',
+                cache: true,
                 options: { command: ['uv', 'build', '--package', name, '--no-sources', ...(outputPath === undefined ? [] : ['--out-dir', posix.relative(workspace.root, outputPath), '--clear', '--no-create-gitignore'])], cwd: workspace.root },
                 inputs: [...files, input(workspace.root, MANIFEST), ...settings, version],
                 outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => input(folder, file)) : [posix.join('{workspaceRoot}', outputPath)],

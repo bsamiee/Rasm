@@ -58,9 +58,11 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
             const targets = {
                 ...(built !== undefined && {
                     'build--vite': {
+                        executor: 'nx:run-commands',
                         ...needs,
                         options: { ...needs.options, command: ['vite', 'build', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at, '--emptyOutDir'])] },
                         dependsOn: [...needs.dependsOn, '^build--vite'],
+                        cache: true,
                         outputs: built.folders.map((at) => posix.join('{workspaceRoot}', at)),
                         metadata: { description: 'Builds every environment of the Vite config with vite build', help: { command: `${workspace.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
                     },
@@ -68,6 +70,7 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
                         'serve--vite': { ...server('serve'), command: 'vite', metadata: { description: 'Serves every environment of the Vite config with vite', help: { command: `${workspace.exec} vite --help`, example: { args: ['--port', '<port>'] } } } },
                         'preview--vite': {
                             ...server('preview'),
+                            executor: 'nx:run-commands',
                             options: { ...needs.options, command: ['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])] },
                             dependsOn: ['build--vite'],
                             metadata: { description: 'Serves the build output of the Vite config with vite preview', help: { command: `${workspace.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },

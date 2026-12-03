@@ -250,29 +250,24 @@ const quoteCommands = Struct.evolve({ command: quoteCommand, commands: Array.map
 const completeProject =
     ({ exec, nxJsonConfiguration }: Workspace, findModules: ReturnType<typeof findExecutorModules>, { name: owner, exports }: PackageJson, executors: Readonly<Record<string, { readonly executor: string; readonly description: string }>>) =>
     ({ targets: declared = {}, release, ...project }: NonNullable<CreateNodesResult['projects']>[string]) => {
-        const attached: typeof declared = release !== undefined && Record.keys(declared).some((name) => name.startsWith('pack--')) ? { 'attach--gh': { dependsOn: ['pack--*'], ...declared['attach--gh'] } } : {};
-        const technologies = project.metadata?.technologies ?? [];
+        const packs = Record.keys(declared).filter((name) => release !== undefined && name.startsWith('pack--'));
+        const attached: typeof declared = packs.length > 0 ? { 'attach--gh': { dependsOn: packs, ...declared['attach--gh'] } } : {};
         const inferred = Record.map({ ...declared, ...attached }, (target): TargetConfiguration => {
             const listed = [target.options, ...Record.values<string, unknown>(target.configurations ?? {})].flatMap((held: unknown) => (Predicate.hasProperty(held, 'outputs') && Array.isArray(held.outputs) ? held.outputs.map((_, index) => `{options.outputs.${index}}`) : []));
             return { ...(listed.length > 0 && { outputs: Array.dedupe(listed) }), ...target };
         });
         const writers = Record.keys(Record.filter(inferred, ({ outputs = [] }, name) => name.includes('--') && outputs.length > 0));
         const tools = Array.dedupe(writers.map((target) => target.slice(target.indexOf('--') + '--'.length)));
-        const [technology = tools[0]] = technologies;
+        const [technology = tools[0]] = project.metadata?.technologies ?? [];
         const cleaners = Record.filter(inferred, (_, name) => name.startsWith('clean--'));
         const cleans = Record.map(writers.length > 0 && Record.isEmptyRecord(cleaners) ? { [`clean--${Predicate.isTupleOf(tools, 1) ? tools[0] : technology}`]: {} } : cleaners, (row) => mergeTargetConfigurations(row, { options: { ...(writers.length > 0 && { targets: writers }) } }));
         const rows = Record.filter({ ...inferred, ...cleans }, (_, name) => /--|^nx-/u.test(name));
         const targets = Record.map(rows, (target, name): TargetConfiguration => {
             const own = target.command === undefined ? executors[target.executor ?? name.replaceAll(/^nx-|--.*$/gu, '')] : undefined;
-            const spawns = Predicate.or(Predicate.hasProperty('command'), Predicate.hasProperty('commands'))(target.options);
-            const row =
-                own === undefined
-                    ? { ...(spawns && { executor: 'nx:run-commands' }), ...target }
-                    : mergeTargetConfigurations({ ...target, executor: own.executor }, { inputs: target.dependsOn === undefined ? [] : [{ dependentTasksOutputFiles: '**/*' }], metadata: { description: own.description, help: { command: `${exec} nx run --help`, example: {} } } });
+            const row = own === undefined ? target : mergeTargetConfigurations({ ...target, executor: own.executor }, { inputs: target.dependsOn === undefined ? [] : [{ dependentTasksOutputFiles: '**/*' }], metadata: { description: own.description, help: { command: `${exec} nx run --help`, example: {} } } });
             const modules = UndefinedOr.match(row.executor, { onUndefined: Array.empty<string>, onDefined: findModules });
-            const inputs = row.inputs === undefined || row.inputs.some(Predicate.hasProperty('externalDependencies')) ? row.inputs : [...row.inputs, { externalDependencies: [] }];
+            const inputs = row.inputs === undefined || (row.executor ?? row.command) === undefined || row.inputs.some(Predicate.hasProperty('externalDependencies')) ? row.inputs : [...row.inputs, { externalDependencies: [] }];
             return {
-                ...((row.executor ?? row.command) !== undefined && row.inputs !== undefined && technologies.length > 0 && /^(?:build|check|codegen|pack|test|typegen)--/u.test(name) && { cache: true }),
                 ...(row.executor === 'nx:run-commands' ? Struct.evolve(row, { options: quoteCommands, configurations: (stated = {}) => Record.map(stated, quoteCommands) }) : row),
                 ...(name.startsWith('nx-') && { dependsOn: [...(row.dependsOn ?? []), `^${name}`] }),
                 ...((inputs !== undefined || modules.length > 0) && { inputs: [...(inputs ?? ['default', '^default']), ...modules] }),

@@ -69,28 +69,28 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             ...Record.collect(nativeSdks, (variable, header) => ({ runtime: `node --print ${quoteShellArg("process.env[process.argv[1]] && fs.readFileSync(path.join(process.env[process.argv[1]], process.argv[2]), 'utf-8')")} ${variable} ${quoteShellArg(header)}` })),
             ...loaders.map((other) => ({ runtime: `node ${engine} ${quoteShellArg(other.file)}` })),
         ];
-        const needs = { inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: 'install' }] }) };
+        const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: 'install' }] }) };
         const editor = { descriptor: file, hosts: loaders.map((other) => other.file) };
         const packaging = { ...editor, dependencies: dependencies.filter(({ referenced }) => referenced).map((use) => use.plugin.file) };
         const operations: Readonly<Record<string, (TargetConfiguration & { readonly command: string; readonly help?: string }) | undefined>> = {
             build: UndefinedOr.map(build, ({ options, ...operation }) => ({
-                ...needs,
+                ...cached,
                 ...operation,
                 ...(pack !== undefined && { dependsOn: ['build--*'] }),
                 outputs: [`{options.outputPath}/*${archive}`],
                 ...variants,
                 options: { outputPath, ...options?.(file), ...(Record.keys(nativeSdks).length > 0 && { nativeSdks }) },
             })),
-            check: UndefinedOr.map(host.check, ({ argv, ...operation }) => ({ ...needs, ...operation, outputs: [], options: { command: [...argv, root] } })),
+            check: UndefinedOr.map(host.check, ({ argv, ...operation }) => ({ ...cached, executor: 'nx:run-commands', ...operation, outputs: [], options: { command: [...argv, root] } })),
             ...(folders !== undefined && {
-                build: { ...needs, command: 'UnrealBuildTool', outputs: ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))].map((output) => posix.join('{workspaceRoot}', root, output)), options: { ...editor, arguments: ['Development'] } },
+                build: { ...cached, command: 'UnrealBuildTool', outputs: ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))].map((output) => posix.join('{workspaceRoot}', root, output)), options: { ...editor, arguments: ['Development'] } },
                 typegen: { command: 'UnrealBuildTool -Mode=GenerateClangDatabase', inputs: ['default', '^default'], options: { ...editor, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders } },
-                check: { ...needs, command: "UnrealBuildTool's Clang static analyzer", outputs: [], options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } },
+                check: { ...cached, command: "UnrealBuildTool's Clang static analyzer", outputs: [], options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } },
             }),
             ...(packages !== undefined && {
-                build: { ...needs, command: 'AutomationTool BuildPlugin -StrictIncludes', outputs: ['{options.package}', ...Record.keys(packages).map((folder) => posix.join('{workspaceRoot}', root, folder, '*'))], options: { ...packaging, package: posix.join(outputPath, 'package') } },
+                build: { ...cached, command: 'AutomationTool BuildPlugin -StrictIncludes', outputs: ['{options.package}', ...Record.keys(packages).map((folder) => posix.join('{workspaceRoot}', root, folder, '*'))], options: { ...packaging, package: posix.join(outputPath, 'package') } },
                 test: {
-                    ...needs,
+                    ...cached,
                     command: 'UnrealEditor-Cmd -ExecCmds="Automation RunTests ^<plug-in name>.;Quit" in each project loading it',
                     inputs: [...inputs, ...loaders.map((other) => ({ input: input(other.root), projects: other.name }))],
                     dependsOn: [`install--${technology}`],
@@ -98,7 +98,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
                     options: { ...editor, arguments: ['Development'], report: posix.join(outputPath, 'report') },
                 },
                 pack: {
-                    ...needs,
+                    ...cached,
                     command: 'the Fab store checks, then one zip per engine of its tracked sources, installed packages, and EngineVersion',
                     dependsOn: [builder],
                     outputs: ['{options.archive}'],
@@ -116,7 +116,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         };
         const targets = {
             ...(build === undefined && {
-                [`check--${technology}`]: { dependsOn: [builder], inputs, metadata: describe(`Checks the ${technology} project with its ${builder} compile`) },
+                [`check--${technology}`]: { executor: 'nx:noop', dependsOn: [builder], inputs, metadata: describe(`Checks the ${technology} project with its ${builder} compile`) },
                 [`install--${technology}`]: { executor: 'nx:noop', dependsOn: builds, inputs: ['default', '^default'], metadata: describe(`Builds ${builds.flatMap(Struct.get('projects')).join(', ')}, the host the result loads in, with its build target`) },
             }),
             ...Record.mapEntries(Record.filter(operations, Predicate.isNotUndefined), ({ command, help, ...target }, verb) => [

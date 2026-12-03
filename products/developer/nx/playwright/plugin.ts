@@ -62,7 +62,9 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
             const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, found }) => selectable && found && !reached.has(name)) : suites;
             const test = (chosen: typeof suites, ...flags: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags];
             const needs = {
+                executor: 'nx:run-commands',
                 dependsOn: ['codegen--*', '^codegen--*', '^build--vite', ...Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: rows.map(Struct.get('project')), target, waitFor: 'ready' as const }))],
+                cache: true,
                 inputs: ['default', '^{projectRoot}/tsconfig*.json', ...(yield* workspace.configInputs(home, { packages, loaded: Array.dedupe([...loaded, ...scanned]) })), ...environment.filter((name) => name !== 'CI').map((name) => ({ env: name }))],
             };
             const help = { command: `${workspace.exec} playwright test --help`, example: { args: ['--project', '<name>'] } };

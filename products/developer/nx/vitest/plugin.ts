@@ -64,6 +64,7 @@ const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,
                         ...(providers.length > 0 && { executor: 'browser' }),
                         options: { config: file, projects, ...(workspace.options.outputPath !== undefined && { attachmentsDir: posix.join(workspace.options.outputPath, 'attachments') }) },
                         dependsOn: ['codegen--*', '^codegen--*'],
+                        cache: true,
                         inputs: ['default', ...globs, ...(yield* workspace.configInputs(root, config)), 'platform', { env: 'NODE_ENV' }],
                         outputs,
                         metadata: {

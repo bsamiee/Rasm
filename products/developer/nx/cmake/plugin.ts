@@ -70,6 +70,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
         const linters = { tree, presets: linted.map(({ configuration }) => configuration.lint) };
         const targets: Readonly<Record<string, TargetConfiguration>> = {
             ...inferTarget('build--cmake', building, ({ built, member }) => ({ ...built, outputs: member.artifacts.map(workspacePath) }), {
+                cache: true,
                 metadata: building.some(({ member }) => member.targets.length > 0)
                     ? { description: `Configures the tree of its configure preset with cmake --preset, then builds the targets of ${name} there with cmake --build`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } }
                     : { description: `Configures the tree of its configure preset with cmake --preset, whose vcpkg install builds port ${name} and installs the files vcpkg lists for it`, help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
@@ -78,6 +79,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 'check--cmake': {
                     ...configured,
                     options: { tree, presets: configures, graphed: true },
+                    cache: true,
                     metadata: { description: 'Configures the tree of each available configure preset at once with cmake --preset, and fails where one lists a project the graph of the run lacks, as the run selected none of its tasks', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
                 },
                 'configure--cmake': {
@@ -95,6 +97,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 'check--clang-tidy': {
                     ...linting,
                     options: linters,
+                    cache: true,
                     inputs: [...SOURCES, ...Array.dedupe(configs).map(workspacePath), ...programs.map((program) => ({ runtime: `${quoteShellArg(program)} --version` }))],
                     metadata: {
                         description: `Configures the tree of each configure preset setting CMAKE_<LANG>_CLANG_TIDY in turn with cmake --preset, or of the one a configuration names, then builds the targets of ${name} there, whose compiles run clang-tidy and report its findings`,
@@ -111,6 +114,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 },
             }),
             ...inferTarget('test--ctest', tested, ({ preset, member, configuration: { configure } }) => ({ tree, configure, commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] }), {
+                cache: true,
                 dependsOn: [...(building.length > 0 ? ['build--cmake'] : []), ...(covered.length > 0 ? [{ projects: covered, target: 'build--cmake' }] : [])],
                 inputs: [...SOURCES, ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
                 metadata: { description: `Configures the tree of its configure preset with cmake --preset, then runs the tests of the build folder of ${name} with ctest under the test preset of its workflow`, help: { command: 'ctest --help', example: { args: ['--output-on-failure'] } } },
@@ -136,6 +140,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     return { ...built, commands: [['cmake', '-E', 'rm', '-rf', locate(tree, archives)], packed], outputs: [archives] };
                 },
                 {
+                    cache: true,
                     metadata: {
                         description: `Configures the tree of its configure preset with cmake --preset, builds the targets of ${name}, and packs its install tree with cpack under the package preset, which names the archive, into an emptied folder`,
                         help: { command: 'cpack --help', example: { args: ['--verbose'] } },

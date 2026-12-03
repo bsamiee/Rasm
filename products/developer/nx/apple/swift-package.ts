@@ -100,6 +100,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
     const work: Record<string, TargetConfiguration> = {
         'build--swift-build': {
             executor: 'run',
+            cache: true,
             inputs,
             options: { runs: [build], outputs: listOutputs(bins.debug) },
             configurations: { release: { runs: [release], outputs: listOutputs(bins.release) } },
@@ -109,10 +110,11 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
                 help: { command: 'swift build --help', example: { args: ['--product', products[0]?.name ?? title] } },
             },
         },
-        'check--swift-build': { dependsOn: ['build--swift-build'], inputs, metadata: { description: `Type-checks ${title} with swift build`, help: { command: 'swift build --help', example: { args: ['--configuration', 'release'] } } } },
+        'check--swift-build': { executor: 'nx:noop', dependsOn: ['build--swift-build'], inputs, metadata: { description: `Type-checks ${title} with swift build`, help: { command: 'swift build --help', example: { args: ['--configuration', 'release'] } } } },
         ...(suite !== undefined && {
             'test--swift': {
                 executor: 'run',
+                cache: true,
                 dependsOn: ['build--swift-build'],
                 inputs,
                 options: { runs: [['swift', 'test', ...pinned]] },

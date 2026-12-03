@@ -37,11 +37,12 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
         const [found = [], miseLocks = []] = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, [`{${MISE},.github/workflows/*,${pixiLock}}`, '.config/mise.*.lock']));
         const environments = miseLocks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
         const lock = ['mise', ...(environments.length > 0 ? ['--env', environments.join(',')] : []), 'lock'];
-        const locking = (...mode: readonly string[]) => ({ options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => ['mise', ...env, 'lock', ...mode]), parallel: false } });
+        const locking = (...mode: readonly string[]) => ({ executor: 'nx:run-commands', options: { commands: [[], ...environments.map((environment) => ['--env', environment])].map((env) => ['mise', ...env, 'lock', ...mode]), parallel: false } });
         const targets: Readonly<Record<string, TargetConfiguration>> = {
             ...(found.includes(MISE) && {
                 'check--mise': {
                     ...locking('--check'),
+                    cache: true,
                     inputs: ['{workspaceRoot}/.config/mise*.toml', '{workspaceRoot}/.config/mise*.lock', '{workspaceRoot}/.config/mise/locks/**/*', '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }],
                     metadata: {
                         description: `Reports a tool row of ${MISE} or of an environment config beside it that its lock lacks for a locked platform, with mise lock --check under no environment and under each environment holding a lock`,

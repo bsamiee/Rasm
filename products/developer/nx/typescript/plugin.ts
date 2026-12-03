@@ -15,17 +15,6 @@ import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Program = Omit<ReturnType<typeof resolveProgram>, 'extended'> & Readonly<Record<'installed' | 'ignored', readonly string[]>>;
-interface Entry {
-    readonly file: string;
-    readonly parsed: ParsedCommandLine;
-    readonly chain: readonly string[];
-    readonly loaded: readonly string[];
-    readonly buildInfo: readonly string[];
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'package.json';
@@ -93,43 +82,6 @@ const readWorker = Effect.fnUntraced(function* ({ workspaceRoot, relativize }: W
 
 const listReferences = ({ projectReferences = [] }: ParsedCommandLine) => projectReferences.map(({ path: at }) => (extname(at) === '.json' ? at : join(at, TSCONFIG)));
 
-const resolveProgram = ({ relativize }: Workspace, entry: Entry, members: readonly Entry[], external: readonly Entry[], absent: readonly string[]) => {
-    const holding = [entry, ...members].filter(({ parsed }) => parsed.fileNames.length > 0);
-    const declared = new Set<string>(external.flatMap(({ parsed }) => parsed.fileNames).filter((at) => !/\.(?:d\.[cm]?ts|json)$/u.test(at)));
-    const checked = entry.parsed.fileNames.length > 0 || (Array.isReadonlyArrayEmpty(holding) && Array.isReadonlyArrayEmpty(entry.parsed.projectReferences ?? [])) ? [entry] : holding;
-    const raws = [entry, ...members].map(({ file, parsed: { raw } }) => ({ from: relativize(dirname(file)), ...Option.getOrElse(Schema.decodeUnknownOption(TsconfigJson)(raw), () => TsconfigJson.make({})) }));
-    const placed = holding.map(({ file, loaded, buildInfo, parsed: { options } }) => {
-        const offset = options.outDir === undefined || options.rootDir === undefined ? '.' : relative(options.rootDir, dirname(file));
-        const base = join(options.outDir ?? dirname(file), isContainedRelativePath(offset) ? offset : '.');
-        const scripts = options.emitDeclarationOnly === true ? [] : [join(base, `**/*.{js,cjs,mjs,jsx}${options.sourceMap === true ? '{,.map}' : ''}`), ...(loaded.some((at) => extname(at) === '.json') ? [join(base, '**/*.json')] : [])];
-        const declarations = options.declaration === true || options.composite === true ? [join(options.declarationDir ?? base, `**/*.{d.ts,d.cts,d.mts}${options.declarationMap === true ? '{,.map}' : ''}`)] : [];
-        const emitted = options.noEmit === true ? [] : [...scripts, ...declarations].map(relativize);
-        const informed = buildInfo.map(relativize);
-        return { emitted, informed, cleared: Array.isReadonlyArrayEmpty(emitted) || [base, options.declarationDir ?? base].some((at) => isContainedRelativePath(relative(at, dirname(file)))) ? [] : [...emitted, ...informed] };
-    });
-    return {
-        extended: raws.flatMap(({ extends: bases = [] }) => Array.ensure(bases)).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec)),
-        included: [
-            ...[entry.file, ...absent].map(relativize),
-            ...raws
-                .flatMap(({ from, files, include = files === undefined ? ['**/*'] : [] }) => include.map((pattern) => posix.join(from, pattern)))
-                .map((at) => (/[.*?]/u.test(posix.basename(at)) ? at : posix.join(at, '**/*')))
-                .map((at) => (posix.extname(at) === '' ? `${at}.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}` : at)),
-        ],
-        commands: checked.map(({ file, parsed: { projectReferences = [] } }) => {
-            const named = relative(dirname(entry.file), file);
-            const built = projectReferences.length > 0;
-            return ['tsc', ...(built ? ['--build'] : []), ...(named === TSCONFIG ? [] : [...(built ? [] : ['-p']), named])];
-        }),
-        outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
-        informed: Array.dedupe(placed.flatMap(Struct.get('informed'))),
-        cleared: Array.dedupe(placed.flatMap(Struct.get('cleared'))),
-        sources: Array.dedupe([...[entry, ...members, ...external].flatMap<string>(({ chain }) => chain), ...[entry, ...holding].flatMap(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(relativize)).filter(
-            (at) => isContainedRelativePath(at) && !at.includes('node_modules/'),
-        ),
-    };
-};
-
 const readPrograms = Effect.fnUntraced(function* (workspace: Workspace, compiler: string, roots: ReadonlySet<string>, manifests: ReadonlyMap<string, { readonly linked: readonly { readonly path: string }[] }>, configs: Array.NonEmptyReadonlyArray<string>) {
     const { workspaceRoot, relativize } = workspace;
     const unopened = (cause: unknown) => new Cause.UnknownError(cause, `${compiler}/sync opens no snapshot of ${workspaceRoot}`);
@@ -139,44 +91,87 @@ const readPrograms = Effect.fnUntraced(function* (workspace: Workspace, compiler
     const fs = yield* FileSystem.FileSystem;
     const parsedConfigs = new Map<string, ParsedCommandLine>();
     const parsedConfig = (file: string) => parsedConfigs.getOrInsertComputed(file, (at) => api.parseConfigFile(at));
-    const findBuildInfo = (parsed: ParsedCommandLine) => Array.fromNullishOr(api.getTsBuildInfoEmitOutputFilePath({ ...parsed.options, build: Array.isReadonlyArrayNonEmpty(parsed.projectReferences ?? []) }));
     const following = (at: string) => (existsSync(at) ? listReferences(parsedConfig(at)) : []);
     const walk = (pending: readonly string[], next: (at: string) => readonly string[], seen: ReadonlySet<string>): ReadonlySet<string> => Array.match(Array.dedupe(pending.filter((at) => !seen.has(at))), { onEmpty: () => seen, onNonEmpty: (fresh) => walk(fresh.flatMap(next), next, new Set([...seen, ...fresh])) });
     const owners = new Map([...roots].map((root) => [root, root] as const));
     const parseConfig = (config: string) => {
         const file = resolve(workspaceRoot, config);
-        const read = parsedConfig(file);
+        const { fileNames } = parsedConfig(file);
         const owns = (at: string) => findProjectForPath(relativize(at), owners) === dirname(config);
-        const local = walk(listReferences(read).filter(owns), (at) => following(at).filter(owns), new Set([file]));
-        const owned = [...local].filter((at) => at !== file);
-        const references = [...(Array.isReadonlyArrayEmpty(read.fileNames) ? [] : listReferences(read)), ...owned.flatMap(following)];
-        const external = [...walk(references, following, local)].filter((at) => !local.has(at));
-        const entry: Entry = { file, parsed: read, chain: [file], loaded: read.fileNames, buildInfo: findBuildInfo(read) };
-        return { entry, owned, external };
+        const local = walk([file], (at) => following(at).filter(owns), new Set());
+        const references = [...local].flatMap((at) => (at === file && Array.isReadonlyArrayEmpty(fileNames) ? [] : following(at)));
+        return { local, external: walk(references, following, local).difference(local) };
     };
     const reads = configs.map((config) => [config, Result.try({ try: () => parseConfig(config), catch: (cause) => new Cause.UnknownError(cause, `${config} does not parse as a tsconfig`) })] as const);
-    const files = yield* Effect.filter(Array.dedupe(Array.getSuccesses(reads.map(([, read]) => read)).flatMap(({ entry, owned, external }) => [entry.file, ...owned, ...external])), (at) => fs.exists(at));
+    const files = yield* Effect.filter(Array.dedupe(Array.getSuccesses(reads.map(([, read]) => read)).flatMap(({ local, external }) => [...local, ...external])), (at) => fs.exists(at));
     const snapshot = yield* Effect.acquireDisposable(Effect.try({ try: () => api.createSnapshot({ openProjects: files }), catch: unopened }));
     const opened = new Map(
         yield* Effect.try({
             try: () =>
                 files.flatMap((file) =>
-                    Array.fromNullishOr(snapshot.getConfiguredProject(file)).map(({ parsedCommandLine, program }): readonly [string, Entry] => [file, { file, parsed: parsedCommandLine, chain: program.getConfigFileNames(), loaded: program.getSourceFileNames(), buildInfo: findBuildInfo(parsedCommandLine) }]),
+                    Array.fromNullishOr(snapshot.getConfiguredProject(file)).map(
+                        ({ parsedCommandLine: parsed, program }) =>
+                            [file, { file, parsed, chain: program.getConfigFileNames(), loaded: program.getSourceFileNames(), buildInfo: Array.fromNullishOr(api.getTsBuildInfoEmitOutputFilePath({ ...parsed.options, build: Array.isReadonlyArrayNonEmpty(parsed.projectReferences ?? []) })) }] as const,
+                    ),
                 ),
             catch: unopened,
         }),
     );
-    const members = (listed: readonly string[]) => listed.flatMap((file) => Array.fromNullishOr(opened.get(file)));
-    const programs = reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => resolveProgram(workspace, opened.get(entry.file) ?? entry, members(owned), members(external), Array.difference([...owned, ...external], [...opened.keys()])))] as const);
-    const listed = Array.dedupe(Array.getSuccesses(programs.map(([, program]) => program)).flatMap(Struct.get('sources')));
+    const listed = Array.dedupe([...opened.values()].flatMap<string>(({ parsed, chain, loaded }) => [...chain, ...parsed.fileNames, ...loaded]))
+        .map(relativize)
+        .filter((at) => isContainedRelativePath(at) && !at.includes('node_modules/'));
     const tracked = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, listed)));
-    const completeProgram = (config: string, manifest: string, { extended, sources, ...program }: ReturnType<typeof resolveProgram>): Program => ({
-        ...program,
-        sources: Array.dedupe([manifest, ...sources]),
-        ignored: sources.filter((at) => !tracked.has(at)),
-        installed: [...(manifests.get(manifest)?.linked ?? []).map(Struct.get('path')), ...extended.flatMap((spec) => Array.fromNullishOr(findManifest(spec, join(workspaceRoot, config))))],
-    });
-    return Record.fromIterableWith(programs, ([config, program]) => [config, Result.map(program, (read) => completeProgram(config, posix.join(posix.dirname(config), MANIFEST), read))]);
+    const members = (held: ReadonlySet<string>) => [...held].flatMap((at) => Array.fromNullishOr(opened.get(at)));
+    const resolveProgram = (config: string, reached: ReturnType<typeof parseConfig>) => {
+        const home = resolve(workspaceRoot, posix.dirname(config));
+        const manifest = posix.join(posix.dirname(config), MANIFEST);
+        const [local, external] = [members(reached.local), members(reached.external)];
+        const holding = local.filter(({ parsed }) => parsed.fileNames.length > 0);
+        const own = local.filter(({ file }) => file === resolve(workspaceRoot, config));
+        const checked = own.filter(({ parsed: { fileNames, projectReferences = [] } }) => fileNames.length > 0 || holding.length + projectReferences.length === 0);
+        const declared = new Set<string>(external.flatMap(({ parsed }) => parsed.fileNames).filter((at) => !/\.(?:d\.[cm]?ts|json)$/u.test(at)));
+        const raws = local.map(({ file, parsed: { raw } }) => ({ from: relativize(dirname(file)), ...Option.getOrElse(Schema.decodeUnknownOption(TsconfigJson)(raw), () => TsconfigJson.make({})) }));
+        const placed = holding.map(({ file, loaded, buildInfo, parsed: { options } }) => {
+            const offset = options.outDir === undefined || options.rootDir === undefined ? '.' : relative(options.rootDir, dirname(file));
+            const base = join(options.outDir ?? dirname(file), isContainedRelativePath(offset) ? offset : '.');
+            const scripts = options.emitDeclarationOnly === true ? [] : [join(base, `**/*.{js,cjs,mjs,jsx}${options.sourceMap === true ? '{,.map}' : ''}`), ...(loaded.some((at) => extname(at) === '.json') ? [join(base, '**/*.json')] : [])];
+            const declarations = options.declaration === true || options.composite === true ? [join(options.declarationDir ?? base, `**/*.{d.ts,d.cts,d.mts}${options.declarationMap === true ? '{,.map}' : ''}`)] : [];
+            const emitted = options.noEmit === true ? [] : [...scripts, ...declarations].map(relativize);
+            const informed = buildInfo.map(relativize);
+            return { emitted, informed, cleared: Array.isReadonlyArrayEmpty(emitted) || [base, options.declarationDir ?? base].some((at) => isContainedRelativePath(relative(at, dirname(file)))) ? [] : [...emitted, ...informed] };
+        });
+        const read = new Set([...[...local, ...external].flatMap(({ chain }) => chain), ...holding.flatMap<string>(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(relativize));
+        const sources = listed.filter((at) => read.has(at));
+        const ignored = sources.filter((at) => !tracked.has(at));
+        return {
+            included: [
+                ...[...own.map(Struct.get('file')), ...reached.local.union(reached.external).difference(opened)].map(relativize),
+                ...raws
+                    .flatMap(({ from, files: named, include = named === undefined ? ['**/*'] : [] }) => include.map((pattern) => posix.join(from, pattern)))
+                    .map((at) => (/[.*?]/u.test(posix.basename(at)) ? at : posix.join(at, '**/*')))
+                    .map((at) => (posix.extname(at) === '' ? `${at}.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}` : at)),
+            ],
+            commands: (checked.length > 0 ? checked : holding).map(({ file, parsed: { projectReferences = [] } }) => {
+                const named = relative(home, file);
+                const built = projectReferences.length > 0;
+                return ['tsc', ...(built ? ['--build'] : []), ...(named === TSCONFIG ? [] : [...(built ? [] : ['-p']), named])];
+            }),
+            outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
+            informed: Array.dedupe(placed.flatMap(Struct.get('informed'))),
+            cleared: Array.dedupe(placed.flatMap(Struct.get('cleared'))),
+            sources: Array.dedupe([manifest, ...sources]),
+            ignored,
+            installed: [
+                ...(manifests.get(manifest)?.linked ?? []).map(Struct.get('path')),
+                ...raws
+                    .flatMap(({ extends: bases = [] }) => Array.ensure(bases))
+                    .filter((spec) => !isRelativePath(spec) && !isAbsolute(spec))
+                    .flatMap((spec) => Array.fromNullishOr(findManifest(spec, join(workspaceRoot, config)))),
+                ...ignored.map((at) => join(workspaceRoot, at)),
+            ],
+        };
+    };
+    return Record.fromIterableWith(reads, ([config, read]) => [config, Result.map(read, (reached) => resolveProgram(config, reached))]);
 }, Effect.scoped);
 
 const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: string, roots: readonly string[]) {
@@ -220,6 +215,7 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
         const scope = root === '.' ? 'the files no other project folder holding a TypeScript program contains' : 'the files of the project folder';
         const help = { command: `${exec} oxlint --help`, example: { args: ['--type-check'] } };
         const row = {
+            executor: 'nx:run-commands',
             options: { command, cwd: root },
             dependsOn,
             inputs: [
@@ -232,6 +228,7 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
         return {
             'check--oxlint': {
                 ...row,
+                cache: true,
                 metadata: { technologies: ['oxlint'], description: `Lints ${scope} with oxlint under the rules and options its configuration states, typeAware reading the programs of each file's tsconfig.json and denyWarnings failing on a warning`, help },
             },
             'fix--oxlint': { ...row, options: { ...row.options, command: [...command, '--fix'] }, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } },
@@ -265,12 +262,16 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
     );
     const edges = manifests.flatMap(([sourceFile, { linked }]) => linked.map(({ target }): RawProjectGraphDependency => ({ source: posix.dirname(sourceFile), target, type: DependencyType.static, sourceFile })));
     yield* workspace.link(() => edges);
-    const readIncluded = Effect.fnUntraced(function* ({ included, ignored }: Program) {
-        const listed = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [...included]));
-        return [...roots, ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
-    });
     const configs = held.filter((file) => basename(file) === TSCONFIG);
-    const results = yield* workspace.memoizeAll(configs, (missed) => readPrograms(workspace, compiler, roots, new Map(manifests), missed), readIncluded);
+    const results = yield* workspace.memoizeAll(
+        configs,
+        (missed) => readPrograms(workspace, compiler, roots, new Map(manifests), missed),
+        ({ included }) =>
+            Effect.map(
+                Effect.promise(() => globWithWorkspaceContext(workspaceRoot, included)),
+                (found) => [...roots, ...found],
+            ),
+    );
     const read = yield* workspace.forEach(configs, (config) => Effect.flatMap(Effect.fromNullishOr(results[config]), Effect.fromResult));
     const built = read.filter(([, { commands }]) => Array.isReadonlyArrayNonEmpty(commands));
     const oxlint = yield* Effect.transposeOption(
@@ -293,12 +294,14 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             inputs: [...hashed.map((at) => (ignored.includes(at) ? { fileset: posix.join('{workspaceRoot}', at), includeIgnored: true } : posix.join('{workspaceRoot}', at))), `^{projectRoot}/${MANIFEST}`, { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true }],
         } satisfies TargetConfiguration;
         const tsc = {
+            executor: 'nx:run-commands',
             options: {
                 commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: ['node', '--eval', 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })', ...stale.map((at) => posix.relative(root, at))], forwardAllArgs: false }, ...commands] }),
                 cwd: root,
                 parallel: false,
             },
             dependsOn: typed.dependsOn,
+            cache: true,
             inputs: [...typed.inputs, { externalDependencies: [compiler, ...patches] }],
             outputs: Array.dedupe([...outputs, ...informed]).map((at) => posix.join('{workspaceRoot}', at)),
             ...synced,
@@ -313,7 +316,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                           help: help('--listEmittedFiles'),
                       },
                   },
-                  'check--tsc': { dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: help('--extendedDiagnostics') } },
+                  'check--tsc': { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: help('--extendedDiagnostics') } },
               };
         const project = { metadata: { technologies: ['typescript'] }, targets: { ...targets, ...Option.getOrUndefined(Option.map(oxlint, (lint) => lint(root, typed))) } };
         return [config, { projects: { [root]: project } }] as const;
@@ -328,6 +331,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
     const argv = [manager, ...pack];
     const packing = {
         dependsOn: ['codegen--*', 'build--*'],
+        cache: true,
         inputs: ['default', `^{projectRoot}/${MANIFEST}`, ...(catalogs?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: posix.join('{workspaceRoot}', file), fields: ['catalog', 'catalogs', 'workspaces'] } : posix.join('{workspaceRoot}', file))), { dependentTasksOutputFiles: '**/*' }],
     } satisfies TargetConfiguration;
     const packages = manifests
@@ -336,6 +340,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const root = posix.dirname(file);
             const targets: Readonly<Record<string, TargetConfiguration>> = {
                 [`pack--${manager}`]: {
+                    executor: 'nx:run-commands',
                     options: {
                         commands: UndefinedOr.match(
                             UndefinedOr.map(workspace.options.outputPath, (at) => posix.relative(root, at)),
@@ -388,11 +393,14 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                 }),
                 'check--jscpd': Option.zipWith(config, jscpd, (at, { inputs }) => ({
                     command: 'jscpd .',
+                    cache: true,
                     inputs: [...inputs, { runtime: 'jscpd --version' }],
                     metadata: { technologies: ['jscpd'], description: `Reports code duplicated across the workspace files ${at} selects with jscpd`, help: { command: 'jscpd --help', example: { args: ['--changed'] } } },
                 })),
                 'check--knip': Option.map(knip, ({ inputs }) => ({
+                    executor: 'nx:run-commands',
                     options: { command },
+                    cache: true,
                     inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...inputs, posix.join('{workspaceRoot}', getLockFileName(manager)), { externalDependencies: ['knip'] }],
                     metadata: { technologies: ['knip'], description: `Reports unused files, exports, and dependencies of every workspace package with ${CommandLine.display(command)}`, help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
                 })),
@@ -409,6 +417,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const target = {
                 command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
                 options: { cwd: root },
+                cache: true,
                 inputs: [...inputs, { externalDependencies: ['cf'] }],
                 outputs: ['{projectRoot}/.cloudflare/types'],
                 metadata: {
