@@ -63,7 +63,7 @@ auto state_of(const display::List& list, bool faulted) -> RasmRhinoStyleState {
 }
 
 auto extent_of(display::List& list, const RasmRhinoCell& row, display::Clock::time_point now) -> float {
-    return static_cast<float>(display::evaluate(list, display::viewless(list, now), 0U, row.extent));
+    return static_cast<float>(evaluate(display::Reader{list, display::viewless(list, now), 0U}, row.extent));
 }
 
 auto size_of(const ON_2fSize& assigned, std::invocable auto natural) -> ON_2fSize {
@@ -331,7 +331,7 @@ public:
         if (row.placeholder.count != 0U && PlaceholderText() != display::text_of(list.rows, row.placeholder)) {
             SetPlaceholderText(display::text_of(list.rows, row.placeholder).Array());
         }
-        const int chosen = static_cast<int>(std::lround(list.values[row.component].current));
+        const auto chosen = static_cast<int>(std::lround(list.values[row.component].current));
         if (!IsListOpen() && chosen != SelectedIndex()) {
             SetSelectedIndex(chosen);
         }

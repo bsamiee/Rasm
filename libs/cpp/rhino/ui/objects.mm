@@ -47,20 +47,28 @@
 __attribute__((objc_runtime_name("RasmRhinoKeyCommand" RASM_RHINO_INTERFACE_DIGEST_STRING)))
 @interface RasmRhinoKeyCommand : NSResponder
 @property (nonatomic) SEL command;
-@property (nonatomic) BOOL spaced;
 @end
 
 namespace rasm::rhino::ui {
 
 namespace {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Key : std::uint8_t {
+    Cancel,
+    Press,
+    Forward,
+    Backward,
+    Increase,
+    Decrease,
+};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct KeyPress {
-    int tab;
-    double steps;
-    bool cancel;
-    bool press;
+struct KeyBinding {
+    SEL command;
+    Key key;
 };
 
 struct KeyCommit {
@@ -162,45 +170,64 @@ auto cursor_of(RasmRhinoInputKind kind, bool held) -> NSCursor* {
 
 // --- [KEYS]
 
-auto key_press_of(NSEvent* event) -> KeyPress {
+auto key_of(NSEvent* event) -> std::optional<Key> {
     if (event.type != NSEventTypeKeyDown) {
-        return {.tab = 0, .steps = 0.0, .cancel = false, .press = false};
+        return std::nullopt;
     }
     RasmRhinoKeyCommand* const commands = [RasmRhinoKeyCommand new];
     [commands interpretKeyEvents:@[ event ]];
-    const SEL command = commands.command;
-    const auto any = [command](std::initializer_list<SEL> selectors) { return std::ranges::contains(selectors, command); };
-    return {
-        .tab = any({ @selector(insertTab:) })       ? 1
-               : any({ @selector(insertBacktab:) }) ? -1
-                                                    : 0,
-        .steps = any({ @selector(moveRight:), @selector(moveUp:), @selector(moveRightAndModifySelection:), @selector(moveUpAndModifySelection:) })     ? 1.0
-                 : any({ @selector(moveLeft:), @selector(moveDown:), @selector(moveLeftAndModifySelection:), @selector(moveDownAndModifySelection:) }) ? -1.0
-                                                                                                                                                       : 0.0,
-        .cancel = any({ @selector(cancelOperation:) }),
-        .press = commands.spaced || any({ @selector(insertNewline:), @selector(insertLineBreak:) }),
+    const std::array bindings{
+        KeyBinding{.command = @selector(cancelOperation:), .key = Key::Cancel},
+        KeyBinding{.command = @selector(performClick:), .key = Key::Press},
+        KeyBinding{.command = @selector(insertNewline:), .key = Key::Press},
+        KeyBinding{.command = @selector(insertLineBreak:), .key = Key::Press},
+        KeyBinding{.command = @selector(insertTab:), .key = Key::Forward},
+        KeyBinding{.command = @selector(insertBacktab:), .key = Key::Backward},
+        KeyBinding{.command = @selector(moveRight:), .key = Key::Increase},
+        KeyBinding{.command = @selector(moveUp:), .key = Key::Increase},
+        KeyBinding{.command = @selector(moveRightAndModifySelection:), .key = Key::Increase},
+        KeyBinding{.command = @selector(moveUpAndModifySelection:), .key = Key::Increase},
+        KeyBinding{.command = @selector(moveLeft:), .key = Key::Decrease},
+        KeyBinding{.command = @selector(moveDown:), .key = Key::Decrease},
+        KeyBinding{.command = @selector(moveLeftAndModifySelection:), .key = Key::Decrease},
+        KeyBinding{.command = @selector(moveDownAndModifySelection:), .key = Key::Decrease},
     };
+    const auto bound = std::ranges::find(bindings, commands.command, &KeyBinding::command);
+    return bound == bindings.end() ? std::nullopt : std::optional{bound->key};
 }
 
-auto key_action_of(const display::List& list, std::uint32_t part, const KeyPress& keyed, std::uint32_t modifiers) -> std::optional<KeyAction> {
+auto key_action_of(const display::List& list, std::uint32_t part, Key keyed, std::uint32_t modifiers) -> std::optional<KeyAction> {
     const RasmRhinoPart& row = list.rows.parts[part];
     const bool choosing = row.input.kind == RasmRhinoInputKindChoose;
-    if (keyed.steps != 0.0 && choosing) {
-        return sibling_of(list, part, keyed.steps)
-            .transform([&list](std::uint32_t chosen) -> KeyAction {
-                const RasmRhinoInput& input = list.rows.parts[chosen].input;
-                return KeyCommit{.part = chosen, .component = input.component, .value = input.choice, .focuses = true};
-            })
-            .value_or(std::monostate{});
+    const double steps = keyed == Key::Increase ? 1.0 : -1.0;
+    switch (keyed) {
+    case Key::Cancel:
+    case Key::Forward:
+    case Key::Backward:
+        return std::nullopt;
+    case Key::Press:
+        return row.input.kind == RasmRhinoInputKindPress ? std::optional<KeyAction>{Raising{.text = {}, .edit = row.input.edit}}
+               : choosing                                ? std::optional<KeyAction>{KeyCommit{.part = part, .component = row.input.component, .value = row.input.choice, .focuses = false}}
+                                                         : std::nullopt;
+    case Key::Increase:
+    case Key::Decrease:
+        if (choosing) {
+            return sibling_of(list, part, steps)
+                .transform([&list](std::uint32_t chosen) -> KeyAction {
+                    const RasmRhinoInput& input = list.rows.parts[chosen].input;
+                    return KeyCommit{.part = chosen, .component = input.component, .value = input.choice, .focuses = true};
+                })
+                .value_or(std::monostate{});
+        }
+        return row.step.count == 0U ? std::nullopt
+                                    : std::optional<KeyAction>{KeyCommit{
+                                          .part = part,
+                                          .component = row.step.first,
+                                          .value = input::step_value(list, row.step.first, list.values[row.step.first].current, steps * input::gear_of(modifiers)),
+                                          .focuses = false,
+                                      }};
     }
-    if (keyed.steps != 0.0 && row.step.count != 0U) {
-        const double value = input::step_value(list, row.step.first, list.values[row.step.first].current, keyed.steps * input::gear_of(modifiers));
-        return KeyCommit{.part = part, .component = row.step.first, .value = value, .focuses = false};
-    }
-    return !keyed.press                                ? std::nullopt
-           : row.input.kind == RasmRhinoInputKindPress ? std::optional<KeyAction>{Raising{.text = {}, .edit = row.input.edit}}
-           : choosing                                  ? std::optional<KeyAction>{KeyCommit{.part = part, .component = row.input.component, .value = row.input.choice, .focuses = false}}
-                                                       : std::nullopt;
+    unreachable_enumerator();
 }
 
 // --- [COMMANDS]
@@ -457,7 +484,8 @@ auto DefinedUserInterfaceObject<Base>::take(CRhinoDoc& document, Part part, CRhi
         this->SetKeyboardFocus(&document, reason);
     }
     if (const std::shared_ptr<display::List> list = reason == CRhinoUserInterfaceObject::FocusReason::Pointer ? nullptr : overlay->list_of(part.list)) {
-        announce(display::readout_text_of(*list, display::viewless(*list, now), part.part, list->rows.parts[part.part].readout, document));
+        const display::Reader reader{*list, display::viewless(*list, now), part.part};
+        announce(readout_text_of(reader, reader.row().readout, document));
     }
 }
 
@@ -706,7 +734,8 @@ auto DefinedUserInterfaceObject<Base>::OnRunCommand(const CRhinoCommandContext& 
                                                  [&](const Dragging& dragging) { return input::drag(*state, list, dragging.part, *document, mouse, display::Clock::now); },
                                                  [&](Committing committing) {
                                                      const std::optional<ON_wString> readout = committing.held.part.transform([&](std::uint32_t part) {
-                                                         return display::readout_text_of(*list, display::viewless(*list, now), part, list->rows.parts[part].readout, *document);
+                                                         const display::Reader reader{*list, display::viewless(*list, now), part};
+                                                         return readout_text_of(reader, reader.row().readout, *document);
                                                      });
                                                      const CRhinoCommand::result dropped = result_of(input::drop(*list, std::span{&committing.held, 1U}, std::nullopt, now));
                                                      if (readout && dropped == CRhinoCommand::success) {
@@ -745,30 +774,30 @@ auto DefinedUserInterfaceObject<Base>::OnKeyDown(unsigned int key, unsigned int 
     }
     const CRhinoMouseEventArgs mouse = mouse_at(view->ActiveViewport());
     const std::uint32_t held = input::modifiers();
-    const KeyPress keyed = key_press_of(NSApp.currentEvent);
+    const std::optional<Key> keyed = key_of(NSApp.currentEvent);
     const auto named = std::ranges::find_if(list->rows.keys, [key, held](const RasmRhinoKeyEdit& row) { return row.key == key && row.modifiers == held; });
     if (named != list->rows.keys.end()) {
         raise(*overlay, mouse, focus->part.list, named->edit, {}, now);
         return true;
     }
-    if (keyed.cancel) {
+    if (keyed == Key::Cancel) {
         const bool escaped = escape(*overlay, *list, mouse, now);
         if (!escaped) {
             this->ReleaseKeyboardFocus(document);
         }
         return escaped;
     }
-    if (keyed.tab != 0) {
-        if (const std::optional<Part> next = next_stop(stops_of(*overlay, targets()), focus->part, keyed.tab > 0)) {
+    if (const bool forward = keyed == Key::Forward; forward || keyed == Key::Backward) {
+        if (const std::optional<Part> next = next_stop(stops_of(*overlay, targets()), focus->part, forward)) {
             take(*document, *next, CRhinoUserInterfaceObject::FocusReason::Navigation, now);
-        } else if (!this->MoveKeyboardFocusToSibling(keyed.tab > 0, document) && !enter_panels(*overlay, *document, keyed.tab > 0, now)) {
+        } else if (!this->MoveKeyboardFocusToSibling(forward, document) && !enter_panels(*overlay, *document, forward, now)) {
             this->ReleaseKeyboardFocus(document);
         }
         return true;
     }
     const auto action_of = [&overlay, &keyed, held] {
         const std::shared_ptr<display::List> shown = overlay->focus ? overlay->list_of(overlay->focus->part.list) : nullptr;
-        return shown == nullptr ? std::nullopt : key_action_of(*shown, overlay->focus->part.part, keyed, held);
+        return shown == nullptr ? std::nullopt : keyed.and_then([&](Key pressed) { return key_action_of(*shown, overlay->focus->part.part, pressed, held); });
     };
     if (!action_of()) {
         return false;
@@ -1082,7 +1111,9 @@ extern "C" RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* session,
 
 - (void)insertText:(id)text {
     NSString* const string = [static_cast<NSObject*>(text) isKindOfClass:NSAttributedString.class] ? static_cast<NSAttributedString*>(text).string : static_cast<NSString*>(text);
-    self.spaced = string.length == 1U && [NSCharacterSet.whitespaceCharacterSet characterIsMember:[string characterAtIndex:0]];
+    if (string.length == 1U && [NSCharacterSet.whitespaceCharacterSet characterIsMember:[string characterAtIndex:0]]) {
+        self.command = @selector(performClick:);
+    }
 }
 
 @end

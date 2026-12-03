@@ -62,7 +62,11 @@ public:
     }
 
     auto take(RasmRhinoHandle handle) noexcept -> std::expected<Value, Refusal> {
-        return find(handle).transform([this, handle](Value&) noexcept { return *vacate(handle.index); });
+        return find(handle).transform([this, handle](Value& held) noexcept -> Value {
+            Value taken = std::move(held);
+            vacate(handle.index);
+            return taken;
+        });
     }
 
     auto remove(RasmRhinoHandle handle) noexcept -> std::expected<void, Refusal> {
@@ -94,13 +98,12 @@ private:
         return index ? std::expected<RasmRhinoHandle, Refusal>{handle_at(*index)} : std::unexpected{Refusal::OutOfRange};
     }
 
-    auto vacate(std::uint32_t index) noexcept -> std::optional<Value> {
+    auto vacate(std::uint32_t index) noexcept -> void {
         slots_[index].generation += 1U;
-        std::optional<Value> taken = std::exchange(slots_[index].value, std::nullopt);
+        slots_[index].value.reset();
         if (slots_[index].generation != std::numeric_limits<std::uint32_t>::max()) {
             slots_[index].next = std::exchange(free_, index);
         }
-        return taken;
     }
 
     std::uint32_t serial_;

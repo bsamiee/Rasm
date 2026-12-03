@@ -493,15 +493,9 @@ auto adopt_geometries(Rows rows, const RasmRhinoDisplayList& list, std::optional
 // --- [TEXT]
 
 auto widen(std::span<const std::uint16_t> utf16) -> std::expected<ON_wString, Refusal> {
-    return utf16.empty() ? std::expected<ON_wString, Refusal>{ON_wString{}} : require(std::in_range<int>(utf16.size()), Refusal::OutOfRange).and_then([utf16] {
-        const ON_UnicodeErrorParameters& masked = ON_UnicodeErrorParameters::MaskErrors;
-        const int count = static_cast<int>(utf16.size());
-        const int length = ON_ConvertUTF16ToWideChar(0, utf16.data(), count, nullptr, 0, nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr);
-        ON_wString text;
-        wchar_t* const buffer = length > 0 ? text.SetLength(static_cast<std::size_t>(length)) : nullptr;
-        return require(buffer != nullptr && ON_ConvertUTF16ToWideChar(0, utf16.data(), count, buffer, length, nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr) == length,
-                       Refusal::Invalid)
-            .transform([&text] { return std::move(text); });
+    return require(std::in_range<int>(utf16.size()), Refusal::OutOfRange).transform([utf16] {
+        const std::vector<wchar_t> text = transcoded(ON_ConvertUTF16ToWideChar, utf16);
+        return ON_wString{text.data(), static_cast<int>(text.size())};
     });
 }
 

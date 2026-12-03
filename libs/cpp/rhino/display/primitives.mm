@@ -141,10 +141,10 @@ public:
 
 // --- [VALUES]
 
-auto samples_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPath& path, Source source) -> ON_3dPointArray {
-    const std::span<const RasmRhinoScalar> samples = slice(list.rows.scalars, path.samples);
-    const std::span<const RasmRhinoScalar> spans = slice(list.rows.scalars, path.spans);
-    const auto value = [&](const RasmRhinoScalar& scalar) noexcept { return scalar_of(list, evaluation, part, scalar, source); };
+auto samples_of(const Reader& reader, const RasmRhinoPath& path) -> ON_3dPointArray {
+    const std::span<const RasmRhinoScalar> samples = slice(reader.rows().scalars, path.samples);
+    const std::span<const RasmRhinoScalar> spans = slice(reader.rows().scalars, path.spans);
+    const auto value = [&](const RasmRhinoScalar& scalar) noexcept { return evaluate(reader, scalar); };
     const ON_Interval abscissa{value(spans[0]), value(spans[1])};
     const ON_Interval ordinate{value(spans[2]), value(spans[3])};
     const auto last = static_cast<double>(samples.size() - 1U);
@@ -165,14 +165,14 @@ auto object_of(std::optional<const CRhinoDoc&> document, const RasmRhinoUuid& id
 
 // --- [DIGESTS]
 
-auto cache_digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> ON_SHA1_Hash {
-    const Rows& rows = list.rows;
+auto cache_digest_of(const Reader& reader, std::uint32_t primitive) -> ON_SHA1_Hash {
+    const Rows& rows = reader.rows();
     const RasmRhinoPrimitive& row = rows.primitives[primitive];
     ON_SHA1 sha1;
-    const auto read = [&](const RasmRhinoScalar& scalar) { sha1.AccumulateDouble(scalar_of(list, evaluation, part, scalar, source)); };
+    const auto read = [&](const RasmRhinoScalar& scalar) { sha1.AccumulateDouble(evaluate(reader, scalar)); };
     const auto run = [&](RasmRhinoRange range) { std::ranges::for_each(slice(rows.scalars, range), read); };
     const auto place = [&](const RasmRhinoPlace& at) { std::ranges::for_each(std::array{at.x, at.y, at.z}, read); };
-    sha1.AccumulateUnsigned64(list.defined);
+    sha1.AccumulateUnsigned64(reader.list().defined);
     sha1.AccumulateUnsigned32(std::to_underlying(row.kind));
     for (const RasmRhinoGradient& gradient : slice(rows.gradients, row.fill)) {
         place(gradient.from);
@@ -204,18 +204,18 @@ auto cache_digest_of(const List& list, Evaluation& evaluation, std::uint32_t par
         break;
     }
     case RasmRhinoPrimitiveKindLabel: {
-        const RasmRhinoStyleState state = evaluation.placements[part].state;
+        const RasmRhinoStyleState state = reader.placement().state;
         const std::span<const RasmRhinoReadoutRun> runs = slice(rows.readout_runs, row.data.label.readout);
         sha1.AccumulateUnsigned32(std::to_underlying(state));
-        sha1.AccumulateBool(evaluation.dark);
-        sha1.AccumulateDouble(evaluation.dpi);
-        read(std::span{style_of(list, evaluation, rows.parts[part].style).states}[state].font_size);
+        sha1.AccumulateBool(reader.evaluation().dark);
+        sha1.AccumulateDouble(reader.evaluation().dpi);
+        read(std::span{style_of(reader, reader.row().style).states}[state].font_size);
         std::ranges::for_each(runs, read, &RasmRhinoReadoutRun::value);
-        const std::optional<Press>& press = list.interaction.pressed;
+        const std::optional<Press>& press = reader.list().interaction.pressed;
         const bool displaced = press && std::ranges::contains(runs, RasmRhinoReadoutKindDisplacement, &RasmRhinoReadoutRun::kind);
         for (const std::uint32_t component : displaced ? std::span<const std::uint32_t>{rows.facts[press->part].writes} : std::span<const std::uint32_t>{}) {
-            sha1.AccumulateDouble(list.values[component].current);
-            sha1.AccumulateDouble(list.values[component].initial);
+            sha1.AccumulateDouble(reader.list().values[component].current);
+            sha1.AccumulateDouble(reader.list().values[component].initial);
         }
         break;
     }
@@ -278,18 +278,17 @@ auto boundary_fill_of(std::span<const Stroke> strokes) -> std::optional<ON_Hatch
     return !strokes.empty() && strokes.front().curve->IsClosed() && strokes.front().curve->IsPlanar(&plane) ? fill_of(plane, strokes) : std::nullopt;
 }
 
-auto grade(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange fill, ON_Hatch hatch) -> ON_Hatch {
+auto grade(const Reader& reader, RasmRhinoRange fill, ON_Hatch hatch) -> ON_Hatch {
     if (fill.count == 0U) {
         return hatch;
     }
-    const RasmRhinoGradient& gradient = list.rows.gradients[fill.first];
-    const ON_SimpleArray<ON_ColorStop> stops = simple_array_of(slice(list.rows.stops, gradient.stops), [&](const RasmRhinoStop& stop) {
-        return ON_ColorStop{color_at(list, evaluation, part, stop.color_components, stop.color), evaluate(list, evaluation, part, stop.position)};
-    });
+    const RasmRhinoGradient& gradient = reader.rows().gradients[fill.first];
+    const ON_SimpleArray<ON_ColorStop> stops = simple_array_of(
+        slice(reader.rows().stops, gradient.stops), [&](const RasmRhinoStop& stop) { return ON_ColorStop{color_at(reader, stop.color_components, stop.color), evaluate(reader, stop.position)}; });
     hatch.SetGradientType(static_cast<ON_GradientType>(gradient.type));
     hatch.SetGradientColors(stops);
-    hatch.SetGradientEndPoints(place_of(list, evaluation, part, gradient.from, Source::Current), place_of(list, evaluation, part, gradient.to, Source::Current));
-    hatch.SetGradientRepeat(evaluate(list, evaluation, part, gradient.repeat));
+    hatch.SetGradientEndPoints(place_of(reader, gradient.from), place_of(reader, gradient.to));
+    hatch.SetGradientRepeat(evaluate(reader, gradient.repeat));
     return hatch;
 }
 
@@ -407,14 +406,12 @@ auto inside_fill(const CRhinoPickContext& context, const PrimitiveCache& built) 
 // --- [CLASSES]
 
 struct BuildVisit {
-    std::reference_wrapper<const List> list;
-    std::reference_wrapper<Evaluation> evaluation;
-    std::uint32_t part;
+    Reader reader;
     std::reference_wrapper<const RasmRhinoPrimitive> row;
 
     auto operator()(const ON_Curve& curve) const -> PrimitiveCache {
         std::vector<Stroke> strokes = stroke_of(std::unique_ptr<ON_Curve>{curve.DuplicateCurve()}, {});
-        std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([this](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.get().fill, hatch); });
+        std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([this](const ON_Hatch& hatch) { return grade(reader, row.get().fill, hatch); });
         return PrimitiveCache{.strokes = std::move(strokes), .fill = std::move(fill)};
     }
 
@@ -422,7 +419,7 @@ struct BuildVisit {
         std::vector<Stroke> strokes = std::views::iota(0, hatch.LoopCount()) | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch.LoopCurve3d(loop)}}; })
                                       | std::ranges::to<std::vector>();
         std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
-        return PrimitiveCache{.strokes = std::move(strokes), .fill = grade(list, evaluation, part, row.get().fill, hatch)};
+        return PrimitiveCache{.strokes = std::move(strokes), .fill = grade(reader, row.get().fill, hatch)};
     }
 
     auto operator()(const ON_Mesh&) const -> PrimitiveCache { return build_shaded(nullptr, {}); }
@@ -438,7 +435,7 @@ struct BuildVisit {
     auto operator()(const auto&) const -> PrimitiveCache { return PrimitiveCache{}; }
 
     auto build_shaded(std::unique_ptr<ON_Brep> form, CRhinoSubDDisplay subd) const -> PrimitiveCache {
-        const ON_wString& texture = text_of(list.get().rows, row.get().data.geometry.texture);
+        const ON_wString& texture = text_of(reader.rows(), row.get().data.geometry.texture);
         ON_Material material;
         if (!texture.IsEmpty()) {
             material.SetDiffuse(ON_Color::White);
@@ -597,13 +594,13 @@ struct PickVisit {
 
 // --- [BUILDS]
 
-auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row, Source source) -> PrimitiveCache {
+auto build_sector(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache {
     const RasmRhinoSector& sector = row.data.sector;
-    const double inner = scalar_of(list, evaluation, part, sector.inner, source);
-    const double outer = scalar_of(list, evaluation, part, sector.outer, source);
-    const double from = scalar_of(list, evaluation, part, sector.from, source);
-    const double to = scalar_of(list, evaluation, part, sector.to, source);
-    const ON_Plane plane = frame_at(list, evaluation, part, sector.plane, sector.origin, source);
+    const double inner = evaluate(reader, sector.inner);
+    const double outer = evaluate(reader, sector.outer);
+    const double from = evaluate(reader, sector.from);
+    const double to = evaluate(reader, sector.to);
+    const ON_Plane plane = frame_at(reader, sector.plane, sector.origin);
     const double sweep = std::abs(to - from);
     const bool full = sweep >= ON_2PI || equal(sweep, ON_2PI);
     const ON_Interval angles{std::min(from, to), full ? std::min(from, to) + ON_2PI : std::max(from, to)};
@@ -644,49 +641,46 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
         }
         loops.push_back(Stroke{.curve = std::move(boundary)});
     }
-    std::optional<ON_Hatch> fill = fill_of(plane, loops).transform([&](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.fill, hatch); });
+    std::optional<ON_Hatch> fill = fill_of(plane, loops).transform([&](const ON_Hatch& hatch) { return grade(reader, row.fill, hatch); });
     return PrimitiveCache{.strokes = std::move(loops), .fill = std::move(fill)};
 }
 
-auto build_path(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row, Source source) -> PrimitiveCache {
+auto build_path(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache {
     const RasmRhinoPath& path = row.data.path;
-    std::unique_ptr<ON_Curve> curve = path.places.count > 0U ? curve_of(list, evaluation, part, path.places, path.degree, path.flags, source)
-                                                             : curve_through(samples_of(list, evaluation, part, path, source), path.degree, path.flags);
+    std::unique_ptr<ON_Curve> curve = path.places.count > 0U ? curve_of(reader, path.places, path.degree, path.flags) : curve_through(samples_of(reader, path), path.degree, path.flags);
     std::vector<Stroke> strokes = stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow));
-    std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([&](const ON_Hatch& hatch) { return grade(list, evaluation, part, row.fill, hatch); });
+    std::optional<ON_Hatch> fill = boundary_fill_of(strokes).transform([&](const ON_Hatch& hatch) { return grade(reader, row.fill, hatch); });
     return PrimitiveCache{.strokes = std::move(strokes), .fill = std::move(fill)};
 }
 
-auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> PrimitiveCache {
-    return PrimitiveCache{.strokes = stroke_of(ruler_curve_of(list, evaluation, part, row.data.ruler), {})};
-}
+auto build_ruler(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache { return PrimitiveCache{.strokes = stroke_of(ruler_curve_of(reader, row.data.ruler), {})}; }
 
-auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> PrimitiveCache {
-    const RasmRhinoStyle& style = style_of(list, evaluation, list.rows.parts[part].style);
-    const double height = evaluate(list, evaluation, part, std::span{style.states}[evaluation.placements[part].state].font_size) * evaluation.dpi;
-    ON_wString text = readout_text_of(list, evaluation, part, row.data.label.readout, document_of(evaluation));
+auto build_label(const Reader& reader, const RasmRhinoPrimitive& row) -> PrimitiveCache {
+    const RasmRhinoStyle& style = style_of(reader, reader.row().style);
+    const double height = evaluate(reader, std::span{style.states}[reader.placement().state].font_size) * reader.evaluation().dpi;
+    ON_wString text = readout_text_of(reader, row.data.label.readout, document_of(reader.evaluation()));
     std::vector<Run> runs;
     if (text.IsNotEmpty()) {
-        runs.push_back(measure(std::move(text), list.rows.fonts[style.font].get(), height, static_cast<double>(style.tracking) * evaluation.dpi, style.flags));
+        runs.push_back(measure(std::move(text), reader.rows().fonts[style.font].get(), height, static_cast<double>(style.tracking) * reader.evaluation().dpi, style.flags));
     }
     return PrimitiveCache{.runs = std::move(runs)};
 }
 
-auto cache_of(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t primitive, Source source) -> PrimitiveCache {
-    const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
+auto cache_of(const Reader& reader, std::uint32_t primitive) -> PrimitiveCache {
+    const RasmRhinoPrimitive& row = reader.rows().primitives[primitive];
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        return list.rows.geometries[row.data.geometry.geometry].visit([&](const auto& held) { return BuildVisit{.list = list, .evaluation = evaluation, .part = part, .row = row}(*held); });
+        return reader.rows().geometries[row.data.geometry.geometry].visit([&](const auto& held) { return BuildVisit{.reader = reader, .row = row}(*held); });
     case RasmRhinoPrimitiveKindSector:
-        return build_sector(list, evaluation, part, row, source);
+        return build_sector(reader, row);
     case RasmRhinoPrimitiveKindPath:
-        return build_path(list, evaluation, part, row, source);
+        return build_path(reader, row);
     case RasmRhinoPrimitiveKindRuler:
-        return build_ruler(list, evaluation, part, row);
+        return build_ruler(reader, row);
     case RasmRhinoPrimitiveKindShape:
         return PrimitiveCache{.strokes = record_shape(row.data.shape)};
     case RasmRhinoPrimitiveKindLabel:
-        return build_label(list, evaluation, part, row);
+        return build_label(reader, row);
     case RasmRhinoPrimitiveKindPoint:
     case RasmRhinoPrimitiveKindImage:
     case RasmRhinoPrimitiveKindObject:
@@ -823,7 +817,8 @@ auto draw_heads(CRhinoDisplayPipeline& pipeline, const Stroke& stroke, const Sha
     }
 }
 
-auto draw_cache(const List& list, Evaluation& evaluation, std::uint32_t primitive, PrimitiveCache& built, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_cache(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+    PrimitiveCache& built = reader.cache(primitive);
     const Pen pen = pen_of(look);
     if (const ON_Color fill = with_opacity(look.fill, look.opacity); built.fill && visible(fill)) {
         draw_fill(pipeline, *built.fill, fill, look.opacity, built.filled);
@@ -837,8 +832,8 @@ auto draw_cache(const List& list, Evaluation& evaluation, std::uint32_t primitiv
                                       })
                                       | std::ranges::to<std::vector>();
     std::array<std::span<const ON_Line>, 2> marked{};
-    if (pen.dashed || list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
-        const Marks& marks = marks_of(list, evaluation, primitive, look, view, pipeline);
+    if (pen.dashed || reader.rows().primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
+        const Marks& marks = marks_of(reader, primitive, look, view, pipeline);
         marked = {marks.lines, pen.dashed ? std::span<const ON_Line>{marks.dashes} : std::span<const ON_Line>{}};
     }
     const auto ink = [&look](bool inked) { return with_opacity(inked ? look.ink : look.stroke, look.opacity); };
@@ -855,6 +850,20 @@ auto draw_cache(const List& list, Evaluation& evaluation, std::uint32_t primitiv
     for (const auto [stroke, shaft] : std::views::zip(built.strokes, shafts)) {
         draw_heads(pipeline, stroke, shaft, ink(stroke.inked));
     }
+}
+
+// --- [CANDIDATES]
+
+auto accepted_labels(const Reader& reader, std::uint32_t primitive) {
+    return reader.evaluation().candidates
+           | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; });
+}
+
+auto image_rectangle_of(const Reader& reader, const RasmRhinoImage& image, const ON_Xform& screen) -> ON_4fRect {
+    const ON_3dPoint at = screen * place_of(reader, image.at);
+    const double half_width = 0.5 * evaluate(reader, image.width) * reader.evaluation().dpi;
+    const double half_height = 0.5 * evaluate(reader, image.height) * reader.evaluation().dpi;
+    return {static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)};
 }
 
 // --- [SNAPPING]
@@ -883,36 +892,34 @@ auto snap_curve(const CRhinoObject& object, const CRhinoSnapContext& context, co
 
 // --- [PRIMITIVES]
 
-auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, Source source) -> ON_3dPointArray {
-    const std::span<const RasmRhinoScalar> scalars = slice(list.rows.scalars, places);
+auto places_of(const Reader& reader, RasmRhinoRange places) -> ON_3dPointArray {
+    const std::span<const RasmRhinoScalar> scalars = slice(reader.rows().scalars, places);
     const std::mdspan<const RasmRhinoScalar, std::extents<std::size_t, std::dynamic_extent, 3>> coordinates{scalars.data(), scalars.size() / 3U};
     ON_3dPointArray points;
     assign_range(points, std::views::iota(0UZ, coordinates.extent(0)), [&](std::size_t at) {
-        return place_of(list, evaluation, part, RasmRhinoPlace{.x = coordinates[at, 0], .y = coordinates[at, 1], .z = coordinates[at, 2]}, source);
+        return place_of(reader, RasmRhinoPlace{.x = coordinates[at, 0], .y = coordinates[at, 1], .z = coordinates[at, 2]});
     });
     return points;
 }
 
-auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags, Source source) -> std::unique_ptr<ON_Curve> {
-    return curve_through(places_of(list, evaluation, part, places, source), degree, flags);
-}
+auto curve_of(const Reader& reader, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags) -> std::unique_ptr<ON_Curve> { return curve_through(places_of(reader, places), degree, flags); }
 
-auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, PrimitiveCache& built) -> void {
-    const std::uint32_t part = list.rows.owners[primitive];
-    const ON_SHA1_Hash digest = cache_digest_of(list, evaluation, part, primitive, source);
-    if (built.digest != digest) {
-        built = cache_of(list, evaluation, part, primitive, source);
+auto build(const Reader& reader, std::uint32_t primitive) -> void {
+    PrimitiveCache& held = reader.cache(primitive);
+    if (const ON_SHA1_Hash digest = cache_digest_of(reader, primitive); held.digest != digest) {
+        PrimitiveCache built = cache_of(reader, primitive);
+        built.marks = std::move(held.marks);
         built.digest = digest;
+        held = std::move(built);
     }
 }
 
-auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
-    const std::uint32_t part = list.rows.owners[primitive];
+auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    PrimitiveCache& built = source == Source::Initial ? evaluation.ghosted[primitive] : evaluation.built[primitive];
+    PrimitiveCache& built = reader.cache(primitive);
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        draw_cache(list, evaluation, primitive, built, look, view, pipeline);
+        draw_cache(reader, primitive, look, view, pipeline);
         list.rows.geometries[row.data.geometry.geometry].visit([&](const auto& held) {
             DrawVisit{
                 .pipeline = pipeline,
@@ -926,7 +933,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
         });
         return;
     case RasmRhinoPrimitiveKindPoint: {
-        const std::array<ON_3dPoint, 1> point{place_of(list, evaluation, part, row.data.point, source)};
+        const std::array<ON_3dPoint, 1> point{place_of(reader, row.data.point)};
         draw(pipeline, point, look);
         return;
     }
@@ -934,30 +941,20 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
     case RasmRhinoPrimitiveKindShape:
-        draw_cache(list, evaluation, primitive, built, look, view, pipeline);
+        draw_cache(reader, primitive, look, view, pipeline);
         return;
     case RasmRhinoPrimitiveKindLabel:
-        for (const Candidate& candidate : evaluation.candidates | std::views::filter([primitive](const Candidate& held) {
-                                              return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted;
-                                          })) {
-            if (std::ranges::any_of(slice(evaluation.built, list.rows.parts[part].primitives), [](const PrimitiveCache& held) { return held.fill.has_value(); })) {
+        for (const Candidate& candidate : accepted_labels(reader, primitive)) {
+            if (std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill.has_value(); })) {
                 write(pipeline, built.runs[candidate.run], candidate.at, candidate.angle, look);
             } else {
-                label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == part);
+                label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == reader.part());
             }
         }
         return;
     case RasmRhinoPrimitiveKindImage:
         if (const CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr) {
-            const ON_3dPoint at = engine->WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at, Source::Current);
-            const double half_width = 0.5 * evaluate(list, evaluation, part, row.data.image.width) * look.dpi;
-            const double half_height = 0.5 * evaluate(list, evaluation, part, row.data.image.height) * look.dpi;
-            blit(list,
-                 state,
-                 primitive,
-                 pipeline,
-                 ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)},
-                 look);
+            blit(list, state, primitive, pipeline, image_rectangle_of(reader, row.data.image, engine->WorldToScreen(true)), look);
         }
         return;
     case RasmRhinoPrimitiveKindObject:
@@ -979,7 +976,7 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
     const float inner = static_cast<float>(look.inner) * dpi;
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const ON_Color fill = with_opacity(look.fill, look.opacity);
-    const int count = static_cast<int>(points.size());
+    const auto count = static_cast<int>(points.size());
     if (!style || points.empty()) {
         return;
     }
@@ -991,10 +988,9 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
     }
 }
 
-auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive) -> ON_BoundingBox {
-    const std::uint32_t part = list.rows.owners[primitive];
-    const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    const PrimitiveCache& built = evaluation.built[primitive];
+auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox {
+    const RasmRhinoPrimitive& row = reader.rows().primitives[primitive];
+    const PrimitiveCache& built = reader.cache(primitive);
     const auto join = [](ON_BoundingBox held, const ON_BoundingBox& next) {
         held.Union(next);
         return held;
@@ -1004,12 +1000,12 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
             built.strokes | std::views::transform([](const Stroke& stroke) { return stroke.curve->BoundingBox(); }), built.fill ? join(stated, built.fill->BoundingBox()) : stated, join);
     };
     const auto at = [&](const RasmRhinoPlace& place) {
-        const ON_3dPoint point = place_of(list, evaluation, part, place, Source::Current);
+        const ON_3dPoint point = place_of(reader, place);
         return drawn(ON_BoundingBox{point, point});
     };
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        return drawn(list.rows.geometries[row.data.geometry.geometry].visit([](const auto& held) { return held->BoundingBox(); }));
+        return drawn(reader.rows().geometries[row.data.geometry.geometry].visit([](const auto& held) { return held->BoundingBox(); }));
     case RasmRhinoPrimitiveKindPoint:
         return at(row.data.point);
     case RasmRhinoPrimitiveKindLabel:
@@ -1017,7 +1013,8 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
     case RasmRhinoPrimitiveKindImage:
         return at(row.data.image.at);
     case RasmRhinoPrimitiveKindObject:
-        return drawn(object_of(document_of(evaluation), row.data.object).transform([](const CRhinoObject& object) { return object.BoundingBox(); }).value_or(ON_BoundingBox::EmptyBoundingBox));
+        return drawn(
+            object_of(document_of(reader.evaluation()), row.data.object).transform([](const CRhinoObject& object) { return object.BoundingBox(); }).value_or(ON_BoundingBox::EmptyBoundingBox));
     case RasmRhinoPrimitiveKindSector:
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
@@ -1027,62 +1024,59 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
     unreachable_enumerator();
 }
 
-auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double> {
-    const std::uint32_t part = list.rows.owners[primitive];
-    const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    const PrimitiveCache& built = evaluation.built[primitive];
-    const Placement& placement = evaluation.placements[part];
-    const auto pickbox_radius = static_cast<double>(style_of(list, evaluation, list.rows.parts[part].style).pickbox_radius);
-    const std::optional<CRhinoPickContext> context = pick_context_of(viewport, pointer, pickbox_radius * evaluation.dpi, placement);
+auto distance_of(const Reader& reader, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double> {
+    const RasmRhinoPrimitive& row = reader.rows().primitives[primitive];
+    const PrimitiveCache& built = reader.cache(primitive);
+    const double dpi = reader.evaluation().dpi;
+    const auto pickbox_radius = static_cast<double>(style_of(reader, reader.row().style).pickbox_radius);
+    const std::optional<CRhinoPickContext> context = pick_context_of(viewport, pointer, pickbox_radius * dpi, reader.placement());
     const auto picked = [&](auto pick) { return context.and_then(pick).transform([pickbox_radius](double normalized) { return normalized * pickbox_radius; }); };
     const auto traced = [&built](const CRhinoPickContext& held) {
         return std::ranges::fold_left(built.strokes, inside_fill(held, built) ? std::optional{0.0} : std::nullopt, [&held](std::optional<double> nearest, const Stroke& stroke) {
             return nearer(nearest, curve_hit(held, *stroke.curve));
         });
     };
-    const auto reached = [&](ON_2dPoint min, ON_2dPoint max) {
-        const double distance = ON_BoundingBox{ON_3dPoint{min.x, min.y, 0.0}, ON_3dPoint{max.x, max.y, 0.0}}.MinimumDistanceTo(ON_3dPoint{pointer.x, pointer.y, 0.0}) / evaluation.dpi;
+    const auto reached = [&](const ON_2dPoint& min, const ON_2dPoint& max) {
+        const double distance = ON_BoundingBox{min, max}.MinimumDistanceTo(ON_3dPoint{pointer}) / dpi;
         return distance <= pickbox_radius ? std::optional{distance} : std::nullopt;
     };
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
         return picked([&](const CRhinoPickContext& held) {
-            return nearer(traced(held), list.rows.geometries[row.data.geometry.geometry].visit([&](const auto& geometry) { return PickVisit{.context = held, .built = built}(*geometry); }));
+            return nearer(traced(held), reader.rows().geometries[row.data.geometry.geometry].visit([&](const auto& geometry) { return PickVisit{.context = held, .built = built}(*geometry); }));
         });
     case RasmRhinoPrimitiveKindPoint:
-        return picked([&](const CRhinoPickContext& held) { return point_hit(held, place_of(list, evaluation, part, row.data.point, Source::Current)); });
+        return picked([&](const CRhinoPickContext& held) { return point_hit(held, place_of(reader, row.data.point)); });
     case RasmRhinoPrimitiveKindSector:
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
     case RasmRhinoPrimitiveKindShape:
         return picked(traced);
     case RasmRhinoPrimitiveKindLabel:
-        return std::ranges::fold_left(
-            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; }),
-            std::optional<double>{},
-            [&](std::optional<double> nearest, const Candidate& candidate) { return nearer(nearest, reached(candidate.min, candidate.max)); });
+        return std::ranges::fold_left(accepted_labels(reader, primitive), std::optional<double>{}, [&](std::optional<double> nearest, const Candidate& candidate) {
+            return nearer(nearest, reached(candidate.min, candidate.max));
+        });
     case RasmRhinoPrimitiveKindImage: {
         ON_Xform screen;
-        const ON_3dPoint at =
-            viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * (placement.sized * place_of(list, evaluation, part, row.data.image.at, Source::Current)) : ON_3dPoint::UnsetPoint;
-        const double half_width = 0.5 * evaluate(list, evaluation, part, row.data.image.width) * evaluation.dpi;
-        const double half_height = 0.5 * evaluate(list, evaluation, part, row.data.image.height) * evaluation.dpi;
-        return at.IsValid() ? reached(ON_2dPoint{at.x - half_width, at.y - half_height}, ON_2dPoint{at.x + half_width, at.y + half_height}) : std::nullopt;
+        if (!viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen)) {
+            return std::nullopt;
+        }
+        const ON_4fRect rectangle = image_rectangle_of(reader, row.data.image, screen * reader.placement().sized);
+        return reached(ON_2dPoint{static_cast<double>(rectangle.left), static_cast<double>(rectangle.top)}, ON_2dPoint{static_cast<double>(rectangle.right), static_cast<double>(rectangle.bottom)});
     }
     case RasmRhinoPrimitiveKindObject:
         return picked([&](const CRhinoPickContext& held) {
             CRhinoObjRefArray hits;
-            return object_of(document_of(evaluation), row.data.object).and_then([&](const CRhinoObject& object) { return object.Pick(held, hits) > 0 ? std::optional{0.0} : std::nullopt; });
+            return object_of(document_of(reader.evaluation()), row.data.object).and_then([&](const CRhinoObject& object) { return object.Pick(held, hits) > 0 ? std::optional{0.0} : std::nullopt; });
         });
     }
     unreachable_enumerator();
 }
 
-auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
-    const std::uint32_t part = list.rows.owners[primitive];
-    const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    const PrimitiveCache& built = evaluation.built[primitive];
-    const ON_Xform& placed = evaluation.placements[part].sized;
+auto snap(const Reader& reader, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
+    const RasmRhinoPrimitive& row = reader.rows().primitives[primitive];
+    const PrimitiveCache& built = reader.cache(primitive);
+    const ON_Xform& placed = reader.placement().sized;
     const auto traced = [&] {
         return std::ranges::fold_left(built.strokes, false, [&](bool snapped, const Stroke& stroke) { return snap_curve(object, context, *stroke.curve, placed, event) || snapped; });
     };
@@ -1090,9 +1084,9 @@ auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     case RasmRhinoPrimitiveKindShape:
         return RhCheckObjectSnapPoints(snaps_of(row.data.shape), context, event, placed * std::bit_cast<ON_Xform>(row.data.shape.unit));
     case RasmRhinoPrimitiveKindPoint:
-        return snap_point(object, context, placed * place_of(list, evaluation, part, row.data.point, Source::Current), event);
+        return snap_point(object, context, placed * place_of(reader, row.data.point), event);
     case RasmRhinoPrimitiveKindGeometry: {
-        const std::optional<const ON_Brep&> brep = list.rows.geometries[row.data.geometry.geometry].visit(Overloaded{
+        const std::optional<const ON_Brep&> brep = reader.rows().geometries[row.data.geometry.geometry].visit(Overloaded{
             [](const std::shared_ptr<const ON_Brep>& held) { return std::optional<const ON_Brep&>{*held}; },
             [&built](const std::shared_ptr<const ON_Surface>&) { return built.form ? std::optional<const ON_Brep&>{*built.form} : std::nullopt; },
             [](const auto&) { return std::optional<const ON_Brep&>{}; },

@@ -196,19 +196,6 @@ struct Stroke {
     bool inked{};
 };
 
-struct PrimitiveCache {
-    std::vector<Stroke> strokes{};
-    std::vector<Run> runs{};
-    std::optional<ON_Hatch> fill{};
-    std::unique_ptr<ON_Brep> form{};
-    std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
-    CRhinoSubDDisplay subd{};
-    std::optional<CDisplayPipelineMaterial> material{};
-    CRhinoCacheHandle filled{};
-    CRhinoCacheHandle wires{};
-    std::optional<ON_SHA1_Hash> digest{};
-};
-
 struct Mark {
     ON_2dPoint at;
     double angle;
@@ -224,6 +211,20 @@ struct Marks {
     std::vector<double> values{};
     std::optional<ON_SHA1_Hash> digest{};
     std::optional<ON_SHA1_Hash> dashed{};
+};
+
+struct PrimitiveCache {
+    std::vector<Stroke> strokes{};
+    std::vector<Run> runs{};
+    std::optional<ON_Hatch> fill{};
+    std::unique_ptr<ON_Brep> form{};
+    std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
+    CRhinoSubDDisplay subd{};
+    std::optional<CDisplayPipelineMaterial> material{};
+    CRhinoCacheHandle filled{};
+    CRhinoCacheHandle wires{};
+    Marks marks{};
+    std::optional<ON_SHA1_Hash> digest{};
 };
 
 // --- [EVALUATIONS]
@@ -264,17 +265,16 @@ struct Evaluation {
     std::vector<ON_Xform> cell_inverses;
     std::vector<PrimitiveCache> built;
     std::vector<PrimitiveCache> ghosted;
-    std::vector<Marks> marks;
     std::vector<std::optional<Run>> readouts;
     std::vector<Candidate> candidates;
     std::vector<ON_3dPoint> points;
     ON_Xform screen{};
-    ON_SHA1_Hash projection{};
     Clock::time_point at{};
-    ON_SHA1_Hash digest{};
     std::uint64_t revision{};
     double dpi{};
     double point_size{};
+    ON_SHA1_Hash projection{};
+    ON_SHA1_Hash digest{};
     unsigned int viewport;
     unsigned int frame{};
     bool dark{};

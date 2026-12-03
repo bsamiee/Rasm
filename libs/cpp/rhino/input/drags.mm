@@ -317,7 +317,7 @@ public:
             pipeline.DrawActivePoint(capture.at);
             ON_Xform screen;
             if (held_->part && !capture.name.IsEmpty() && pipeline.VP().GetXform(ON::world_cs, ON::screen_cs, screen)) {
-                const display::Look look = display::look_of(*list_, display::evaluation_of(*list_, pipeline, now), *held_->part, now);
+                const display::Look look = display::look_of(display::Reader{*list_, display::evaluation_of(*list_, pipeline, now), *held_->part}, now);
                 const RasmRhinoStyle& row = look.row.get();
                 const auto dpi = static_cast<double>(pipeline.DpiScale());
                 const ON_3dPoint at = screen * capture.at;
@@ -746,17 +746,12 @@ auto enclose(const std::shared_ptr<display::List>& list, std::uint32_t part, con
     if (!pressed) {
         return getter.CommandResult();
     }
-    display::Evaluation& evaluation = display::evaluation_of(*list, *pipeline, now);
-    const ON_Xform placed = evaluation.placements[part].sized;
-    const std::span<const RasmRhinoScalar> places = display::slice(list->rows.scalars, input.places);
-    for (const auto [member, join] : std::views::zip(std::views::iota(0UZ), members)) {
-        const ON_3dPoint at = placed
-                              * ON_3dPoint{display::evaluate(*list, evaluation, part, places[3U * member]),
-                                           display::evaluate(*list, evaluation, part, places[(3U * member) + 1U]),
-                                           display::evaluate(*list, evaluation, part, places[(3U * member) + 2U])};
+    const display::Reader reader{*list, display::evaluation_of(*list, *pipeline, now), part};
+    const ON_3dPointArray places = places_of(reader, input.places);
+    for (const auto [place, join] : std::views::zip(places, members)) {
         double depth = 0.0;
         double distance = 0.0;
-        const bool inside = context->PickPoint(at, &depth, &distance);
+        const bool inside = context->PickPoint(reader.placement().sized * place, &depth, &distance);
         move(*list, *pressed, join.component, chooses(display::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0, now);
     }
     drop(*list, std::span{&*pressed, 1U}, std::nullopt, now);

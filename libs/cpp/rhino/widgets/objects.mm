@@ -233,12 +233,11 @@ public:
             return false;
         }
         const std::uint32_t inputs = inputs_of();
-        const auto snapping = [&](std::uint32_t part) { return evaluation->placements[part].visible && takes(list, inputs, part); };
         bool snapped = false;
-        for (const std::uint32_t primitive : std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())) | std::views::filter(snapping)
-                                                 | std::views::transform([&list](std::uint32_t part) { return display::indices_of(list.rows.parts[part].primitives); }) | std::views::join) {
-            if (display::snap(list, *evaluation, primitive, *this, context, event)) {
-                snapped = true;
+        for (const std::uint32_t part : std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size()))) {
+            if (const display::Reader reader{list, *evaluation, part}; reader.placement().visible && takes(list, inputs, part)) {
+                snapped = std::ranges::fold_left(
+                    display::indices_of(reader.row().primitives), snapped, [&](bool held, std::uint32_t primitive) { return snap(reader, primitive, *this, context, event) || held; });
             }
         }
         return snapped;

@@ -107,6 +107,43 @@ struct View {
     bool dark{};
 };
 
+class Reader {
+public:
+    // --- [LIFETIME]
+
+    Reader(const List& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t part, Source source = Source::Current) noexcept
+        : list_{list}, evaluation_{evaluation}, part_{part}, source_{source} {}
+
+    auto at(Source source) const noexcept -> Reader { return {list_, evaluation_, part_, source}; }
+
+    auto at(std::uint32_t part) const noexcept -> Reader { return {list_, evaluation_, part, source_}; }
+
+private:
+    std::reference_wrapper<const List> list_;
+    std::reference_wrapper<Evaluation> evaluation_;
+    std::uint32_t part_;
+    Source source_;
+
+public:
+    // --- [READING]
+
+    auto list() const noexcept -> const List& { return list_; }
+
+    auto rows() const noexcept -> const Rows& { return list().rows; }
+
+    auto row() const noexcept -> const RasmRhinoPart& { return rows().parts[part_]; }
+
+    auto evaluation() const noexcept -> Evaluation& { return evaluation_; }
+
+    auto placement() const noexcept -> const Placement& { return evaluation().placements[part_]; }
+
+    auto cache(std::uint32_t primitive) const noexcept -> PrimitiveCache& { return (source_ == Source::Initial ? evaluation().ghosted : evaluation().built)[primitive]; }
+
+    auto part() const noexcept -> std::uint32_t { return part_; }
+
+    auto source() const noexcept -> Source { return source_; }
+};
+
 struct Selection {
     std::optional<ON_4iRect> port{};
     std::optional<std::uint32_t> inputs{};
@@ -200,8 +237,9 @@ inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
 
 inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha() < 1.0; }
 
-inline auto style_of(const List& list [[clang::lifetimebound]], const Evaluation& evaluation, std::uint32_t style) noexcept -> const RasmRhinoStyle& {
-    return list.rows.styles[evaluation.dark == has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsDark) || list.rows.alternate == 0U ? style : style + list.rows.alternate];
+inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> const RasmRhinoStyle& {
+    const Rows& rows = reader.rows();
+    return rows.styles[reader.evaluation().dark == has_flag(rows.presence, RasmRhinoPresenceFlagBitsDark) || rows.alternate == 0U ? style : style + rows.alternate];
 }
 
 // --- [HOSTS]
@@ -240,27 +278,25 @@ auto access_of(const std::weak_ptr<State>& display, RasmRhinoHandle list) -> std
 
 // --- [PARTS]
 
-auto evaluate(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar) noexcept [[clang::nonallocating]] -> double;
+auto evaluate(const Reader& reader, const RasmRhinoScalar& scalar) noexcept [[clang::nonallocating]] -> double;
 
-auto scalar_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar, Source source) noexcept [[clang::nonallocating]] -> double;
+auto place_of(const Reader& reader, const RasmRhinoPlace& place) -> ON_3dPoint;
 
-auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place, Source source) -> ON_3dPoint;
+auto frame_at(const Reader& reader, const RasmRhinoPlane& axes, const RasmRhinoPlace& origin) -> ON_Plane;
 
-auto frame_at(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlane& axes, const RasmRhinoPlace& origin, Source source) -> ON_Plane;
+auto motion_value_of(const Reader& reader, const RasmRhinoMotion& motion, std::size_t index, double value) -> double;
 
-auto motion_value_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double value, Source source) -> double;
+auto motion_of(const Reader& reader, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform;
 
-auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform;
+auto framing_of(const Reader& reader) -> ON_Xform;
 
-auto framing_of(const List& list, Evaluation& evaluation, std::uint32_t part, Source source) -> ON_Xform;
-
-auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color;
+auto color_at(const Reader& reader, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color;
 
 auto evaluation_of(List& list [[clang::lifetimebound]], const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation&;
 
 auto viewless(List& list [[clang::lifetimebound]], Clock::time_point now) -> Evaluation&;
 
-auto look_of(const List& list, Evaluation& evaluation, std::uint32_t part, Clock::time_point now) -> Look;
+auto look_of(const Reader& reader, Clock::time_point now) -> Look;
 
 auto style_look_of(const List& list, Evaluation& evaluation, std::uint32_t style, RasmRhinoStyleState state) -> Look;
 
@@ -294,30 +330,29 @@ auto redraw(const List& list) -> void;
 
 // --- [PRIMITIVES]
 
-auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, Source source) -> ON_3dPointArray;
+auto places_of(const Reader& reader, RasmRhinoRange places) -> ON_3dPointArray;
 
-auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags, Source source) -> std::unique_ptr<ON_Curve>;
+auto curve_of(const Reader& reader, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags) -> std::unique_ptr<ON_Curve>;
 
-auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, PrimitiveCache& built) -> void;
+auto build(const Reader& reader, std::uint32_t primitive) -> void;
 
-auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 
-auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive) -> ON_BoundingBox;
+auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox;
 
-auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double>;
+auto distance_of(const Reader& reader, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double>;
 
-auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool;
+auto snap(const Reader& reader, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool;
 
 // --- [RULERS]
 
-auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents)
-    -> void;
+auto sample(const Reader& reader, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
 
-auto ruler_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve>;
+auto ruler_curve_of(const Reader& reader, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve>;
 
-auto marks_of(const List& list, Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
+auto marks_of(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
 
 // --- [FORMATS]
 
@@ -329,7 +364,7 @@ auto typed_value(const RasmRhinoFormat& format, double number) -> double;
 
 auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, double value, double index, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
-auto readout_text_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readout, std::optional<const CRhinoDoc&> document) -> ON_wString;
+auto readout_text_of(const Reader& reader, RasmRhinoRange readout, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
 // --- [SCREEN]
 

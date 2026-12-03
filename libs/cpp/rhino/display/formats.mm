@@ -262,9 +262,10 @@ auto turn_of(const List& list, const RasmRhinoMotion& motion) -> double {
     return equal(turned, 0.0) ? 0.0 : axis * directions[static_cast<std::size_t>(std::countr_zero(motion.axes))] < 0.0 ? -turned : turned;
 }
 
-auto displacement_of(const List& list, std::uint32_t part, std::optional<const CRhinoDoc&> document) -> ON_wString {
+auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> document) -> ON_wString {
+    const List& list = reader.list();
     const std::optional<std::uint32_t> pressed = list.interaction.pressed.transform([](const Press& press) { return press.part; });
-    if (!pressed || list.rows.parts[*pressed].group != list.rows.parts[part].group || list.rows.parts[*pressed].input.kind != RasmRhinoInputKindHold) {
+    if (!pressed || list.rows.parts[*pressed].group != reader.row().group || list.rows.parts[*pressed].input.kind != RasmRhinoInputKindHold) {
         return ON_wString{};
     }
     const std::span<const RasmRhinoMotion> motions = slice(list.rows.motions, list.rows.drags[list.rows.parts[*pressed].input.drag].motions);
@@ -369,17 +370,17 @@ auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, doub
     return format(list, shown, shown.kind == RasmRhinoFormatKindItem ? item : value, document);
 }
 
-auto readout_text_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readout, std::optional<const CRhinoDoc&> document) -> ON_wString {
+auto readout_text_of(const Reader& reader, RasmRhinoRange readout, std::optional<const CRhinoDoc&> document) -> ON_wString {
     ON_wString text;
-    for (const RasmRhinoReadoutRun& run : slice(list.rows.readout_runs, readout)) {
+    for (const RasmRhinoReadoutRun& run : slice(reader.rows().readout_runs, readout)) {
         text += [&] -> ON_wString {
             switch (run.kind) {
             case RasmRhinoReadoutKindText:
-                return text_of(list.rows, run.text);
+                return text_of(reader.rows(), run.text);
             case RasmRhinoReadoutKindValue:
-                return format(list, list.rows.formats[run.format], evaluate(list, evaluation, part, run.value), document);
+                return format(reader.list(), reader.rows().formats[run.format], evaluate(reader, run.value), document);
             case RasmRhinoReadoutKindDisplacement:
-                return displacement_of(list, part, document);
+                return displacement_of(reader, document);
             }
             unreachable_enumerator();
         }();

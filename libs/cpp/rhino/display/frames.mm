@@ -94,8 +94,7 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFra
 }
 
 auto lights_of(const CRhinoDisplayEngine& engine) -> std::vector<ON_Light> {
-    return std::views::indices(engine.LightCount()) | std::views::filter([&engine](int index) { return engine.GetLight(index) != nullptr; })
-           | std::views::transform([&engine](int index) { return *engine.GetLight(index); }) | std::ranges::to<std::vector>();
+    return std::views::indices(engine.LightCount()) | std::views::transform([&engine](int index) { return borrowed(engine.GetLight(index)); }) | std::views::join | std::ranges::to<std::vector>();
 }
 
 auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> lights) -> void {

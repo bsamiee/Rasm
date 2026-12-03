@@ -91,16 +91,16 @@ struct RulerContext {
 
 // --- [TRACKS]
 
-auto track_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail) -> std::optional<Track> {
-    std::unique_ptr<ON_Curve> built = rail.places.count != 0U ? curve_of(list, evaluation, part, rail.places, rail.degree, 0U, Source::Current) : nullptr;
-    const ON_Curve* const curve = rail.places.count != 0U ? built.get() : &cast<ON_Curve>(list.rows.geometries[rail.geometry])->get();
+auto track_of(const Reader& reader, const RasmRhinoRail& rail) -> std::optional<Track> {
+    std::unique_ptr<ON_Curve> built = rail.places.count != 0U ? curve_of(reader, rail.places, rail.degree, 0U) : nullptr;
+    const ON_Curve* const curve = rail.places.count != 0U ? built.get() : &cast<ON_Curve>(reader.rows().geometries[rail.geometry])->get();
     if (curve == nullptr) {
         return std::nullopt;
     }
     return Track{
         .built = std::move(built),
         .curve = *curve,
-        .range = ON_Interval{evaluate(list, evaluation, part, rail.from), evaluate(list, evaluation, part, rail.to)},
+        .range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)},
         .by_length = has_flag(rail.flags, RasmRhinoRailFlagBitsByLength),
         .logarithmic = has_flag(rail.flags, RasmRhinoRailFlagBitsLogarithmic),
         .closed = curve->IsClosed(),
@@ -258,25 +258,25 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
     }
 }
 
-auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline, Marks& marks) -> void {
-    const double on = static_cast<double>(look.dash_on) * evaluation.dpi;
-    const double off = static_cast<double>(look.dash_off) * evaluation.dpi;
+auto dash_strokes(const Reader& reader, PrimitiveCache& built, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> void {
+    const double on = static_cast<double>(look.dash_on) * look.dpi;
+    const double off = static_cast<double>(look.dash_off) * look.dpi;
     if (!(on > 0.0)) {
         return;
     }
     ON_SHA1 sha1;
-    sha1.AccumulateUnsigned64(list.defined);
-    if (const std::optional<ON_SHA1_Hash>& built = evaluation.built[primitive].digest) {
-        sha1.AccumulateSubHash(*built);
+    sha1.AccumulateUnsigned64(reader.list().defined);
+    if (built.digest) {
+        sha1.AccumulateSubHash(*built.digest);
     }
-    accumulate(sha1, evaluation, view);
+    accumulate(sha1, reader.evaluation(), view);
     sha1.AccumulateDouble(on);
     sha1.AccumulateDouble(off);
-    if (const ON_SHA1_Hash digest = sha1.Hash(); digest != marks.dashed) {
-        marks.dashes.clear();
-        marks.dashed = digest;
-        for (const Stroke& stroke : evaluation.built[primitive].strokes) {
-            dash(view, pipeline, *stroke.curve, on, off, marks.dashes);
+    if (const ON_SHA1_Hash digest = sha1.Hash(); digest != built.marks.dashed) {
+        built.marks.dashes.clear();
+        built.marks.dashed = digest;
+        for (const Stroke& stroke : built.strokes) {
+            dash(view, pipeline, *stroke.curve, on, off, built.marks.dashes);
         }
     }
 }
@@ -475,14 +475,14 @@ auto rule_labels(const RulerContext& context, const Rank& rank, bool emerging, s
     }
 }
 
-auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoDisplayPipeline& pipeline, const View& view, Marks& marks) -> void {
-    const RasmRhinoRuler& ruler = list.rows.primitives[primitive].data.ruler;
-    const RasmRhinoRail& rail = list.rows.rails[ruler.rail];
-    const std::uint32_t part = list.rows.owners[primitive];
-    const auto value = [&](const RasmRhinoScalar& scalar) { return evaluate(list, evaluation, part, scalar); };
-    const std::span<const RasmRhinoGraduation> graduations = slice(list.rows.graduations, ruler.graduations);
-    const auto marks_in = [&list](const RasmRhinoGraduation& graduation) { return slice(list.rows.scalars, graduation.marks); };
-    const RasmRhinoStyle& lettering = style_of(list, evaluation, ruler.label_style);
+auto rule(const Reader& reader, const RasmRhinoRuler& ruler, const CRhinoDisplayPipeline& pipeline, const View& view, Marks& marks) -> void {
+    const Rows& rows = reader.rows();
+    const Evaluation& evaluation = reader.evaluation();
+    const RasmRhinoRail& rail = rows.rails[ruler.rail];
+    const auto value = [&](const RasmRhinoScalar& scalar) { return evaluate(reader, scalar); };
+    const std::span<const RasmRhinoGraduation> graduations = slice(rows.graduations, ruler.graduations);
+    const auto marks_in = [&rows](const RasmRhinoGraduation& graduation) { return slice(rows.scalars, graduation.marks); };
+    const RasmRhinoStyle& lettering = style_of(reader, ruler.label_style);
     const double drawn_from = value(ruler.drawn_from);
     const double drawn_to = value(ruler.drawn_to);
     const std::array<double, 5> read{
@@ -490,14 +490,14 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         value(rail.to),
         drawn_from,
         drawn_to,
-        value(std::span{lettering.states}[static_cast<std::size_t>(evaluation.placements[part].state)].font_size) * evaluation.dpi,
+        value(std::span{lettering.states}[static_cast<std::size_t>(reader.placement().state)].font_size) * evaluation.dpi,
     };
     ON_SHA1 sha1;
-    sha1.AccumulateUnsigned64(list.defined);
+    sha1.AccumulateUnsigned64(reader.list().defined);
     accumulate(sha1, evaluation, view);
     sha1.AccumulateBool(evaluation.dark);
     sha1.AccumulateDoubleArray(read.size(), read.data());
-    for (const RasmRhinoScalar& scalar : slice(list.rows.scalars, rail.places)) {
+    for (const RasmRhinoScalar& scalar : slice(rows.scalars, rail.places)) {
         sha1.AccumulateDouble(value(scalar));
     }
     for (const RasmRhinoScalar& scalar : graduations | std::views::transform(marks_in) | std::views::join) {
@@ -513,7 +513,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     marks.labels.clear();
     marks.values.clear();
     marks.digest = digest;
-    const std::optional<Track> track = track_of(list, evaluation, part, rail);
+    const std::optional<Track> track = track_of(reader, rail);
     if (!track) {
         return;
     }
@@ -528,11 +528,11 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     }
     const auto lead = static_cast<std::size_t>(std::lround(seen->Min() * static_cast<double>(cull_chords)));
     const RulerContext context{
-        .list = list,
+        .list = reader.list(),
         .track = *track,
         .view = view,
         .ruler = ruler,
-        .font = list.rows.fonts[lettering.font].get(),
+        .font = rows.fonts[lettering.font].get(),
         .plane = has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesPlane) ? std::optional{frame_of(ruler.plane)} : std::nullopt,
         .drawn = drawn,
         .visible = drawn.ParameterAt(*seen),
@@ -571,9 +571,8 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
 
 // --- [RULERS]
 
-auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents)
-    -> void {
-    const std::optional<Track> track = track_of(list, evaluation, part, rail);
+auto sample(const Reader& reader, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void {
+    const std::optional<Track> track = track_of(reader, rail);
     const std::vector<double> parameters = track ? parameters_of(*track, values) : std::vector<double>(values.size(), ON_DBL_QNAN);
     for (auto&& [parameter, point, tangent] : std::views::zip(parameters, points, tangents)) {
         const bool evaluated = track && std::isfinite(parameter) && track->curve.get().EvTangent(parameter, point, tangent);
@@ -582,14 +581,14 @@ auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const 
     }
 }
 
-auto ruler_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve> {
-    std::optional<Track> track = track_of(list, evaluation, part, list.rows.rails[ruler.rail]);
+auto ruler_curve_of(const Reader& reader, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve> {
+    std::optional<Track> track = track_of(reader, reader.rows().rails[ruler.rail]);
     if (!track) {
         return nullptr;
     }
     const auto fraction = [&track](double value) { return fraction_of(track->range, track->logarithmic, value); };
-    const double from = evaluate(list, evaluation, part, ruler.drawn_from);
-    const double to = evaluate(list, evaluation, part, ruler.drawn_to);
+    const double from = evaluate(reader, ruler.drawn_from);
+    const double to = evaluate(reader, ruler.drawn_to);
     const std::array<double, 2> ends = fraction(from) <= fraction(to) ? std::array{from, to} : std::array{to, from};
     const std::vector<double> parameters = parameters_of(*track, ends);
     const bool whole = track->closed && fraction(ends[1]) - fraction(ends[0]) >= 1.0 - ON_SQRT_EPSILON;
@@ -609,19 +608,20 @@ auto ruler_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part
     return curve;
 }
 
-auto marks_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
-    Marks& marks = evaluation.marks[primitive];
+auto marks_of(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
+    PrimitiveCache& built = reader.cache(primitive);
+    const RasmRhinoPrimitive& row = reader.rows().primitives[primitive];
     const View placed = [&view, &model = pipeline.ModelTransform()] {
         View held = view;
         held.device = view.device * model;
         held.local = model.Inverse() * view.local;
         return held;
     }();
-    if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
-        rule(list, evaluation, primitive, pipeline, placed, marks);
+    if (row.kind == RasmRhinoPrimitiveKindRuler) {
+        rule(reader, row.data.ruler, pipeline, placed, built.marks);
     }
-    dash_strokes(list, evaluation, primitive, look, placed, pipeline, marks);
-    return marks;
+    dash_strokes(reader, built, look, placed, pipeline);
+    return built.marks;
 }
 
 }

@@ -4,11 +4,11 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-#define RASM_RHINO_BEGIN                                                                                                                                                                               \
-    extern "C" {                                                                                                                                                                                       \
+#define RASM_RHINO_BEGIN \
+    extern "C" { \
     _Pragma("clang assume_nonnull begin")
-#define RASM_RHINO_END                                                                                                                                                                                 \
-    _Pragma("clang assume_nonnull end")                                                                                                                                                                \
+#define RASM_RHINO_END \
+    _Pragma("clang assume_nonnull end") \
     }
 #else
 #define RASM_RHINO_BEGIN _Pragma("clang assume_nonnull begin")

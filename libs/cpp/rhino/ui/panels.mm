@@ -141,7 +141,7 @@ public:
         const display::Clock::time_point now = display::Clock::now();
         for (const Row& row : rows_) {
             const std::shared_ptr<display::List> held = overlay->list_of(row.list);
-            const bool shown = held != nullptr && display::evaluate(*held, display::evaluation_of(*held, pipeline, now), 0U, row.shown) > 0.0;
+            const bool shown = held != nullptr && evaluate(display::Reader{*held, display::evaluation_of(*held, pipeline, now), 0U}, row.shown) > 0.0;
             for (const std::shared_ptr<CRhinoUserInterfaceControl>& control : row.controls) {
                 control->SetVisible(shown);
             }
@@ -154,10 +154,8 @@ public:
         if (has_flag(panel.flags, RasmRhinoPanelFlagBitsAtPointer) && overlay->pointer && overlay->pointer->viewport == viewport->RuntimeSerialNumber()) {
             SetLocation(ON_2fPoint{overlay->pointer->at.x + panel.inset_x, overlay->pointer->at.y + panel.inset_y}, ControlHorizontalAlignment::Left, ControlVerticalAlignment::Top);
         } else {
-            if (panel.tracked.count == 3U) {
-                const std::span<const RasmRhinoScalar> tracked = display::slice(list->rows.scalars, panel.tracked);
-                SetTrackingPoint(
-                    ON_3dPoint{display::evaluate(*list, evaluation, 0U, tracked[0]), display::evaluate(*list, evaluation, 0U, tracked[1]), display::evaluate(*list, evaluation, 0U, tracked[2])});
+            if (panel.tracked.count != 0U) {
+                SetTrackingPoint(places_of(display::Reader{*list, evaluation, 0U}, panel.tracked)[0]);
             }
             const auto horizontal = static_cast<ControlHorizontalAlignment>(panel.horizontal);
             const auto vertical = static_cast<ControlVerticalAlignment>(panel.vertical);

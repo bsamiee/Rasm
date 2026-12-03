@@ -184,7 +184,7 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
     }
     const auto dpi = static_cast<float>(look.dpi);
     const float reach = shadow.blur * dpi;
-    const int corner = static_cast<int>(std::lround(reach + (static_cast<float>(look.corner) * dpi)));
+    const auto corner = static_cast<int>(std::lround(reach + (static_cast<float>(look.corner) * dpi)));
     const ON_4iRect frame = [&] {
         ON_4fRect cast{rectangle};
         cast.OffsetRect(shadow.offset.width * dpi, shadow.offset.height * dpi);
