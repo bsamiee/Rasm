@@ -222,7 +222,7 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
 
 const released = ({ crate, versioned, packages }: Member, { root: cwd, lock }: Workspace) => {
     const [registry, ...others] = crate.publish ?? [];
-    const named = registry === undefined || others.length > 0 || registry === 'crates-io' ? {} : { registry };
+    const named = registry === undefined || others.length > 0 ? {} : { registry };
     const published: Record<string, TargetConfiguration> =
         crate.publish?.length === 0
             ? {}

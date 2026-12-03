@@ -35,7 +35,7 @@
         },
         "registry": {
             "type": "string",
-            "description": "Registry the crate names in its publish list, passed as --registry"
+            "description": "Registry the crate names alone in its publish list, which cargo publish infers; it selects the sparse index this executor reads and the token variable it requires"
         },
         "__unparsed__": {
             "type": "array",

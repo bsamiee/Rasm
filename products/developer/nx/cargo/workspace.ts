@@ -270,4 +270,4 @@ const workspaces = (workspaceRoot: string, manifests: readonly string[], files: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, Environment, MANIFEST, Manifest, type Member, NEXTEST, placed, type Reading, resolved, Target, Unification, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, Environment, MANIFEST, Manifest, type Member, NEXTEST, placed, type Reading, resolved, Target, Unification, variable, type Workspace, workspaces };

@@ -1,9 +1,9 @@
 import { pathToFileURL } from 'node:url';
 import { credentialed, Dry, released } from '@rasm/nx/release';
 import { dried, executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Effect, Equal, Option, Path, Schema, SemVer, String, Struct } from 'effect';
-import { indexed } from '#/registry';
-import { Crate } from '#/workspace';
+import { Array, Effect, Equal, Option, Path, Schema, SemVer, Struct } from 'effect';
+import { CRATES_IO, indexed } from '#/registry';
+import { Crate, variable } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ const Publish = Dry.mapFields(
         cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
         package: Schema.String.annotate({ description: 'Crate to publish' }),
         packages: Crate.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Workspace crates the crate reaches through path dependencies, published beside it under a dry run' }),
-        registry: Schema.optionalKey(Schema.String).annotate({ description: 'Registry the crate names in its publish list, passed as --registry' }),
+        registry: Schema.optionalKey(Schema.String).annotate({ description: 'Registry the crate names alone in its publish list, which cargo publish infers; it selects the sparse index this executor reads and the token variable it requires' }),
         __unparsed__: Words,
     }),
 ).annotate({
@@ -30,7 +30,7 @@ const execute = executor(Publish, function* ({ dryRun, cwd: root, package: named
     const members = [{ root: node.data.root, name: named }, ...(dry ? packages : [])];
     const selected = members.flatMap((member) => ['--package', `path+${pathToFileURL(path.resolve(context.root, member.root)).href}#${member.name}`]);
     const publish = ['cargo', 'publish', ...selected, ...(dry ? ['--dry-run'] : []), '--locked', ...words] as const;
-    const credential = registry === undefined ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${String.kebabToSnake(registry).toUpperCase()}_TOKEN`;
+    const credential = registry === undefined || registry === CRATES_IO.name ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${variable(registry)}_TOKEN`;
     const [tagged, token] = yield* Effect.all([dry ? Effect.succeedNone : released(context), credentialed(credential)]);
     const published = yield* Option.match(
         Option.filter(tagged, () => Option.isSome(token)),
