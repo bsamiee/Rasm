@@ -78,7 +78,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                     cache: true,
                     metadata: { description: 'Configures the tree of each available configure preset at once with cmake --preset, and fails where one lists a project the graph of the run lacks, as the run selected none of its tasks', help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
                 },
-                'typegen--cmake': {
+                'configure--cmake': {
                     ...configured,
                     options: { tree, presets: configures },
                     configurations: Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [plan.configure] }] as const),

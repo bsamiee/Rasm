@@ -200,8 +200,8 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: strin
         configures,
         readings,
         warnings: [
-            ...(unread.length === 0 ? [] : [`${file} lists no projects of configure presets ${unread.join(', ')}, as no tree a configure recorded for them holds a File API reply; nx run-many -t typegen--cmake configures them`]),
-            ...readings.flatMap(({ preset, failed }) => Array.fromNullishOr(failed).map((error) => `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run-many -t typegen--cmake configures it again and prints the failure`)),
+            ...(unread.length === 0 ? [] : [`${file} lists no projects of configure presets ${unread.join(', ')}, as no tree a configure recorded for them holds a File API reply; nx run-many -t configure--cmake configures them`]),
+            ...readings.flatMap(({ preset, failed }) => Array.fromNullishOr(failed).map((error) => `${file} preset ${preset} keeps the projects of its last successful configure, as the configure writing ${error} failed; nx run-many -t configure--cmake configures it again and prints the failure`)),
         ],
         sources: Array.dedupe([...tracked, manifest, ...readings.flatMap(Struct.get('inputs'))]),
         installed: Array.difference(Array.dedupe([user, ...files]), tracked).map((at) => join(workspaceRoot, at)),

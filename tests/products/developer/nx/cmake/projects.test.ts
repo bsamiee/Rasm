@@ -7,7 +7,7 @@ import { it as nx, replacePath, targetOptions } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
-import { cmake, configuredGraph, presets, tree, typegens } from '#/fixtures';
+import { cmake, configuredGraph, presets, tree, configureTrees } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -64,8 +64,8 @@ describe('inferred projects', () => {
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(projects);
     });
 
-    it('fails typegen--cmake alone where cmake refuses the configure, the graph keeping the tree project that runs it', async ({ workspace }) => {
-        const configuring = typegens(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
+    it('fails configure--cmake alone where cmake refuses the configure, the graph keeping the tree project that runs it', async ({ workspace }) => {
+        const configuring = configureTrees(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
 
         await expect(configuring).rejects.toSatisfy(refused(/^cmake --preset default .*exited/u));
         const kept = await workspace.graph(cmake);
@@ -95,7 +95,7 @@ describe('graph cache', () => {
     it('uses the workspace context for project inputs and recorded CMake trees when called from a subdirectory', async ({ workspace }) => {
         workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }), 'libs/tool/project.json': JSON.stringify({ namedInputs: { default: ['{projectRoot}/main.cpp'] } }) });
         chdir(join(workspace.root, 'libs'));
-        await typegens(workspace, await workspace.graph(cmake));
+        await configureTrees(workspace, await workspace.graph(cmake));
 
         const inferred = await cmake.createNodes[1](['CMakePresets.json'], {}, { workspaceRoot: workspace.root, nxJsonConfiguration: {} });
 

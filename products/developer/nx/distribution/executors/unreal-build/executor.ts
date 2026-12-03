@@ -60,7 +60,7 @@ const execute = executor(
     }).annotate({
         title: 'Unreal',
         description:
-            "Runs each operation its target states over a .uproject or .uplugin: UnrealBuildTool over the editor target of each host, the compile database of a .uproject, a package through AutomationTool's BuildPlugin with strict includes once per engine after each install target the .uplugin maps to a folder under nx.packages runs through nx run there, with UNREAL_ENGINE_ROOT naming the engine, CMAKE_SYSTEM_ENVIRONMENT_ID extended by its Build.version and the first --version line of its compiler, its install folder under --prefix holding a .gitignore of *, and typegen--cmake first recording the tree of its configuration, the automation tests named after a plug-in through UnrealEditor-Cmd in each host read from the exported report, a zip of the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, and a copy of the package into the Plugins folder of each user project, swapped in for the one installed there; a host whose engine is absent is skipped where another loads",
+            "Runs each operation its target states over a .uproject or .uplugin: UnrealBuildTool over the editor target of each host, the compile database of a .uproject, a package through AutomationTool's BuildPlugin with strict includes once per engine after each install target the .uplugin maps to a folder under nx.packages runs through nx run there, with UNREAL_ENGINE_ROOT naming the engine, CMAKE_SYSTEM_ENVIRONMENT_ID extended by its Build.version and the first --version line of its compiler, its install folder under --prefix holding a .gitignore of *, and configure--cmake first recording the tree of its configuration, the automation tests named after a plug-in through UnrealEditor-Cmd in each host read from the exported report, a zip of the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, and a copy of the package into the Plugins folder of each user project, swapped in for the one installed there; a host whose engine is absent is skipped where another loads",
     }),
     function* ({ descriptor, hosts, dependencies, arguments: configuration, databases, package: output, report, archive, builds, users, __unparsed__: words }, { root }) {
         const fs = yield* FileSystem.FileSystem;
@@ -88,7 +88,7 @@ const execute = executor(
                         Effect.fnUntraced(function* ([at, { project, target, configuration: variant }]) {
                             const prefix = join(folder, at, engine.platform);
                             yield* fs.remove(prefix, { recursive: true, force: true });
-                            yield* nx(['run-many', '--targets=typegen--cmake', ...(variant === undefined ? [] : [`--configuration=${variant}`])]);
+                            yield* nx(['run-many', '--targets=configure--cmake', ...(variant === undefined ? [] : [`--configuration=${variant}`])]);
                             yield* nx(['run', createTaskId(project, target, variant), `--args=--prefix ${quoteShellArg(prefix)}`]);
                             yield* fs.writeFileString(join(prefix, '.gitignore'), '*\n');
                         }),

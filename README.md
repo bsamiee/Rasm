@@ -163,6 +163,7 @@ Each target names one operation in every ecosystem:
 - `check` reports and `fix` applies findings of checkers reading a whole project
 - `build` compiles or packages a project into its declared outputs
 - `test` runs a project's test runners
+- `configure` writes build trees the graph reads and compile databases editors read
 - `typegen` writes declarations and compile databases that type checks and editors read and no build loads
 - `codegen` writes source a project's tools derive from its schemas and configuration
 - `serve` runs development servers until the run ends, and `preview` builds a project, then serves its build output

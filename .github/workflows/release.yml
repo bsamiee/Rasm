@@ -64,7 +64,7 @@ jobs:
               with:
                   mise-env: ci
             - &configure
-              run: nx run-many --targets=typegen--cmake --configuration=release
+              run: nx run-many --targets=configure--cmake --configuration=release
             - run: nx release ${SPECIFIER:+"${SPECIFIER}"} ${PROJECTS:+--projects="${PROJECTS}"} --skip-publish --dry-run=${{ inputs.dry-run }}
               env:
                   SPECIFIER: ${{ inputs.specifier }}

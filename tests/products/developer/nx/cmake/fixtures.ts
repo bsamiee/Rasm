@@ -34,14 +34,14 @@ const presets = (configurations: Readonly<Record<string, Readonly<Record<string,
 
 const ran = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, configuration?: string) => workspace.execute(execute, graph, project, target, configuration);
 
-const typegens = (workspace: Workspace, graph: ProjectGraph) => Promise.all(Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.['typegen--cmake'] !== undefined)).map((project) => workspace.execute(configure, graph, project, 'typegen--cmake')));
+const configureTrees = (workspace: Workspace, graph: ProjectGraph) => Promise.all(Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.['configure--cmake'] !== undefined)).map((project) => workspace.execute(configure, graph, project, 'configure--cmake')));
 
 const configuredGraph = (workspace: Workspace, options?: { readonly outputPath?: string }) =>
     workspace
         .graph(cmake, options)
-        .then((graph) => typegens(workspace, graph))
+        .then((graph) => configureTrees(workspace, graph))
         .then(() => workspace.graph(cmake, options));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { cmake, configuredGraph, presets, ran, tree, typegens };
+export { cmake, configuredGraph, presets, ran, tree, configureTrees };

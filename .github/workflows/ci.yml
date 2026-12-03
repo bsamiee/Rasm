@@ -163,7 +163,7 @@ jobs:
             - if: ${{ runner.os == 'macOS' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
             - if: ${{ matrix.cmake }}
-              run: nx run-many --targets=typegen--cmake
+              run: nx run-many --targets=configure--cmake
             - if: ${{ !cancelled() && matrix.checks }}
               run: nx sync:check
             - if: ${{ !cancelled() && matrix.checks }}

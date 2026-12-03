@@ -112,7 +112,7 @@ Actions caches and cargo state of each workflow:
 - Jobs loading `ci-linux` restore `.cache/uv` before mise bootstrap
 - CI rows setting `cmake` restore vcpkg binary archives and registry data before tool setup, as mise provider `vcpkg` writes the registry data
 - Cache entries of vcpkg save from pushes to `main` keyed by a hash of their archives, which vcpkg names by ABI hash
-- CI rows setting `cmake` run `typegen--cmake` before selecting tasks
+- CI rows setting `cmake` run `configure--cmake` before selecting tasks
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
 - Rust rows keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would pass the 10 GB repository limit
 - Cargo state holds the cargo build folder, Dylint outputs and drivers, and the registry and git database of the mise cargo home
