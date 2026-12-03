@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
@@ -33,17 +32,10 @@ const registry = {
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('released', ({ workspace }) => async (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object, lookup = `printf '%s' '${JSON.stringify(HELD)}'`) => {
-        const git = (...args: readonly string[]) => execFileSync(...workspace.spawned('git', ['-c', 'user.name=Suite', '-c', 'user.email=suite@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args]));
         shimmed(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { ${lookup}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
         vi.stubEnv('LIB_SECRET', 'token; touch PWNED');
         vi.stubEnv('BLANK_TOKEN', '');
-        workspace.write({ '.gitignore': '.bin\n.artifacts\n*.yak\n*.txt\n', 'nx.json': JSON.stringify({ release: release ?? { projects: ['*'], projectsRelationship: 'independent' } }), ...files });
-        git('init', '--quiet', '--initial-branch=main');
-        git('add', '.');
-        git('commit', '--quiet', '--message', 'base');
-        tags.forEach((tag) => {
-            git('tag', '--annotate', tag, '--message', tag);
-        });
+        const git = workspace.write({ '.gitignore': '.bin\n.artifacts\n*.yak\n*.txt\n', 'nx.json': JSON.stringify({ release: release ?? { projects: ['*'], projectsRelationship: 'independent' } }), ...files }).committed(...tags);
         return { graph: await workspace.graph({}), git, recorded: (file: string) => (existsSync(join(workspace.root, file)) ? readFileSync(join(workspace.root, file), 'utf-8').trim().split('\n') : []) };
     });
 

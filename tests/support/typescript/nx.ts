@@ -1,9 +1,9 @@
-import type { SpawnSyncOptions, SpawnSyncOptionsWithBufferEncoding } from 'node:child_process';
+import { execFileSync, type SpawnSyncOptions, type SpawnSyncOptionsWithBufferEncoding } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempDisposableSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import { url } from 'node:inspector';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -216,6 +216,16 @@ class Workspace {
                 .map((entry) => relative(this.root, join(entry.parentPath, entry.name)))
                 .filter((file) => !ignored.some((folder) => below(folder)(file))),
         );
+    }
+    committed(...tags: readonly string[]) {
+        const git = (...args: readonly string[]) => execFileSync(...this.spawned('git', args, {}, { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Suite', GIT_AUTHOR_EMAIL: 'suite@example.com', GIT_COMMITTER_NAME: 'Suite', GIT_COMMITTER_EMAIL: 'suite@example.com' }));
+        git('init', '--quiet', '--initial-branch=main');
+        git('add', '.');
+        git('commit', '--quiet', '--message', 'base');
+        tags.forEach((tag) => {
+            git('tag', '--annotate', tag, '--message', tag);
+        });
+        return git;
     }
 
     // --- [GRAPH]

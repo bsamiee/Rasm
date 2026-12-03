@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execute } from '@rasm/nx-apple/executors/release-publish';
@@ -28,14 +27,7 @@ const relay = {
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('tagged', ({ workspace }) => (files: Readonly<Record<string, string>>, tags: readonly string[]) => {
-        const git = (...args: readonly string[]) => execFileSync(...workspace.spawned('git', ['-c', 'user.name=Suite', '-c', 'user.email=suite@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args]));
-        workspace.write(files);
-        git('init', '--quiet', '--initial-branch=main');
-        git('add', '.');
-        git('commit', '--quiet', '--message', 'base');
-        tags.forEach((tag) => {
-            git('tag', '--annotate', tag, '--message', tag);
-        });
+        workspace.write(files).committed(...tags);
         return workspace.graph({});
     });
 

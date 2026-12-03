@@ -39,14 +39,7 @@ const PUBLISHED = 'publish --package path+file://<root>/rust/crates/app#app --lo
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = workspaced.extend('tagged', ({ workspace }) => async (release: object, tags: readonly string[], held: boolean) => {
-    const git = (...args: readonly string[]) => execFileSync(...workspace.spawned('git', ['-c', 'user.name=Suite', '-c', 'user.email=suite@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args]));
-    workspace.write({ ...crates, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release }) });
-    git('init', '--quiet', '--initial-branch=main');
-    git('add', '.');
-    git('commit', '--quiet', '--message', 'base');
-    tags.forEach((tag) => {
-        git('tag', '--annotate', tag, '--message', tag);
-    });
+    workspace.write({ ...crates, '.gitignore': '.bin\n*.txt\n', 'nx.json': JSON.stringify({ release }) }).committed(...tags);
     const graph = await workspace.graph(cargo);
     shimmed(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
     vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' && held ? new Response('{"name":"app","vers":"0.2.0","yanked":false,"pubtime":"2026-01-01T00:00:00Z"}\n') : new Response(null, { status: 404 })));
