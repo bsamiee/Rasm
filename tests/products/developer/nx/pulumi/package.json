@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-pulumi",
     "private": true,
-    "description": "@rasm/nx-pulumi suites over project and task graphs in temporary workspaces, with inferred commands run, and its upgrade executor with GitHub and provider registry APIs replaced",
+    "description": "@rasm/nx-pulumi suites over project and task graphs in temporary workspaces, with inferred commands run, and its upgrade executor with gh and provider registry APIs replaced",
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",

@@ -2,32 +2,34 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-pulumi';
 import { execute } from '@rasm/nx-pulumi/executors/upgrade';
-import { it as workspaced } from '@rasm/testing/nx';
+import { shimmed, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORKSPACE = { 'package.json': '{"name":"root","workspaces":["packages/*"]}' };
-const PAGED = {
-    'https://api.github.com/repos/pulumi/pulumi-random/releases?per_page=100': Response.json(
+const RANDOM = {
+    'repos/pulumi/pulumi-random/releases': [
         [
-            { tag_name: 'v4.17.0', published_at: '2026-03-01T10:00:00Z', assets: [] },
-            { tag_name: 'v4.16.0', published_at: '2026-01-10T10:00:00Z', assets: [] },
+            { tag_name: 'v5.0.0', draft: true, published_at: null, assets: [] },
+            { tag_name: 'v5.0.0-alpha.1', draft: false, published_at: '2025-12-01T10:00:00Z', assets: [] },
+            { tag_name: 'v4.17.0', draft: false, published_at: '2026-03-01T10:00:00Z', assets: [] },
+            { tag_name: 'v4.16.0', draft: false, published_at: '2026-01-10T10:00:00Z', assets: [] },
         ],
-        { headers: { link: '<https://api.github.com/repositories/76469216/releases?per_page=100&page=2>; rel="next", <https://api.github.com/repositories/76469216/releases?per_page=100&page=2>; rel="last"' } },
-    ),
-    'https://api.github.com/repositories/76469216/releases?per_page=100&page=2': Response.json([{ tag_name: 'v4.18.0', published_at: '2026-04-02T10:00:00Z', assets: [] }]),
+        [{ tag_name: 'v4.18.0', draft: false, published_at: '2026-04-02T10:00:00Z', assets: [] }],
+    ],
 };
-const BRIDGE = { 'https://api.github.com/repos/pulumi/pulumi-terraform-provider/releases?per_page=100': Response.json([{ tag_name: 'v1.5.1', published_at: '2026-02-03T18:20:00Z', assets: [] }]) };
-const OPENTOFU = {
-    'https://registry.opentofu.org/.well-known/terraform.json': Response.json({ 'modules.v1': '/v1/modules/', 'providers.v1': '/v1/providers/' }),
-    'https://registry.opentofu.org/v1/providers/hostinger/hostinger/versions': Response.json({
-        versions: [
-            { version: '0.1.23', discovered: '2026-01-05T09:00:00Z' },
-            { version: '0.1.25', discovered: '2026-04-11T09:00:00Z' },
-            { version: '0.1.24', discovered: '2026-02-20T09:00:00Z' },
-        ],
-    }),
+const HOSTINGER = {
+    'repos/pulumi/pulumi-terraform-provider/releases': [[{ tag_name: 'v1.5.1', draft: false, published_at: '2026-02-03T18:20:00Z', assets: [] }]],
+    'registry.opentofu.org/.well-known/terraform.json': [{ 'modules.v1': '/v1/modules/', 'providers.v1': '/v1/providers/' }],
+    'registry.opentofu.org/v1/providers/hostinger/hostinger/versions': [
+        {
+            versions: [
+                { version: '0.1.23', discovered: '2026-01-05T09:00:00Z' },
+                { version: '0.1.25', discovered: '2026-04-11T09:00:00Z' },
+                { version: '0.1.24', discovered: '2026-02-20T09:00:00Z' },
+            ],
+        },
+    ],
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -38,12 +40,11 @@ const program = (pulumi: string) => `{\n  "name": "infra", "bin": "./stacks.mjs"
 
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('upgraded', ({ workspace }) => async (pulumi: string, served: Readonly<Record<string, Response>>, options: object = {}) => {
-        vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
-            const { url } = new Request(input, init);
-            return Promise.resolve(served[url]?.clone() ?? Response.json({ message: 'Not Found' }, { status: 404 }));
-        });
-        const graph = await workspace.write({ ...WORKSPACE, 'packages/infra/package.json': program(pulumi) }).graph({ createNodes });
+    .extend('upgraded', ({ workspace }) => async (pulumi: string, served: Readonly<Record<string, readonly object[]>>, options: object = {}, meanwhile = '') => {
+        const documents: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(served).map(([path, listed]) => [path, listed.map((document) => JSON.stringify(document)).join('\n')] as const));
+        const graph = await workspace.write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/package.json': program(pulumi) }).graph({ createNodes });
+        shimmed(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
+        vi.stubGlobal('fetch', ({ host, pathname }: URL) => Promise.resolve(new Response(documents[`${host}${pathname}`], { status: `${host}${pathname}` in documents ? 200 : 404 })));
         const [ended] = await Promise.allSettled([workspace.execute(execute, graph, 'infra', 'upgrade--pulumi', undefined, options)]);
         return { ...ended, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };
     });
@@ -51,36 +52,24 @@ const it = workspaced
 describe('upgrade--pulumi', () => {
     it.for([
         {
-            case: 'a Pulumi plugin whose newest release sits on the page Link next names',
+            case: 'a Pulumi plugin past a draft and a prerelease published before the pinned release, to a release of a later page',
             pinned: '{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }',
-            served: PAGED,
+            served: RANDOM,
             moved: '{ "packages": { "random": { "source": "random", "version": "4.18.0" } } }',
-        },
-        {
-            case: 'a Pulumi plugin past a higher prerelease published before the pinned release',
-            pinned: '{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }',
-            served: {
-                'https://api.github.com/repos/pulumi/pulumi-random/releases?per_page=100': Response.json([
-                    { tag_name: 'v5.0.0-alpha.1', published_at: '2025-12-01T10:00:00Z', assets: [] },
-                    { tag_name: 'v4.17.0', published_at: '2026-03-01T10:00:00Z', assets: [] },
-                    { tag_name: 'v4.16.0', published_at: '2026-01-10T10:00:00Z', assets: [] },
-                ]),
-            },
-            moved: '{ "packages": { "random": { "source": "random", "version": "4.17.0" } } }',
         },
         {
             case: 'a Terraform provider whose address names no host, from registry.opentofu.org',
             pinned: '{ "packages": { "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } } }',
-            served: { ...BRIDGE, ...OPENTOFU },
+            served: HOSTINGER,
             moved: '{ "packages": { "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } } }',
         },
         {
             case: 'a Terraform provider from the registry host its address names, whose versions carry no date',
             pinned: '{ "packages": { "minio": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["registry.terraform.io/aminueza/minio", "3.48.0"] } } }',
             served: {
-                ...BRIDGE,
-                'https://registry.terraform.io/.well-known/terraform.json': Response.json({ 'modules.v1': '/v1/modules/', 'providers.v1': '/v1/providers/' }),
-                'https://registry.terraform.io/v1/providers/aminueza/minio/versions': Response.json({ id: 'aminueza/minio', versions: [{ version: '3.47.0' }, { version: '3.49.1' }, { version: '3.48.0' }], warnings: null }),
+                'repos/pulumi/pulumi-terraform-provider/releases': HOSTINGER['repos/pulumi/pulumi-terraform-provider/releases'],
+                'registry.terraform.io/.well-known/terraform.json': [{ 'modules.v1': '/v1/modules/', 'providers.v1': '/v1/providers/' }],
+                'registry.terraform.io/v1/providers/aminueza/minio/versions': [{ id: 'aminueza/minio', versions: [{ version: '3.47.0' }, { version: '3.49.1' }, { version: '3.48.0' }], warnings: null }],
             },
             moved: '{ "packages": { "minio": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["registry.terraform.io/aminueza/minio", "3.49.1"] } } }',
         },
@@ -88,28 +77,34 @@ describe('upgrade--pulumi', () => {
             case: 'a release asset past newer releases lacking the renamed asset or its digest',
             pinned: '{ "assets": { "nx-cache-aws-arm64": { "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64", "digest": "sha256:cdd6d6b152b35df607d0fd5d01968311be700286f9808b7093f90258164aed97" } } }',
             served: {
-                'https://api.github.com/repos/nxcite/nx-cache-server/releases?per_page=100': Response.json([
-                    {
-                        tag_name: 'v1.7.0',
-                        published_at: '2026-09-01T10:00:00Z',
-                        assets: [{ name: 'nx-cache-aws-v1.7.0-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.7.0/nx-cache-aws-v1.7.0-linux-arm64', digest: null }],
-                    },
-                    {
-                        tag_name: 'v1.6.0',
-                        published_at: '2026-08-01T10:00:00Z',
-                        assets: [{ name: 'nx-cache-aws-v1.6.0-linux-x86_64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.6.0/nx-cache-aws-v1.6.0-linux-x86_64', digest: 'sha256:0cb2f024ddfea4e1e409525051f9cc26d1d15ced66e834298dd3623753370564' }],
-                    },
-                    {
-                        tag_name: 'v1.5.0',
-                        published_at: '2026-07-01T10:00:00Z',
-                        assets: [{ name: 'nx-cache-aws-v1.5.0-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0/nx-cache-aws-v1.5.0-linux-arm64', digest: 'sha256:9f2c4e1a7b3d5f8e0c6a2b4d1e3f5a7c9b0d2e4f6a8c1b3d5e7f9a0c2e4b6d8f' }],
-                    },
-                    {
-                        tag_name: 'v1.5.0-rc.1',
-                        published_at: '2026-06-01T10:00:00Z',
-                        assets: [{ name: 'nx-cache-aws-v1.5.0-rc.1-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64', digest: 'sha256:cdd6d6b152b35df607d0fd5d01968311be700286f9808b7093f90258164aed97' }],
-                    },
-                ]),
+                'repos/nxcite/nx-cache-server/releases': [
+                    [
+                        {
+                            tag_name: 'v1.7.0',
+                            draft: false,
+                            published_at: '2026-09-01T10:00:00Z',
+                            assets: [{ name: 'nx-cache-aws-v1.7.0-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.7.0/nx-cache-aws-v1.7.0-linux-arm64', digest: null }],
+                        },
+                        {
+                            tag_name: 'v1.6.0',
+                            draft: false,
+                            published_at: '2026-08-01T10:00:00Z',
+                            assets: [{ name: 'nx-cache-aws-v1.6.0-linux-x86_64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.6.0/nx-cache-aws-v1.6.0-linux-x86_64', digest: 'sha256:0cb2f024ddfea4e1e409525051f9cc26d1d15ced66e834298dd3623753370564' }],
+                        },
+                        {
+                            tag_name: 'v1.5.0',
+                            draft: false,
+                            published_at: '2026-07-01T10:00:00Z',
+                            assets: [{ name: 'nx-cache-aws-v1.5.0-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0/nx-cache-aws-v1.5.0-linux-arm64', digest: 'sha256:9f2c4e1a7b3d5f8e0c6a2b4d1e3f5a7c9b0d2e4f6a8c1b3d5e7f9a0c2e4b6d8f' }],
+                        },
+                        {
+                            tag_name: 'v1.5.0-rc.1',
+                            draft: false,
+                            published_at: '2026-06-01T10:00:00Z',
+                            assets: [{ name: 'nx-cache-aws-v1.5.0-rc.1-linux-arm64', browser_download_url: 'https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64', digest: 'sha256:cdd6d6b152b35df607d0fd5d01968311be700286f9808b7093f90258164aed97' }],
+                        },
+                    ],
+                ],
             },
             moved: '{ "assets": { "nx-cache-aws-arm64": { "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0/nx-cache-aws-v1.5.0-linux-arm64", "digest": "sha256:9f2c4e1a7b3d5f8e0c6a2b4d1e3f5a7c9b0d2e4f6a8c1b3d5e7f9a0c2e4b6d8f" } } }',
         },
@@ -122,18 +117,26 @@ describe('upgrade--pulumi', () => {
     it('prints each move and writes nothing under a dry run', async ({ upgraded, log }) => {
         const pinned = '{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }';
 
-        const result = await upgraded(pinned, PAGED, { dryRun: true });
+        const result = await upgraded(pinned, RANDOM, { dryRun: true });
 
         expect(result).toMatchObject({ value: { success: true }, written: program(pinned) });
         expect(log).toHaveBeenCalledWith(expect.stringContaining('random pulumi/pulumi-random 4.16.0 -> 4.18.0'));
     });
 
     it('fails the run where a source refuses its listing, still moving the pins every other source lists', async ({ upgraded }) => {
-        const result = await upgraded('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } } }', { ...BRIDGE, ...OPENTOFU });
+        const result = await upgraded('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } } }', HOSTINGER);
 
         expect(result).toMatchObject({
             reason: { message: expect.stringContaining('pulumi/pulumi-random/releases') as unknown },
             written: program('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } } }'),
         });
+    });
+
+    it('keeps what another upgrade writes to the package.json while gh lists releases', async ({ upgraded, workspace }) => {
+        const file = join(workspace.root, 'packages/infra/package.json');
+
+        const { written } = await upgraded('{ "packages": { "random": { "source": "random", "version": "4.16.0" } } }', RANDOM, {}, `printf '\\n' >> '${file}'`);
+
+        expect(written).toBe(`${program('{ "packages": { "random": { "source": "random", "version": "4.18.0" } } }')}\n`);
     });
 });

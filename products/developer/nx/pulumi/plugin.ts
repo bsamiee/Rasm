@@ -26,13 +26,11 @@ const VERBS = {
 const SDK = { folder: 'sdks', language: 'nodejs', dependencies: ['@pulumi/pulumi', '@types/node'], compilers: ['typescript'] } as const;
 const TABLE = 'nx.metadata.pulumi.packages';
 const ASSETS = 'nx.metadata.pulumi.assets';
-const RELEASE = /^https:\/\/github\.com\/(?<repository>[^/]+\/[^/]+)\/releases\/download\/(?<tag>[^/]+)\/(?<asset>[^/]+)$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Dependencies = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Package = Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
-const Asset = Schema.Struct({ url: Schema.String.check(Schema.isPattern(RELEASE)), digest: Schema.String.check(Schema.isPattern(/^sha256:[\da-f]{64}$/u)) });
 const Hosts = Schema.Union([Schema.NonEmptyString, Schema.Struct({ config: Schema.NonEmptyString, buildTargetName: Schema.NonEmptyString })]);
 const Compiling = Schema.Struct({ options: Schema.Struct({ compiler: Schema.String, patches: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }) });
 const Manifest = Schema.fromJsonString(
@@ -45,7 +43,7 @@ const Manifest = Schema.fromJsonString(
         devDependencies: Dependencies,
         nx: Schema.optionalKey(
             Schema.Struct({
-                metadata: Schema.optionalKey(Schema.Struct({ pulumi: Schema.optionalKey(Schema.Struct({ hosts: Schema.optionalKey(Hosts), packages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Package)), assets: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Asset)) })) })),
+                metadata: Schema.optionalKey(Schema.Struct({ pulumi: Schema.optionalKey(Schema.Struct({ hosts: Schema.optionalKey(Hosts), packages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Package)), assets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })),
             }),
         ),
     }),
@@ -196,4 +194,4 @@ const createNodes: CreateNodes = ['**/package.json', nodes];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ASSETS, createNodes, Manifest, RELEASE, TABLE };
+export { createNodes };

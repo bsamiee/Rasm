@@ -1,96 +1,64 @@
 import { join } from 'node:path';
-import { Dry, executor } from '@rasm/nx/runtime';
+import { Dry, executor, spawned } from '@rasm/nx/runtime';
 import { newest } from '@rasm/nx/versioning';
-import { Array, Console, DateTime, Effect, FileSystem, flow, Option, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
-import { ASSETS, Manifest, RELEASE, TABLE } from '#/plugin';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REPOSITORIES = new URL('https://api.github.com/repos/');
-const REGISTRY = 'registry.opentofu.org';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Upgrade = Dry.annotate({
     title: 'Upgrade',
-    description: `Moves the version of each package ${TABLE} of the project's package.json names to the newest GitHub release of its Pulumi plugin, tag v<version> of pulumi/pulumi-<source>, and the provider version of each package whose parameters name a Terraform provider address, [<host>/]<namespace>/<type>, and its version to the newest version the provider registry of that host lists, ${REGISTRY} where the address names none, a prerelease counting where it names no commit build and was published at or after the pinned release where the source dates both, rewriting each version in place, and the URL and digest of each release asset ${ASSETS} names to the asset of the newest release of its GitHub repository holding one of that name with the version swapped; under a dry run prints each move and writes nothing`,
+    description:
+        "Moves what nx.metadata.pulumi of the project's package.json names to its newest release in place: the version of each package to a release of GitHub repository pulumi/pulumi-<source>, the Terraform provider version beside an address, [<host>/]<namespace>/<type>, in its parameters to one the provider registry of that host lists, registry.opentofu.org where the address names none, and the URL and digest of each asset to the asset of that name, its version swapped, of a release of its GitHub repository; a prerelease counts where it names no commit build and was published at or after the pinned release where the source dates both; under a dry run prints each move and writes nothing",
 });
-const Provider = Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.SemVerFromString]);
-const Releases = Schema.Array(Schema.Struct({ tag_name: Schema.String, published_at: Schema.DateTimeUtcFromString, assets: Schema.Array(Schema.Struct({ name: Schema.String, browser_download_url: Schema.String, digest: Schema.NullOr(Schema.String) })) }));
+const Pinned = Schema.Struct({
+    packages: Schema.Record(Schema.String, Schema.Struct({ source: Schema.String, version: Schema.String, parameters: Schema.optionalKey(Schema.Unknown) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    assets: Schema.Record(Schema.String, Schema.Struct({ url: Schema.TemplateLiteralParser(['https://github.com/', Schema.String, Schema.Literals(['/releases/download/v', '/releases/download/']), Schema.String, '/', Schema.String]) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+});
+const Manifest = Schema.fromJsonString(Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ pulumi: Pinned }) }) }));
+const Provider = Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.String]);
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
-const Versions = Schema.Struct({ versions: Schema.Array(Schema.Struct({ version: Schema.String, discovered: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) })) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const client = Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk);
-
-const digests = (assets: (typeof Releases.Type)[number]['assets']) => Record.fromEntries(assets.flatMap(({ name, browser_download_url: url, digest }) => Array.fromNullishOr(digest).map((held) => [name, { url, digest: held }] as const)));
-
-const versioned = (path: readonly (string | number)[]) => (to: { readonly version: SemVer.SemVer }) => Option.some([[path, SemVer.format(to.version)] as const]);
-
-const located = (url: string) => Option.flatMap(Option.fromNullishOr(RELEASE.exec(url)?.groups), ({ repository = '', tag = '', asset = '' }) => Option.map(Result.getSuccess(SemVer.parse(tag.replace(/^v/u, ''))), (current) => ({ repository, current, asset })));
-
-const relocated = (path: readonly string[], current: SemVer.SemVer, asset: string) => (to: { readonly version: SemVer.SemVer; readonly assets: ReturnType<typeof digests> }) =>
-    Option.map(Record.get(to.assets, asset.replaceAll(SemVer.format(current), SemVer.format(to.version))), ({ url, digest }) => [[[...path, 'url'], url] as const, [[...path, 'digest'], digest] as const]);
-
-const released = (repository: string) =>
-    Stream.paginate(new URL(`${repository}/releases?per_page=100`, REPOSITORIES), (page) =>
-        Effect.gen(function* () {
-            const response = yield* Effect.flatMap(client, (http) => http.get(page));
-            return [yield* HttpClientResponse.schemaBodyJson(Releases)(response), HttpClientResponse.link(response, 'next')] as const;
-        }),
-    ).pipe(
-        Stream.runCollect,
-        Effect.map((releases) => Array.filterMap(releases, ({ tag_name: tag, published_at: published, assets }) => Result.map(SemVer.parse(tag.replace(/^v/u, '')), (version) => ({ version, published, origin: `tag ${tag}, published ${DateTime.formatIso(published)}`, assets: digests(assets) })))),
-    );
-
-const provided = Effect.fnUntraced(function* (address: string) {
-    const http = yield* client;
-    const segments = address.split('/');
-    const { host, path } = Predicate.isTupleOf(segments, 3) ? { host: segments[0], path: `${segments[1]}/${segments[2]}` } : { host: REGISTRY, path: address };
-    const site = new URL(`https://${host}/`);
-    const { 'providers.v1': providers } = yield* http.get(new URL('.well-known/terraform.json', site)).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Discovery)));
-    const { versions } = yield* http.get(new URL(`${path}/versions`, new URL(providers, site))).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Versions)));
-    return Array.filterMap(versions, ({ version, discovered }) =>
-        Result.map(SemVer.parse(version), (parsed) => ({ version: parsed, assets: digests([]), published: Option.getOrUndefined(discovered), origin: Option.match(discovered, { onNone: () => host, onSome: (at) => `${host}, discovered ${DateTime.formatIso(at)}` }) })),
-    );
-});
+const Asset = Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String });
+const Listing = Schema.Struct({ versions: Schema.Array(Schema.Struct({ version: Schema.String, discovered: Schema.optionalKey(Schema.DateTimeUtcFromString), assets: Schema.Array(Asset).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })) });
+const Pages = Listing.pipe(Schema.fromJsonString, Schema.Array);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Upgrade, function* ({ dryRun }, context) {
+const execute = executor(Upgrade, function* ({ dryRun }, { project, root }) {
     const fs = yield* FileSystem.FileSystem;
-    const file = join(context.project.data.root, 'package.json');
-    const text = yield* fs.readFileString(join(context.root, file));
-    const { nx } = yield* Schema.decodeEffect(Manifest)(text);
-    const [keys, assets] = [TABLE.split('.'), ASSETS.split('.')];
-    const pins = [
-        ...Record.collect(nx?.metadata?.pulumi?.packages ?? {}, (name, { source, version, parameters }) => [
-            ...SemVer.parse(version).pipe(
-                Result.getSuccess,
-                Option.map((current) => ({ name, subject: `pulumi/pulumi-${source}`, current, writes: versioned([...keys, name, 'version']), listed: released(`pulumi/pulumi-${source}`) })),
-                Array.fromOption,
-            ),
-            ...Schema.decodeUnknownOption(Provider)(parameters).pipe(
-                Option.map(([address, current]) => ({ name, subject: address, current, writes: versioned([...keys, name, 'parameters', 1]), listed: provided(address) })),
-                Array.fromOption,
-            ),
-        ]).flat(),
-        ...Record.collect(nx?.metadata?.pulumi?.assets ?? {}, (name, { url }) => Option.map(located(url), ({ repository, current, asset }) => ({ name, subject: `github.com/${repository}`, current, writes: relocated([...assets, name], current, asset), listed: released(repository) }))).flatMap(Array.fromOption),
-    ];
-    const [listings, failures] = yield* Effect.partition(Record.toEntries(Record.fromIterableWith(pins, ({ subject, listed }) => [subject, listed])), ([subject, listed]) => Effect.map(listed, (releases) => [subject, releases] as const), { concurrency: 'unbounded' }).pipe(Effect.provide(FetchHttpClient.layer));
-    const releases = new Map(listings);
-    const moves = Array.getSomes(pins.map((pin) => Option.map(newest(pin.current, (releases.get(pin.subject) ?? []).filter(flow(pin.writes, Option.isSome))), (to) => ({ ...pin, to }))));
-    yield* Effect.forEach(moves, ({ name, subject, current, to }) => Console.log(`${name} ${subject} ${SemVer.format(current)} -> ${SemVer.format(to.version)} (${to.origin}) in ${file}`), { discard: true });
-    const edits = moves.flatMap(({ writes, to }) => Option.getOrElse(writes(to), Array.empty));
-    const rewritten = applyEdits(
-        text,
-        edits.flatMap(([path, value]) => modify(text, [...path], value, {})),
-    );
-    yield* Effect.when(fs.writeFileString(join(context.root, file), rewritten), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dryRun));
-    yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
+    const file = join(project.data.root, 'package.json');
+    const { packages, assets } = (yield* Effect.flatMap(fs.readFileString(join(root, file)), Schema.decodeEffect(Manifest))).nx.metadata.pulumi;
+    const http = yield* Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk).pipe(Effect.provide(FetchHttpClient.layer));
+    const query = '{ versions: map(select(.draft | not) | { version: (.tag_name | ltrimstr("v")), discovered: .published_at, assets: [.assets[] | select(.digest) | { name, digest, url: .browser_download_url }] }) }';
+    const hosted = [
+        ...Record.collect(packages, (name, { source, version: from }) => ({ path: ['packages', name], from, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
+        ...Record.collect(assets, (name, { url: [, subject, , from, , asset] }) => ({ path: ['assets', name], from, subject, edits: (to: string, held: readonly (typeof Asset.Type)[]) => held.filter((other) => other.name === asset.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })) })),
+    ].map((pin) => ({ ...pin, listed: Effect.flatMap(spawned(['gh', 'api', '--paginate', '--jq', query, `repos/${pin.subject}/releases?per_page=100`]), (pages) => Schema.decodeEffect(Pages)(pages.trim().split('\n'))) }));
+    const providers = Record.filterMap(packages, ({ parameters }) => Schema.decodeUnknownResult(Provider)(parameters));
+    const provided = Record.collect(providers, (name, [address, from]) => {
+        const { host, pathname, href } = new URL(`https://${address.replace(/^[^/]+\/[^/]+$/u, 'registry.opentofu.org/$&')}`);
+        const listed = http.get(new URL('/.well-known/terraform.json', href)).pipe(
+            Effect.flatMap(HttpClientResponse.schemaBodyJson(Discovery)),
+            Effect.flatMap((services) => http.get(new URL(`.${pathname}/versions`, new URL(services['providers.v1'], href)))),
+            Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)),
+            Effect.map(Array.of),
+        );
+        return { path: ['packages', name, 'parameters'], from, subject: `${host}${pathname}`, listed, edits: (to: string) => [[1, to] as const] };
+    });
+    const pins = Array.filterMap([...hosted, ...provided], (pin) => Result.map(SemVer.parse(pin.from), (current) => ({ ...pin, current })));
+    const sources = Record.fromIterableWith(pins, ({ subject, listed }) => [subject, listed]);
+    const [listings, failures] = Record.separate(yield* Effect.all(sources, { mode: 'result', concurrency: 'unbounded' }));
+    const moves = pins.flatMap(({ path, subject, from, current, edits }) => {
+        const releases = (listings[subject] ?? []).flatMap(Struct.get('versions'));
+        const offered = Array.filterMap(releases, ({ version, discovered, assets: held }) => SemVer.parse(version).pipe(Result.bindTo('version'), Result.map(Struct.assign({ published: discovered, edits: edits(version, held) })))).filter((release) => release.edits.length > 0);
+        return Array.fromOption(newest(current, offered)).map((to) => ({ path, subject, from, ...to }));
+    });
+    yield* Effect.forEach(moves, ({ path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
+    const text = yield* fs.readFileString(join(root, file));
+    const edits = moves.flatMap(({ path, edits: values }) => values.flatMap(([key, value]) => modify(text, ['nx', 'metadata', 'pulumi', ...path, key], value, {})));
+    yield* dryRun || edits.length === 0 ? Effect.void : fs.writeFileString(join(root, file), applyEdits(text, edits));
+    yield* Record.isEmptyRecord(failures) ? Effect.void : Effect.fail(Object.values(failures));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
