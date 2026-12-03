@@ -160,11 +160,8 @@ describe('graph cache', () => {
         expect(counts).toStrictEqual([1, 1, 2, 3, 4, 5]);
     });
 
-    it('describes again after XCODE_XCCONFIG_FILE names another file, as every Xcode target hashes the file it names', async ({ workspace, swift, onTestFinished }) => {
+    it('describes again after XCODE_XCCONFIG_FILE names another file, as every Xcode target hashes the file it names', async ({ workspace, swift }) => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'One.xcconfig': '', 'Two.xcconfig': '', 'Fixture.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"/>\n' });
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         vi.stubEnv('XCODE_XCCONFIG_FILE', join(workspace.root, 'One.xcconfig'));
         await workspace.graph({ createNodes, createDependencies });
