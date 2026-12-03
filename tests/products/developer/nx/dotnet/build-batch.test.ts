@@ -1,42 +1,42 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ExecutorContext, TaskGraph } from '@nx/devkit';
 import { batch } from '@rasm/nx-dotnet/executors/build';
 import { execute as format } from '@rasm/nx-dotnet/executors/format';
-import { pathed, spanned } from '@rasm/testing/nx';
+import { pathed, spanned, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/analyzer';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const DEBUG = ['build', '--configuration', 'Debug'] as const;
+const EMPTY = { nodes: {}, dependencies: {} };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
-const graphed = (dependencies: Record.ReadonlyRecord<string, readonly string[]>): TaskGraph => ({
-    tasks: Record.mapEntries(dependencies, (_, name) => [`${name}:build--dotnet`, { id: `${name}:build--dotnet`, target: { project: name, target: 'build--dotnet' }, outputs: [], overrides: {}, projectRoot: name, parallelism: false, cache: false }]),
-    dependencies: Record.mapEntries(dependencies, (held, name) => [`${name}:build--dotnet`, held.map((each) => ({ id: `${each}:build--dotnet` }))]),
-    continuousDependencies: {},
-    roots: [],
-});
-
-const context = (root: string): ExecutorContext => ({ root, cwd: root, isVerbose: false, projectsConfigurations: { version: 2, projects: {} }, nxJsonConfiguration: {}, projectGraph: { nodes: {}, dependencies: {} } });
+const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>) =>
+    Record.mapEntries(dependencies, (implicitDependencies, name) => [`${name}/project.json`, JSON.stringify({ name, implicitDependencies, targets: { 'build--dotnet': { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build--dotnet'] } } })]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('one MSBuild run per batch', () => {
     it('reports each project from the binary log of the run, a failing one with its own compiler errors alone', async ({ workspace }) => {
-        workspace.write({
-            'lib/lib.csproj': project([]),
-            'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n',
-            'app/app.csproj': project(['../lib/lib.csproj']),
-            'app/Views.cs': 'namespace App;\n\npublic static class Views;\n',
-            'bad/bad.csproj': project([]),
-            'bad/Broken.cs': 'namespace Bad;\n\npublic static class Broken { public static int Value => Missing; }\n',
-        });
-        const debug = ['build', '--configuration', 'Debug'] as const;
+        const graph = await workspace
+            .write({
+                'lib/lib.csproj': project([]),
+                'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n',
+                'app/app.csproj': project(['../lib/lib.csproj']),
+                'app/Views.cs': 'namespace App;\n\npublic static class Views;\n',
+                'bad/bad.csproj': project([]),
+                'bad/Broken.cs': 'namespace Bad;\n\npublic static class Broken { public static int Value => Missing; }\n',
+                ...declared({ lib: [], app: ['lib'], bad: [] }),
+            })
+            .graph({});
 
         const ran = await Array.fromAsync(
-            batch(graphed({ lib: [], app: ['lib'], bad: [] }), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: debug }, 'app:build--dotnet': { project: 'app/app.csproj', command: debug }, 'bad:build--dotnet': { project: 'bad/bad.csproj', command: debug } }, {}, context(workspace.root)),
+            batch(taskGraph(graph, ['lib', 'app', 'bad'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG }, 'bad:build--dotnet': { project: 'bad/bad.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build--dotnet')),
         );
 
         expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, errors: terminalOutput.match(/\w+\.cs\(\d+,\d+\): error CS\d+/gu) ?? [] }] as const)).toStrictEqual({
@@ -47,16 +47,18 @@ describe('one MSBuild run per batch', () => {
     });
 
     it('fails every project of a run whose restore fails, as no project of it reaches the target the run names', async ({ workspace }) => {
-        workspace.write({
-            'lib/lib.csproj': project([]),
-            'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n',
-            'app/app.csproj': project(['../lib/lib.csproj']).replace('</PropertyGroup>', '  <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <RestoreLockedMode>true</RestoreLockedMode>\n  </PropertyGroup>'),
-            'app/packages.lock.json': JSON.stringify({ version: 2, dependencies: { 'net10.0': {} } }),
-            'app/Views.cs': 'namespace App;\n\npublic static class Views;\n',
-        });
-        const debug = ['build', '--configuration', 'Debug'] as const;
+        const graph = await workspace
+            .write({
+                'lib/lib.csproj': project([]),
+                'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n',
+                'app/app.csproj': project(['../lib/lib.csproj']).replace('</PropertyGroup>', '  <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n    <RestoreLockedMode>true</RestoreLockedMode>\n  </PropertyGroup>'),
+                'app/packages.lock.json': JSON.stringify({ version: 2, dependencies: { 'net10.0': {} } }),
+                'app/Views.cs': 'namespace App;\n\npublic static class Views;\n',
+                ...declared({ lib: [], app: ['lib'] }),
+            })
+            .graph({});
 
-        const ran = await Array.fromAsync(batch(graphed({ lib: [], app: ['lib'] }), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: debug }, 'app:build--dotnet': { project: 'app/app.csproj', command: debug } }, {}, context(workspace.root)));
+        const ran = await Array.fromAsync(batch(taskGraph(graph, ['lib', 'app'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build--dotnet')));
 
         expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, refused: /error NU1004/u.test(terminalOutput) }] as const)).toStrictEqual({
             'lib:build--dotnet': { success: false, refused: true },
@@ -65,12 +67,13 @@ describe('one MSBuild run per batch', () => {
     });
 
     it('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {
-        workspace.write({ 'lib/lib.csproj': project([]), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(['../lib/lib.csproj']), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n' });
-        const debug = ['build', '--configuration', 'Debug'] as const;
+        const graph = await workspace
+            .write({ 'lib/lib.csproj': project([]), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(['../lib/lib.csproj']), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: ['lib'] }) })
+            .graph({});
         const before = vi.getRealSystemTime();
 
         const ran = Record.fromIterableWith(
-            await Array.fromAsync(batch(graphed({ lib: [], app: ['lib'] }), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: debug }, 'app:build--dotnet': { project: 'app/app.csproj', command: debug } }, {}, context(workspace.root))),
+            await Array.fromAsync(batch(taskGraph(graph, ['lib', 'app'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build--dotnet'))),
             ({ task, result }) => [task, result] as const,
         );
 
@@ -100,7 +103,7 @@ describe('format project', () => {
             'nested/app/Values.cs': source,
         });
 
-        const result = await format({ project: 'nested/app/app.csproj', commands: style }, context(workspace.root));
+        const result = await format({ project: 'nested/app/app.csproj', commands: style }, workspace.context(EMPTY, 'app', 'format--dotnet'));
 
         expect([result, readFileSync(join(workspace.root, 'nested/app/Values.cs'), 'utf-8')]).toStrictEqual([{ success: false }, source]);
     });
@@ -112,7 +115,7 @@ describe('format project', () => {
         const source = `namespace Shared;\n\n${linked}\n`;
         workspace.write(linkedProject(source));
 
-        const result = await format({ project: 'a/a.csproj', commands: style }, context(workspace.root));
+        const result = await format({ project: 'a/a.csproj', commands: style }, workspace.context(EMPTY, 'a', 'format--dotnet'));
 
         expect([result, readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8')]).toStrictEqual([{ success }, source, dependency]);
     });
@@ -120,7 +123,7 @@ describe('format project', () => {
     it('fixes linked source without editing a nested referenced project', async ({ workspace }) => {
         workspace.write(linkedProject('namespace Shared;\n\nstatic class Linked;\n'));
 
-        const result = await format({ project: 'a/a.csproj', commands: [['format', 'style']] }, context(workspace.root));
+        const result = await format({ project: 'a/a.csproj', commands: [['format', 'style']] }, workspace.context(EMPTY, 'a', 'format--dotnet'));
 
         expect([result, readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8')]).toStrictEqual([{ success: true }, 'namespace Shared;\n\ninternal static class Linked;\n', dependency]);
     });
@@ -134,8 +137,8 @@ describe('format project', () => {
         });
         const options = { project: 'a/a.csproj', commands: style, frameworks: ['net10.0', 'net11.0'] };
 
-        const all = await format(options, context(workspace.root));
-        const first = await format({ ...options, frameworks: ['net10.0'] }, context(workspace.root));
+        const all = await format(options, workspace.context(EMPTY, 'a', 'format--dotnet'));
+        const first = await format({ ...options, frameworks: ['net10.0'] }, workspace.context(EMPTY, 'a', 'format--dotnet'));
 
         expect([all, first]).toStrictEqual([{ success: false }, { success: true }]);
     });
@@ -144,14 +147,15 @@ describe('format project', () => {
 describe('batch order', () => {
     it('runs a batch only after the batches holding the tasks it depends on, in as many runs as the order needs', async ({ workspace, scratch }) => {
         const folder = scratch('dotnet-batches-');
+        const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [] })).graph({});
         pathed(folder, { dotnet: `[ "$2" = results ] && exec /usr/bin/printf '{}'\n/usr/bin/grep -o 'ProjectReference Include="[^"]*/[a-z]*\\.csproj"' "$2" | /usr/bin/sed 's#.*/\\([a-z]*\\)\\.csproj"#\\1#' | /usr/bin/paste -sd, - >> ${folder}/runs.log` });
 
         await Array.fromAsync(
             batch(
-                graphed({ a: ['b'], b: ['c'], c: [] }),
-                { 'a:build--dotnet': { project: 'a/a.csproj', command: ['build', '--configuration', 'Debug'] }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] }, 'c:build--dotnet': { project: 'c/c.csproj', command: ['build', '--configuration', 'Debug'] } },
+                taskGraph(graph, ['a', 'b', 'c'], ['build--dotnet']),
+                { 'a:build--dotnet': { project: 'a/a.csproj', command: DEBUG }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] }, 'c:build--dotnet': { project: 'c/c.csproj', command: DEBUG } },
                 {},
-                context(workspace.root),
+                workspace.context(graph, 'a', 'build--dotnet'),
             ),
         );
 
@@ -160,9 +164,10 @@ describe('batch order', () => {
 
     it('fails every task of a cycle between batches naming the tasks, and runs nothing', async ({ workspace, scratch }) => {
         const folder = scratch('dotnet-batches-');
+        const graph = await workspace.write(declared({ a: ['b'], b: ['a'] })).graph({});
         pathed(folder, { dotnet: `printf '%s\\n' "$*" >> ${folder}/runs.log` });
 
-        const ran = await Array.fromAsync(batch(graphed({ a: ['b'], b: ['a'] }), { 'a:build--dotnet': { project: 'a/a.csproj', command: ['build', '--configuration', 'Debug'] }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] } }, {}, context(workspace.root)));
+        const ran = await Array.fromAsync(batch(taskGraph(graph, ['a', 'b'], ['build--dotnet']), { 'a:build--dotnet': { project: 'a/a.csproj', command: DEBUG }, 'b:build--dotnet': { project: 'b/b.csproj', command: ['build', '--configuration', 'Release'] } }, {}, workspace.context(graph, 'a', 'build--dotnet')));
 
         expect([ran.map(({ task, result: { success, terminalOutput } }) => [task, success, terminalOutput.startsWith('Task cycle among a:build--dotnet, b:build--dotnet, ')]), existsSync(join(folder, 'runs.log'))]).toStrictEqual([
             [
