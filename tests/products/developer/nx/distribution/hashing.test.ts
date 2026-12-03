@@ -36,6 +36,8 @@ describe('task hashes', () => {
         { project: 'Game', target: 'build--unreal', edited: { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 1 }\n' }, changes: true },
         { project: 'Marker', target: 'build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine2", "Description": "Game", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: true },
         { project: 'Marker', target: 'build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Shooter", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: false },
+        { project: 'Marker', target: 'build--unreal', base: { 'Game/Plugins/Marker/Tools/project.json': '{ "name": "tools" }' }, edited: { 'Game/Plugins/Marker/Tools/stamp.py': 'VERSION = 2\n' }, changes: true },
+        { project: 'Marker', target: 'pack--unreal', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"], "production": ["default", "!{projectRoot}/Extras/**/*"] } }' }, edited: { 'Game/Plugins/Marker/Extras/notes.md': 'Notes\n' }, changes: true },
         { project: 'Marker', target: 'test--unreal', edited: { 'Game/Source/Game/Game.cpp': '#include "Game.h"\n' }, changes: true },
     ])('$project:$target hash changes ($changes) after editing $edited', async ({ project, target, base = {}, edited, changes }, { workspace }) => {
         shimmed(join(workspace.root, '.bin'), { uv: 'echo 0f1e2d' });
@@ -46,5 +48,16 @@ describe('task hashes', () => {
         const after = await workspace.hashed(await workspace.write(edited).graph({ createNodes }), project, target);
 
         expect(before === after).toBe(!changes);
+    });
+
+    it('hashes the folder a native SDK variable names into the build tagging its archive from that SDK', async ({ workspace }) => {
+        const graph = await workspace.write({ ...files, 'rhino/manifest.yml': 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n' }).graph({ createNodes }, { nativeSdks: { yak: [{ variable: 'FIXTURE_RHINO_SDK', segments: ['Version.h'] }] } });
+        const unset = await workspace.hashed(graph, 'marker', 'build--yak');
+        vi.stubEnv('FIXTURE_RHINO_SDK', '/sdk/9.1');
+        const older = await workspace.hashed(graph, 'marker', 'build--yak');
+        vi.stubEnv('FIXTURE_RHINO_SDK', '/sdk/9.2');
+        const newer = await workspace.hashed(graph, 'marker', 'build--yak');
+
+        expect(new Set([unset, older, newer]).size).toBe(3);
     });
 });

@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto';
-import { posix } from 'node:path';
+import { dirname, join, parse, posix, resolve } from 'node:path';
 import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob } from '@nx/devkit';
@@ -7,11 +7,11 @@ import { createTaskId, quoteShellArg } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Console, Effect, FileSystem, Glob, Path, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, Glob, Predicate, Record, Result, Schema } from 'effect';
 import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { findEngine } from '#/engine';
-import { copy, Linked, zip } from '#/host-packages';
+import { route, zip } from '#/host-packages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,11 +49,6 @@ const execute = executor(
         descriptor: Schema.String.annotate({ description: 'Project .uproject or plug-in .uplugin, relative to the workspace root' }),
         hosts: Schema.Array(Schema.String).annotate({ description: '.uproject files loading the descriptor, whose engine associations name each engine it builds, tests, and packs on', default: [] }),
         dependencies: Schema.Array(Schema.String).annotate({ description: 'Workspace plug-ins a .uplugin names, passed to BuildPlugin as -Dependencies', default: [] }),
-        packages: Linked.annotate({
-            description:
-                'Install target per folder of a .uplugin, each run through nx run before BuildPlugin after typegen--cmake records the tree of its configuration, with UNREAL_ENGINE_ROOT naming the engine, CMAKE_SYSTEM_ENVIRONMENT_ID extended by its Build.version and the first --version line of its compiler, and its install folder under --prefix',
-            default: {},
-        }),
         arguments: Schema.Array(Schema.String).annotate({ description: 'Build configuration, then UnrealBuildTool arguments, the editor target of each host is built with, none building no editor', default: [] }),
         databases: Schema.Array(Schema.String).annotate({ description: 'Plug-in folders, relative to the folder of a .uproject, each existing one outside it receiving the compile_commands.json written beside the .uproject, none writing no database', default: [] }),
         package: Schema.optionalKey(Schema.String).annotate({ description: 'Workspace-relative folder BuildPlugin packages a .uplugin into, one folder per engine release, absent packaging nothing' }),
@@ -65,39 +60,41 @@ const execute = executor(
     }).annotate({
         title: 'Unreal',
         description:
-            "Runs each operation its target states over a .uproject or .uplugin: UnrealBuildTool over the editor target of each host, the compile database of a .uproject, a package through AutomationTool's BuildPlugin with strict includes once per engine after each package the descriptor maps to a folder installs there under a .gitignore holding *, the automation tests named after a plug-in through UnrealEditor-Cmd in each host read from the exported report, a zip of the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, and a copy of the package into the Plugins folder of each user project, swapped in for the one installed there; a host whose engine is absent is skipped where another loads",
+            "Runs each operation its target states over a .uproject or .uplugin: UnrealBuildTool over the editor target of each host, the compile database of a .uproject, a package through AutomationTool's BuildPlugin with strict includes once per engine after each install target the .uplugin maps to a folder under nx.packages runs through nx run there, with UNREAL_ENGINE_ROOT naming the engine, CMAKE_SYSTEM_ENVIRONMENT_ID extended by its Build.version and the first --version line of its compiler, its install folder under --prefix holding a .gitignore of *, and typegen--cmake first recording the tree of its configuration, the automation tests named after a plug-in through UnrealEditor-Cmd in each host read from the exported report, a zip of the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, and a copy of the package into the Plugins folder of each user project, swapped in for the one installed there; a host whose engine is absent is skipped where another loads",
     }),
-    function* ({ descriptor, hosts, dependencies, packages, arguments: stated, databases, package: packaged, report, archive, builds, users, __unparsed__: words }, { root }) {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const [plugin, folder, name] = [path.resolve(root, descriptor), path.resolve(root, path.dirname(descriptor)), path.basename(descriptor, path.extname(descriptor))];
-        const locate = (at: string) => Effect.map(findEngine(path.resolve(root, at)), (found) => ({ ...found, project: path.resolve(root, at) }));
-        const [loading, absent] = yield* Effect.partition(hosts, (at) => Effect.mapError(locate(at), (error) => ({ at, error })));
+    function* ({ descriptor, hosts, dependencies, arguments: configuration, databases, package: output, report, archive, builds, users, __unparsed__: words }, { root }) {
+        const fs = yield* FileSystem.FileSystem;
+        const plugin = resolve(root, descriptor);
+        const { dir: folder, base, name } = parse(plugin);
+        const text = yield* fs.readFileString(plugin);
+        const { packages = {} } = yield* Effect.flatMap(route(text, descriptor), Effect.fromOption);
+        const [loading, absent] = yield* Effect.partition(hosts, (at) => Effect.mapError(findEngine(resolve(root, at)), (error) => ({ at, error })));
         yield* Effect.forEach(absent, ({ at, error }) => (loading.length === 0 ? Effect.fail(error) : Console.log(`Skipped ${at}: ${error.message}`)), { discard: true });
         const engines = Array.dedupeWith(loading, (one, other) => one.root === other.root);
-        if (stated.length > 0) {
-            const given = ['-WaitMutex', '-NoHotReload', ...stated, ...(databases.length > 0 ? [`-OutputDir=${folder}`] : []), ...(report === undefined ? words : [])];
-            yield* Effect.forEach(loading, ({ project, scripts, platform }) => spawned([path.join(scripts, 'RunUBT.sh'), '-TargetType=Editor', platform, `-Project=${project}`, ...given], { cwd: root }), { discard: true });
+        if (configuration.length > 0) {
+            const given = ['-WaitMutex', '-NoHotReload', ...configuration, ...(databases.length > 0 ? [`-OutputDir=${folder}`] : []), ...(report === undefined ? words : [])];
+            yield* Effect.forEach(loading, ({ project, scripts, platform }) => spawned([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', platform, `-Project=${project}`, ...given], { cwd: root }), { discard: true });
         }
-        const beside = yield* Effect.filter(databases.map((at) => path.resolve(folder, at)).filter(Predicate.not(inside(folder))), (at) => fs.exists(at));
-        yield* Effect.forEach(beside, (at) => fs.copyFile(path.join(folder, 'compile_commands.json'), path.join(at, 'compile_commands.json')), { discard: true });
-        if (packaged !== undefined) {
+        const beside = yield* Effect.filter(databases.map((at) => resolve(folder, at)).filter(Predicate.not(inside(folder))), (at) => fs.exists(at));
+        yield* Effect.forEach(beside, (at) => fs.copyFile(join(folder, 'compile_commands.json'), join(at, 'compile_commands.json')), { discard: true });
+        if (output !== undefined) {
             yield* Effect.forEach(
                 engines,
-                Effect.fnUntraced(function* (each) {
-                    const variables = { UNREAL_ENGINE_ROOT: each.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', yield* each.identity].join('\n')) };
+                Effect.fnUntraced(function* (engine) {
+                    const variables = { UNREAL_ENGINE_ROOT: engine.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', yield* engine.identity].join('\n')) };
                     const nx = (args: readonly string[]) => spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...args], { cwd: root, env: variables, stdout: 'inherit', stderr: 'inherit' });
                     yield* Effect.forEach(
                         Record.toEntries(packages),
-                        Effect.fnUntraced(function* ([at, { project, target, configuration }]) {
-                            const prefix = path.join(folder, at, each.platform);
+                        Effect.fnUntraced(function* ([at, { project, target, configuration: variant }]) {
+                            const prefix = join(folder, at, engine.platform);
                             yield* fs.remove(prefix, { recursive: true, force: true });
-                            yield* nx(['run-many', '--targets=typegen--cmake', ...(configuration === undefined ? [] : [`--configuration=${configuration}`])]);
-                            yield* nx(['run', createTaskId(project, target, configuration), `--args=--prefix ${quoteShellArg(prefix)}`]);
-                            yield* fs.writeFileString(path.join(prefix, '.gitignore'), '*\n');
+                            yield* nx(['run-many', '--targets=typegen--cmake', ...(variant === undefined ? [] : [`--configuration=${variant}`])]);
+                            yield* nx(['run', createTaskId(project, target, variant), `--args=--prefix ${quoteShellArg(prefix)}`]);
+                            yield* fs.writeFileString(join(prefix, '.gitignore'), '*\n');
                         }),
                         { discard: true },
                     );
-                    yield* spawned([path.join(each.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${path.resolve(root, packaged, each.version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${path.resolve(root, at)}`), ...words], { cwd: root });
+                    yield* spawned([join(engine.scripts, 'RunUAT.sh'), 'BuildPlugin', `-Plugin=${plugin}`, `-Package=${resolve(root, output, engine.version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${resolve(root, at)}`), ...words], { cwd: root });
                 }),
                 { discard: true },
             );
@@ -106,18 +103,18 @@ const execute = executor(
             yield* Effect.forEach(
                 loading,
                 Effect.fnUntraced(function* ({ project, saved, binaries }) {
-                    const host = path.basename(project, '.uproject');
-                    const exported = path.resolve(root, report, host);
-                    const log = path.join(exported, `${host}.log`);
+                    const host = parse(project).name;
+                    const exported = resolve(root, report, host);
+                    const log = join(exported, `${host}.log`);
                     const crashes = Effect.map(
-                        Effect.forEach([saved, path.join(path.dirname(project), 'Saved')], (at) => fs.glob(path.join(Glob.escape(at), 'Crashes', '*'))),
+                        Effect.forEach([saved, join(dirname(project), 'Saved')], (at) => fs.glob(join(Glob.escape(at), 'Crashes', '*'))),
                         Array.flatten,
                     );
                     yield* fs.remove(exported, { recursive: true, force: true });
                     const before = yield* crashes;
-                    const exited = yield* Effect.result(spawned([path.join(binaries, 'UnrealEditor-Cmd'), project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${exported}`, `-abslog=${log}`, ...words], { cwd: root }));
+                    const exited = yield* Effect.result(spawned([join(binaries, 'UnrealEditor-Cmd'), project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${exported}`, `-abslog=${log}`, ...words], { cwd: root }));
                     const left = Array.difference(yield* crashes, before);
-                    const read = yield* Effect.result(Effect.flatMap(fs.readFileString(path.join(exported, 'index.json')), Schema.decodeEffect(Report)));
+                    const read = yield* Effect.result(Effect.flatMap(fs.readFileString(join(exported, 'index.json')), Schema.decodeEffect(Report)));
                     const failed = Result.match(read, { onFailure: () => [], onSuccess: ({ tests }) => tests.filter(({ state }) => state !== 'Success') });
                     const failures = [
                         ...(failed.length > 0 ? [new Cause.UnknownError(failed, `${name} automation tests ended without success: ${failed.map(({ fullTestPath, state }) => [fullTestPath, state].join(' ')).join(', ')}`)] : []),
@@ -129,31 +126,31 @@ const execute = executor(
             );
         }
         if (archive !== undefined) {
-            const [output, text] = [path.resolve(root, archive), yield* fs.readFileString(plugin)];
-            const owned = (yield* globbed(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')])).map((file) => path.relative(path.dirname(descriptor), file));
-            const listed = yield* Effect.mapError(Schema.decodeEffect(Listed)(text), (cause) => new Cause.UnknownError(cause, `${descriptor} lists no Modules`));
+            const tracked = (yield* globbed(root, [posix.join(escapeGlob(posix.dirname(descriptor)), '**')])).map((file) => posix.relative(posix.dirname(descriptor), file));
             const code = yield* Effect.forEach(
-                owned.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
-                (file) => Effect.map(fs.readFileString(path.join(folder, file)), (held) => ({ file: path.join(path.dirname(descriptor), file), text: held })),
+                tracked.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
+                (file) => Effect.map(fs.readFileString(join(folder, file)), (read) => ({ file: posix.join(posix.dirname(descriptor), file), text: read })),
             );
-            const filter = yield* Schema.decodeEffect(Filter)(owned.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(path.join(folder, 'Config', 'FilterPlugin.ini'))) : {});
-            yield* fs.remove(output, { recursive: true, force: true });
-            yield* fs.makeDirectory(output, { recursive: true });
+            const listed = yield* Effect.mapError(Schema.decodeEffect(Listed)(text), (cause) => new Cause.UnknownError(cause, `${descriptor} lists no Modules`));
+            const filter = yield* Schema.decodeEffect(Filter)(tracked.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(folder, 'Config', 'FilterPlugin.ini'))) : {});
+            const place = (from: string, at = '') => Array.map((file: string) => [posix.join(name, at, file), join(from, at, file)] as const);
+            yield* fs.remove(resolve(root, archive), { recursive: true, force: true });
+            yield* fs.makeDirectory(resolve(root, archive), { recursive: true });
             yield* Effect.forEach(
                 engines,
                 Effect.fnUntraced(function* ({ version, platform }) {
-                    const stage = yield* fs.makeTempDirectoryScoped();
-                    yield* Effect.forEach(Record.keys(packages), (at) => Effect.andThen(fs.copy(path.resolve(root, builds, version, name, at), path.join(stage, name, at)), fs.remove(path.join(stage, name, at, platform, '.gitignore'), { force: true })), { discard: true });
-                    yield* copy({ at: folder, names: owned }, path.join(stage, name));
-                    yield* fs.writeFileString(path.join(stage, name, path.basename(descriptor)), applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
-                    const archived = yield* fs.readDirectory(stage, { recursive: true });
-                    const findings = check(listed, dependencies, Record.keys(packages), code, archived, filter);
-                    yield* findings.length === 0 ? zip({ at: stage, names: archived }, path.join(output, `${name}-${version}.zip`)) : new Cause.UnknownError(findings, `${descriptor} fails the Fab store checks: ${findings.join('; ')}`);
+                    const [edited, built] = [join(yield* fs.makeTempDirectoryScoped(), base), resolve(root, builds, version, name)];
+                    yield* fs.writeFileString(edited, applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
+                    const installed = yield* Effect.forEach(Record.keys(packages), (at) => Effect.map(fs.readDirectory(join(built, at), { recursive: true }), place(built, at)));
+                    const ignored = new Set(Record.keys(packages).map((at) => posix.join(name, at, platform, '.gitignore')));
+                    const entries = new Map([...installed.flat().filter(([file]) => !ignored.has(file)), ...place(folder)(tracked), [posix.join(name, base), edited]]);
+                    const findings = check(listed, dependencies, Record.keys(packages), code, [...entries.keys()], filter);
+                    yield* findings.length === 0 ? zip({ entries: [...entries] }, resolve(root, archive, `${name}-${version}.zip`)) : new Cause.UnknownError(findings, `${descriptor} fails the Fab store checks: ${findings.join('; ')}`);
                 }),
                 { discard: true },
             );
         }
-        yield* install(yield* Effect.forEach(users, (at) => Effect.map(locate(at), ({ version, project }) => [path.resolve(root, builds, version, name), path.join(path.dirname(project), 'Plugins', name)] as const)));
+        yield* install(yield* Effect.forEach(users, (at) => Effect.map(findEngine(resolve(root, at)), ({ version, project }) => [resolve(root, builds, version, name), join(dirname(project), 'Plugins', name)] as const)));
     },
 );
 

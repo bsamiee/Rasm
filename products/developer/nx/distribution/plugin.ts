@@ -5,7 +5,7 @@ import { combineGlobPatterns, findProjectForPath, type PackageJson } from '@nx/d
 import { globbed, inside } from '@rasm/nx/files';
 import { infer } from '@rasm/nx/inference';
 import { Folder, line } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Graph, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { UNREAL } from '#/engine';
 import { HOSTS, route } from '#/host-packages';
 
@@ -13,9 +13,13 @@ import { HOSTS, route } from '#/host-packages';
 
 const Options = Schema.Struct({
     outputPath: Schema.optionalKey(Schema.String),
-    storeCredentials: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-    nativeSdks: Schema.optionalKey(Schema.Record(Schema.String, Folder.pipe(Schema.toEncoded, Schema.Array))),
+    storeCredentials: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    nativeSdks: Schema.Record(Schema.String, Folder.pipe(Schema.toEncoded, Schema.Array)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const describe = (description: string, help?: string) => ({ description, ...(help !== undefined && { help: { command: help, example: {} } }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -23,101 +27,126 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
     const fs = yield* FileSystem.FileSystem;
     const workspaces = (yield* globbed(workspaceRoot, ['**/package.json'])).filter((file) => holds(posix.dirname(file)));
     const patterns = HOSTS.flatMap(({ lock }) => (lock === undefined ? [] : [`**/${lock}`]));
-    const locked = yield* globbed(workspaceRoot, patterns);
+    const locks = new Map((yield* globbed(workspaceRoot, patterns)).map((file) => [posix.dirname(file), file] as const));
     const members = yield* forEach(workspaces, (file) => Effect.sync(() => readJsonFile<Partial<PackageJson>>(join(workspaceRoot, file))));
     const manifests = yield* forEach(files, (file) => Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), (text) => route(text, file)));
-    const locks = new Map(locked.map((file) => [posix.dirname(file), file] as const));
     const requirements = members.map(([file, { name = posix.dirname(file), dependencies, devDependencies, optionalDependencies, peerDependencies }]) => ({ root: posix.dirname(file), name, required: Record.keys({ ...dependencies, ...devDependencies, ...optionalDependencies, ...peerDependencies }) }));
     const items = manifests.flatMap(([file, found]) => Option.toArray(found).map((fields) => ({ ...fields, file, root: posix.join(file, posix.relative(fields.host.manifest, '.')) })));
-    const plugins = items.filter(({ host, folders }) => host.standalone === true && folders === undefined);
-    const pairs = Array.cartesian(plugins, items);
-    const contents = pairs.filter(([plugin, { root, folders = [], references = [] }]) => folders.some((folder) => inside(posix.join(root, folder))(plugin.root)) && !references.some(({ name, enabled }) => !enabled && name === plugin.name));
-    const references = pairs.filter(([plugin, user]) => plugin !== user && user.references?.some(({ name, enabled }) => enabled && name === plugin.name) === true);
-    const loading = [...contents, ...references].map(([plugin, user], index) => ({ index, source: items.indexOf(plugin), target: items.indexOf(user), data: undefined }));
-    const graph = Graph.fromSnapshot({ type: 'directed', nodes: items.map((data, index) => ({ index, data })), edges: loading });
-    const argv = ['node', normalizePath(relative(workspaceRoot, fileURLToPath(import.meta.resolve('#/engine'))))];
+    const uses = Array.cartesianWith(
+        items.filter(({ packages }) => packages !== undefined),
+        items,
+        (plugin, user) => ({
+            plugin,
+            user,
+            contained: user.folders?.some((folder) => inside(posix.join(user.root, folder))(plugin.root)) === true && user.references?.some(({ name, enabled }) => !enabled && name === plugin.name) !== true,
+            referenced: plugin !== user && user.references?.some(({ name, enabled }) => enabled && name === plugin.name) === true,
+        }),
+    ).filter(({ contained, referenced }) => contained || referenced);
+    const graph = Graph.fromSnapshot({ type: 'directed', nodes: items.map((data, index) => ({ index, data })), edges: uses.map(({ plugin, user }, index) => ({ index, source: items.indexOf(plugin), target: items.indexOf(user), data: undefined })) });
+    const engine = ['node', normalizePath(relative(workspaceRoot, fileURLToPath(import.meta.resolve('#/engine'))))];
     const edges = items.flatMap(({ root, packages = {} }) => Record.values(packages).map(({ project }): RawProjectGraphDependency => ({ source: root, target: project, type: DependencyType.implicit })));
     yield* link(() => edges);
     return items.map((item, index): CreateNodesResultArray[number] => {
-        const { file, root, name, version, folders, host } = item;
-        const { technology, archive, standalone = false, operations, install, serve, publish } = host;
-        const manifest = posix.relative(root, file);
-        const builder = `build--${technology}`;
-        const source = input(root);
-        const packer = operations.pack === undefined ? builder : `pack--${technology}`;
-        const hosts = folders === undefined ? contents.filter(([plugin]) => plugin === item).map(([, project]) => project) : [item];
+        const { file, root, name, version, folders, packages, host } = item;
+        const { technology, archive, build, pack } = host;
+        const [manifest, source, builder, configured] = [posix.relative(root, file), input(root), `build--${technology}`, Struct.pick(host, ['configurations'])];
+        const packer = packages === undefined ? builder : `pack--${technology}`;
+        const required = uses.filter(({ user }) => user === item);
         const loaders = graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable).filter((other) => other.folders !== undefined);
+        const hosts = folders === undefined ? uses.filter(({ plugin, contained }) => plugin === item && contained).map(({ user }) => user) : [item];
         const users = loaders.filter((other) => !hosts.includes(other));
-        const others = loaders.filter((other) => other !== item);
-        const contained = contents.filter(([, project]) => project === item).map(([plugin]) => plugin);
-        const dependencies = references.filter(([, user]) => user === item).map(([plugin]) => plugin);
-        const linked = Array.dedupe([...contained, ...dependencies].map((other) => other.name));
-        const needed = dependencies.filter((other) => !contained.includes(other)).map((other) => other.name);
-        const packaged = requirements.find((member) => member.root === root);
-        const dependents = requirements.filter(({ required }) => packaged !== undefined && required.includes(packaged.name)).map(Struct.get('name'));
-        const outputPath = settings.outputPath ?? (standalone ? '{projectRoot}/Saved' : '{projectRoot}');
-        const sdks = Record.getSomes({ nativeSdks: Option.fromUndefinedOr(settings.nativeSdks?.[technology]) });
-        const subject = { ...item, descriptor: file, outputPath, hosts: loaders.map((other) => other.file), dependencies: dependencies.map((other) => other.file), users: users.map((other) => other.file) };
+        const installs = required.filter(({ contained }) => !contained).map(({ plugin }) => plugin.name);
+        const builds = hosts.length > 0 ? [{ projects: hosts.map((other) => other.name), target: 'build' }] : [];
+        const packaged = requirements.find((member) => member.root === root)?.name;
+        const dependents = requirements.filter((member) => packaged !== undefined && member.required.includes(packaged)).map(Struct.get('name'));
+        const { [technology]: nativeSdks = [] } = settings.nativeSdks;
+        const { outputPath = build === undefined ? '{projectRoot}/Saved' : '{projectRoot}' } = settings;
         const inputs: NonNullable<TargetConfiguration['inputs']> = [
             source,
             `^${source}`,
-            ...(host.pack === undefined ? [] : [{ dependentTasksOutputFiles: '**/*' }]),
+            ...(pack === undefined ? [] : [{ dependentTasksOutputFiles: '**/*' }]),
+            ...(packages === undefined ? [] : [platform, posix.join('{workspaceRoot}', root, '**/*')]),
             ...Array.fromNullishOr(UndefinedOr.map(host.lock, (lock) => findProjectForPath(posix.join(root, lock), locks))).map((at) => `{workspaceRoot}/${at}`),
             ...Array.fromNullishOr(host.runtime).map((runtime) => ({ runtime })),
-            ...(operations.pack === undefined ? [] : [platform]),
-            ...loaders.map((other) => ({ runtime: line([...argv, other.file]) })),
+            ...nativeSdks.map(({ variable }) => ({ env: variable })),
+            ...loaders.map((other) => ({ runtime: line([...engine, other.file]) })),
         ];
-        const installs = needed.length > 0 ? [{ projects: needed, target: 'install' }] : [];
-        const builds = hosts.length > 0 ? [{ projects: hosts.map((other) => other.name), target: 'build' }] : [];
-        const dependsOn = [...(host.pack === undefined ? [] : ['build--*']), ...installs];
-        const libraries = Record.keys(item.packages ?? {}).map((folder) => posix.join(folder, '*'));
-        const packed = operations.pack === undefined ? Array.fromNullishOr(archive).map((extension) => `{options.outputPath}/*${extension}`) : ['{options.package}'];
-        const outputs = [...packed, ...[...(host.outputs?.(item) ?? []), ...libraries].map((at) => posix.join('{workspaceRoot}', root, at))];
-        const operate = (verb: keyof typeof operations, extra: TargetConfiguration) =>
-            Option.map(Option.fromUndefinedOr(operations[verb]), ({ executor = 'nx:run-commands', command, help, options = () => ({ outputPath, ...sdks }) }): TargetConfiguration => ({
-                executor,
-                ...(standalone && { parallelism: false }),
-                ...extra,
-                options: options(subject),
-                metadata: { description: `Runs the ${verb} of the ${technology} project its ${manifest} declares through ${command}`, ...(help !== undefined && { help: { command: help, example: {} } }) },
-            }));
-        const targets = Record.getSomes({
-            [builder]: operate('build', { ...(dependsOn.length > 0 && { dependsOn }), ...(outputs.length > 0 && { cache: true }), inputs, outputs, ...Struct.pick(host, ['configurations']) }),
-            [`typegen--${technology}`]: operate('typegen', { inputs: ['default', '^default'] }),
-            [`check--${technology}`]: Option.firstSomeOf([
-                operate('check', { cache: true, inputs, ...(installs.length > 0 && { dependsOn: installs }), outputs: [] }),
-                Option.liftPredicate({ executor: 'nx:noop', dependsOn: [builder], inputs, metadata: { description: `Checks the ${technology} project with its ${builder} compile` } }, () => standalone),
-            ]),
-            [`test--${technology}`]: operate('test', { cache: true, inputs: [...inputs, ...others.map((other) => ({ input: input(other.root), projects: other.name }))], dependsOn: [`install--${technology}`], outputs: ['{options.report}'] }),
-            [`pack--${technology}`]: operate('pack', { cache: true, inputs, dependsOn: [builder], outputs: ['{options.archive}'] }),
-            [`install--${technology}`]: Option.firstSomeOf([
-                Option.map(Option.fromUndefinedOr(install), ({ command, help, unpacked = false }): TargetConfiguration => ({
-                    dependsOn: [unpacked ? `build--!(${technology})` : builder],
-                    ...Struct.pick(host, ['configurations']),
-                    metadata: { description: `Installs what build wrote in the run's configuration where its host loads it with ${command}`, ...(help !== undefined && { help: { command: help, example: {} } }) },
-                })),
-                Option.filter(operate('install', { dependsOn: [builder, ...builds], inputs: ['default', '^default'] }), () => users.length > 0),
-                Option.map(Array.head(builds), (build): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [build], inputs: ['default', '^default'], metadata: { description: `Builds ${build.projects.join(', ')}, the host the result loads in, with its build target` } })),
-            ]),
-            [`serve--${technology}`]: Option.map(Option.fromUndefinedOr(serve), (command): TargetConfiguration => ({
-                continuous: true,
-                dependsOn: [`build--!(${technology})`],
-                metadata: { description: `Serves what build wrote to the running hosts that load it with ${command}, until the run ends` },
+        const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: 'install' }] }) };
+        const loaded = { descriptor: file, hosts: loaders.map((other) => other.file) };
+        const depending = { ...loaded, dependencies: required.filter(({ referenced }) => referenced).map((use) => use.plugin.file) };
+        const operations: Readonly<Record<string, (TargetConfiguration & { readonly command: string; readonly help?: string }) | undefined>> = {
+            build: UndefinedOr.map(build, ({ options, ...operation }) => ({
+                ...cached,
+                ...operation,
+                ...(pack !== undefined && { dependsOn: ['build--*'] }),
+                outputs: [`{options.outputPath}/*${archive}`],
+                ...configured,
+                options: { outputPath, ...options?.(file), ...(nativeSdks.length > 0 && { nativeSdks }) },
             })),
-            'attach--gh': Option.map(Option.fromUndefinedOr(archive), (): TargetConfiguration => ({ dependsOn: [packer, ...(dependents.length > 0 ? [{ projects: dependents, target: 'pack--*' }] : [])], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] })),
-            'nx-release-publish': Option.map(Option.fromUndefinedOr(publish), ({ store, command, credential }): TargetConfiguration => ({
-                dependsOn: [packer, '^nx-release-publish'],
-                options: { credential: settings.storeCredentials?.[technology] ?? credential, ...sdks },
-                metadata: { description: `Publishes the ${archive} packages of the project to ${store} with ${command}, under the credential its credential option names`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
+            check: UndefinedOr.map(host.check, ({ argv, ...operation }) => ({ ...cached, executor: 'nx:run-commands', ...operation, outputs: [], options: { command: line([...argv, root]) } })),
+            ...(folders !== undefined && {
+                build: { ...cached, command: 'UnrealBuildTool', outputs: ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))].map((output) => posix.join('{workspaceRoot}', root, output)), options: { ...loaded, arguments: ['Development'] } },
+                typegen: { command: 'UnrealBuildTool -Mode=GenerateClangDatabase', inputs: ['default', '^default'], options: { ...loaded, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders } },
+                check: { ...cached, command: "UnrealBuildTool's Clang static analyzer", outputs: [], options: { ...loaded, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } },
+            }),
+            ...(packages !== undefined && {
+                build: { ...cached, command: 'AutomationTool BuildPlugin -StrictIncludes', outputs: ['{options.package}', ...Record.keys(packages).map((folder) => posix.join('{workspaceRoot}', root, folder, '*'))], options: { ...depending, package: posix.join(outputPath, 'package') } },
+                test: {
+                    ...cached,
+                    command: 'UnrealEditor-Cmd -ExecCmds="Automation RunTests ^<plug-in name>.;Quit" in each project loading it',
+                    inputs: [...inputs, ...loaders.map((other) => ({ input: input(other.root), projects: other.name }))],
+                    dependsOn: [`install--${technology}`],
+                    outputs: ['{options.report}'],
+                    options: { ...loaded, arguments: ['Development'], report: posix.join(outputPath, 'report') },
+                },
+                pack: {
+                    ...cached,
+                    command: 'the Fab store checks, then one zip per engine of its tracked sources, installed packages, and EngineVersion',
+                    dependsOn: [builder],
+                    outputs: ['{options.archive}'],
+                    options: { ...depending, builds: posix.join(outputPath, 'package'), archive: posix.join(outputPath, 'archive') },
+                },
+            }),
+            ...(users.length > 0 && {
+                install: {
+                    command: 'a copy of its BuildPlugin package in the Plugins folder of each project enabling it outside its folders',
+                    dependsOn: [builder, ...builds],
+                    inputs: ['default', '^default'],
+                    options: { descriptor: file, users: users.map((other) => other.file), builds: posix.join(outputPath, 'package') },
+                },
+            }),
+        };
+        const targets = {
+            ...(build === undefined && {
+                [`check--${technology}`]: { executor: 'nx:noop', dependsOn: [builder], inputs, metadata: describe(`Checks the ${technology} project with its ${builder} compile`) },
+                [`install--${technology}`]: { executor: 'nx:noop', dependsOn: builds, inputs: ['default', '^default'], metadata: describe(`Builds ${builds.flatMap(Struct.get('projects')).join(', ')}, the host the result loads in, with its build target`) },
+            }),
+            ...Record.mapEntries(Record.filter(operations, Predicate.isNotUndefined), ({ command, help, ...target }, verb) => [
+                `${verb}--${technology}`,
+                { ...(build === undefined && { executor: 'unreal-build', parallelism: false }), ...target, metadata: describe(`Runs the ${verb} of the ${technology} project its ${manifest} declares through ${command}`, help) },
+            ]),
+            ...UndefinedOr.map(host.install, ({ command, help, unpacked }) => ({
+                [`install--${technology}`]: { dependsOn: [unpacked === true ? `build--!(${technology})` : builder], ...configured, metadata: describe(`Installs what build wrote in the run's configuration where its host loads it with ${command}`, help) },
             })),
-        });
+            ...UndefinedOr.map(host.serve, (command) => ({
+                [`serve--${technology}`]: { continuous: true, dependsOn: [`build--!(${technology})`], metadata: describe(`Serves what build wrote to the running hosts that load it with ${command}, until the run ends`) },
+            })),
+            ...UndefinedOr.map(archive, () => ({ 'attach--gh': { dependsOn: [packer, ...(dependents.length > 0 ? [{ projects: dependents, target: 'pack--*' }] : [])], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } })),
+            ...UndefinedOr.map(host.publish, ({ store, command, credential }) => ({
+                'nx-release-publish': {
+                    dependsOn: [packer, '^nx-release-publish'],
+                    options: { credential: settings.storeCredentials[technology] ?? credential },
+                    metadata: { description: `Publishes the ${archive} packages of the project to ${store} with ${command}, under the credential its credential option names`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
+                },
+            })),
+        };
         const project = {
             name,
             metadata: { technologies: [technology] },
-            tags: standalone ? [...Object.keys(UNREAL).map((os) => `os:${os}`), `host:${technology}`] : [],
-            ...(linked.length > 0 && { implicitDependencies: linked }),
+            tags: build === undefined ? [...Object.keys(UNREAL).map((os) => `os:${os}`), `host:${technology}`] : [],
+            ...(required.length > 0 && { implicitDependencies: required.map((use) => use.plugin.name) }),
             ...(host.write !== undefined && version !== undefined && { release: { version: { versionActionsOptions: { manifest } } } }),
-            targets: standalone && loaders.length === 0 ? {} : targets,
+            targets: build === undefined && loaders.length === 0 ? {} : targets,
         };
         return [file, { projects: { [root]: project } }];
     });

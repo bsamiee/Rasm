@@ -13,20 +13,13 @@ const execute = executor(
         title: 'Package',
         description: "Packs each host package the project's other builds wrote, else its tracked source folder: a .ccx zip for an Adobe UXP manifest.json, a .zip for a Chrome Manifest V3 manifest.json, a .zip for a Claude Code .claude-plugin/plugin.json, a .yak through yak build for a manifest.yml",
     }),
-    function* (stated, context) {
+    function* (options, context) {
         const [fs, path, folders] = yield* Effect.all([FileSystem.FileSystem, Path.Path, find(context, ({ host, packed }) => (packed ? undefined : host.pack))]);
-        const destination = path.join(context.root, stated.outputPath);
+        const destination = path.join(context.root, options.outputPath);
         yield* fs.makeDirectory(destination, { recursive: true });
-        const held = (yield* fs.readDirectory(destination)).map((name) => path.join(destination, name));
-        yield* Effect.forEach(
-            folders,
-            Effect.fnUntraced(function* ([found, pack]) {
-                const earlier = held.filter((file) => file.endsWith(found.host.archive));
-                yield* Effect.forEach(earlier, (file) => fs.remove(file), { discard: true });
-                yield* pack({ ...found, names: found.names.filter((name) => !earlier.includes(path.join(found.at, name))), tags: context.project.data.tags ?? [] }, path.join(destination, `${found.name}${found.host.archive}`), stated);
-            }),
-            { discard: true },
-        );
+        const earlier = (yield* fs.glob(`*${folders[0][0].host.archive}`, { root: destination })).map((name) => path.join(destination, name));
+        yield* Effect.forEach(earlier, (file) => fs.remove(file), { discard: true });
+        yield* Effect.forEach(folders, ([found, pack]) => pack({ ...found, entries: found.entries.filter(([, at]) => !earlier.includes(at)) }, path.join(destination, `${found.name}${found.host.archive}`), options), { discard: true });
     },
 );
 

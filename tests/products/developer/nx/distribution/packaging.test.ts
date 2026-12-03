@@ -107,6 +107,16 @@ describe('build--uxp and build--chrome', () => {
         expect(globSync('.artifacts/distribution/Clipper/*.zip', { cwd: workspace.root }).flatMap((archive) => listed(workspace, archive))).toStrictEqual(['assets/worker.js', 'manifest.json', 'worker-loader.js']);
     });
 
+    it('replaces the archive of each package an earlier build of the project wrote', async ({ workspace }) => {
+        const manifest = '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }';
+        const graph = await workspace.write({ ...clipper, '.artifacts/vite/clipper/free/manifest.json': manifest, '.artifacts/vite/clipper/paid/manifest.json': manifest }).graph({ createNodes }, settings);
+        await workspace.execute(execute, graph, 'Clipper', 'build--chrome');
+
+        await workspace.execute(execute, graph, 'Clipper', 'build--chrome');
+
+        expect(readdirSync(join(workspace.root, '.artifacts/distribution/Clipper')).toSorted()).toStrictEqual(['free.zip', 'paid.zip']);
+    });
+
     it('refuses an earlier build that wrote no manifest, naming the manifests it looks for', async ({ workspace }) => {
         const graph = await workspace.write({ ...clipper, '.artifacts/vite/clipper/worker-loader.js': "import './assets/worker.js';\n" }).graph({ createNodes }, settings);
 
