@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, escapeGlob, type ProjectConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { above, anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
-import { run, spawned } from '@rasm/nx/runtime';
+import { NxError, run, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Order, type Record, Schema, String, Struct } from 'effect';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
@@ -48,7 +48,7 @@ const createNodes: CreateNodes = [
         const [models, refused] = yield* Effect.partition(locks, (lock) => Effect.mapError(pass.recall(lock, read(context.workspaceRoot, lock)), (error): [string, Error] => [lock, error]), { concurrency: 'unbounded' });
         const members = models.flatMap((model) => model.members);
         const patterns = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap((check) => check.patterns)));
-        const listed = yield* Effect.promise(() => multiGlobWithWorkspaceContext(context.workspaceRoot, patterns));
+        const listed = yield* Effect.tryPromise({ try: () => multiGlobWithWorkspaceContext(context.workspaceRoot, patterns), catch: NxError.of({ _tag: 'Failed', step: 'glob' }, context.workspaceRoot) });
         const held = patterns.filter((_, index) => Array.isReadonlyArrayNonEmpty(listed[index] ?? []));
         const [roots, anchor] = [new Set(members.map(({ root }) => root)), anchored(context.workspaceRoot)];
         const owners = members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root'));

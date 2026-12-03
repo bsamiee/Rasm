@@ -1,7 +1,6 @@
 import { basename, join, posix, relative } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { above, below } from '@rasm/nx/inference';
+import { above, below, globbed } from '@rasm/nx/inference';
 import { toml } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Cause, Effect, FileSystem, Function, Graph, Option, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
@@ -75,7 +74,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const listed = metadata.members.map(({ name, id, path }) => ({ name, id, root: rooted(path), listed: true }));
     const members = listed.some(({ root }) => root === workspace) ? listed : [...listed, { name: basename(join(workspaceRoot, workspace)), id: metadata.workspace.id, root: workspace, listed: false }];
     const candidates = Array.cartesianWith(Array.dedupe([workspace, ...members.map(({ root }) => root), ...Record.values(sited)].flatMap(above)), CONFIGS, posix.join);
-    const files = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, candidates.map(escapeGlob))));
+    const files = new Set(yield* globbed(workspaceRoot, candidates.map(escapeGlob)));
     const present = candidates.filter((at) => files.has(at));
     const read = yield* Effect.forEach(present, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [at, text] as const), { concurrency: 'unbounded' });
     const documented = new Map(

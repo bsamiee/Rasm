@@ -1,9 +1,9 @@
 import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, globWithWorkspaceContext } from '@nx/devkit/internal';
-import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, linking, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
-import { Folder, NxError, run } from '@rasm/nx/runtime';
+import { combineGlobPatterns } from '@nx/devkit/internal';
+import { above, aggregated, type Anchor, anchored, executors, globbed, inferring, inside, line, linking, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { Folder, run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
@@ -36,7 +36,7 @@ const Member = Schema.fromJsonString(Schema.Struct({ name: Schema.String, depend
 const read = Effect.fnUntraced(function* (manifests: readonly string[], anchor: Anchor, context: CreateNodesContext) {
     const fs = yield* FileSystem.FileSystem;
     const { workspaceRoot } = context;
-    const packages = yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(workspaceRoot, ['**/package.json']), catch: NxError.of({ _tag: 'Failed', step: 'glob' }, workspaceRoot) });
+    const packages = yield* globbed(workspaceRoot, ['**/package.json']);
     const [members, undecoded] = yield* Effect.partition(
         packages.filter((file) => anchor.holds(posix.dirname(file))),
         (file) =>

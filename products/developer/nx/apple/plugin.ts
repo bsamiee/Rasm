@@ -1,8 +1,8 @@
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile } from '@nx/devkit/internal';
-import { aggregated, anchored, caching, inferring, inside, joined, linking, manifested, within } from '@rasm/nx/inference';
+import { combineGlobPatterns, emitPluginWorkerLog, hashFile } from '@nx/devkit/internal';
+import { aggregated, anchored, caching, globbed, inferring, inside, joined, linking, manifested, within } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -37,7 +37,7 @@ const current = Effect.fnUntraced(function* (workspaceRoot: string, binary: stri
     const stamp = `${binary}.hash`;
     const named = yield* Option.match(yield* FileSystem.FileSystem.use((fs) => fs.readFileString(stamp)).pipe(Effect.flatMap(Schema.decodeEffect(Stamp)), Effect.asSome, Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone), Effect.catchTag('SchemaError', () => Effect.succeedNone)), {
         onNone: () => Effect.succeed([relative(workspaceRoot, stamp)]),
-        onSome: (stated) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [...stated.sources])).pipe(Effect.map((found) => Array.union(found, Record.keys(stated.files)).filter((file) => stated.files[file] !== hashFile(join(workspaceRoot, file))))),
+        onSome: (stated) => globbed(workspaceRoot, [...stated.sources]).pipe(Effect.map((found) => Array.union(found, Record.keys(stated.files)).filter((file) => stated.files[file] !== hashFile(join(workspaceRoot, file))))),
     });
     return yield* Effect.when(new Cause.UnknownError(named, `the ${CORE} core predates ${named.join(', ')}, ${BUILDER} rebuilds it`), Effect.succeed(Array.isReadonlyArrayNonEmpty(named)));
 });
@@ -166,7 +166,7 @@ const { link, createDependencies } = linking();
 const createNodes: CreateNodes = [
     FILES,
     inferring(Options, run, function* (matched, settings, { workspaceRoot }) {
-        const files = process.platform === HOST ? [...matched, ...(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [MANIFESTS])))].toSorted() : [];
+        const files = process.platform === HOST ? [...matched, ...(yield* globbed(workspaceRoot, [MANIFESTS]))].toSorted() : [];
         const containers = files.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && extname(dirname(dirname(file))) !== '.xcodeproj'));
         const manifests = files.filter((file) => basename(file) === MANIFEST);
         const fs = yield* FileSystem.FileSystem;

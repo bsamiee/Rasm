@@ -29,6 +29,7 @@ import {
     createProjectRootMappingsFromProjectConfigurations,
     findProjectForPath,
     getNamedInputs,
+    globWithWorkspaceContext,
     hashFile,
     hashObject,
     mergeTargetConfigurations,
@@ -45,7 +46,7 @@ import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
-import { legible } from '#/runtime';
+import { legible, NxError } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -193,7 +194,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
             entries.filter(({ sources }) => Array.isReadonlyArrayNonEmpty(sources)),
             {
                 onEmpty: () => Effect.succeed(new Map<C, string>()),
-                onNonEmpty: (globbed) => Effect.map(Effect.promise(() => hashMultiGlobWithWorkspaceContext(root, globbed.map(({ sources }) => [...sources]))), (hashes) => new Map(Array.zip(globbed, hashes))),
+                onNonEmpty: (held) => Effect.map(Effect.tryPromise({ try: () => hashMultiGlobWithWorkspaceContext(root, held.map(({ sources }) => [...sources])), catch: NxError.of({ _tag: 'Failed', step: 'hash' }, root) }), (hashes) => new Map(Array.zip(held, hashes))),
             },
         );
     const stamp = (hashed: ReadonlyMap<C, string>) => (entry: C) => Effect.map(extra(entry, root), (more) => hashArray([hashed.get(entry) ?? hashArray([]), ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
@@ -257,6 +258,8 @@ const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: str
     const [manifest, project] = yield* Effect.all([read('package.json'), read('project.json')], { concurrency: 'unbounded' });
     return { stated: Record.union(manifest.overrides.nx?.targets ?? {}, project.overrides.targets ?? {}, (fromPackage, fromProject) => mergeTargetConfigurations(fromProject, fromPackage)), manifest: manifest.json };
 });
+
+const globbed = (root: string, patterns: readonly string[], exclude: readonly string[] = []) => Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [...patterns], [...exclude]), catch: NxError.of({ _tag: 'Failed', step: 'glob' }, root) });
 
 const parsed = Effect.fnUntraced(function* (parse: Parse, workspaceRoot: string, files: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
@@ -388,6 +391,7 @@ export {
     EXECUTORS,
     executors,
     extended,
+    globbed,
     hashable,
     inferring,
     inferringFiles,

@@ -4,8 +4,8 @@ import { basename, dirname, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
 import type { ExecutorContext, ProjectGraphProjectNode } from '@nx/devkit';
-import { createProjectRootMappings, findProjectForPath, globWithWorkspaceContext } from '@nx/devkit/internal';
-import { below, line, PLATFORM } from '@rasm/nx/inference';
+import { createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
+import { below, globbed, line, PLATFORM } from '@rasm/nx/inference';
 import { installed, packaged } from '@rasm/nx/release';
 import { type Folder, located, spawned, toml } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
@@ -259,7 +259,7 @@ const built = Effect.fnUntraced(function* (context: ExecutorContext, node: Proje
     const owners = createProjectRootMappings(context.projectGraph.nodes);
     const sources = Array.isReadonlyArrayNonEmpty(outputs)
         ? files
-        : (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(context.root, [posix.join(node.data.root, '**')]), catch: (cause) => new Cause.UnknownError(cause, `${node.data.root} does not list through the workspace glob`) }))
+        : (yield* globbed(context.root, [posix.join(node.data.root, '**')]))
               .filter((file) => findProjectForPath(file, owners) === project)
               .map((file) => path.join(context.root, file));
     const packages = yield* Effect.filterMapEffect(

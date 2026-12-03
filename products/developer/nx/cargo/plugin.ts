@@ -1,8 +1,8 @@
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { getNamedInputs, globWithWorkspaceContext, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
-import { type Anchor, anchored, caching, inferring, inside, linking, manifested } from '@rasm/nx/inference';
+import { getNamedInputs, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { type Anchor, anchored, caching, globbed, inferring, inside, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, flow, identity, Option, Record, Schema, String, Struct } from 'effect';
 import { crateInputs, projectTargets, released } from '#/targets';
@@ -52,14 +52,14 @@ const createNodes: CreateNodes = [
         const { workspaceRoot } = context;
         const anchor = anchored(workspaceRoot);
         const { stored, loaded } = placed(workspaceRoot);
-        const [configured, stated] = yield* Effect.all([Effect.promise(() => globWithWorkspaceContext(workspaceRoot, CONFIGURED)), Environment], { concurrency: 'unbounded' });
+        const [configured, stated] = yield* Effect.all([globbed(workspaceRoot, CONFIGURED), Environment], { concurrency: 'unbounded' });
         const files = new Set([...manifests, ...configured]);
         const pass = yield* caching<{ readonly sources: readonly string[]; readonly readings: readonly Reading[]; readonly failures: readonly [string, Error][] }>({
             name: 'cargo.hash',
             modules: [import.meta.resolve('#/workspace')],
             extra: () =>
                 Effect.map(
-                    Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join))),
+                    globbed(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join)),
                     (laid) => [...laid, hashObject(stated), platform, arch],
                 ),
             keep: ({ failures }) => failures.length === 0,
@@ -78,7 +78,7 @@ const createNodes: CreateNodes = [
             hashArray(sources),
             Effect.gen(function* () {
                 const fs = yield* FileSystem.FileSystem;
-                const read = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, sources));
+                const read = yield* globbed(workspaceRoot, sources);
                 const texts = yield* Effect.forEach(read, (file) => fs.readFileString(join(workspaceRoot, file)), { concurrency: 'unbounded' });
                 const tested = Array.zip(read, texts).filter(([, text]) => PANICKING.test(text));
                 return { sources, panicking: Array.dedupe(Array.getSomes(tested.map(([file]) => Array.findFirst(roots, flow(inside, Function.apply(file)))))) };

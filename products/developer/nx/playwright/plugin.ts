@@ -1,8 +1,8 @@
 import { posix } from 'node:path';
 import { env } from 'node:process';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
-import { getDaemonClientEnvGeneration, globWithWorkspaceContext, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, contains, extended, inferringFiles, manifested, namedInput, child, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
+import { getDaemonClientEnvGeneration, hashObject, quoteShellArg } from '@nx/devkit/internal';
+import { type Anchor, child, contains, extended, globbed, inferringFiles, manifested, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Function, Option, Order, Record, Schema, Struct } from 'effect';
 import { read } from '#/config';
@@ -109,7 +109,7 @@ const createNodes: CreateNodes = [
         {
             name: 'playwright.hash',
             modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
-            extra: ({ environment, scanned }: Resolved, root) => Effect.promise(() => globWithWorkspaceContext(root, [...scanned])).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
+            extra: ({ environment, scanned }: Resolved, root) => globbed(root, [...scanned]).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
             steady: getDaemonClientEnvGeneration,
         },
         (files, { holds }) => Effect.succeed(files.filter((file) => holds(posix.dirname(file)))),

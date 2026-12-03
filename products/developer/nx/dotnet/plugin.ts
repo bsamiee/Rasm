@@ -2,8 +2,8 @@ import { hash } from 'node:crypto';
 import { basename, dirname, extname, format, join, parse, posix, relative } from 'node:path';
 import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI } from '@nx/devkit/internal';
-import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, line, linking, manifested, Named, type Stated, within } from '@rasm/nx/inference';
+import { combineGlobPatterns, emitPluginWorkerLog, hashFile, isCI } from '@nx/devkit/internal';
+import { aggregated, type Anchor, anchored, caching, EXECUTORS, globbed, inferring, line, linking, manifested, Named, type Stated, within } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, Tuple } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -62,7 +62,7 @@ const ready = Effect.fnUntraced(function* (workspaceRoot: string, matched: reado
         Effect.transposeOption,
     );
     const compiled = Effect.map(
-        Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(normalizePath(relative(workspaceRoot, dirname(SOURCE))), '**/*.cs')])),
+        globbed(workspaceRoot, [posix.join(normalizePath(relative(workspaceRoot, dirname(SOURCE))), '**/*.cs')]),
         Array.map((at) => join(workspaceRoot, at)),
     );
     yield* Effect.fromOption(sums).pipe(
@@ -90,7 +90,7 @@ const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: re
         Effect.flatMap(Schema.decodeEffect(Reported)),
         Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} printed a report this plugin cannot read, as ${relative(workspaceRoot, ANALYZER)} predates the plugin, ${published(workspaceRoot)}`)),
     );
-    const known = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.dedupe([...report.nodes.flatMap(({ inputs, loaded }) => [...inputs, ...loaded]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]))));
+    const known = new Set(yield* globbed(workspaceRoot, Array.dedupe([...report.nodes.flatMap(({ inputs, loaded }) => [...inputs, ...loaded]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])])));
     const placed = Record.fromIterableWith(report.nodes, (node) => [dirname(node.file), node] as const);
     return {
         ...report,

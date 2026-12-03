@@ -1,12 +1,12 @@
 import { posix } from 'node:path';
 import { type ExecutorContext, getOutputsForTargetAndConfiguration, type PostTasksExecutionContext, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
-import { createTaskId, globWithWorkspaceContext, workspaceDataDirectory } from '@nx/devkit/internal';
+import { createTaskId, workspaceDataDirectory } from '@nx/devkit/internal';
 import { Array, Effect, FileSystem, Filter, Option, Order, Path, Record, Schema } from 'effect';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { getFilesForOutputsBatch } from 'nx/src/native';
 import { readProjectGraphCache } from 'nx/src/project-graph/nx-deps-cache';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
-import { above, based, below, EXECUTORS, inside } from '#/inference';
+import { above, based, below, EXECUTORS, globbed, inside } from '#/inference';
 import { executor, Folder, located, NxError, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -56,7 +56,7 @@ const execute = executor(Clean, function* ({ targets, commands, cwd, folders, pa
     );
     yield* Effect.forEach(commands, (command) => spawned(Array.appendAll(command, words), { cwd: path.join(context.root, cwd) }), { discard: true });
     const globs = [...outputs, ...patterns].flatMap((glob) => [glob, posix.join(glob, '**')]);
-    const tracked = new Set(Array.isReadonlyArrayNonEmpty(globs) ? (yield* Effect.promise(() => globWithWorkspaceContext(context.root, globs))).flatMap(above) : []);
+    const tracked = new Set(Array.isReadonlyArrayNonEmpty(globs) ? (yield* globbed(context.root, globs)).flatMap(above) : []);
     const [declared, undeclared] = yield* Effect.partition(
         outputs,
         Effect.fnUntraced(function* (output) {

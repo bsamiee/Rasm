@@ -1,9 +1,9 @@
 import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { type CreateNodes, normalizePath, type PostTasksExecution, type PreTasksExecution } from '@nx/devkit';
-import { emitPluginWorkerLog, globWithWorkspaceContext } from '@nx/devkit/internal';
+import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { reset } from '@rasm/nx/executors/clean';
-import { aggregated, type Anchor, anchored, EXECUTORS, inferring, inside, joined, line, manifested, type Verbs } from '@rasm/nx/inference';
+import { aggregated, type Anchor, anchored, EXECUTORS, globbed, inferring, inside, joined, line, manifested, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
@@ -149,7 +149,7 @@ const PIXI = (manifests: Array.NonEmptyReadonlyArray<string>): readonly [string,
 
 const workspace = Effect.fnUntraced(function* (files: readonly string[], anchor: Anchor) {
     const { dir, name } = posix.parse(MISE);
-    const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), Effect.promise(() => globWithWorkspaceContext(anchor.workspaceRoot, [posix.join(dir, `${name}.*.lock`)]))]);
+    const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), globbed(anchor.workspaceRoot, [posix.join(dir, `${name}.*.lock`)])]);
     const pixi = pipe(
         manifest,
         Option.match({ onNone: () => Array.map(['pixi.toml', 'pyproject.toml'] as const, (file) => join(anchor.workspaceRoot, file)), onSome: (at) => Array.of(resolve(anchor.workspaceRoot, at)) }),

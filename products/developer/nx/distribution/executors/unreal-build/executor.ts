@@ -2,8 +2,8 @@ import { hash } from 'node:crypto';
 import { posix } from 'node:path';
 import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { createTaskId, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
-import { inside } from '@rasm/nx/inference';
+import { createTaskId, quoteShellArg } from '@nx/devkit/internal';
+import { globbed, inside } from '@rasm/nx/inference';
 import { installed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Equivalence, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
@@ -159,7 +159,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
     }, Effect.scoped);
     const compiled = <E, R>(built: (each: Loading) => Effect.Effect<void, E, R>) => (editor ? Effect.forEach(loading, built, { discard: true }) : Effect.forEach(engines, (each) => Effect.andThen(linked(each), packaged(each)), { discard: true }));
     const packed = Effect.gen(function* () {
-        const [text, tracked] = yield* Effect.all([fs.readFileString(absolute(descriptor)), Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(posix.dirname(descriptor), '**')])), fs.remove(placed('pack'), { recursive: true, force: true })]);
+        const [text, tracked] = yield* Effect.all([fs.readFileString(absolute(descriptor)), globbed(workspaceRoot, [posix.join(posix.dirname(descriptor), '**')]), fs.remove(placed('pack'), { recursive: true, force: true })]);
         yield* fs.makeDirectory(placed('pack'), { recursive: true });
         yield* Effect.forEach(engines, (each) => archived(text, tracked, each), { discard: true });
     });

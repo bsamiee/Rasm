@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
-import { type Anchor, caching, hashable, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
+import { findProjectForPath, getCatalogManager, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
+import { type Anchor, caching, globbed, hashable, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct } from 'effect';
@@ -132,7 +132,7 @@ const reading = (workspaceRoot: string, compiler: string, owners: ProjectRootMap
     Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>) {
         const programs = (yield* solved(workspaceRoot, compiler, owners, missed)).map(([config, solution]) => ({ config, program: Result.map(solution, (held) => ({ held, value: resolved(workspaceRoot, held) })) }));
         const sources = Array.dedupe(Array.getSuccesses(programs.map(Struct.get('program'))).flatMap(({ value }) => value.sources));
-        const tracked = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, sources)));
+        const tracked = new Set(yield* globbed(workspaceRoot, sources));
         const catalogs = getCatalogManager(workspaceRoot);
         const results = yield* Effect.forEach(
             programs,
@@ -152,7 +152,7 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
         modules: [import.meta.url],
         options: { settings: options, roots: [...roots].toSorted() },
         extra: Effect.fnUntraced(function* ({ folder, included: patterns, absent, ignored }: Program) {
-            const listed = yield* Array.match([...patterns, ...absent], { onEmpty: () => Effect.succeed([]), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs)) });
+            const listed = yield* Array.match([...patterns, ...absent], { onEmpty: () => Effect.succeed([]), onNonEmpty: (globs) => globbed(workspaceRoot, globs) });
             return [...Array.fromNullishOr(hashFile(join(workspaceRoot, folder, MANIFEST))), ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
         }),
     });

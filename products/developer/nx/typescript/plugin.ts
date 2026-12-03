@@ -1,8 +1,8 @@
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
-import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, globWithWorkspaceContext, hashFile, hashObject, isRelativePath, mergeTargetConfigurations } from '@nx/devkit/internal';
-import { anchored, below, caching, inferring, inside, child, projected, Root, tagged } from '@rasm/nx/inference';
+import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, hashFile, hashObject, isRelativePath, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { anchored, below, caching, child, globbed, inferring, inside, projected, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import npa from 'npm-package-arg';
@@ -50,19 +50,17 @@ const looked = <A, E>(table: ReadonlyMap<string, Result.Result<A, E>>, at: strin
 
 const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: readonly string[]) {
     const nested = roots.filter((root) => root !== '.');
-    const [configs, unowned] = yield* Effect.promise(() =>
-        Promise.all([
-            globWithWorkspaceContext(
-                workspaceRoot,
-                OXLINT.configs.map((name) => posix.join('**', name)),
-            ),
-            globWithWorkspaceContext(
-                workspaceRoot,
-                [OXLINT.files],
-                nested.map((root) => posix.join(root, '**')),
-            ),
-        ]),
-    );
+    const [configs, unowned] = yield* Effect.all([
+        globbed(
+            workspaceRoot,
+            OXLINT.configs.map((name) => posix.join('**', name)),
+        ),
+        globbed(
+            workspaceRoot,
+            [OXLINT.files],
+            nested.map((root) => posix.join(root, '**')),
+        ),
+    ]);
     const parsed = (config: string) => {
         const at = join(workspaceRoot, config);
         const unparsed = (cause: unknown) => new Cause.UnknownError(cause, `${config} does not parse as an oxlint configuration`);
@@ -105,7 +103,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const anchor = anchored(workspaceRoot);
     const base = join(workspaceRoot, MANIFEST);
     const held = new Set(Array.dedupe(files.map(dirname)).filter(Predicate.and((root: string) => root !== '.', anchor.holds)));
-    const workers = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [`**/${CLOUDFLARE}`]));
+    const workers = yield* globbed(workspaceRoot, [`**/${CLOUDFLARE}`]);
     const nested = [...files, ...workers].filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));
     const anchors = new Set(Object.values(Array.groupBy(nested, dirname)).map(Array.min(Order.String)));
     const manager = detectPackageManager(workspaceRoot);

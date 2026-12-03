@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { patch } from '@decimalturn/toml-patch';
 import type { ExecutorContext } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { globbed } from '@rasm/nx/inference';
 import { executor, spawned, toml, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Option, Path, Record, Result, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
@@ -88,7 +88,7 @@ const staged = Effect.fnUntraced(function* (context: ExecutorContext, root: stri
     const [, major, , minor] = yield* Effect.mapError(Schema.decodeUnknownEffect(Minor)(whole['requires-python']), (cause) => new Cause.UnknownError(cause, `requires-python ${whole['requires-python']} pins no single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in`));
     const registered = yield* locked([...exported, '--no-emit-local', '--output-file', registry, ...bundled.packages.flatMap(({ name }) => ['--no-emit-package', name])], member);
     const wheels = new Map(registered.packages.flatMap(({ wheels: built = [] }) => built).map(({ url, hashes }) => Function.pipe(decodeURIComponent(path.basename(new URL(url).pathname, '.whl')), (stem) => [keyed(stem, [stem]), { url, sha256: hashes.sha256, file: `${stem}.whl` }] as const)));
-    const files = yield* Effect.promise(() => globWithWorkspaceContext(context.root, [path.join(root, '**', '*')]));
+    const files = yield* globbed(context.root, [path.join(root, '**', '*')]);
     yield* Effect.forEach(
         files.filter((file) => path.basename(file) !== EXTENSION),
         (file) => Effect.andThen(fs.makeDirectory(path.dirname(path.join(source, path.relative(root, file))), { recursive: true }), fs.copyFile(path.join(context.root, file), path.join(source, path.relative(root, file)))),
