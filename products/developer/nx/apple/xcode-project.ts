@@ -2,11 +2,11 @@ import { machine } from 'node:os';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import { EXECUTORS as SHARED, executors, type Verbs } from '@rasm/nx/inference';
+import nx from '@rasm/nx/package.json' with { type: 'json' };
 import { Array, Glob, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import generated from '#/generators.json' with { type: 'json' };
 import { pruneExclusions } from '#/swift-package';
-import { ATTACH, EXECUTORS, INPUTS, type Options, type Part, PLUGIN, templated } from '#/targets';
+import { ATTACH, INPUTS, type Options, type Part, PLUGIN, templated } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -84,154 +84,132 @@ const xcodePart = (options: Options, file: string, container: Analyzed['containe
         ...(Predicate.isTupleOf(launches, 1) && { defaultConfiguration: launches[0].toLowerCase() }),
     });
     const purged = Option.filter(located, () => built === container.path);
-    const synced = schemes.some(({ containers }) => containers.every((at) => Option.isSome(packaged(at)))) && { syncGenerators: [executors(PLUGIN, generated.generators)['package-schemes']] };
-    const tools: Verbs = {
+    const synced = schemes.some(({ containers }) => containers.every((at) => Option.isSome(packaged(at)))) && { syncGenerators: Struct.keys(generated.generators).map((generator) => `${PLUGIN}:${generator}`) };
+    const targets: Part['targets'] = {
         ...(schemes.length > 0 && {
-            build: {
-                xcodebuild: {
-                    executor: EXECUTORS.run,
-                    cache: true,
-                    parallelism: false,
-                    ...synced,
-                    ...(!listing && { dependsOn: ['^build--*'] }),
-                    inputs: read,
-                    options: { runs: builds },
-                    ...modes(builds, configured),
-                    metadata: {
-                        description: 'Builds each shared scheme with xcodebuild build for the architecture of this Mac, as app builds do, so a package scheme reuses the modules app builds compiled, pack--ditto archiving the schemes with installed products',
-                        help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
-                    },
+            'build--xcodebuild': {
+                executor: 'run',
+                cache: true,
+                parallelism: false,
+                ...synced,
+                ...(!listing && { dependsOn: ['^build--*'] }),
+                inputs: read,
+                options: { runs: builds },
+                ...modes(builds, configured),
+                metadata: {
+                    description: 'Builds each shared scheme with xcodebuild build for the architecture of this Mac, as app builds do, so a package scheme reuses the modules app builds compiled, pack--ditto archiving the schemes with installed products',
+                    help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
                 },
             },
-            check: { xcodebuild: { dependsOn: ['build--xcodebuild'], inputs: read, metadata: { description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } } },
-            upgrade: {
-                xcodebuild: {
-                    executor: SHARED.upgrade,
-                    inputs: read,
-                    ...(locals.length > 0 && { dependsOn: [{ projects: locals, target: 'upgrade--swift-package', params: 'forward' }] }),
-                    options: {
-                        commands: [
-                            ['rm', '-rf', join(cloned, 'workspace-state.json'), join(cloned, 'checkouts'), ...(Option.isNone(seed) ? [lock] : [])],
-                            ...Option.toArray(Option.map(seed, (from) => ['ln', '-sf', relative(dirname(lock), from), lock])),
-                            ...schemes.slice(0, 1).map(({ name: scheme }) => ['xcodebuild', '-resolvePackageDependencies', ...flags, '-clonedSourcePackagesDirPath', cloned, '-scheme', scheme]),
-                        ].map((apply) => ({ apply })),
-                    },
-                    metadata: {
-                        description: `Removes the checkouts and state of ${name}'s upgrade package folder, keeping its git mirrors, links ${name}'s Package.resolved to the one of the local package it names, which upgrade--swift-package of that package moves, or removes it where ${name} names none, then resolves its package references with xcodebuild -resolvePackageDependencies, which keeps each pin their requirements allow and so resolves the versions the local package resolved, else the newest releases their requirements allow`,
-                        help: { command: 'xcodebuild -resolvePackageDependencies -help', example: { options: { dryRun: true } } },
-                    },
+            'check--xcodebuild': { dependsOn: ['build--xcodebuild'], inputs: read, metadata: { description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } },
+            'upgrade--xcodebuild': {
+                executor: `${nx.name}:upgrade`,
+                inputs: read,
+                ...(locals.length > 0 && { dependsOn: [{ projects: locals, target: 'upgrade--swift-package', params: 'forward' }] }),
+                options: {
+                    commands: [
+                        ['rm', '-rf', join(cloned, 'workspace-state.json'), join(cloned, 'checkouts'), ...(Option.isNone(seed) ? [lock] : [])],
+                        ...Option.toArray(Option.map(seed, (from) => ['ln', '-sf', relative(dirname(lock), from), lock])),
+                        ...schemes.slice(0, 1).map(({ name: scheme }) => ['xcodebuild', '-resolvePackageDependencies', ...flags, '-clonedSourcePackagesDirPath', cloned, '-scheme', scheme]),
+                    ].map((apply) => ({ apply })),
+                },
+                metadata: {
+                    description: `Removes the checkouts and state of ${name}'s upgrade package folder, keeping its git mirrors, links ${name}'s Package.resolved to the one of the local package it names, which upgrade--swift-package of that package moves, or removes it where ${name} names none, then resolves its package references with xcodebuild -resolvePackageDependencies, which keeps each pin their requirements allow and so resolves the versions the local package resolved, else the newest releases their requirements allow`,
+                    help: { command: 'xcodebuild -resolvePackageDependencies -help', example: { options: { dryRun: true } } },
                 },
             },
-            clean: {
-                xcodebuild: {
-                    parallelism: false,
-                    options: { commands: schemes.map(({ name: scheme }) => invoke('clean', scheme, [])), cwd: '.' },
-                    configurations: {
-                        cache: {
-                            commands: Option.toArray(Option.map(purged, (scheme) => ['sh', '-c', 'set -eo pipefail; root=$("$@" | jq -er ".[0].buildSettings.BUILD_ROOT"); rm -rf "$(dirname "$(dirname "$root")")"', 'sh', ...invoke('-showBuildSettings', scheme, [...generic, '-json'])])),
-                            patterns: [Glob.escape(cloned)],
-                        },
+            'clean--xcodebuild': {
+                parallelism: false,
+                options: { commands: schemes.map(({ name: scheme }) => invoke('clean', scheme, [])), cwd: '.' },
+                configurations: {
+                    cache: {
+                        commands: Option.toArray(Option.map(purged, (scheme) => ['sh', '-c', 'set -eo pipefail; root=$("$@" | jq -er ".[0].buildSettings.BUILD_ROOT"); rm -rf "$(dirname "$(dirname "$root")")"', 'sh', ...invoke('-showBuildSettings', scheme, [...generic, '-json'])])),
+                        patterns: [Glob.escape(cloned)],
                     },
-                    metadata: {
-                        description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints for the first scheme building an Xcode project through the workspace, as it prints no settings for a scheme building Swift packages alone, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
-                        help: { command: 'xcodebuild clean -help', example: { args: ['-quiet'] } },
-                    },
+                },
+                metadata: {
+                    description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints for the first scheme building an Xcode project through the workspace, as it prints no settings for a scheme building Swift packages alone, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
+                    help: { command: 'xcodebuild clean -help', example: { args: ['-quiet'] } },
                 },
             },
         }),
         ...(Array.isReadonlyArrayNonEmpty(archived) && {
-            pack: {
-                ditto: {
-                    executor: EXECUTORS.package,
-                    cache: true,
-                    parallelism: false,
-                    dependsOn: ['^build--*'],
-                    inputs: [...read, { env: 'ASC_API_KEY_ID' }],
-                    options: { exports: archived.map(Struct.pick(['archive', 'run'])) },
-                    outputs: archived.flatMap(({ base, archive }) => ['*.dmg', '*.zip', basename(archive)].map((entry) => join(base, entry))),
-                    metadata: {
-                        description: 'Archives each app with installed products with xcodebuild archive, then zips it with ditto, or where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set exports it under the Developer ID Application identity into a disk image that is signed, notarized, and stapled',
-                        help: { command: 'man ditto', example: { args: ['--norsrc'] } },
-                    },
+            'pack--ditto': {
+                executor: 'package',
+                cache: true,
+                parallelism: false,
+                dependsOn: ['^build--*'],
+                inputs: [...read, { env: 'ASC_API_KEY_ID' }],
+                options: { exports: archived.map(Struct.pick(['archive', 'run'])) },
+                outputs: archived.flatMap(({ base, archive }) => ['*.dmg', '*.zip', basename(archive)].map((entry) => join(base, entry))),
+                metadata: {
+                    description: 'Archives each app with installed products with xcodebuild archive, then zips it with ditto, or where ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set exports it under the Developer ID Application identity into a disk image that is signed, notarized, and stapled',
+                    help: { command: 'man ditto', example: { args: ['--norsrc'] } },
                 },
             },
         }),
         ...(runs.length > 0 && {
-            test: {
-                xcodebuild: {
-                    executor: EXECUTORS.run,
-                    cache: true,
+            'test--xcodebuild': {
+                executor: 'run',
+                cache: true,
+                parallelism: false,
+                ...synced,
+                dependsOn: ['build--xcodebuild'],
+                inputs: read,
+                options: { runs, ...bundled(primary) },
+                ...(options.outputPath !== undefined && { outputs: primary.map((_, index) => `{options.results.${index}}`) }),
+                ...modes(runs, [...configured, ...Record.toEntries(SANITIZERS)], (variant) => bundled(primary, variant), Record.keys(planned)),
+                metadata: {
+                    description: `Tests the default test plan of each shared scheme with xcodebuild, or the scheme's own testables where it references no plan, each run first removing the result bundle an earlier run or cache restore left at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, then writing its own there, ${Record.collect(SANITIZERS, (variant, added) => `under configuration ${variant} adding ${added.join(' ')}`).join(', ')}, and runs nothing under the configuration of another plan's name, which test--xcodebuild-plans runs`,
+                    help: { command: 'xcodebuild test -help', example: { args: ['-parallel-testing-enabled', 'YES'] } },
+                },
+            },
+            ...(!Record.isEmptyRecord(planned) && {
+                'test--xcodebuild-plans': {
+                    executor: 'run',
+                    cache: false,
                     parallelism: false,
-                    ...synced,
                     dependsOn: ['build--xcodebuild'],
                     inputs: read,
-                    options: { runs, ...bundled(primary) },
-                    ...(options.outputPath !== undefined && { outputs: primary.map((_, index) => `{options.results.${index}}`) }),
-                    ...modes(runs, [...configured, ...Record.toEntries(SANITIZERS)], (variant) => bundled(primary, variant), Record.keys(planned)),
-                    metadata: {
-                        description: `Tests the default test plan of each shared scheme with xcodebuild, or the scheme's own testables where it references no plan, each run first removing the result bundle an earlier run or cache restore left at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, then writing its own there, ${Record.collect(SANITIZERS, (variant, added) => `under configuration ${variant} adding ${added.join(' ')}`).join(', ')}, and runs nothing under the configuration of another plan's name, which test--xcodebuild-plans runs`,
-                        help: { command: 'xcodebuild test -help', example: { args: ['-parallel-testing-enabled', 'YES'] } },
-                    },
-                },
-                ...(!Record.isEmptyRecord(planned) && {
-                    'xcodebuild-plans': {
-                        executor: EXECUTORS.run,
-                        cache: false,
-                        parallelism: false,
-                        dependsOn: ['build--xcodebuild'],
-                        inputs: read,
-                        options: { runs: [] },
-                        ...(options.outputPath !== undefined && { outputs: Array.makeBy(Math.max(...Record.values(planned).map((rows) => rows.length)), (index) => `{options.results.${index}}`) }),
-                        configurations: Record.map(planned, (rows) => ({ runs: ran(rows), ...bundled(rows) })),
-                        metadata: {
-                            description:
-                                "Tests each test plan a shared scheme references beside its default one with xcodebuild -testPlan, under the configuration of the plan's name in lowercase and never cached, as performance plans measure this Mac alone, writing <outputPath>/<scheme>-<plan>.xcresult, and runs nothing with no configuration",
-                            help: { command: 'xcodebuild test -help', example: { args: ['-test-iterations', '3'] } },
-                        },
-                    },
-                }),
-            },
-        }),
-        ...(installs.length > 0 && {
-            install: {
-                xcodebuild: {
-                    executor: EXECUTORS['install-application'],
-                    parallelism: false,
-                    dependsOn: ['^build--*'],
-                    inputs: read,
-                    options: { runs: installs, ...(options.outputPath !== undefined && { symbols: join(options.outputPath, 'dSYMs') }) },
-                    configurations: Record.map(debugged, (rows) => ({ runs: rows.map(Struct.get('run')) })),
+                    options: { runs: [] },
+                    ...(options.outputPath !== undefined && { outputs: Array.makeBy(Math.max(...Record.values(planned).map((rows) => rows.length)), (index) => `{options.results.${index}}`) }),
+                    configurations: Record.map(planned, (rows) => ({ runs: ran(rows), ...bundled(rows) })),
                     metadata: {
                         description:
-                            "Builds each shared scheme archiving an application that installs, under -configuration set to the scheme's archive configuration, with xcodebuild archive into a temporary archive, then, only once every scheme built, signed, and archived, writes every installed application's PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME xcodebuild -showBuildSettings states, both alert dates at 4000-01-01, signaling a running replayd to read it where that HOME is the HOME of the install, so the application's first screen capture raises no alert, swaps each application of the archive's Products over the one at its INSTALL_PATH, the LOCAL_APPS_DIR xcodebuild evaluates on this Mac, and launches each one declaring launch agents in a new instance behind the user's windows so its SMAppService registration replaces the agents running the swapped-out build, keeping each swapped application's dSYM from its archive in <outputPath>/dSYMs, and under the configuration named for a scheme's launch configuration builds that configuration with xcodebuild build and swaps the bundle at its TARGET_BUILD_DIR in place of an archive's, as an archive strips its products and leaves out the object files a Debug binary's debug map names",
-                        help: { command: 'xcodebuild archive -help', example: { args: ['-jobs', '4'] } },
+                            "Tests each test plan a shared scheme references beside its default one with xcodebuild -testPlan, under the configuration of the plan's name in lowercase and never cached, as performance plans measure this Mac alone, writing <outputPath>/<scheme>-<plan>.xcresult, and runs nothing with no configuration",
+                        help: { command: 'xcodebuild test -help', example: { args: ['-test-iterations', '3'] } },
                     },
+                },
+            }),
+        }),
+        ...(installs.length > 0 && {
+            'install--xcodebuild': {
+                executor: 'install-application',
+                parallelism: false,
+                dependsOn: ['^build--*'],
+                inputs: read,
+                options: { runs: installs, ...(options.outputPath !== undefined && { symbols: join(options.outputPath, 'dSYMs') }) },
+                configurations: Record.map(debugged, (rows) => ({ runs: rows.map(Struct.get('run')) })),
+                metadata: {
+                    description:
+                        "Builds each shared scheme archiving an application that installs, under -configuration set to the scheme's archive configuration, with xcodebuild archive into a temporary archive, then, only once every scheme built, signed, and archived, writes every installed application's PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME xcodebuild -showBuildSettings states, both alert dates at 4000-01-01, signaling a running replayd to read it where that HOME is the HOME of the install, so the application's first screen capture raises no alert, swaps each application of the archive's Products over the one at its INSTALL_PATH, the LOCAL_APPS_DIR xcodebuild evaluates on this Mac, and launches each one declaring launch agents in a new instance behind the user's windows so its SMAppService registration replaces the agents running the swapped-out build, keeping each swapped application's dSYM from its archive in <outputPath>/dSYMs, and under the configuration named for a scheme's launch configuration builds that configuration with xcodebuild build and swaps the bundle at its TARGET_BUILD_DIR in place of an archive's, as an archive strips its products and leaves out the object files a Debug binary's debug map names",
+                    help: { command: 'xcodebuild archive -help', example: { args: ['-jobs', '4'] } },
                 },
             },
         }),
-        ...(released && { attach: { gh: ATTACH } }),
-    };
-    return {
-        root,
-        name,
-        file,
-        technology: 'xcode',
-        tools,
+        ...(released && { 'attach--gh': ATTACH }),
         ...(Array.isReadonlyArrayNonEmpty(fed) && {
-            published: {
-                executor: EXECUTORS['release-publish'],
+            'nx-release-publish': {
                 dependsOn: ['pack--ditto', '^nx-release-publish'],
-                inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
                 options: { exports: fed.map(Struct.pick(['archive'])) },
                 metadata: {
-                    technologies: ['xcode'],
                     description: 'Signs the Sparkle feed of each disk image pack--ditto wrote for an application stating SUFeedURL with generate_appcast under SPARKLE_ED_PRIVATE_KEY and uploads it to the R2 bucket SPARKLE_FEED_BUCKET names with cf r2 objects put, skipping where either is unset or no disk image exists',
                     help: { command: 'generate_appcast --help', example: { options: { dryRun: true } } },
                 },
             },
         }),
-        ...(released && { release: { version: { versionActions: `${PLUGIN}/release/version-actions`, versionActionsOptions: { manifest: relative(root, file) } } } }),
     };
+    return { root, name, file, technology: 'xcode', targets, ...(released && { release: { version: { versionActionsOptions: { manifest: relative(root, file) } } } }) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

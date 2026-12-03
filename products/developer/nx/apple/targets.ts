@@ -2,10 +2,9 @@ import { join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
-import { executors, PLATFORM, type Verbs } from '@rasm/nx/inference';
+import { PLATFORM } from '@rasm/nx/inference';
 import { Cause, Effect, FileSystem, Schema } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
-import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,19 +14,17 @@ interface Part {
     readonly name: string;
     readonly file: string;
     readonly technology: string;
-    readonly tools: Verbs;
-    readonly published?: TargetConfiguration;
+    readonly targets: Readonly<Record<string, TargetConfiguration>>;
     readonly release?: NonNullable<ProjectConfiguration['release']>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLUGIN = plugin.name;
-const EXECUTORS = executors(PLUGIN, collection.executors);
 const CORE = `${PLUGIN}-${platform}-${arch}`;
 const BUILDER = 'mise deps install nx-apple';
-const INPUTS: NonNullable<TargetConfiguration['inputs']> = [{ runtime: 'swift -print-target-info | plutil -extract compilerVersion raw - && xcrun --show-sdk-build-version' }, PLATFORM, { externalDependencies: [] }];
-const ATTACH: TargetConfiguration = { dependsOn: ['pack--ditto'], inputs: [{ dependentTasksOutputFiles: '**/*.{dmg,zip}' }, { externalDependencies: [] }] };
+const INPUTS: NonNullable<TargetConfiguration['inputs']> = [{ runtime: 'swift -print-target-info | plutil -extract compilerVersion raw - && xcrun --show-sdk-build-version' }, PLATFORM];
+const ATTACH: TargetConfiguration = { dependsOn: ['pack--ditto'], inputs: [{ dependentTasksOutputFiles: '**/*.{dmg,zip}' }] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,4 +41,4 @@ const templated = (at: string) => (isContainedRelativePath(at) ? [join('{workspa
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ATTACH, analyzer, BUILDER, CORE, EXECUTORS, INPUTS, Options, type Part, PLUGIN, templated };
+export { ATTACH, analyzer, BUILDER, CORE, INPUTS, Options, type Part, PLUGIN, templated };

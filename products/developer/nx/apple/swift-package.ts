@@ -1,9 +1,8 @@
 import { join, relative } from 'node:path';
 import { DependencyType, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import type { Verbs } from '@rasm/nx/inference';
 import { Array, Effect, Glob, Graph, Option, Predicate, Schema, SemVer, Struct } from 'effect';
-import { ATTACH, EXECUTORS, INPUTS, type Options, type Part, PLUGIN } from '#/targets';
+import { ATTACH, INPUTS, type Options, type Part } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -94,42 +93,37 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
     const { file, root, plists, entitled, manifest, declared, bins, shipped } = local;
     const { name: compiled, root: home } = owners.get(local) ?? { name: manifest.name, root };
     const whole = Array.isReadonlyArrayNonEmpty(manifest.products) && manifest.products.every(({ type }) => 'executable' in type) && manifest.targets.every(({ resources }) => resources.length === 0);
-    const suites = manifest.targets.filter(({ type }) => type === 'test');
+    const suite = manifest.targets.find(({ type }) => type === 'test');
     const inputs = pruneExclusions([...sources(local, described, Option.none()), join('{workspaceRoot}', root, 'Package.resolved'), ...INPUTS]);
     const pinned = ['--package-path', root, '--force-resolved-versions', '--disable-index-store'];
     const build = ['swift', 'build', ...pinned];
     const release = [...build, '--configuration', 'release'];
     const written = (folder: string) => (whole ? manifest.products.map(({ name }) => join('{workspaceRoot}', folder, name)) : []);
     const released = written(bins.release);
-    const work: Verbs = {
-        build: {
-            'swift-build': {
-                executor: EXECUTORS.run,
-                cache: true,
-                inputs,
-                options: { runs: [build], outputs: written(bins.debug) },
-                outputs: released.map((_, index) => `{options.outputs.${index}}`),
-                configurations: { release: { runs: [release], outputs: released } },
-                ...(manifest.products.some(({ name }) => shipped.some((entry) => Glob.match(Glob.make(entry), relative(root, join(bins.release, name))))) && { defaultConfiguration: 'release' }),
-                metadata: {
-                    description: `Builds ${manifest.name} with swift build, in release under the release configuration, restoring its products from the cache where they are executables alone`,
-                    help: { command: 'swift build --help', example: { args: ['--product', manifest.products[0]?.name ?? manifest.name] } },
-                },
+    const work: Part['targets'] = {
+        'build--swift-build': {
+            executor: 'run',
+            cache: true,
+            inputs,
+            options: { runs: [build], outputs: written(bins.debug) },
+            outputs: released.map((_, index) => `{options.outputs.${index}}`),
+            configurations: { release: { runs: [release], outputs: released } },
+            ...(manifest.products.some(({ name }) => shipped.some((entry) => Glob.match(Glob.make(entry), relative(root, join(bins.release, name))))) && { defaultConfiguration: 'release' }),
+            metadata: {
+                description: `Builds ${manifest.name} with swift build, in release under the release configuration, restoring its products from the cache where they are executables alone`,
+                help: { command: 'swift build --help', example: { args: ['--product', manifest.products[0]?.name ?? manifest.name] } },
             },
         },
-        check: { 'swift-build': { dependsOn: ['build--swift-build'], inputs, metadata: { description: `Type-checks ${manifest.name} with swift build`, help: { command: 'swift build --help', example: { args: ['--configuration', 'release'] } } } } },
-        test: Array.match(suites, {
-            onEmpty: () => ({}),
-            onNonEmpty: ([{ name }]) => ({
-                swift: {
-                    executor: EXECUTORS.run,
-                    cache: true,
-                    dependsOn: ['build--swift-build'],
-                    inputs,
-                    options: { runs: [['swift', 'test', ...pinned]] },
-                    metadata: { description: `Tests ${manifest.name} with swift test`, help: { command: 'swift test --help', example: { args: ['--filter', name] } } },
-                },
-            }),
+        'check--swift-build': { dependsOn: ['build--swift-build'], inputs, metadata: { description: `Type-checks ${manifest.name} with swift build`, help: { command: 'swift build --help', example: { args: ['--configuration', 'release'] } } } },
+        ...(suite !== undefined && {
+            'test--swift': {
+                executor: 'run',
+                cache: true,
+                dependsOn: ['build--swift-build'],
+                inputs,
+                options: { runs: [['swift', 'test', ...pinned]] },
+                metadata: { description: `Tests ${manifest.name} with swift test`, help: { command: 'swift test --help', example: { args: ['--filter', suite.name] } } },
+            },
         }),
     };
     const requirements = declared.dependencies
@@ -137,67 +131,56 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
         .flatMap(({ location, requirement }) => Array.cartesianWith(location.remote, requirement.range, ({ urlString: url }, range) => ({ url, ...range })))
         .filter(({ lowerBound, upperBound }) => SemVer.equals(upperBound, lowerBound.pipe(SemVer.release, SemVer.bumpMajor)))
         .map(({ url, lowerBound }) => ({ url, from: SemVer.format(lowerBound) }));
-    const own: Verbs = {
+    const own: Part['targets'] = {
         ...(!owners.has(local) && work),
-        upgrade: {
-            'swift-package': {
-                executor: EXECUTORS.upgrade,
-                inputs,
-                options: { package: root, requirements },
-                metadata: {
-                    description: `Moves the lower bound of each remote from: requirement of ${manifest.name} to the newest semver tag of its repository, prereleases included, published at or after the bound's tag, then rewrites Package.resolved with swift package update`,
-                    help: { command: 'swift package update --help', example: { options: { dryRun: true } } },
-                },
+        'upgrade--swift-package': {
+            inputs,
+            options: { package: root, requirements },
+            metadata: {
+                description: `Moves the lower bound of each remote from: requirement of ${manifest.name} to the newest semver tag of its repository, prereleases included, published at or after the bound's tag, then rewrites Package.resolved with swift package update`,
+                help: { command: 'swift package update --help', example: { options: { dryRun: true } } },
             },
         },
-        clean: {
-            'swift-package': {
-                options: { commands: [['swift', 'package', '--package-path', root, 'clean']], cwd: '.' },
-                configurations: { cache: { commands: [['swift', 'package', '--package-path', root, 'reset']] } },
-                metadata: {
-                    description: `Removes the build folder of ${manifest.name} with swift package clean, and under configuration cache removes the build folder whole, dependency checkouts and repositories included, with swift package reset`,
-                    help: { command: 'swift package clean --help', example: {} },
-                },
+        'clean--swift-package': {
+            options: { commands: [['swift', 'package', '--package-path', root, 'clean']], cwd: '.' },
+            configurations: { cache: { commands: [['swift', 'package', '--package-path', root, 'reset']] } },
+            metadata: {
+                description: `Removes the build folder of ${manifest.name} with swift package clean, and under configuration cache removes the build folder whole, dependency checkouts and repositories included, with swift package reset`,
+                help: { command: 'swift package clean --help', example: {} },
             },
         },
     };
     const executables = new Set(manifest.targets.filter(({ type }) => type === 'executable').map(({ name }) => name));
     const products = new Map(manifest.products.flatMap(({ name, targets }) => targets.filter((owner) => executables.has(owner)).map((owner) => [owner, name] as const)));
-    const roots = [{ module: manifest.name, name: compiled, at: home }, ...modules(manifest).map(({ name, path }) => ({ module: name, name, at: join(root, path) }))];
-    return [
-        { root: home, name: compiled, file, technology: 'swift', tools: own },
-        ...roots.map(({ module, name, at }): Part => {
-            const [product, plist, entitlements] = [products.get(module), plists[module], entitled[module]];
-            const part = { root: at, name, file, technology: 'swift' };
-            if (product === undefined) {
-                return { ...part, tools: {} };
-            }
-            const built = { run: [...release, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...(entitlements === undefined ? [] : ['--entitlements', entitlements])] };
-            const install: Verbs = {
-                install: {
-                    'swift-package': {
-                        executor: EXECUTORS.install,
-                        inputs,
-                        options: { ...built, product },
-                        metadata: { description: `Builds ${product} in release with swift build, signs it, and replaces it in ~/.local/bin`, help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } } },
-                    },
-                },
-            };
-            if (plist === undefined) {
-                return { ...part, tools: install };
-            }
-            const folder = options.outputPath === undefined ? bins.release : join(options.outputPath, product);
-            const pack: TargetConfiguration = {
-                executor: EXECUTORS.package,
-                dependsOn: at === home && !owners.has(local) ? ['build--swift-build'] : [],
-                inputs: pruneExclusions([join('{workspaceRoot}', plist), ...inputs]),
-                options: { products: [{ ...built, executable: join(bins.release, product), folder }] },
-                outputs: [join('{workspaceRoot}', folder, `${product}.zip`)],
-                metadata: { description: `Signs the release build of ${product} and zips it with ditto for a GitHub release`, help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
-            };
-            return { ...part, tools: { ...install, pack: { ditto: pack }, attach: { gh: ATTACH }, clean: { 'swift-package': {} } }, release: { version: { versionActions: `${PLUGIN}/release/version-actions`, versionActionsOptions: { manifest: relative(at, plist) } } } };
-        }),
-    ];
+    const roots = [{ module: manifest.name, name: compiled, at: home, rows: own }, ...modules(manifest).map(({ name, path }) => ({ module: name, name, at: join(root, path), rows: {} }))];
+    return roots.map(({ module, name, at, rows }): Part => {
+        const [product, plist, entitlements] = [products.get(module), plists[module], entitled[module]];
+        const part = { root: at, name, file, technology: 'swift' };
+        if (product === undefined) {
+            return { ...part, targets: rows };
+        }
+        const built = { run: [...release, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...(entitlements === undefined ? [] : ['--entitlements', entitlements])] };
+        const install: Part['targets'] = {
+            'install--swift-package': {
+                inputs,
+                options: { ...built, product },
+                metadata: { description: `Builds ${product} in release with swift build, signs it, and replaces it in ~/.local/bin`, help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } } },
+            },
+        };
+        if (plist === undefined) {
+            return { ...part, targets: { ...rows, ...install } };
+        }
+        const folder = options.outputPath === undefined ? bins.release : join(options.outputPath, product);
+        const pack: TargetConfiguration = {
+            executor: 'package',
+            dependsOn: at === home && !owners.has(local) ? ['build--swift-build'] : [],
+            inputs: pruneExclusions([join('{workspaceRoot}', plist), ...inputs]),
+            options: { products: [{ ...built, executable: join(bins.release, product), folder }] },
+            outputs: [join('{workspaceRoot}', folder, `${product}.zip`)],
+            metadata: { description: `Signs the release build of ${product} and zips it with ditto for a GitHub release`, help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
+        };
+        return { ...part, targets: { 'clean--swift-package': {}, ...rows, ...install, 'pack--ditto': pack, 'attach--gh': ATTACH }, release: { version: { versionActionsOptions: { manifest: relative(at, plist) } } } };
+    });
 };
 
 const packageEdges = (local: Package, described: ReadonlyMap<string, Package>, owners: ReadonlyMap<Package, Part>): readonly RawProjectGraphDependency[] => {
