@@ -1,5 +1,5 @@
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences.node';
-import type { Entry } from '@rasm/macos-automation/application/installed';
+import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { Effect, FileSystem, Formatter, Function, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,7 +46,7 @@ const pair = (tokens: Iterator<RegExpExecArray, undefined>): IteratorResult<read
     }
     return { done: false, value: [name.replaceAll(ESCAPED, '$<escaped>'), value['open'] === undefined ? (value['bytes']?.replaceAll(/\s/gu, '') ?? (value['text'] ?? value['name'])?.replaceAll(ESCAPED, '$<escaped>') ?? value['word'] ?? '') : entries(tokens)] };
 };
-const readPreferences = Effect.fnUntraced(function* (product: Pick<Entry, 'url' | 'channel' | 'version'>) {
+const readPreferences = Effect.fnUntraced(function* (product: Pick<ApplicationEntry, 'url' | 'channel' | 'version'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const ran = Option.match(product.version, { onNone: () => Function.constFalse, onSome: (version) => Record.has(version) });
     const configs = yield* Effect.filter(yield* PreferencesFolder.files(product, '*/.runConfig'), (file) => Effect.map(Effect.flatMap(files.readFileString(file), Schema.decodeEffect(RunConfig)), ran));

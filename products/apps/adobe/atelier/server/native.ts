@@ -1,7 +1,7 @@
 import { Report } from '@rasm/agent-report';
 import { Target } from '@rasm/application-tools/target';
 import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
-import { type Entry, Installed } from '@rasm/macos-automation/application/installed';
+import { ApplicationCatalog, type ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
@@ -21,7 +21,7 @@ const NATIVE = Record.fromEntries([
             server: NetAddress.ipv4Loopback,
             ports: Array.range(18_412, 18_422),
             path: 'v1/mcp',
-            headers: (row: Entry) =>
+            headers: (row: ApplicationEntry) =>
                 readPreferences(row).pipe(
                     Effect.flatMap((held) =>
                         Effect.fromOption(
@@ -44,8 +44,8 @@ const Native = {
     instruction: `A running application's own MCP server adds its tools under its prefix, one of ${Report.format.list(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,
     upstreams: Stream.unwrap(
         Effect.gen(function* () {
-            const [{ changes }, server] = yield* Effect.all([Installed, AutomationClient]);
-            const proxy = ([row, served]: readonly [Entry, (typeof NATIVE)[string]]) => {
+            const [{ changes }, server] = yield* Effect.all([ApplicationCatalog, AutomationClient]);
+            const proxy = ([row, served]: readonly [ApplicationEntry, (typeof NATIVE)[string]]) => {
                 const ports = (instances: readonly Instance[]) => Result.transposeMapOption(Array.findFirst(instances, Instance.runs(row)), ({ listeningPorts }) => listeningPorts);
                 const port = (open: Option.Option<readonly number[]>) => Option.flatMap(open, (held) => Array.head(Array.intersection(served.ports, held)));
                 const early = ToolCall.use(({ returnEarly }) => Target.blocking(row.name, Array.findFirst(Instance.runs(row))).pipe(Effect.provideService(AutomationClient, server), Effect.flatMap(returnEarly)));
@@ -69,8 +69,8 @@ const Native = {
                 }).pipe(Stream.map(Array.map((each) => new Upstream({ ...each, call: (name, given) => Effect.andThen(early, each.call(name, given)) }))));
             };
             return changes.pipe(
-                Stream.map(Array.filterMap((row: Entry) => Option.match(Record.get(NATIVE, row.product), { onNone: () => Result.failVoid, onSome: (served) => Result.succeed([row, served] as const) }))),
-                Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ([row]: readonly [Entry, (typeof NATIVE)[string]]) => row))),
+                Stream.map(Array.filterMap((row: ApplicationEntry) => Option.match(Record.get(NATIVE, row.product), { onNone: () => Result.failVoid, onSome: (served) => Result.succeed([row, served] as const) }))),
+                Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Option.makeEquivalence(Equivalence.String) }), ([row]: readonly [ApplicationEntry, (typeof NATIVE)[string]]) => row))),
                 Stream.switchMap((served) => Array.match(Array.map(served, proxy), { onEmpty: () => Stream.succeed([]), onNonEmpty: (upstreams) => Stream.map(Stream.zipLatestAll(...upstreams), Array.flatten) })),
             );
         }),

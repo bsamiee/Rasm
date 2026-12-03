@@ -1,4 +1,4 @@
-import type { Entry } from '@rasm/macos-automation/application/installed';
+import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { Element } from '@rasm/macos-automation/element';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, FileSystem, type HashMap, Match, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
@@ -42,7 +42,7 @@ const ShortcutSet = Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readShortcuts = Effect.fnUntraced(function* (product: Pick<Entry, 'url' | 'channel' | 'version'>) {
+const readShortcuts = Effect.fnUntraced(function* (product: Pick<ApplicationEntry, 'url' | 'channel' | 'version'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const install = path.dirname(yield* path.fromFileUrl(product.url));
     const chosen = Array.flatMap(yield* readPreferences(product), ({ folder, plugin }) =>

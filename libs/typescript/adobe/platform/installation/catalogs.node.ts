@@ -1,4 +1,4 @@
-import type { Entry } from '@rasm/macos-automation/application/installed';
+import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, FileSystem, type HashMap, Option, Path, Record, Result, Schema } from 'effect';
 
@@ -28,7 +28,7 @@ const Catalog = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readCatalogs = Effect.fnUntraced(function* (product: Pick<Entry, 'url' | 'urlSchemes'>) {
+const readCatalogs = Effect.fnUntraced(function* (product: Pick<ApplicationEntry, 'url' | 'urlSchemes'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(yield* path.fromFileUrl(product.url), 'Contents', 'Required', 'UXP');
     const listed = yield* files.glob(`**/com.adobe.unifiedpanel/locale/${CATALOG.locale}/*/curatedContent.json`, { root, dot: true });

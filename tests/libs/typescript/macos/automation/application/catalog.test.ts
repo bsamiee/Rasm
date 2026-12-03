@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Entry } from '@rasm/macos-automation/application/installed';
+import { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { Effect, Option, Record, Struct } from 'effect';
 
 const form = (name: string, product: string, identifier: string, folder: string) =>
-    Entry.make({
+    ApplicationEntry.make({
         url: new URL(`file:///Applications/${encodeURIComponent(folder)}/${encodeURIComponent(name)}.app/`),
         executable: Option.none(),
         identifier,
@@ -40,7 +40,7 @@ const CATALOG = [
     form('Adobe Illustrator 2027', 'ILST', 'com.adobe.illustrator', 'Adobe Illustrator 2027'),
     form('Adobe Photoshop (Beta)', 'PHSP', 'com.adobe.Photoshop', 'Adobe Photoshop (Beta)'),
 ];
-const LOOKUPS = Record.map(NAMED, (_, query) => Entry.lookup(CATALOG, query, Effect.succeed([])));
+const LOOKUPS = Record.map(NAMED, (_, query) => ApplicationEntry.lookup(CATALOG, query, Effect.succeed([])));
 
 describe('catalog', () => {
     it.effect('takes the first listed form of a product for a bare product name, and a later form only by its exact name or identifier', () =>
@@ -51,7 +51,7 @@ describe('catalog', () => {
     );
     it.effect('refuses words two products share, naming each, and words no listed name holds', () =>
         Effect.gen(function* () {
-            const [shared, none] = yield* Effect.all([Entry.lookup(CATALOG, 'Acrobat', Effect.succeed([])).pipe(Effect.flip), Entry.lookup(CATALOG, 'Lightroom', Effect.succeed([])).pipe(Effect.flip)]);
+            const [shared, none] = yield* Effect.all([ApplicationEntry.lookup(CATALOG, 'Acrobat', Effect.succeed([])).pipe(Effect.flip), ApplicationEntry.lookup(CATALOG, 'Lightroom', Effect.succeed([])).pipe(Effect.flip)]);
             assert.deepStrictEqual({ shared: shared.candidates, none: Option.getOrUndefined(none.query) }, { shared: ['Adobe Acrobat', 'Acrobat Distiller'], none: 'Lightroom' });
         }),
     );

@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Darwin } from '@rasm/darwin';
 import { Job } from '@rasm/launchd';
-import { Installed } from '@rasm/macos-automation/application/installed';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { serve } from '@rasm/mcp/cli';
 import { teardown } from '@rasm/telemetry/node';
@@ -23,7 +23,7 @@ Effect.gen(function* () {
             settings: ApplicationTools.settings,
         },
         { address, descriptors, gracefulShutdownTimeout: exitWindow, provider: preferences },
-        ApplicationTools.layer().pipe(Layer.provideMerge(Installed.layer(Installed.fromInstallations)), Layer.provideMerge(application)),
+        ApplicationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
         ended,
     );
 }).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));

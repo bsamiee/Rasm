@@ -26,9 +26,9 @@ const Listing = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const heldRef = ({ ref }: { readonly ref: number }) => ref;
-const sited = (elements: (typeof Element.Model.Type)['elements'], above: Option.Option<typeof Element.cases.container.Type>): readonly { readonly container: typeof Element.cases.container.Type; readonly above: Option.Option<typeof Element.cases.container.Type> }[] =>
+const sited = (elements: (typeof Element.InterfaceTree.Type)['elements'], above: Option.Option<typeof Element.cases.container.Type>): readonly { readonly container: typeof Element.cases.container.Type; readonly above: Option.Option<typeof Element.cases.container.Type> }[] =>
     Array.filter(elements, Element.isAnyOf(['container'])).flatMap((container) => [{ container, above }, ...sited(container.children, Option.some(container))]);
-const folds = Effect.fnUntraced(function* ({ model, described }: { readonly model: typeof Element.Model.Type; readonly described: InterfaceDescription }) {
+const folds = Effect.fnUntraced(function* ({ model, described }: { readonly model: typeof Element.InterfaceTree.Type; readonly described: InterfaceDescription }) {
     const asked: string[] = [];
     const intern = (locators: readonly string[]) =>
         Effect.sync(() => {
@@ -223,7 +223,7 @@ const isolates = Effect.fnUntraced(function* () {
 describe(InterfaceDescription, () => {
     it.effect.prop(
         'puts a described container where the one Accessibility container of its kind sat with its frame, window, and child containers kept, nests one under the described container its parent names, leaves every other Accessibility container in tree order, gives each locator the reference interned for it with controls and options as children, and takes each pointer field the description states over the one read',
-        { model: Element.Model, described: InterfaceDescription },
+        { model: Element.InterfaceTree, described: InterfaceDescription },
         folds,
         {
             arbitrary: { runs: RUNS },

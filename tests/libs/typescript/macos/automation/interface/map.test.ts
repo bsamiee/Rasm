@@ -82,8 +82,8 @@ const newDocument = Effect.forEach(
             truncated: false,
             documents: [],
             conditions: [
-                { _tag: 'Documents', held: false },
-                { _tag: 'Modal', at: null },
+                { _tag: 'documents', held: false },
+                { _tag: 'modal', at: null },
             ],
             controls: { [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' }, shortcut: { key: 'n', modifiers: ['command'] }, positional: false } },
             layout: {},
@@ -103,9 +103,9 @@ const newDocument = Effect.forEach(
             documents: [],
             opener: { container: LAYOUT, control: NEW },
             conditions: [
-                { _tag: 'Value', at: UNITS, value: 'Millimeters' },
-                { _tag: 'Documents', held: false },
-                { _tag: 'Modal', at: DIALOG },
+                { _tag: 'value', at: UNITS, value: 'Millimeters' },
+                { _tag: 'documents', held: false },
+                { _tag: 'modal', at: DIALOG },
             ],
             controls: {
                 [UNITS]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Units' }, options: ['Inches', 'Millimeters', 'Points'], positional: false },
@@ -158,9 +158,9 @@ const app = ({ conditions, reads, owner, draft }: Truth) => {
             truncated: complete === 0,
             documents: [`${home}/Briefs/${name}`, pathToFileURL(`${home}/Briefs/${name}`).href],
             conditions: [
-                { _tag: 'Value', at: TOGGLE, value: toggle },
-                { _tag: 'Documents', held: true },
-                { _tag: 'Modal', at: null },
+                { _tag: 'value', at: TOGGLE, value: toggle },
+                { _tag: 'documents', held: true },
+                { _tag: 'modal', at: null },
             ],
             controls: {
                 [TOGGLE]: { kind: 'toggle', role: 'AXCheckBox', label: { text: 'Facing Pages' }, positional: false },
@@ -189,8 +189,8 @@ const app = ({ conditions, reads, owner, draft }: Truth) => {
         truncated: false,
         documents: [],
         conditions: [
-            { _tag: 'Documents', held: true },
-            { _tag: 'Modal', at: null },
+            { _tag: 'documents', held: true },
+            { _tag: 'modal', at: null },
         ],
         controls: {
             [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' }, ...(bit(read, 0) ? {} : { opens: SUBMENU }), positional: false },

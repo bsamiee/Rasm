@@ -1,4 +1,4 @@
-import type { Act } from '@rasm/macos-automation/act';
+import type { Action } from '@rasm/macos-automation/action';
 import { HostError } from '@rasm/object-model/host-object';
 import { Unmatched } from '@rasm/search/unmatched';
 import { app, constants } from 'adobe:photoshop';
@@ -12,7 +12,7 @@ import { Photoshop } from '#/scripting/application';
 
 interface Route {
     readonly member: string;
-    readonly carries: (typeof Act.Input.Type)['modifiers'];
+    readonly carries: (typeof Action.Input.Type)['modifiers'];
     readonly draw: (drawn: { readonly document: Document; readonly points: Array.NonEmptyReadonlyArray<readonly [number, number]>; readonly mode: SelectionType; readonly bounds: Bounds }) => Promise<unknown>;
 }
 
@@ -93,7 +93,7 @@ const canvas = {
             ),
         ),
     ),
-    apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Act.Input.Type) {
+    apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Action.Input.Type) {
         const [{ classId, title }, document] = yield* Effect.all([Photoshop.activeTool, Effect.fromOption(Option.fromNullishOr(app.activeDocument), HostError.of({ _tag: 'Unavailable' }, 'active document'))]);
         const samples = Array.prepend(path, pointer);
         const points = Array.map(samples, ([x, y]): readonly [number, number] => [x, y]);

@@ -6,7 +6,7 @@ import { readReference } from '@rasm/aftereffects/scripting/reference.node' with
 import { readCoreOmv, readOmv } from '@rasm/extendscript/node';
 import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
 import { source as indesign } from '@rasm/indesign/scripting/declarations.node';
-import { type Entry, Installed } from '@rasm/macos-automation/application/installed';
+import { ApplicationCatalog, type ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import { Folders } from '@rasm/mcp/cli';
 import { registerResourceTemplate } from '@rasm/mcp/resource';
 import { Handles } from '@rasm/mcp/server';
@@ -45,7 +45,7 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ entries: rows }, server, { folder: stored }, files, posix, scope] = yield* Effect.all([Installed, Handles, Folders, FileSystem.FileSystem, Path.Path, Effect.scope]);
+        const [{ entries: rows }, server, { folder: stored }, files, posix, scope] = yield* Effect.all([ApplicationCatalog, Handles, Folders, FileSystem.FileSystem, Path.Path, Effect.scope]);
         const shared = Effect.provideContext(readCoreOmv(stored('ExtendScript', DECLARATIONS)), yield* Effect.context<Effect.Services<ReturnType<typeof readCoreOmv>>>());
         const opened = yield* Effect.cached(Scope.provide(readTypeScript(Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea), join(import.meta.dirname, 'node_modules')), scope));
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (open) => open(Struct.omit(row, ['product']))))));
@@ -70,7 +70,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         });
         const catalogs = { illustrator, ...(yield* Effect.all({ mediaencoder: Effect.cached(mediaencoder), aftereffects: Effect.cached(readDocuments(AFTEREFFECTS)) })) };
         const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof catalogs.illustrator>, Effect.Error<(typeof catalogs)[keyof typeof catalogs]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...catalogs };
-        const refuse = Effect.fnUntraced(function* (row: Entry, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
+        const refuse = Effect.fnUntraced(function* (row: ApplicationEntry, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
             const { index } = yield* resolved[host];
             const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(listed, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
             const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}`, description: `Declaration of ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model`, description: 'Every class and enumeration the declarations state' }];
@@ -80,7 +80,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                 [`${row.name} declarations refuse the body before it runs:`, ...Array.map(listed, (each) => Option.match(Option.flatMap(each.line, line), { onNone: () => each.text, onSome: (at) => `line ${at}: ${each.text}` })), `Read ${Array.map(linked, Struct.get('uri')).join(', ')}`].join('\n'),
             );
         });
-        const check = (row: Entry, program: string, line: (at: number) => Option.Option<number>) =>
+        const check = (row: ApplicationEntry, program: string, line: (at: number) => Option.Option<number>) =>
             Option.match(Record.get(PRODUCTS, row.product), {
                 onNone: () => Effect.void,
                 onSome: (host) =>

@@ -1,6 +1,6 @@
 import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
+import type { ApplicationEntry } from '@rasm/macos-automation/application/catalog';
 import type { Installation } from '@rasm/macos-automation/application/installation';
-import type { Entry } from '@rasm/macos-automation/application/installed';
 import { Array, Context, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
@@ -8,9 +8,9 @@ import { SqlClient, SqlSchema } from 'effect/sql';
 
 class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/adobe-installation/registry.node/ProductRegistry') {
     static readonly VersionOrder: Order.Order<string> = Order.mapInput(Array.makeOrder(Order.Number), (version: string) => version.split('.').map(Number));
-    static readonly #forms: Order.Order<Pick<Entry, 'channel' | 'version' | 'build'>> = Order.flip(
+    static readonly #forms: Order.Order<Pick<ApplicationEntry, 'channel' | 'version' | 'build'>> = Order.flip(
         Order.Struct({
-            channel: Order.mapInput(Order.Boolean, (channel: Entry['channel']) => Option.contains(channel, 'beta')),
+            channel: Order.mapInput(Order.Boolean, (channel: ApplicationEntry['channel']) => Option.contains(channel, 'beta')),
             version: Option.makeOrder(ProductRegistry.VersionOrder),
             build: Option.makeOrder(ProductRegistry.VersionOrder),
         }),
@@ -26,7 +26,7 @@ class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/
                 const row = Option.flatMap(at, (key) => Record.get(registered, key));
                 return Option.isNone(installation.version)
                     ? Result.failVoid
-                    : Result.succeed<typeof Entry.Offer.Type>({
+                    : Result.succeed<typeof ApplicationEntry.Offer.Type>({
                           ...installation,
                           product: Option.match(row, { onNone: () => installation.identifier, onSome: ({ code: [product] }) => product }),
                           channel: Option.map(row, ({ code: [, channel] }) => channel),

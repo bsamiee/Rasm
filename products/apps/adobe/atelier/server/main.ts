@@ -7,7 +7,7 @@ import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Darwin } from '@rasm/darwin';
 import { FontName, Typeset } from '@rasm/indesign/requests/records';
 import { Job } from '@rasm/launchd';
-import { Installed } from '@rasm/macos-automation/application/installed';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { serve } from '@rasm/mcp/cli';
@@ -30,7 +30,7 @@ import { scripts } from '#/scripts';
 
 const tools = Effect.fnUntraced(function* (identifier: string) {
     const links = yield* Link.listen(Evaluation.Rpcs.merge(Render.Rpcs, Typeset.Rpcs, InterfaceDescription.Rpcs, LinkedTools.Rpcs).middleware(Dialogs), UxpManifest.origin);
-    const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationClient | Installed>(), Context.pick(AutomationClient, Installed))]);
+    const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationClient | ApplicationCatalog>(), Context.pick(AutomationClient, ApplicationCatalog))]);
     yield* Upstream.serve([Upstream.fromLinks(links), Native.upstreams], { route: applications.route });
     yield* declarations;
     const typesetting = Link.serves(Typeset.Rpcs);
