@@ -94,8 +94,8 @@ const sources = ({ root, manifest, declared }: Package, described: ReadonlyMap<s
     const used = reached.flatMap(productsOf(declared, dependencies));
     return [
         ...reached.flatMap((module) => [join('{workspaceRoot}', root, module.path, '**/*'), ...(excluded.get(module.name) ?? []).flatMap((row) => [row, join(row, '**/*')].map((path) => `!${join('{workspaceRoot}', root, module.path, path)}`))]),
-        ...[MANIFEST, 'Package@swift-*.swift', RESOLVED, '.swiftpm/configuration/*.json'].map((file) => join('{workspaceRoot}', root, file)),
-        ...dependencies.flatMap(({ held }) => sources(held, described, Option.some(used.filter((dependency) => dependency.held === held).map(({ product }) => product.name)))).filter((input) => !input.endsWith(RESOLVED)),
+        ...[MANIFEST, 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((file) => join('{workspaceRoot}', root, file)),
+        ...dependencies.flatMap(({ held }) => sources(held, described, Option.some(used.filter((dependency) => dependency.held === held).map(({ product }) => product.name)))),
     ];
 };
 
@@ -109,7 +109,7 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
     const { file, root, plists, entitled, manifest, bins, shipped } = local;
     const whole = Array.isReadonlyArrayNonEmpty(manifest.products) && manifest.products.every(({ type }) => 'executable' in type) && manifest.targets.every(({ resources }) => resources.length === 0);
     const suites = manifest.targets.filter(({ type }) => Schema.is(Tests)(type));
-    const inputs = pruneExclusions([...sources(local, described, Option.none()), ...INPUTS]);
+    const inputs = pruneExclusions([...sources(local, described, Option.none()), join('{workspaceRoot}', root, RESOLVED), ...INPUTS]);
     const build = ['swift', 'build', '--package-path', root, ...SWIFTPM] as const;
     const test = ['swift', 'test', '--package-path', root, ...SWIFTPM] as const;
     const written = (folder: string) => (whole ? manifest.products.map(({ name }) => join('{workspaceRoot}', folder, name)) : []);

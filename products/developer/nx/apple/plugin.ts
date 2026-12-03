@@ -6,7 +6,7 @@ import { aggregated, anchored, caching, inferring, inside, joined, linking, mani
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import which from 'which';
-import { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, RESOLVED, Shipped, sources, swift } from '#/swift-package';
+import { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, Shipped, sources, swift } from '#/swift-package';
 import { analyzer, BUILDER, CORE, Options, type Part, templated } from '#/targets';
 import { Analyzed, xcodeParts } from '#/xcode-project';
 
@@ -126,7 +126,7 @@ const analyze = Effect.fnUntraced(function* (
         .flatMap(({ owner, folder }) => manifests.filter((other) => other !== owner && inside(folder)(dirname(other))).map((inner) => `${inner} sits inside a target folder of ${owner}, so SwiftPM compiles it into that target`));
     yield* Effect.forEach([...unread, ...nested], (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)), { discard: true });
     const configured = Option.toArray(Option.flatMap(native, Struct.get('xcconfig'))).flatMap((at) => templated(relative(workspaceRoot, at)));
-    const linkedSources = (container: Analyzed['containers'][number]) => container.projects.flatMap((at) => Option.match(local(at), { onNone: () => [], onSome: (swiftPackage) => sources(swiftPackage, described, Record.get(container.products, at)) })).filter((input) => !input.endsWith(RESOLVED));
+    const linkedSources = (container: Analyzed['containers'][number]) => container.projects.flatMap((at) => Option.match(local(at), { onNone: () => [], onSome: (swiftPackage) => sources(swiftPackage, described, Record.get(container.products, at)) }));
     const titled = (container: Analyzed['containers'][number]) => {
         const packaging = extname(container.path) === '.xcworkspace' ? Array.dedupe(container.schemes.filter((scheme) => scheme.containers.some((at) => Option.isSome(local(at)))).map(Struct.get('name'))) : [];
         return Predicate.isTupleOf(packaging, 1) ? packaging[0] : basename(container.path, extname(container.path));
