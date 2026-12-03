@@ -349,6 +349,9 @@
         },
         {
             "path": "./tests/products/developer/nx/graph"
+        },
+        {
+            "path": "./libs/typescript/web/overlay"
         }
     ]
 }

@@ -1,0 +1,43 @@
+{
+    "name": "@rasm/web-overlay",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Top-layer overlay a Chrome extension opens in a page's shadow root, apart from the page's styles and zoom, returning focus and leaving after its exit animations",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/web/overlay"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "*.css"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts",
+        "#/*.css": "./*.css"
+    },
+    "exports": {
+        ".": "./overlay.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js",
+            "#/*.css": "./*.css"
+        },
+        "exports": {
+            ".": "./dist/overlay.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "devDependencies": {
+        "@types/chrome": "catalog:",
+        "@types/web": "catalog:",
+        "vite": "catalog:"
+    }
+}
