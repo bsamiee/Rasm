@@ -184,7 +184,7 @@ class Handles extends Context.Service<
                             ),
                         );
                         const answer = Effect.zipWith(Effect.catchTag(options.handle(Record.remove(payload, 'handle')), 'InvalidParams', refused), Ref.get(blocks), (outcome, more) =>
-                            outcome instanceof McpSchema.InputRequired ? outcome : McpSchema.CallToolResult.make({ ...Struct.omit(outcome, ['structuredContent']), content: [...textual(outcome), ...more] }),
+                            Schema.is(McpSchema.InputRequired)(outcome) ? outcome : McpSchema.CallToolResult.make({ ...Struct.omit(outcome, ['structuredContent']), content: [...textual(outcome), ...more] }),
                         ).pipe(
                             Effect.raceFirst(Deferred.await(asked)),
                             Effect.provideService(ToolCall, {
@@ -212,10 +212,11 @@ class Handles extends Context.Service<
                             onNone: () => Fiber.join(fiber),
                             onSome: (text) => Effect.succeed(McpSchema.CallToolResult.make({ content: Option.toArray(text).map((line) => McpSchema.TextContent.make({ text: line })) })),
                         });
-                        return yield* outcome instanceof McpSchema.InputRequired
-                            ? Effect.map(
-                                  Effect.provideContext(Effect.orDie(Jwt.encrypt(Resumed, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(outcome.requestState), aud: options.tool.name }, key)), crypto),
-                                  (sealed) => new McpSchema.InputRequired({ inputRequests: outcome.inputRequests, requestState: Redacted.value(sealed) }),
+                        return yield* Schema.is(McpSchema.InputRequired)(outcome)
+                            ? Jwt.encrypt(Resumed, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(outcome.requestState), aud: options.tool.name }, key).pipe(
+                                  Effect.provideContext(crypto),
+                                  Effect.orDie,
+                                  Effect.map((sealed) => McpSchema.InputRequired.make({ inputRequests: outcome.inputRequests, requestState: Redacted.value(sealed) })),
                               )
                             : composeResult(outcome, { row, budget, issued, started });
                     },

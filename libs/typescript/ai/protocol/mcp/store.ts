@@ -50,7 +50,7 @@ const catalog = Catalog.make({ tables: [tables.servers, tables.handles] });
 const unchanged = (before: HandleState | undefined, slot: HandleState) => STORED.every((field) => slot[field] === before?.[field]);
 const callResult = (exit: Exit.Exit<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>) =>
     Exit.match(exit, {
-        onSuccess: (result) => (result instanceof McpSchema.InputRequired ? McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: 'Asked for client input, call the tool again' })] }) : result),
+        onSuccess: (result) => (Schema.is(McpSchema.InputRequired)(result) ? McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: 'Asked for client input, call the tool again' })] }) : result),
         onFailure: (cause) =>
             Cause.hasInterruptsOnly(cause)
                 ? McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text: 'interrupted, server restarted, outcome unread' })] })
