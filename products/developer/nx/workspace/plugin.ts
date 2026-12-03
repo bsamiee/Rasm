@@ -16,7 +16,6 @@ import Parser from 'yargs-parser';
 const SERVER = 'NX_SELF_HOSTED_REMOTE_CACHE_SERVER';
 const UNCACHED = { skipNxCache: 'disableNxCache', skipRemoteCache: 'disableRemoteCache' } as const satisfies Partial<Record<keyof NxArgs, string>>;
 const ANNOTATED = Config.withDefault(Config.Boolean('GITHUB_ACTIONS'), false);
-const PACKAGE = 'package.json';
 const MISE = '.config/mise.toml';
 const ACTIONS: Verbs = {
     upgrade: {
@@ -163,13 +162,13 @@ const workspace = Effect.fnUntraced(function* (files: readonly string[], anchor:
     );
     const held = yield* Effect.filter([ROOT(environments), ['.github/workflows', ACTIONS], ...Option.toArray(Option.map(pixi, PIXI))] as const, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
     const verbs = held.reduce<Verbs>((all, [, more]) => joined(all, more), {});
-    return yield* Effect.forEach(Record.isEmptyRecord(verbs) ? [] : files.filter((file) => file === PACKAGE), (file) => Effect.map(manifested(anchor.workspaceRoot, '.'), (stated) => [file, { projects: { '.': { root: '.', targets: aggregated(verbs, stated, 'mise', anchor) } } }] as const));
+    return yield* Effect.forEach(Record.isEmptyRecord(verbs) ? [] : files, (file) => Effect.map(manifested(anchor.workspaceRoot, '.'), (stated) => [file, { projects: { '.': { root: '.', targets: aggregated(verbs, stated, 'mise', anchor) } } }] as const));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createNodes: CreateNodes = [
-    PACKAGE,
+    'package.json',
     inferring(Options, run, function* (files, _settings, context) {
         return yield* workspace(files, anchored(context.workspaceRoot));
     }),
