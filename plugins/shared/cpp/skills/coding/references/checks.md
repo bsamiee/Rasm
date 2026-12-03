@@ -4,13 +4,13 @@ Covers the warning, clang-tidy check, query check, hardening trap, or review enf
 
 ## [01]-[WARNINGS]
 
-Compiler warnings read every build, and a build names each one `-Wall -Wextra` leaves out:
+Builds compile under `-Weverything` and turn off each group flagging correct code, and these warnings enforce a rule:
 
 | [INDEX] | [RULE]                                                           | [FLAG]                                                    |
 | :-----: | :--------------------------------------------------------------- | :-------------------------------------------------------- |
 |  [01]   | Narrowing conversion, `float` promoted                           | `-Wconversion`, `-Wdouble-promotion`                      |
 |  [02]   | Pointer arithmetic, raw array subscript, libc buffer call        | `-Wunsafe-buffer-usage`                                   |
-|  [03]   | Borrow outliving its owner, container changed while a view lives | `-Wlifetime-safety`, LLVM's clang alone                   |
+|  [03]   | Borrow outliving its owner, container changed while a view lives | `-Wlifetime-safety`, C++ units of LLVM's clang            |
 |  [04]   | Reference or view bound to a temporary                           | `-Wdangling`, `-Wdangling-capture`, `-Wdangling-gsl`      |
 |  [05]   | Guarded field read or written without its mutex                  | `-Wthread-safety`                                         |
 |  [06]   | Allocation, lock, or Objective-C message on a real-time path     | `-Wfunction-effects`                                      |
@@ -29,9 +29,12 @@ Compiler warnings read every build, and a build names each one `-Wall -Wextra` l
 |  [19]   | Completion handler skipped or called twice                       | `-Wcompletion-handler`                                    |
 |  [20]   | Functional cast changing bits, C-style cast                      | `-Wold-style-cast`, `-Wcast-qual`, `-Wcast-align`         |
 
-- `-Wlifetime-safety` is flow-sensitive and reports nothing under Apple clang, and clang-tidy of LLVM's release reports it for units Apple clang builds
+- `-Wlifetime-safety` is flow-sensitive, reads no Objective-C or Objective-C++ unit, and reports nothing under Apple clang
+- LLVM's clang-tidy reports `-Wlifetime-safety` for C++ units Apple clang builds
 - `-Wlifetime-safety-lifetimebound-violation` reports attributes it cannot verify, so that subgroup stays off
-- `-Wmissing-designated-field-initializers` sits in LLVM's `-Wextra` alone, and `-Wmissing-field-initializers` reads positional initializers
+- `ExtraArgs` in `.clang-tidy` turns off a group the building compiler does not know, and clangd reads its `-W` flags
+- `-Wmissing-designated-field-initializers` reads designated initializers, and `-Wmissing-field-initializers` positional ones
+- `-Wconversion` passes compound assignments over integers, which `bugprone-narrowing-conversions` reports
 - `-Wshadow-all` reports `[tile = std::move(tile)]` shadowing the local it moves, so init-captures take a name of their own
 - Compiler warnings report under clang-tidy as `clang-diagnostic-<flag>`
 - Suppressions (`NOLINT`, `#pragma clang diagnostic`) stay out, as a finding is fixed at its cause
@@ -41,21 +44,25 @@ Compiler warnings read every build, and a build names each one `-Wall -Wextra` l
 
 Checks with an option enforce their rule once the option states it, and report nothing or a smaller set without one:
 
-| [INDEX] | [RULE]                             | [CHECK]                                               | [OPTION]                                 |
-| :-----: | :--------------------------------- | :---------------------------------------------------- | :--------------------------------------- |
-|  [01]   | Discarded outcome                  | `bugprone-unused-return-value`                        | `CheckedReturnTypes`, `CheckedFunctions` |
-|  [02]   | `memcpy`, `memset`, `strlen`       | `bugprone-unsafe-functions`                           | `CustomFunctions`                        |
-|  [03]   | Stream, `assert`, `<regex>` header | `portability-restrict-system-includes`                | `Includes`                               |
-|  [04]   | Identifier case                    | `readability-identifier-naming`                       | `<Kind>Case`                             |
-|  [05]   | Braced block nested too deep       | `readability-function-size`                           | `NestingThreshold`                       |
-|  [06]   | Exception leaving `noexcept`       | `bugprone-exception-escape`                           | `IgnoredExceptions`                      |
-|  [07]   | Coroutine lambda with captures     | `cppcoreguidelines-avoid-capturing-lambda-coroutines` | `AllowExplicitObjectParameters`          |
+| [INDEX] | [RULE]                               | [CHECK]                                               | [OPTION]                        |
+| :-----: | :----------------------------------- | :---------------------------------------------------- | :------------------------------ |
+|  [01]   | Discarded outcome type               | `bugprone-unused-return-value`                        | `CheckedReturnTypes`            |
+|  [02]   | Discarded C result                   | `cert-err33-c`                                        | `AllowCastToVoid`               |
+|  [03]   | `memcpy`, `memset`, `strlen`         | `bugprone-unsafe-functions`                           | `CustomFunctions`               |
+|  [04]   | Stream, `assert`, `<regex>` header   | `portability-restrict-system-includes`                | `Includes`                      |
+|  [05]   | Identifier case                      | `readability-identifier-naming`                       | `<Kind>Case`                    |
+|  [06]   | Braced block nested too deep         | `readability-function-size`                           | `NestingThreshold`              |
+|  [07]   | Exception leaving `noexcept`         | `bugprone-exception-escape`                           | `IgnoredExceptions`             |
+|  [08]   | Coroutine lambda with captures       | `cppcoreguidelines-avoid-capturing-lambda-coroutines` | `AllowExplicitObjectParameters` |
+|  [09]   | Read of a moved-from object          | `clang-analyzer-cplusplus.Move`                       | `WarnOn`                        |
+|  [10]   | Loop counter narrower than its bound | `bugprone-too-small-loop-variable`                    | `MagnitudeBitsUpperLimit`       |
+|  [11]   | Fields ordered into padding          | `clang-analyzer-optin.performance.Padding`            | `AllowedPad`                    |
 
 Checks below report under an empty configuration:
 
 | [INDEX] | [RULE]                                         | [CHECK]                                                  |
 | :-----: | :--------------------------------------------- | :------------------------------------------------------- |
-|  [01]   | Discarded C result                             | `cert-err33-c`                                           |
+|  [01]   | Narrowing compound assignment                  | `bugprone-narrowing-conversions`                         |
 |  [02]   | Special member declared without the other four | `cppcoreguidelines-special-member-functions`             |
 |  [03]   | Reference or `const` field of a copyable class | `cppcoreguidelines-avoid-const-or-ref-data-members`      |
 |  [04]   | Variable, parameter, or binding name too short | `readability-identifier-length`                          |
@@ -81,8 +88,12 @@ Checks below report under an empty configuration:
 |  [24]   | Public field beside a private one              | `misc-non-private-member-variables-in-classes`           |
 
 - `CheckedReturnTypes` holds `std::expected`, `std::error_code`, `std::error_condition`, and `std::errc` by default, and a set value replaces that list
-- `std::optional`, `std::unique_ptr`, and a project's outcome types report once `CheckedReturnTypes` names them, its functions once `CheckedFunctions` does
-- `AllowCastToVoid` is off by default, so a `(void)` discard is a finding too
+- `std::optional`, `std::unique_ptr`, and a project's outcome types report once `CheckedReturnTypes` names them
+- `AllowCastToVoid` is off by default in `bugprone-unused-return-value` and on in `cert-err33-c`, and off reports a `(void)` discard
+- `clang-analyzer-cplusplus.Move` reads standard classes and locals by default, and `WarnOn: All` reads every object
+- `MagnitudeBitsUpperLimit` passes counters over 16 bits by default, and `AllowedPad` passes 24 bytes of padding
+- `readability-operators-representation` reports nothing until `BinaryOperators` or `OverloadedOperators` lists tokens
+- `bugprone-suspicious-include` reports an included `.m` or `.mm` file once `ImplementationFileExtensions` lists it
 - `bugprone-unsafe-functions` reports byte functions by default under C11 Annex K alone, which no libc++ platform declares
 - `portability-restrict-system-includes` allows every header by default, and `Includes` takes globs (`*,-sstream,-assert.h`)
 - Classes declaring a destructor or any copy or move member declare all five, an `= delete` counting as declared
@@ -109,19 +120,19 @@ Rules no published check reads take a clang-tidy query check under `CustomChecks
 |  [03]   | `std::holds_alternative`, `index()`, `is_same_v` branch     | `type-test`          |
 |  [04]   | `dynamic_cast`, `typeid`                                    | `rtti`               |
 |  [05]   | `const_cast`                                                | `const-cast`         |
-|  [06]   | Copy constructor default-constructing a copyable base       | `base-copy`          |
-|  [07]   | Unscoped `enum` outside `extern "C"`                        | `unscoped-enum`      |
-|  [08]   | Union member access outside `extern "C"`                    | `union-access`       |
-|  [09]   | `std::index_sequence`                                       | `index-sequence`     |
-|  [10]   | Return type before a function's name                        | `leading-return`     |
-|  [11]   | Raw pointer parameter or return                             | `nullable-pointer`   |
-|  [12]   | `std::pair` or `std::tuple` in a signature                  | `pair-signature`     |
-|  [13]   | `-1` or `npos` returned for absence                         | `sentinel-return`    |
+|  [06]   | Unscoped `enum` outside a C declaration                     | `unscoped-enum`      |
+|  [07]   | Union member access outside a C declaration                 | `union-access`       |
+|  [08]   | `std::index_sequence`                                       | `index-sequence`     |
+|  [09]   | Return type before a function's name                        | `leading-return`     |
+|  [10]   | Raw pointer parameter or return                             | `nullable-pointer`   |
+|  [11]   | `std::pair` or `std::tuple` in a signature                  | `pair-signature`     |
+|  [12]   | `-1` or `npos` returned for absence                         | `sentinel-return`    |
+|  [13]   | Discarded project function result, `std::ignore` assignment | `discarded-result`   |
 |  [14]   | `throw`                                                     | `throw-expression`   |
 |  [15]   | `at`, `value`, `std::stoi`                                  | `throwing-member`    |
-|  [16]   | Static local that changes                                   | `static-local-state` |
+|  [16]   | Static local variable, `const` in C aside                   | `static-local-state` |
 |  [17]   | `mutable` lambda                                            | `lambda-state`       |
-|  [18]   | Loop accumulating a scalar into an outer variable           | `loop-accumulator`   |
+|  [18]   | Loop accumulating into an outer variable                    | `loop-accumulator`   |
 |  [19]   | Clock, environment, locale, or random read outside an entry | `ambient-input`      |
 |  [20]   | `std::thread`, `detach`, `std::async`, sleep                | `stop-aware-thread`  |
 |  [21]   | Symbol or class bound by name string                        | `runtime-binding`    |
@@ -131,6 +142,7 @@ Rules no published check reads take a clang-tidy query check under `CustomChecks
 |  [25]   | `print`, `println`, `fputs`, or a stream in library code    | `library-output`     |
 
 - Names state the rule, and a project's configuration file holds each query with its exemptions
+- Query checks run in every language, C included, and clangd runs none
 - Query checks read what their rule forbids and skip what it permits, each exemption (a C declaration, an override) a matcher of its own
 - Checks reading signatures skip overrides, whose base states the signature, and read a template's pattern alone
 
@@ -152,7 +164,7 @@ Forms the matchers cannot tell from permitted ones stay with review:
 - `if constexpr (std::same_as<T, U>)`, as no registered matcher names a concept specialization
 - `[[likely]]` on `return f(x)`, an attributed statement like the one `[[clang::musttail]]` marks
 - Clock, environment, or random reads in an override of a template whose base parameter a project class fills
-- `std::ignore = f()`, which `bugprone-unused-return-value` reads as a use of its result
+- `std::ignore = f()` over a system header function, which `bugprone-unused-return-value` reads as a use of its result
 - `const_cast` in a system header function's argument over an object the project itself holds `const`
 
 ## [05]-[HARDENING]
@@ -185,6 +197,10 @@ CustomChecks:
 - `equalsBoundNode` reads nodes earlier arguments bound, so an argument binding a node precedes one comparing against it
 - `hasAttr` reads declaration attributes alone, and an attributed statement reaches a query as a statement no registered matcher names
 - Qualified types hide their unqualified location from `typeLoc`, so a type test reads a `const char` whole
-- C++ turns `nothrow` into a non-throwing exception specification and keeps no attribute, so `isNoThrow()` reads it
+- C++ turns `nothrow` into a non-throwing exception specification `isNoThrow()` reads, and C keeps the attribute `hasAttr("attr::NoThrow")` reads
+- C units hold no `linkageSpecDecl`, and C++ units alone hold a `typedef` of a class, as clang declares `__NSConstantString` in each
+- Matchers run in the order written, so a test of an ancestor or a whole unit sits last
+- Headers compiled as their own unit are main files to `isExpansionInMainFile()`, so `isExpansionInFileMatching` reads an extension
+- Findings inside a system header's macro (C17 `bool`) drop while `SystemHeaders` is off
 - Probes hold a positive and a negative unit per check in scratch, each run as `clang-tidy --experimental-custom-checks --config-file=<config> <unit> -- -std=c++2c`
 - `#pragma clang system_header` makes a probe header stand for an SDK header

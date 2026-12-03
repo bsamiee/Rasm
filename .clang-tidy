@@ -4,14 +4,17 @@
 
 Checks:
     - bugprone-*
+    - cert-err33-c
     - clang-analyzer-*
     - concurrency-*
     - cppcoreguidelines-*
     - custom-*
     - darwin-*
     - google-build-using-namespace
+    - google-default-arguments
     - google-global-names-in-headers
     - google-objc-avoid-throwing-exception
+    - google-runtime-operator
     - misc-*
     - modernize-*
     - objc-*
@@ -25,6 +28,7 @@ Checks:
     - -cppcoreguidelines-explicit-constructor
     - -cppcoreguidelines-explicit-virtual-functions
     - -cppcoreguidelines-macro-to-enum
+    - -cppcoreguidelines-narrowing-conversions
     - -cppcoreguidelines-noexcept-destructor
     - -cppcoreguidelines-noexcept-move-operations
     - -cppcoreguidelines-noexcept-swap
@@ -46,35 +50,33 @@ Checks:
     - -readability-redundant-member-init
     # An asm label binds a declaration to the link name a host library exports, and emits no assembly
     - -portability-no-assembler
-    # libc++ hardening checks container subscript bounds
+    # libc++ hardening checks container subscript bounds, `std::array` included
     - -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
-    # `-Wunsafe-buffer-usage` reports pointer arithmetic and array subscripts
     - -cppcoreguidelines-pro-bounds-constant-array-index
+    # `-Wunsafe-buffer-usage` reports pointer arithmetic
     - -cppcoreguidelines-pro-bounds-pointer-arithmetic
-    # `-Wconversion` reports narrowing conversions
-    - -bugprone-narrowing-conversions
-    - -cppcoreguidelines-narrowing-conversions
-    # `bugprone-unused-return-value` reports each discarded `rasm` result
+    # `custom-discarded-result` reports each discarded result
     - -modernize-use-nodiscard
     # Recursion holds a depth bound
     - -misc-no-recursion
     # Expressions choose values through nested conditional operators
     - -readability-avoid-nested-conditional-operator
-    # `custom-unscoped-enum` exempts C enumerations inside `extern "C"`
+    # `custom-unscoped-enum` exempts C enumerations
     - -cppcoreguidelines-use-enum-class
-    # `custom-union-access` exempts C unions inside `extern "C"` and unions system headers declare
+    # `custom-union-access` exempts C unions and unions system headers declare, and reads a union named through a `typedef`
     - -cppcoreguidelines-pro-type-union-access
-    # Overload sets for a variant's `visit` member inherit each lambda of a pack
+    # Overload sets for a variant's `visit` member inherit each lambda of a pack, and a host callback implements a project interface beside its SDK base
     - -misc-multiple-inheritance
-    # `custom-leading-return` exempts C declarations inside `extern "C"`
+    # `custom-leading-return` exempts C declarations
     - -modernize-use-trailing-return-type
     # `custom-const-cast` exempts a cast passed straight to a function or member a system header declares
     - -cppcoreguidelines-pro-type-const-cast
-    # `custom-base-copy` exempts a base whose implicit copy constructor the standard deprecates
-    - -bugprone-copy-constructor-init
     # Unused parameters stay unnamed, as neither `[[maybe_unused]]` nor a comment names them
     - -readability-named-parameter
 WarningsAsErrors: '*'
+# Clang verifies no borrow through `std::expected` or a range adaptor, and a compile command of an older compiler cannot turn the group off
+ExtraArgs: [-Wno-lifetime-safety-lifetimebound-violation]
+ImplementationFileExtensions: [c, cc, cpp, cxx, m, mm]
 
 # --- [CHECK_OPTIONS]
 
@@ -83,40 +85,24 @@ CheckOptions:
     bugprone-exception-escape.IgnoredExceptions: 'bad_array_new_length,length_error,bad_optional_access,bad_variant_access'
     # Clang names each binding a `template for` over a tuple declares `__u<N>`
     bugprone-reserved-identifier.AllowedIdentifiers: '^__u[0-9]+$'
+    bugprone-sizeof-expression.WarnOnSizeOfPointer: true
+    bugprone-too-small-loop-variable.MagnitudeBitsUpperLimit: 32
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
     bugprone-unsafe-functions.CustomFunctions: '^::memcpy$,,>copies object bytes, copy through std::ranges::copy or std::bit_cast;^::memset$,,>writes object bytes, value-initialize or fill through std::ranges::fill;^::strlen$,,>scans for a terminator, measure through std::string_view'
-    # A set value replaces the built-in list, so each value repeats it and `cert-err33-c`'s list beside `rasm` functions and outcome types
-    bugprone-unused-return-value.CheckedFunctions: >-
-        ^::std::async$;^::std::launder$;^::std::remove$;^::std::remove_if$;^::std::unique$;^::std::unique_ptr::release$;^::std::basic_string::empty$;
-        ^::std::vector::empty$;^::std::back_inserter$;^::std::distance$;^::std::find$;^::std::find_if$;^::std::inserter$;^::std::lower_bound$;
-        ^::std::make_pair$;^::std::map::count$;^::std::map::find$;^::std::map::lower_bound$;^::std::multimap::equal_range$;^::std::multimap::upper_bound$;
-        ^::std::set::count$;^::std::set::find$;^::std::setfill$;^::std::setprecision$;^::std::setw$;^::std::upper_bound$;^::std::vector::at$;
-        ^::bsearch$;^::ferror$;^::feof$;^::isalnum$;^::isalpha$;^::isblank$;^::iscntrl$;^::isdigit$;^::isgraph$;^::islower$;^::isprint$;^::ispunct$;
-        ^::isspace$;^::isupper$;^::iswalnum$;^::iswprint$;^::iswspace$;^::isxdigit$;^::memchr$;^::memcmp$;^::strcmp$;^::strcoll$;^::strncmp$;
-        ^::strpbrk$;^::strrchr$;^::strspn$;^::strstr$;^::wcscmp$;
-        ^::access$;^::bind$;^::connect$;^::difftime$;^::dlsym$;^::fnmatch$;^::getaddrinfo$;^::getopt$;^::htonl$;^::htons$;^::iconv_open$;
-        ^::inet_addr$;^::isascii$;^::isatty$;^::mmap$;^::newlocale$;^::openat$;^::pathconf$;^::pthread_equal$;^::pthread_getspecific$;
-        ^::pthread_mutex_trylock$;^::readdir$;^::readlink$;^::recvmsg$;^::regexec$;^::scandir$;^::semget$;^::setjmp$;^::shm_open$;^::shmget$;
-        ^::sigismember$;^::strcasecmp$;^::strsignal$;^::ttyname$;
-        ^::aligned_alloc$;^::asctime_s$;^::at_quick_exit$;^::atexit$;^::bsearch_s$;^::btowc$;^::c16rtomb$;^::c32rtomb$;^::calloc$;^::clock$;^::cnd_broadcast$;
-        ^::cnd_init$;^::cnd_signal$;^::cnd_timedwait$;^::cnd_wait$;^::ctime_s$;^::fclose$;^::fflush$;^::fgetc$;^::fgetpos$;^::fgets$;^::fgetwc$;^::fopen$;
-        ^::fopen_s$;^::fprintf$;^::fprintf_s$;^::fputc$;^::fputs$;^::fputwc$;^::fputws$;^::fread$;^::freopen$;^::freopen_s$;^::fscanf$;^::fscanf_s$;^::fseek$;
-        ^::fsetpos$;^::ftell$;^::fwprintf$;^::fwprintf_s$;^::fwrite$;^::fwscanf$;^::fwscanf_s$;^::getc$;^::getchar$;^::getenv$;^::getenv_s$;^::gets_s$;
-        ^::getwc$;^::getwchar$;^::gmtime$;^::gmtime_s$;^::localtime$;^::localtime_s$;^::malloc$;^::mbrtoc16$;^::mbrtoc32$;^::mbsrtowcs$;^::mbsrtowcs_s$;
-        ^::mbstowcs$;^::mbstowcs_s$;^::mktime$;^::mtx_init$;^::mtx_lock$;^::mtx_timedlock$;^::mtx_trylock$;^::mtx_unlock$;^::printf_s$;^::putc$;^::putwc$;
-        ^::raise$;^::realloc$;^::remove$;^::rename$;^::scanf$;^::scanf_s$;^::setlocale$;^::setvbuf$;^::signal$;^::snprintf$;^::snprintf_s$;^::sprintf$;
-        ^::sprintf_s$;^::sscanf$;^::sscanf_s$;^::strchr$;^::strerror_s$;^::strftime$;^::strtod$;^::strtof$;^::strtoimax$;^::strtok$;^::strtok_s$;^::strtol$;
-        ^::strtold$;^::strtoll$;^::strtoul$;^::strtoull$;^::strtoumax$;^::strxfrm$;^::swprintf$;^::swprintf_s$;^::swscanf$;^::swscanf_s$;^::thrd_create$;
-        ^::thrd_detach$;^::thrd_join$;^::thrd_sleep$;^::time$;^::timespec_get$;^::tmpfile$;^::tmpfile_s$;^::tmpnam$;^::tmpnam_s$;^::tss_create$;^::tss_get$;
-        ^::tss_set$;^::ungetc$;^::ungetwc$;^::vfprintf$;^::vfprintf_s$;^::vfscanf$;^::vfscanf_s$;^::vfwprintf$;^::vfwprintf_s$;^::vfwscanf$;^::vfwscanf_s$;
-        ^::vprintf_s$;^::vscanf$;^::vscanf_s$;^::vsnprintf$;^::vsnprintf_s$;^::vsprintf$;^::vsprintf_s$;^::vsscanf$;^::vsscanf_s$;^::vswprintf$;
-        ^::vswprintf_s$;^::vswscanf$;^::vswscanf_s$;^::vwprintf_s$;^::vwscanf$;^::vwscanf_s$;^::wcrtomb$;^::wcschr$;^::wcsftime$;^::wcspbrk$;^::wcsrchr$;
-        ^::wcsrtombs$;^::wcsrtombs_s$;^::wcsstr$;^::wcstod$;^::wcstof$;^::wcstoimax$;^::wcstok$;^::wcstok_s$;^::wcstol$;^::wcstold$;^::wcstoll$;^::wcstombs$;
-        ^::wcstombs_s$;^::wcstoul$;^::wcstoull$;^::wcstoumax$;^::wcsxfrm$;^::wctob$;^::wctrans$;^::wctype$;^::wmemchr$;^::wprintf_s$;^::wscanf$;^::wscanf_s$;
-    cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
+    # A set value replaces the list, so it repeats the built-in types beside `std::optional` and `std::unique_ptr`
+    bugprone-unused-return-value.CheckedReturnTypes: '^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::std::optional$;^::std::unique_ptr$'
+    cert-err33-c.AllowCastToVoid: false
+    clang-analyzer-core.CallAndMessage:ArgPointeeInitializedness: true
+    clang-analyzer-cplusplus.Move:WarnOn: All
     clang-analyzer-optin.cplusplus.UninitializedObject:Pedantic: true
-    clang-analyzer-optin.performance.Padding:AllowedPad: 8
+    clang-analyzer-optin.performance.Padding:AllowedPad: 0
+    clang-analyzer-osx.NumberObjectConversion:Pedantic: true
+    cppcoreguidelines-avoid-capturing-lambda-coroutines.AllowExplicitObjectParameters: true
+    cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
+    misc-const-correctness.WarnPointersAsValues: true
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
+    modernize-use-auto.MinTypeNameLength: 0
+    performance-inefficient-string-concatenation.StrictMode: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
     # Macro bodies hold their author's conditionals, which the expanding function never wrote
     readability-function-cognitive-complexity.IgnoreMacros: true
@@ -130,6 +116,7 @@ CheckOptions:
     readability-identifier-naming.EnumConstantCase: CamelCase
     readability-identifier-naming.ConceptCase: CamelCase
     readability-identifier-naming.TypeAliasCase: CamelCase
+    readability-identifier-naming.TypedefCase: CamelCase
     readability-identifier-naming.TemplateParameterCase: CamelCase
     readability-identifier-naming.NamespaceCase: lower_case
     readability-identifier-naming.FunctionCase: lower_case
@@ -143,6 +130,10 @@ CheckOptions:
     readability-identifier-naming.ObjcIvarCase: camelBack
     readability-identifier-naming.ObjcIvarPrefix: _
     readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+    readability-inconsistent-declaration-parameter-name.Strict: true
+    # The check reports nothing without a token list
+    readability-operators-representation.BinaryOperators: '&&;&=;&;|;~;!;!=;||;|=;^;^='
+    readability-operators-representation.OverloadedOperators: '&&;&=;&;|;~;!;!=;||;|=;^;^='
     # Iterator aliases name a pointer under libc++ and a class under Microsoft's STL
     readability-qualified-auto.IgnoreAliasing: false
 
@@ -192,26 +183,16 @@ CustomChecks:
       Diagnostic:
           - BindName: cast
             Message: '`const_cast` outside an argument or receiver of a system header function, take the object through a mutable reference from its owner'
-    # Implicit copy constructors copy an owning pointer as a value, so a copy default-constructs such a base of a system header
-    - Name: base-copy
-      Query: |-
-          let stated hasMethod(cxxConstructorDecl(isCopyConstructor(), unless(isImplicit())))
-          let deprecated hasMethod(cxxMethodDecl(anyOf(cxxDestructorDecl(), isCopyAssignmentOperator()), unless(isImplicit())))
-          let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
-          let copyable cxxRecordDecl(anyOf(has(fieldDecl()), isDerivedFrom(cxxRecordDecl(has(fieldDecl())))), unless(hasMethod(cxxConstructorDecl(isCopyConstructor(), anyOf(isPrivate(), isDeleted())))), anyOf(stated, unless(deprecated), unless(foreign)))
-          match cxxConstructorDecl(isCopyConstructor(), unless(isInstantiated()), hasAnyConstructorInitializer(cxxCtorInitializer(isBaseInitializer(), withInitializer(cxxConstructExpr(hasDeclaration(cxxConstructorDecl(isDefaultConstructor(), ofClass(copyable)))))))).bind("constructor")
-      Diagnostic:
-          - BindName: constructor
-            Message: 'Copy constructor default-constructing a copyable base, initialize the base from the source'
     - Name: unscoped-enum
       Query: |-
-          match enumDecl(unless(isScoped()), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader())).bind("enum")
+          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          match enumDecl(unless(isScoped()), unless(isExpansionInSystemHeader()), unless(c)).bind("enum")
       Diagnostic:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
     - Name: union-access
       Query: |-
-          let union qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(recordDecl(isUnion(), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader()))))))
+          let union qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(cxxRecordDecl(isUnion(), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader()))))))
           match memberExpr(hasObjectExpression(hasType(qualType(anyOf(union, pointsTo(union)))))).bind("access")
       Diagnostic:
           - BindName: access
@@ -224,7 +205,8 @@ CustomChecks:
             Message: 'Pack expanded through an index sequence, index the pack, bind a structured binding pack, or expand with `template for`'
     - Name: leading-return
       Query: |-
-          match functionDecl(unless(isExternC()), unless(hasTrailingReturn()), unless(returns(voidType())), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isImplicit()), unless(isTemplateInstantiation()), unless(isExpansionInSystemHeader())).bind("function")
+          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          match functionDecl(unless(isExternC()), unless(hasTrailingReturn()), unless(returns(voidType())), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isImplicit()), unless(isTemplateInstantiation()), unless(isExpansionInSystemHeader()), unless(c)).bind("function")
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
@@ -232,7 +214,8 @@ CustomChecks:
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
-          let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())))
+          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          let signature functionDecl(unless(isExternC()), unless(isExpansionInSystemHeader()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())), unless(c))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
           let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(asString("std::size_t"))), view)))
           let borrow namedDecl(hasAnyName("::std::optional", "::std::expected"))
@@ -265,10 +248,25 @@ CustomChecks:
             Message: '`std::pair` or `std::tuple` in a field, declare an aggregate naming each field'
     - Name: sentinel-return
       Query: |-
-          match returnStmt(hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral(equals(1))))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound")))))))).bind("return")
+          let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
+          match returnStmt(hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral(equals(1))))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound"))))))), unless(c)).bind("return")
       Diagnostic:
           - BindName: return
             Message: 'Sentinel return standing for absence or failure, return `std::optional` or `std::expected`'
+    # Assignments return the operand they change, an increment the value it replaces, and `bugprone-unused-return-value` reports a discarded outcome type
+    - Name: discarded-result
+      Query: |-
+          let called callExpr(callee(functionDecl(unless(isImplicit()), unless(returns(hasCanonicalType(anyOf(qualType(voidType()), qualType(referenceType()))))), unless(hasAnyOverloadedOperatorName("=", "++", "--")), unless(isExpansionInSystemHeader())))).bind("call")
+          let outcome functionDecl(returns(hasCanonicalType(hasDeclaration(namedDecl(hasAnyName("::std::error_code", "::std::error_condition", "::std::errc", "::std::expected", "::std::optional", "::std::unique_ptr"))))))
+          let result callExpr(called, unless(callee(outcome)))
+          let discarded expr(ignoringImplicit(anyOf(result, explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(ignoringImplicit(result))))))
+          match compoundStmt(unless(hasParent(stmtExpr())), forEach(discarded))
+          match switchCase(forEach(discarded))
+          match forStmt(eachOf(hasLoopInit(discarded), hasIncrement(discarded)))
+          match cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(declRefExpr(to(varDecl(hasName("::std::ignore")))))), hasArgument(1, ignoringImplicit(called)))
+      Diagnostic:
+          - BindName: call
+            Message: 'Discarded result, read it or return `void`'
     - Name: throw-expression
       Query: |-
           match cxxThrowExpr().bind("throw")
@@ -289,7 +287,8 @@ CustomChecks:
             Message: 'Text conversion throwing on malformed input, parse through `std::from_chars`'
     - Name: static-local-state
       Query: |-
-          match varDecl(isStaticLocal(), unless(isConstexpr()), unless(isInstantiated())).bind("variable")
+          let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
+          match varDecl(isStaticLocal(), unless(isConstexpr()), unless(allOf(hasType(isConstQualified()), c)), unless(isInstantiated())).bind("variable")
       Diagnostic:
           - BindName: variable
             Message: 'Static local variable, declare it `constexpr` or pass its state as an argument'
@@ -303,6 +302,7 @@ CustomChecks:
     # A variable the loop condition reads controls the loop, one read outside the fold performs an effect per element, a reference parameter is storage its caller owns, and a class outside std has no `std::ranges::to` form
     - Name: loop-accumulator
       Query: |-
+          let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
           let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(parmVarDecl(hasType(referenceType()))), unless(hasType(hasCanonicalType(hasDeclaration(cxxRecordDecl(unless(isInStdNamespace())))))), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
           let accumulated declRefExpr(to(varDecl(equalsBoundNode("accumulator"))))
           let reread hasDescendant(accumulated)
@@ -311,7 +311,7 @@ CustomChecks:
           let fold expr(anyOf(binaryOperator(hasAnyOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="), hasLHS(ignoringParenImpCasts(accumulated))), unaryOperator(hasAnyOperatorName("++", "--"), hasUnaryOperand(ignoringParenImpCasts(accumulated))), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--"), hasArgument(0, ignoringParenImpCasts(accumulated))), binaryOperator(hasOperatorName("="), hasLHS(ignoringParenImpCasts(accumulated)), hasRHS(reread)), cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(accumulated)), hasArgument(1, reread)), cxxMemberCallExpr(callee(growth), on(ignoringParenImpCasts(accumulated)))))
           let read stmt(equalsBoundNode("loop"), hasDescendant(expr(accumulated, unless(hasAncestor(fold)))))
           let exits stmt(equalsBoundNode("loop"), hasDescendant(returnStmt(unless(hasAncestor(lambdaExpr(hasAncestor(stmt(equalsBoundNode("loop")))))))))
-          match expr(hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), forEachDescendant(accumulator), fold, unless(hasAncestor(stmt(control))), unless(hasAncestor(read)), unless(hasAncestor(exits))).bind("step")
+          match expr(hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), forEachDescendant(accumulator), fold, unless(hasAncestor(stmt(control))), unless(hasAncestor(read)), unless(hasAncestor(exits)), unless(c)).bind("step")
       Diagnostic:
           - BindName: step
             Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`'
@@ -326,12 +326,22 @@ CustomChecks:
       Diagnostic:
           - BindName: read
             Message: 'Ambient input read (clock, environment, locale, randomness), take the value as an argument the entry point reads'
+    # A unit declaring `main` or libFuzzer's entry is a program
+    - Name: library-output
+      Query: |-
+          let program hasAncestor(translationUnitDecl(anyOf(has(functionDecl(isMain())), has(linkageSpecDecl(has(functionDecl(hasName("LLVMFuzzerTestOneInput"))))))))
+          match callExpr(callee(functionDecl(hasAnyName("::std::print", "::std::println", "::puts", "::fputs", "::putchar", "::fputc", "::perror"))), unless(program)).bind("output")
+          match declRefExpr(to(varDecl(hasAnyName("::std::cout", "::std::cerr", "::std::clog", "::std::wcout", "::std::wcerr", "::std::wclog"))), unless(program)).bind("output")
+      Diagnostic:
+          - BindName: output
+            Message: 'Output written in library code, return the value or the failure for its caller to report'
     - Name: stop-aware-thread
       Query: |-
+          let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
           match typeLoc(loc(qualType(hasDeclaration(cxxRecordDecl(hasName("::std::thread")))))).bind("thread")
           match cxxMemberCallExpr(callee(cxxMethodDecl(hasName("detach"), ofClass(hasAnyName("::std::thread", "::std::jthread"))))).bind("detach")
-          match callExpr(callee(functionDecl(hasAnyName("::std::async", "::pthread_create", "::pthread_detach")))).bind("launch")
-          match callExpr(callee(functionDecl(hasAnyName("::std::this_thread::sleep_for", "::std::this_thread::sleep_until", "::sleep", "::usleep", "::nanosleep")))).bind("sleep")
+          match callExpr(callee(functionDecl(hasAnyName("::std::async", "::pthread_create", "::pthread_detach"))), unless(c)).bind("launch")
+          match callExpr(callee(functionDecl(hasAnyName("::std::this_thread::sleep_for", "::std::this_thread::sleep_until", "::sleep", "::usleep", "::nanosleep"))), unless(c)).bind("sleep")
       Diagnostic:
           - BindName: thread
             Message: '`std::thread`, start a `std::jthread` whose work reads its `std::stop_token`'
@@ -341,6 +351,15 @@ CustomChecks:
             Message: 'Thread no stop request reaches, start a `std::jthread`'
           - BindName: sleep
             Message: 'Sleep standing for a wait, wait on the state that ends it with a `std::stop_token`'
+    - Name: atomic-order
+      Query: |-
+          let atomic qualType(hasCanonicalType(hasDeclaration(namedDecl(hasAnyName("::std::atomic", "::std::atomic_ref", "::std::atomic_flag")))))
+          match callExpr(hasAnyArgument(cxxDefaultArgExpr(hasType(qualType(hasDeclaration(enumDecl(hasName("::std::memory_order"))))))), unless(isExpansionInSystemHeader())).bind("operation")
+          match cxxOperatorCallExpr(hasArgument(0, ignoringParenImpCasts(expr(hasType(atomic))))).bind("operation")
+          match cxxMemberCallExpr(callee(cxxConversionDecl()), on(ignoringParenImpCasts(expr(hasType(atomic))))).bind("operation")
+      Diagnostic:
+          - BindName: operation
+            Message: 'Atomic operation stating no order, name its `std::memory_order`'
     - Name: runtime-binding
       Query: |-
           match callExpr(callee(functionDecl(hasAnyName("::dlopen", "::dlmopen", "::dlsym", "::dlvsym", "::LoadLibraryA", "::LoadLibraryW", "::LoadLibraryExA", "::LoadLibraryExW", "::GetProcAddress", "::NSClassFromString", "::NSSelectorFromString", "::NSProtocolFromString", "::objc_getClass", "::objc_getMetaClass", "::objc_getProtocol", "::objc_getRequiredClass", "::objc_lookUpClass", "::sel_getUid", "::sel_registerName", "::CFBundleGetDataPointerForName", "::CFBundleGetDataPointersForNames", "::CFBundleGetFunctionPointerForName", "::CFBundleGetFunctionPointersForNames")))).bind("binding")
@@ -348,13 +367,15 @@ CustomChecks:
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
-    # Definitions of an interface header sit in units, so headers alone are read, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does
+    # Units define what an interface header declares, so a declaration counts in a file with a header extension, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does
     - Name: c-export
       Query: |-
+          let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
+          let header isExpansionInFileMatching("[.]h(h|pp|xx)?$")
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
-          match functionDecl(isExternC(), unless(isNoThrow()), unless(isExpansionInMainFile()), unless(isExpansionInSystemHeader())).bind("entry")
-          match typeLoc(loc(qualType(anyOf(qualType(booleanType()), qualType(builtinType(), anyOf(isAnyCharacter(), asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))))), unless(isExpansionInMainFile()), unless(isExpansionInSystemHeader()), hasAncestor(linkageSpecDecl())).bind("type")
-          match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInMainFile()), unless(isExpansionInSystemHeader()), hasAncestor(linkageSpecDecl())).bind("pointer")
+          match functionDecl(isExternC(), unless(isImplicit()), unless(isNoThrow()), unless(hasAttr("attr::NoThrow")), header, unless(isExpansionInSystemHeader())).bind("entry")
+          match typeLoc(loc(qualType(anyOf(qualType(booleanType()), qualType(builtinType(), anyOf(isAnyCharacter(), asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))))), unless(isExpansionInSystemHeader()), header, c).bind("type")
+          match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInSystemHeader()), header, c).bind("pointer")
       Diagnostic:
           - BindName: entry
             Message: 'C entry without `nothrow`, declare `__attribute__((nothrow))` and define it `noexcept`'
@@ -394,7 +415,7 @@ CustomChecks:
           - BindName: assumption
             Message: '`__builtin_assume`, check the invariant in a constructor'
           - BindName: result
-            Message: '`[[nodiscard]]` or `warn_unused_result`, delete it, as `bugprone-unused-return-value` reports each discarded result'
+            Message: '`[[nodiscard]]` or `warn_unused_result`, delete it, as `custom-discarded-result` reports each discarded result'
           - BindName: unused
             Message: '`maybe_unused` declaration, delete the declaration, leave the parameter unnamed, or bind `_`'
           - BindName: deprecated
