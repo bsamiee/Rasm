@@ -155,13 +155,12 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 },
             }),
         };
-        const released = packing.some(({ member }) => member.versioned);
         const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration, member }) => [...configuration.inputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree), ...member.inputs])]).filter((file) => !ancestorDirectories(file).includes(root));
         const project = {
             name,
             tags: building.length + linted.length > 0 ? ['technology:cmake'] : [],
             metadata: { technologies: ['cmake'] },
-            ...(released && { release: {} }),
+            ...(packing.some(({ member }) => member.versioned) && { release: {} }),
             namedInputs: { default: [...(getNamedInputs(resolve(workspace.workspaceRoot, root), workspace)['default'] ?? ['{projectRoot}/**/*']), ...files.map(workspacePath), ...HOST], lists: [posix.join('{projectRoot}', MANIFEST)] },
             targets,
         };
@@ -180,8 +179,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, '**/CMakePres
     });
     const trees = yield* Effect.filter(files, (file) => fs.exists(join(workspace.workspaceRoot, posix.dirname(file), MANIFEST)), { concurrency: 'unbounded' });
     const entries = yield* workspace.forEach(trees, (file) => workspace.memoize(file, evaluate(workspace.workspaceRoot, file), readReplies));
-    const edges = entries.flatMap(([, { readings }]) => readings).flatMap(Struct.get('edges'));
-    yield* workspace.link(() => Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target));
+    yield* workspace.link(() => Array.dedupeWith(entries.flatMap(([, { readings }]) => readings).flatMap(Struct.get('edges')), (left, right) => left.source === right.source && left.target === right.target));
     return entries.map(([file, entry]) => [file, { projects: inferProjects(entry, workspace) }]);
 });
 

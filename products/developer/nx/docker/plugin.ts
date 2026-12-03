@@ -70,7 +70,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
     const engines = [...Option.toArray(home).map((at) => [at, colima] as const), ...Option.toArray(cache).map((at) => [join(at, 'docker'), service] as const)];
     const engine = engines.map(([at, targets]) => [relativize(resolve(workspaceRoot, at)), targets] as const).find(([root]) => isContainedRelativePath(root));
     const sources = files.filter((file) => isProject(posix.dirname(file)));
-    const reading = Effect.forEach(
+    const listed = Effect.forEach(
         sources,
         Effect.fnUntraced(function* (file) {
             const { dependencies, devDependencies, nx } = readJsonFile<Partial<PackageJson>>(join(workspaceRoot, file));
@@ -79,8 +79,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             const required = names.flatMap((name) => Record.keys(UndefinedOr.liftThrowable(readModulePackageJson)(name, [join(workspaceRoot, posix.dirname(file))])?.packageJson.dependencies ?? {}));
             return { file, tagged: Array.intersection(clients, [...names, ...required]).length > 0, images };
         }),
-    );
-    const listed = Effect.map(reading, (read) => ({ read, sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources] }));
+    ).pipe(Effect.map((read) => ({ read, sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources] })));
     const { read } = yield* memoize('package.json', listed, () => Effect.succeed(sources));
     return [
         ...Array.fromNullishOr(engine).map(([root, targets]): CreateNodesResultArray[number] => ['package.json', { projects: { [root]: { name: 'docker', metadata: { technologies: ['docker'] }, targets } } }]),

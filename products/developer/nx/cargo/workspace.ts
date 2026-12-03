@@ -9,10 +9,6 @@ import { Toml } from 'effect/encoding';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type CargoWorkspace = Effect.Success<ReturnType<typeof readWorkspace>>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'Cargo.toml';
@@ -139,11 +135,11 @@ const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }
     const strategy = (name: string): string => profile[name]?.panic ?? UndefinedOr.map(profile[name]?.inherits, strategy) ?? 'unwind';
     const strategies = Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev'));
     const unstable = Array.dedupe(layers.flatMap(({ settings }) => Record.keys(settings.unstable ?? {})));
-    const unified = Option.exists(
-        findSetting<unknown>(environment.unified, (settings) => settings.unstable?.['feature-unification']),
-        ({ value }) => value === true || value === 'true',
+    const unification = findSetting<unknown>(environment.unified, (settings) => settings.unstable?.['feature-unification']).pipe(
+        Option.filter(({ value }) => value === true || value === 'true'),
+        Option.flatMap(() => findSetting(environment.unification, ({ resolver }) => resolver?.['feature-unification'])),
+        Option.match({ onNone: () => 'selected', onSome: Struct.get('value') }),
     );
-    const unification = Option.match(unified ? findSetting(environment.unification, ({ resolver }) => resolver?.['feature-unification']) : Option.none(), { onNone: () => 'selected', onSome: Struct.get('value') });
     const configs = nearest([...CONFIGS.settings, ...CONFIGS.toolchain]);
     const rustc = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS'] as const;
     const variables = [
@@ -166,7 +162,6 @@ const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }
                 packages: Record.fromIterableWith(reached, (other) => [other.name, other.root]),
                 packable: reached.every(({ publish }) => publish?.length !== 0),
                 linted: nearest(CONFIGS.clippy, clippy[0] ?? crate.root).slice(0, 1),
-                strategies,
             };
         }),
         libraries: (metadata?.dylint?.libraries ?? [])
@@ -190,6 +185,7 @@ const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }
         compiler: ['RUSTUP_TOOLCHAIN', ...rustc, ...variables.flatMap(([scopes, keys]) => Array.cartesianWith(scopes, keys, (scope, key) => `CARGO_${scope}_${key}`.toUpperCase().replaceAll(/[-.]/gu, '_')))],
         nextest: CONFIGS.nextest.map((file) => posix.join(root, file)).filter((file) => files.has(file)),
         profiles,
+        strategies,
         deny: Array.take(nearest(CONFIGS.deny), 1).flatMap((file) => [file, ...Array.take(nearest(CONFIGS.exceptions), 1)]),
         artifacts: [target_directory].filter(isContainedRelativePath),
     };
@@ -208,7 +204,7 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
             const sorted = manifests.toSorted((left, right) => left.split('/').length - right.split('/').length || left.localeCompare(right));
             return yield* Effect.reduce(
                 sorted,
-                () => ({ sources: [...manifests, ...configured], workspaces: Array.empty<CargoWorkspace>(), failures: Array.empty<[string, Error]>() }),
+                () => ({ sources: [...manifests, ...configured], workspaces: Array.empty<Effect.Success<ReturnType<typeof readWorkspace>>>(), failures: Array.empty<[string, Error]>() }),
                 (held, manifest) =>
                     held.workspaces.flatMap(Struct.get('members')).map(Struct.get('manifest_path')).includes(manifest)
                         ? Effect.succeed(held)
@@ -230,9 +226,9 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
         Effect.filter((file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) => /\bpanic\s*=\s*"/u.test(text)), { concurrency: 'unbounded' }),
     );
     const panicking = new Set(tested.map((file) => findProjectForPath(file, roots)));
-    return workspaces.map((held) => ({ ...held, members: held.members.map((crate) => ({ ...crate, strategies: panicking.has(crate.root) ? crate.strategies : [] })) }));
+    return workspaces.map((held) => ({ ...held, members: held.members.map((crate) => ({ ...crate, strategies: panicking.has(crate.root) ? held.strategies : [] })) }));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type CargoWorkspace, MANIFEST, Manifest, readWorkspaces };
+export { MANIFEST, Manifest, readWorkspaces };

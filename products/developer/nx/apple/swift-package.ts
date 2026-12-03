@@ -62,10 +62,7 @@ const describe = (file: string, { described, dumped, ...bins }: typeof SwiftPack
     return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, products: described.products, published, targets, requirements, locals, inputs };
 };
 
-const findProductTargets = ({ products, targets }: ReturnType<typeof describe>, names: readonly string[]) => {
-    const listed = products.filter(({ name }) => names.includes(name));
-    return targets.filter(({ name }) => listed.some((product) => product.targets.includes(name)));
-};
+const findProductTargets = ({ products, targets }: ReturnType<typeof describe>, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
 
 const relate = (workspaceRoot: string, packages: readonly ReturnType<typeof describe>[]) => {
     const placed = new Map(packages.map((local) => [resolve(workspaceRoot, local.folder), local] as const));
@@ -160,8 +157,7 @@ const packageParts = ({ file, folder, name, root, title, built, products, publis
 };
 
 const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { outputPath }, forEach, memoize }: Workspace, manifests: readonly string[], developer: Option.Option<string>, containers: readonly Container[]) {
-    const driver = yield* Effect.promise(() => which('swift', { nothrow: true }));
-    const toolchain = Option.all([developer, Option.fromNullOr(driver)]);
+    const toolchain = Option.all([developer, Option.fromNullOr(yield* Effect.promise(() => which('swift', { nothrow: true })))]);
     const [fs, toolchains, bundled] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('TOOLCHAINS')), Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/{Info.plist,*.entitlements}']))]);
     yield* Effect.when(Effect.logWarning(`No project is inferred from ${manifests.join(', ')}: swift is absent on this host`), Effect.succeed(Option.isNone(toolchain) && manifests.length > 0));
     const installed = Option.match(toolchain, { onNone: () => [], onSome: ([path, swift]) => [join(path, '..', 'version.plist'), swift] });
@@ -169,15 +165,11 @@ const swiftPackages = Effect.fnUntraced(function* ({ workspaceRoot, options: { o
         const folder = dirname(file);
         const swift = (command: string, ...argv: readonly string[]) => spawn(['swift', command, '--package-path', folder, '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot });
         const bin = (...argv: readonly string[]) => Effect.map(swift('build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));
-        const spawns = Effect.all({ described: swift('package', 'describe', '--type', 'json'), dumped: swift('package', 'dump-package'), debug: bin(), release: bin('--configuration', 'release') }, { concurrency: 'unbounded', mode: 'result' });
-        const fresh = Effect.map(
-            Effect.flatMap(spawns, (results) => Effect.fromResult(Result.all(results))),
-            (printed) => ({ ...printed, sources: [file, join(folder, 'Package@swift-*.swift')], installed }),
+        const fresh = Effect.all({ described: swift('package', 'describe', '--type', 'json'), dumped: swift('package', 'dump-package'), debug: bin(), release: bin('--configuration', 'release') }, { concurrency: 'unbounded', mode: 'result' }).pipe(
+            Effect.flatMap((results) => Effect.fromResult(Result.all(results))),
+            Effect.map((printed) => ({ ...printed, sources: [file, join(folder, 'Package@swift-*.swift')], installed })),
         );
-        const printed = yield* Effect.flatMap(
-            memoize(file, fresh, () => Effect.succeed([...installed, ...Option.toArray(toolchains)])),
-            Schema.decodeEffect(SwiftPackage),
-        );
+        const printed = yield* memoize(file, fresh, () => Effect.succeed([...installed, ...Option.toArray(toolchains)])).pipe(Effect.flatMap(Schema.decodeEffect(SwiftPackage)));
         const published = fs.readFileString(join(workspaceRoot, folder, 'package.json')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')));
         const { files } = yield* Effect.flatMap(published, Schema.decodeEffect(PackageFiles));
         const builder = containers.findLast(({ packages: built }) => built.includes(resolve(workspaceRoot, folder)));

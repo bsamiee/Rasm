@@ -2,14 +2,18 @@ import { join, posix } from 'node:path';
 import { type CreateNodesResultArray, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { Array, Record, String, Struct } from 'effect';
+import { Array, type Effect, Record, String, Struct } from 'effect';
 import type { execute } from '#/executors/cargo/executor';
-import { type CargoWorkspace, MANIFEST, readWorkspaces } from '#/workspace';
+import { MANIFEST, readWorkspaces } from '#/workspace';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type CargoWorkspace = Effect.Success<ReturnType<typeof readWorkspaces>>[number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const COMPILER_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
-const SOURCES: NonNullable<TargetConfiguration['inputs']> = ['default', '^default'];
+const SOURCES = ['default', '^default'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,26 +69,19 @@ const workspaceTargets = ({ root: cwd, members, lock, configs, deny, sheared, co
     };
 };
 
-const crateProject = (workspace: CargoWorkspace, { name, root, version, publish, targets, versioned, registry, built, products, packages, packable, linted, strategies, ...crate }: CargoWorkspace['members'][number], roots: readonly string[], stated: TargetConfiguration['inputs']) => {
+const crateProject = (workspace: CargoWorkspace, { name, root, version, publish, targets, versioned, registry, built, products, packages, packable, linted, strategies, ...crate }: CargoWorkspace['members'][number], roots: ReadonlySet<string>, stated: TargetConfiguration['inputs']) => {
     const { implicitDependencies = [], tags = [], targets: declared = {} } = crate.metadata?.nx ?? {};
     const { root: cwd, profiles, lock, unification } = workspace;
-    const manifest = posix.join(cwd, MANIFEST);
     const folders = Array.dedupe(targets.map(({ src_path }) => posix.dirname(src_path)));
     const read = [...folders.map((at) => posix.join(at, '**/*')), ...Array.fromNullishOr(crate.readme).map((at) => posix.join(root, at))];
-    const linked = Array.intersection(
-        roots,
-        crate.dependencies.flatMap(({ path = [] }) => path),
-    );
     const selected = { cwd, packages: { [name]: root }, ...(unification === 'selected' && { process: name }) };
     const kinds = new Set(targets.flatMap(Struct.get('kind')));
     const features = [...(kinds.has('example') ? [...(built.some((kind) => kind !== 'bin') ? ['--lib'] : []), '--bins', '--tests', '--benches'] : ['--all-targets']), '--all-features'];
     const plain = workspace.nextest.length === 0;
     const tested = targets.some(Struct.get('test'));
-    const documented = targets.some(Struct.get('doctest'));
     const outputs = (profile: string) => workspace.artifacts.flatMap((artifacts) => products.map(({ folder, file }) => workspacePath(posix.join(artifacts, ...folder, profile, file))));
     const install = Array.prependAll(['install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS], workspace.toolchain);
     const checked = Array.make([...features, ...COMPILER_FLAGS], ...strategies.map((strategy) => [...features, '--profile', strategy, ...COMPILER_FLAGS]));
-    const linting = workspace.libraries.length > 0;
     const cleaned = ['dev', 'release', ...profiles];
     const packed = workspace.artifacts.filter(() => versioned && packable).map((artifacts) => workspacePath(posix.join(artifacts, 'package', `${name}-${version}.crate`)));
     const inferred: Record<string, TargetConfiguration> = {
@@ -112,10 +109,10 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
                     { executor: 'nextest', cache: true, inputs: [...SOURCES, ...workspace.nextest.map(workspacePath), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] },
                 ),
             }),
-        ...((documented || (plain && tested)) && {
+        ...((targets.some(Struct.get('doctest')) || (plain && tested)) && {
             'test--cargo': cargoTarget('test', plain ? `Tests ${name} with cargo test` : `Runs the documentation tests of ${name} with cargo test --doc`, { ...selected, commands: [{ args: ['test', ...(plain ? [] : ['--doc']), '--locked'] }] }, { cache: true }),
         }),
-        ...(linting && {
+        ...(workspace.libraries.length > 0 && {
             'check--dylint': cargoTarget(
                 'dylint',
                 `Reports the Dylint findings of ${name} with cargo dylint`,
@@ -166,8 +163,8 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
         namedInputs: {
             default: [...(stated ?? (folders.includes(root) ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...read.map(workspacePath)])), ...workspace.inputs.map(workspacePath), { runtime: 'rustc -vV' }, ...workspace.compiler.map((env) => ({ env }))],
         },
-        implicitDependencies: [...implicitDependencies, ...linked.map((at) => `directory:${escapeGlob(at)}`)],
-        ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, lock, ...registry } } } }),
+        implicitDependencies: [...implicitDependencies, ...Array.dedupe(crate.dependencies.flatMap(({ path = [] }) => path).filter((at) => roots.has(at))).map((at) => `directory:${escapeGlob(at)}`)],
+        ...(versioned && { release: { version: { versionActionsOptions: { workspace: posix.join(cwd, MANIFEST), lock, ...registry } } } }),
         tags: ['technology:rust', ...tags],
         targets: Record.union(inferred, declared, (row, own) => mergeTargetConfigurations(own, row)),
     };
@@ -177,7 +174,7 @@ const crateProject = (workspace: CargoWorkspace, { name, root, version, publish,
 
 const { createNodes } = infer(import.meta.url, `**/${MANIFEST}`, function* (manifests, workspace) {
     const workspaces = yield* readWorkspaces(manifests, workspace);
-    const roots = workspaces.flatMap(({ members }) => members.map(Struct.get('root')));
+    const roots = new Set(workspaces.flatMap(({ members }) => members.map(Struct.get('root'))));
     return workspaces.map((cargo): CreateNodesResultArray[number] => {
         const crates = Record.fromIterableWith(cargo.members, (crate) => [crate.root, crateProject(cargo, crate, roots, getNamedInputs(join(workspace.workspaceRoot, crate.root), workspace)['default'])]);
         return [posix.join(cargo.root, MANIFEST), { projects: { ...(workspace.isProject(cargo.root) && { [cargo.root]: { metadata: { technologies: ['rust'] }, targets: workspaceTargets(cargo) } }), ...crates } }];

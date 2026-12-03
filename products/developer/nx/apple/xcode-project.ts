@@ -78,11 +78,10 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, m
         const xcodebuild = Effect.flatMap(Effect.fromOption(developer), (path) => fs.access(join(path, 'usr', 'bin', 'xcodebuild')));
         yield* Effect.mapError(xcodebuild, () => new Cause.NoSuchElementError('xcodebuild is absent on this host'));
         const binary = yield* analyzer;
-        const stamp = relativize(`${binary}.hash`);
         const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(binary)));
         const readStamp = fs.readFileString(`${binary}.hash`).pipe(
             Effect.flatMap(Schema.decodeEffect(Stamp)),
-            Effect.orElseSucceed(() => ({ sources: [], files: { [stamp]: '' } })),
+            Effect.orElseSucceed(() => ({ sources: [], files: { [relativize(`${binary}.hash`)]: '' } })),
         );
         const { sources, files: hashes } = isProject(relativize(dirname(manifest))) ? yield* readStamp : { sources: [], files: {} };
         const found = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, [...sources]));

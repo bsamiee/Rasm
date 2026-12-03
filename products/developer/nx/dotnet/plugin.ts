@@ -16,12 +16,10 @@ import which from 'which';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECTS = ['.csproj', '.fsproj', '.vbproj'];
-const SETTINGS = '**/{*.props,*.targets,global.json,Directory.Build.rsp,nuget.config,NuGet.config,NuGet.Config}';
 const PLATFORMS: Readonly<Record<string, NodeJS.Platform>> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1', DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll'));
 const SOURCE = format({ dir: dirname(dirname(ANALYZER)), name: parse(ANALYZER).name, ext: '.csproj' });
-const SUMS = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '.sha256' });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -90,7 +88,7 @@ const locateHost = Effect.fnUntraced(function* (workspaceRoot: string, matched: 
         return Option.none<string>();
     }
     const folder = normalizePath(relative(workspaceRoot, dirname(SOURCE)));
-    const [text, compiled] = yield* Effect.all([Effect.orElseSucceed(fs.readFileString(SUMS), () => ''), Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(folder, '**/*.cs')]))], { concurrency: 'unbounded' });
+    const [text, compiled] = yield* Effect.all([Effect.orElseSucceed(fs.readFileString(format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '.sha256' })), () => ''), Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(folder, '**/*.cs')]))], { concurrency: 'unbounded' });
     const sums = text.split(/\r?\n/u).filter(String.isNonEmpty).map(normalizePath);
     const sources = editable ? Array.dedupe([basename(SOURCE), ...sums.map((row) => row.slice(row.indexOf(' ')).trim()), ...compiled.map((at) => posix.relative(folder, at))]) : [];
     const changes = yield* Effect.filter(sources, (at) => Effect.match(fs.readFile(join(dirname(SOURCE), at)), { onFailure: Function.constTrue, onSuccess: (bytes) => !sums.includes(`${hash('sha256', bytes).toUpperCase()}  ${at}`) }), { concurrency: 'unbounded' });
@@ -122,7 +120,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
         versioned: node.versioned && (node.packable || node.publishable),
         tags: [...Option.getOrElse(findPlatforms(node), Array.empty<NodeJS.Platform>).map((os) => `os:${os}`), ...node.tags],
     }));
-    const sources = Array.dedupe([...matched, SETTINGS, ...report.evaluated, ...nodes.flatMap(({ locks }) => locks), ...Object.values(solutions).flatMap(({ members, inputs, upgrade }) => [...members, ...inputs, ...upgrade])]);
+    const sources = Array.dedupe([...matched, '**/{*.props,*.targets,global.json,Directory.Build.rsp,nuget.config,NuGet.config,NuGet.Config}', ...report.evaluated, ...nodes.flatMap(({ locks }) => locks), ...Object.values(solutions).flatMap(({ members, inputs, upgrade }) => [...members, ...inputs, ...upgrade])]);
     const installed = Array.dedupe([ANALYZER, ...nodes.flatMap((node) => [...node.restored, ...node.external].map((at) => resolve(workspaceRoot, at)))]);
     return { ...report, nodes, solutions, sources, installed, failures: report.failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)]) };
 });
@@ -228,34 +226,6 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
     };
 };
 
-const locateStdinPaths = (workspaceRoot: string, { file }: Node) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'dotnet-external', `${hashArray([file])}.txt`);
-
-const defineProjects = (nodes: readonly Node[], workspaceRoot: string) => {
-    const located = Record.fromEntries(nodes.map((data, target) => [dirname(data.file), { target, data }] as const));
-    const references = Graph.fromSnapshot({
-        type: 'directed',
-        nodes: nodes.map((data, index) => ({ index, data })),
-        edges: nodes.flatMap((node, source) => Array.getSomes(node.references.map(({ root }) => Record.get(located, root))).map((edge) => ({ ...edge, source }))).map((edge, index) => ({ ...edge, index })),
-    });
-    const unreleased = Graph.mutate(references, (mutable) => {
-        Graph.filterEdges(mutable, ({ versioned }) => !versioned);
-    });
-    const reach = (graph: typeof references, index: number) => graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable);
-    return nodes.map((node, index): CreateNodesResultArray[number] => {
-        const closure = reach(references, index);
-        const paths = Option.liftPredicate(relative(workspaceRoot, locateStdinPaths(workspaceRoot, node)), () => node.external.length > 0);
-        const project = {
-            name: node.name,
-            metadata: { technologies: ['dotnet', node.language] },
-            targets: inferTargets(node, closure, paths),
-            ...(node.versioned && { release: { version: { versionActionsOptions: { manifest: basename(node.file), releases: reach(unreleased, index).flatMap(({ releases }) => Array.fromNullishOr(releases)) } } } }),
-            ...(node.tags.length > 0 && { tags: [...node.tags] }),
-        };
-        const externalNodes = Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [formatExternalName(reference), { type: 'nuget', name: formatExternalName(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } }]);
-        return [node.file, { projects: { [dirname(node.file)]: project }, externalNodes }];
-    });
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...PROJECTS, '.slnx', '.sln'].join(',')}}`, function* (files, workspace) {
@@ -276,17 +246,37 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
     });
     const { nodes, solutions } = yield* workspace.memoize('msbuild', analyze(workspaceRoot, files), readHost);
     yield* workspace.link(({ projects }) => findDependencies(nodes, projects));
-    yield* Effect.forEach(
-        nodes.filter((node) => node.external.length > 0),
-        (node) => {
-            const [at, paths] = [locateStdinPaths(workspaceRoot, node), node.external.join('\n')];
-            const write = Effect.andThen(fs.makeDirectory(dirname(at), { recursive: true }), fs.writeFileString(at, paths));
-            return fs.readFileString(at).pipe(
+    const located = Record.fromEntries(nodes.map((data, target) => [dirname(data.file), { target, data }] as const));
+    const references = Graph.fromSnapshot({
+        type: 'directed',
+        nodes: nodes.map((data, index) => ({ index, data })),
+        edges: nodes.flatMap((node, source) => Array.getSomes(node.references.map(({ root }) => Record.get(located, root))).map((edge) => ({ ...edge, source }))).map((edge, index) => ({ ...edge, index })),
+    });
+    const unreleased = Graph.mutate(references, (mutable) => {
+        Graph.filterEdges(mutable, ({ versioned }) => !versioned);
+    });
+    const reach = (graph: typeof references, index: number) => graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable);
+    const projects = yield* Effect.forEach(
+        nodes,
+        Effect.fnUntraced(function* (node, index) {
+            const at = join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'dotnet-external', `${hashArray([node.file])}.txt`);
+            const paths = node.external.join('\n');
+            const listed = yield* fs.readFileString(at).pipe(
                 Effect.filterOrFail(Equal.equals(paths)),
-                Effect.catch(() => write),
+                Effect.catch(() => Effect.andThen(fs.makeDirectory(dirname(at), { recursive: true }), fs.writeFileString(at, paths))),
+                Effect.as(relative(workspaceRoot, at)),
+                Effect.when(Effect.succeed(String.isNonEmpty(paths))),
             );
-        },
-        { discard: true },
+            const project = {
+                name: node.name,
+                metadata: { technologies: ['dotnet', node.language] },
+                targets: inferTargets(node, reach(references, index), listed),
+                ...(node.versioned && { release: { version: { versionActionsOptions: { manifest: basename(node.file), releases: reach(unreleased, index).flatMap(({ releases }) => Array.fromNullishOr(releases)) } } } }),
+                ...(node.tags.length > 0 && { tags: [...node.tags] }),
+            };
+            const externalNodes = Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [formatExternalName(reference), { type: 'nuget', name: formatExternalName(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } }]);
+            return [node.file, { projects: { [dirname(node.file)]: project }, externalNodes }] as const;
+        }),
     );
     const restores = Record.collect(solutions, (file, { members, inputs, upgrade }): CreateNodesResultArray[number] => {
         const root = dirname(file);
@@ -332,7 +322,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
             },
         ];
     });
-    return [...defineProjects(nodes, workspaceRoot), ...restores];
+    return [...projects, ...restores];
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
