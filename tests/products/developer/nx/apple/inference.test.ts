@@ -1,13 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { machine } from 'node:os';
-import { join, matchesGlob, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
 import { Install } from '@rasm/nx-apple/executors/install';
 import { execute, Run } from '@rasm/nx-apple/executors/run';
 import { it as nx, outputs, targetOptions, taskGraph, unportable, type Workspace } from '@rasm/testing/nx';
-import { Array, Effect, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Effect, Function, Option, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
@@ -114,6 +114,8 @@ const hashTask = async (workspace: Workspace, project: string, target: string, c
     const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, env);
     return value;
 };
+const resolved = (path: string): string => (existsSync(path) ? realpathSync(path) : join(resolved(dirname(path)), basename(path)));
+
 const modular = (workspace: Workspace, nested: Record.ReadonlyRecord<string, string>) => workspace.write({ '.gitignore': '.build\n', ...Record.filter(PACKAGES, (_, at) => !at.startsWith('packages/') && !at.startsWith(SHELL)), ...XCODE, ...nested });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -124,6 +126,13 @@ const it = nx.extend('fixture', { scope: 'file' }, async ({ fileWorkspace }, { o
     Object.assign(env, { TMPDIR: scratch });
     onCleanup(() => {
         Option.match(temporary, { onNone: () => delete env['TMPDIR'], onSome: (at) => Object.assign(env, { TMPDIR: at }) });
+        const registered = readdirSync(fileWorkspace.root, { recursive: true, withFileTypes: true })
+            .filter((entry) => entry.isFile() && entry.name === 'registered-launchservices.txt')
+            .flatMap((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf-8').split('\n').filter(Boolean).map(resolved));
+        Array.match(Array.dedupe(registered), {
+            onEmpty: Function.constVoid,
+            onNonEmpty: (bundles) => execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', ...bundles]),
+        });
     });
     vi.stubEnv('XCODE_XCCONFIG_FILE', join(fileWorkspace.root, SHARED));
     const graph = await fileWorkspace.write({ ...PACKAGES, ...XCODE, [SHARED]: 'SWIFT_TREAT_WARNINGS_AS_ERRORS = NO\n' }).graph({ createNodes, createDependencies }, { outputPath: 'dist' });
