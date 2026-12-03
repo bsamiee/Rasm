@@ -4,11 +4,6 @@ If:
     PathMatch: [libs/cpp/.*, tests/libs/cpp/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/lint
-Diagnostics:
-    Suppress: [function-effects]
-    MissingIncludes: Strict
-    ClangTidy:
-        FastCheckFilter: None
 ---
 If:
     PathMatch: libs/cpp/rhino/.*
@@ -16,13 +11,20 @@ CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode-lint
 ---
 If:
-    PathMatch: libs/cpp/rhino/.*\.hpp
-CompileFlags:
-    Add: [-xobjective-c++-header]
----
-If:
     PathMatch: .*\.metal
 CompileFlags:
-    Add: [-xc++, -std=c++17]
+    Add: [-xc++]
+---
+# --- [DIAGNOSTICS] ----------------------------------------------------------------------
+
+Diagnostics:
+    MissingIncludes: Strict
+    Includes:
+        AnalyzeAngledIncludes: true
+    ClangTidy:
+        FastCheckFilter: None
+---
+If:
+    PathExclude: [libs/cpp/.*, tests/libs/cpp/.*]
 Diagnostics:
     Suppress: '*'

@@ -11,14 +11,12 @@
 
     "files.associations": {
         "*.aepx": "xml",
-        "*.cppm": "cpp",
         "*.entitlements": "xml",
         "*.ghx": "xml",
         "*.globalconfig": "properties",
         "*.gltf": "json",
         "*.idms": "xml",
         "*.ips": "jsonl",
-        "*.ixx": "cpp",
         "*.metal": "cpp",
         "*.rhw": "xml",
         "*.rui": "xml",
@@ -96,6 +94,10 @@
         "README.md": "LICENSE",
         "swiftlint.yml": "app.xcconfig, *.xctestplan, sparkle.xcconfig, swift-format.json, xcode.xcconfig"
     },
+
+    // --- [CLANGD] ----------------------------------------------------------------------
+
+    "clangd.arguments": ["--skip-preamble-build"],
 
     // --- [CMAKE] -----------------------------------------------------------------------
 
