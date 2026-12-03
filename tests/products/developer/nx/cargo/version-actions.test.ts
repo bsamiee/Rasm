@@ -69,7 +69,7 @@ describe('requirement edits', () => {
         { padding: Schema.Literals([' ', '  ', '    ']), comment: Schema.Union([Schema.Literal(''), Schema.String.check(Schema.isPattern(/^ # [a-z ]{0,12}$/u))]) },
         Effect.fnUntraced(function* ({ padding, comment }) {
             const before = requiring(padding, comment);
-            const tree = written({ 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: before });
+            const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: before });
             const actions = yield* Effect.promise(() => actioned(tree));
 
             yield* Effect.promise(() => actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' }));
