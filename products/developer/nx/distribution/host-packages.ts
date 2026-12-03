@@ -89,7 +89,6 @@ const TAG = /-(?:rh(?<major>\d+)_(?<minor>\d+)|any)-(?<platform>mac|win|any)\.ya
 const NATIVE = { release: /^#define VERSION_WITH_PERIODS (?<major>\d+)\.(?<minor>\d+)\./mu, linked: /^\t(?<name>.+) \(compatibility version [^)]*\)$/gmu } as const;
 const ANALYSIS = ['-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] as const;
 const FOLDERS = { build: 'package', test: 'report', pack: 'archive' } as const;
-const CREDENTIALS = { blender: 'BLENDER_EXTENSIONS_TOKEN', yak: 'YAK_TOKEN', chrome: 'CHROME_WEB_STORE_TOKEN' } as const;
 const WEBSTORE = { api: 'https://chromewebstore.googleapis.com', publisher: 'CHROME_WEB_STORE_PUBLISHER', poll: Duration.seconds(2), upload: Duration.minutes(5) } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -314,7 +313,7 @@ const HOSTS: readonly Host[] = [
         publish: {
             store: 'https://extensions.blender.org',
             command: 'POST /api/v1/extensions/<id>/versions/upload/',
-            credential: CREDENTIALS.blender,
+            credential: 'BLENDER_EXTENSIONS_TOKEN',
             held: ({ name, version, platforms }, store) =>
                 HttpClient.get(`${store}/api/v1/extensions/`).pipe(
                     Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -371,7 +370,7 @@ const HOSTS: readonly Host[] = [
         publish: {
             store: 'https://yak.rhino3d.com',
             command: 'yak push',
-            credential: CREDENTIALS.yak,
+            credential: 'YAK_TOKEN',
             held: ({ at, name, version }, store) =>
                 HttpClient.get(`${store}/versions/${name}/${version}`).pipe(
                     Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Pushed.Type>({ distributions: [] }), orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), HttpClientResponse.schemaBodyJson(Pushed)) })),
@@ -383,7 +382,7 @@ const HOSTS: readonly Host[] = [
                     onNone: () => Effect.void,
                     onSome: (release) => new Cause.UnknownError(release, `${at} carries a distribution tag older than ${tagged(release)}, the Rhino release of the C++ SDK its native libraries link, so earlier releases would install a package they cannot load; pack it again where that SDK is installed`),
                 });
-                yield* spawned(['yak', 'push', at, '--source', store, ...words], { env: { [CREDENTIALS.yak]: token } });
+                yield* spawned(['yak', 'push', at, '--source', store, ...words], { env: { YAK_TOKEN: token } });
                 return Option.none<string>();
             }, Effect.scoped),
         },
@@ -431,7 +430,7 @@ const HOSTS: readonly Host[] = [
         publish: {
             store: 'https://chrome.google.com/webstore/devconsole',
             command: 'the Chrome Web Store API upload, then publish',
-            credential: CREDENTIALS.chrome,
+            credential: 'CHROME_WEB_STORE_TOKEN',
             held: (found, store, token) => Effect.flatMap(webstore(found, store, token), Option.match({ onNone: () => Effect.succeed(false), onSome: ({ held }) => held })),
             push: (found, store, token) =>
                 Effect.flatMap(
