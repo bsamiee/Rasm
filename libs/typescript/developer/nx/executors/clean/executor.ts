@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { getOutputsForTargetAndConfiguration } from '@nx/devkit';
 import { createTaskId } from '@nx/devkit/internal';
-import { Array, Effect, FileSystem, Filter, Option, Order, Path, Record, Schema } from 'effect';
+import { Array, Effect, FileSystem, Filter, Order, Path, Record, Schema } from 'effect';
 import { getFilesForOutputsBatch } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { above, based, below, globbed, inside } from '#/files';

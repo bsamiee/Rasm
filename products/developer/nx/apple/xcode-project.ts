@@ -2,7 +2,7 @@ import { machine } from 'node:os';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
-import { type Verbs } from '@rasm/nx/inference';
+import type { Verbs } from '@rasm/nx/inference';
 import { Array, Glob, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { Run } from '#/executors/run/executor';
 import { pruneExclusions, RESOLVED } from '#/swift-package';

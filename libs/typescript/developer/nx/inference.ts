@@ -83,25 +83,16 @@ const namedInput = (root: string, context: CreateNodesContext) => ('production' 
 
 const tagged = ({ release }: NxJsonConfiguration) => Array.dedupe([...Array.ensure(release?.projects ?? []), ...Object.values(release?.groups ?? {}).flatMap(({ projects }) => Array.ensure(projects))].filter((selector) => selector.startsWith('tag:')).map((selector) => selector.slice('tag:'.length)));
 
-const imported = (workspaceRoot: string, entries: readonly string[]) =>
-    Array.unfold({ files: entries, seen: new Set(entries) }, ({ files, seen }) =>
-        Option.map(Option.liftPredicate(files, Array.isReadonlyArrayNonEmpty), () => {
-            const resolutions = findImports({ [workspaceRoot]: [...files] }).flatMap(({ file, staticImportExpressions, dynamicImportExpressions }) => {
-                const from = createRequire(file);
-                return [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) =>
-                    Result.mapError(
-                        Result.try(() => from.resolve(specifier)),
-                        () => UndefinedOr.liftThrowable(findPackageJSON)(specifier, file),
-                    ),
-                );
-            });
-            const [modules, unresolved] = Array.partition(resolutions, identity);
-            const held = (at: string) => isAbsolute(at) && within(relative(workspaceRoot, at));
-            const next = Array.dedupe(modules).filter((at) => held(at) && !seen.has(at));
-            const packages = unresolved.filter(Predicate.isNotUndefined).map((at) => dirname(realpathSync(at)));
-            return [[...files, ...packages.filter(held).map((folder) => join(folder, '**/*'))], { files: next, seen: seen.union(new Set(next)) }] as const;
-        }),
-    ).flat();
+const imported = (workspaceRoot: string, files: readonly string[], seen: ReadonlySet<string> = new Set(files)): readonly string[] => {
+    const expressions = findImports({ [workspaceRoot]: [...files] }).flatMap(({ file, staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => ({ file, specifier })));
+    const resolutions = expressions.map(({ file, specifier }) => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => UndefinedOr.liftThrowable(findPackageJSON)(specifier, file) }));
+    const [modules, unresolved] = Array.partition(resolutions, identity);
+    const held = (at: string) => isAbsolute(at) && within(relative(workspaceRoot, at));
+    const next = Array.dedupe(modules).filter((at) => held(at) && !seen.has(at));
+    const packages = unresolved.filter(Predicate.isNotUndefined).map((at) => dirname(realpathSync(at)));
+    const rest = Array.isReadonlyArrayNonEmpty(next) ? imported(workspaceRoot, next, seen.union(new Set(next))) : [];
+    return [...files, ...packages.filter(held).map((folder) => join(folder, '**/*')), ...rest];
+};
 
 const anchored = (workspaceRoot: string) => {
     const member = buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file))));
@@ -282,14 +273,14 @@ const filled = (verbs: Verbs, technology: string, exec: string): Verbs => {
     const rows = Record.isEmptyRecord(stated) && Array.isReadonlyArrayNonEmpty(removed) ? { [Predicate.isTupleOf(owners, 1) ? owners[0] : technology]: {} } : stated;
     return {
         ...verbs,
-        clean: Record.map(rows, (row): TargetConfiguration => ({
+        clean: Record.map(rows, (row: TargetConfiguration<Readonly<Record<string, unknown>>>) => ({
             executor: EXECUTORS.clean,
             inputs: [{ externalDependencies: [] }],
             ...row,
             options: { ...(Array.isReadonlyArrayNonEmpty(removed) && { targets: removed }), ...row.options },
             metadata: { description: 'Removes the outputs of the targets its options name', help: { command: `${exec} nx run --help`, example: {} }, ...row.metadata },
         })),
-        attach: Record.map(verbs['attach'] ?? {}, (row): TargetConfiguration => ({
+        attach: Record.map(verbs['attach'] ?? {}, (row) => ({
             executor: EXECUTORS.attach,
             inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
             ...row,
