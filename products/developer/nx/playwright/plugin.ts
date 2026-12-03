@@ -29,14 +29,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
             const needs = {
                 dependsOn: ['codegen--*', '^codegen--*', '^build--vite', ...Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: rows.map(Struct.get('project')), target, waitFor: 'ready' as const }))],
                 cache: true,
-                inputs: [
-                    'default',
-                    ...(workspace.input(home) === 'production' ? ['^production', '^{projectRoot}/tsconfig*.json'] : ['^default']),
-                    ...(yield* workspace.configInputs(home, Array.dedupe([...loaded, ...scanned]))),
-                    ...environment.filter((name) => name !== 'CI').map((name) => ({ env: name })),
-                    { dependentTasksOutputFiles: '**/*', transitive: true },
-                    { externalDependencies: packages },
-                ],
+                inputs: ['default', '^{projectRoot}/tsconfig*.json', ...(yield* workspace.configInputs(home, { packages, loaded: Array.dedupe([...loaded, ...scanned]) })), ...environment.filter((name) => name !== 'CI').map((name) => ({ env: name }))],
             };
             const help = { command: `${workspace.exec} playwright test --help`, example: { args: ['--project', '<name>'] } };
             const targets = {

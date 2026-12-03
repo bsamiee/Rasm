@@ -101,6 +101,7 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
     const hashKey = (key: string) => hashObject({ key, options, workspaceRoot });
     const member = buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file))));
     const jsonCache: RawTsconfigJsonCache = new Map();
+    const input = (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default');
     const recallAll = Effect.fnUntraced(function* <C extends Entry, F, E, R>(
         keys: readonly string[],
         fresh: (missed: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<Readonly<Record<string, Result.Result<C, F>>>, E, R>,
@@ -139,7 +140,7 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
         options,
         exec: { npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bun' }[detectPackageManager(workspaceRoot)],
         isProject: (root: string) => existsSync(join(workspaceRoot, root, 'project.json')) || (member(posix.join(root, 'package.json')) && existsSync(join(workspaceRoot, root, 'package.json'))),
-        input: (root: string) => ('production' in getNamedInputs(resolve(workspaceRoot, root), context) ? 'production' : 'default'),
+        input,
         recallAll,
         recall: <C extends Entry, E, R>(key: string, fresh: Effect.Effect<C, E, R>, extra?: (entry: C) => Effect.Effect<readonly string[], Error, FileSystem.FileSystem>) =>
             recallAll([key], () => Effect.map(Effect.result(fresh), (read) => ({ [key]: read })), extra).pipe(
@@ -168,7 +169,7 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
             });
             return { installed, packages: Array.dedupe(packages), projects: Array.dedupe(projects) };
         },
-        configInputs: Effect.fnUntraced(function* (root: string, loaded: readonly string[], folders: readonly string[] = [root]) {
+        configInputs: Effect.fnUntraced(function* (root: string, { loaded, packages, folders = [root] }: Readonly<Record<'loaded' | 'packages', readonly string[]> & Partial<Record<'folders', readonly string[]>>>) {
             const { walkTsconfigExtendsChain } = yield* Effect.promise(() => import('@nx/js/internal'));
             const nearest = Array.getSomes(folders.map((folder) => Array.findFirst(ancestorDirectories(posix.join(folder, 'tsconfig.json')), (at) => Option.liftPredicate(join(workspaceRoot, at, 'tsconfig.json'), existsSync))));
             const extended: string[] = [];
@@ -179,10 +180,13 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
             Array.dedupe(nearest).forEach((config) => walkTsconfigExtendsChain(config, visit, { jsonCache }));
             const outside = (at: string) => posix.dirname(at) !== root;
             return [
+                `^${input(root)}`,
                 ...loaded.filter(outside).map((at) => posix.join('{workspaceRoot}', at)),
                 ...Array.difference(Array.dedupe(extended), Array.fromNullishOr(getRootTsConfigFileName()))
                     .filter((at) => isWorkspacePath(at) && outside(at))
                     .map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
+                { dependentTasksOutputFiles: '**/*', transitive: true },
+                { externalDependencies: [...packages] },
             ];
         }),
         forEach: <A, E, R>(files: readonly string[], infer: (file: string) => Effect.Effect<A, E, R>) =>

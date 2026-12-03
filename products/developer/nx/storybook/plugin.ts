@@ -2,7 +2,7 @@ import { dirname, posix } from 'node:path';
 import web from '@nx/web/package.json' with { type: 'json' };
 import { infer } from '@rasm/nx/inference';
 import { joinShellArgs } from '@rasm/nx/runtime';
-import { Array, Effect } from 'effect';
+import { Effect } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
 import storybook from 'storybook/package.json' with { type: 'json' };
 import { read } from '#/config';
@@ -14,18 +14,14 @@ const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedEx
         files.filter((file) => workspace.isProject(dirname(dirname(file)))),
         Effect.fnUntraced(function* (file) {
             const root = dirname(dirname(file));
-            const { packages, projects, globs, loaded } = yield* workspace.recall(file, read(workspace, file));
+            const config = yield* workspace.recall(file, read(workspace, file));
             const inputs = [
-                ...(workspace.input(root) === 'production' ? ['production', '{workspaceRoot}/{projectRoot}/.storybook/**/*', '^production'] : ['default', '^default']),
-                ...globs.map((at) => posix.join('{workspaceRoot}', at)),
-                ...(yield* workspace.configInputs(root, loaded)),
-                ...(Array.isReadonlyArrayNonEmpty(projects)
-                    ? [
-                          { input: 'default', projects },
-                          { input: 'default', projects, dependencies: true as const },
-                      ]
-                    : []),
-                { externalDependencies: packages },
+                workspace.input(root),
+                '{workspaceRoot}/{projectRoot}/.storybook/**/*',
+                ...config.globs.map((at) => posix.join('{workspaceRoot}', at)),
+                ...(yield* workspace.configInputs(root, config)),
+                { input: 'default', projects: config.projects },
+                { input: 'default', projects: config.projects, dependencies: true as const },
             ];
             const written = workspace.options.outputPath ?? posix.join(root, 'storybook-static');
             const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };

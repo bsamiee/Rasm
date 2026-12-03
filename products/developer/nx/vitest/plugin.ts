@@ -14,13 +14,13 @@ const { createNodes } = infer(import.meta.url, '**/{vite,vitest}.config.{js,mjs,
             const { suites } = yield* workspace.recall(file, read(workspace, file), () => Effect.succeed(Array.fromNullishOr(env['NODE_ENV'])));
             const tested = yield* Effect.forEach(
                 suites,
-                Effect.fnUntraced(function* ({ root, projects, providers, folders, loaded, globs, packages, outputs }) {
+                Effect.fnUntraced(function* ({ root, projects, providers, globs, outputs, ...config }) {
                     const target = {
                         ...(providers.length > 0 && { executor: 'browser' }),
                         options: { config: file, projects, ...(workspace.options.outputPath !== undefined && { attachmentsDir: posix.join(workspace.options.outputPath, 'attachments') }) },
                         dependsOn: ['codegen--*', '^codegen--*'],
                         cache: true,
-                        inputs: ['default', `^${workspace.input(root)}`, ...globs, ...(yield* workspace.configInputs(root, loaded, folders)), PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: packages }, { dependentTasksOutputFiles: '**/*', transitive: true }],
+                        inputs: ['default', ...globs, ...(yield* workspace.configInputs(root, config)), PLATFORM, { env: 'NODE_ENV' }],
                         outputs,
                         metadata: {
                             description: 'Runs every Vitest project of the suite with vitest run, a suite without a browser provider in one run with every other such suite of the configuration the same nx run tests, as a batch holds every other Nx task until it ends',

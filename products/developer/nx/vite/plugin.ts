@@ -18,19 +18,17 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
         Effect.fnUntraced(function* (file) {
             const root = posix.dirname(file);
             const outDir = UndefinedOr.map(workspace.options.outputPath, (folder) => posix.relative(root, folder));
-            const { built, signals, loaded, packages, env, cache } = yield* workspace.recall(file, read(workspace, file, outDir), readVariables);
+            const config = yield* workspace.recall(file, read(workspace, file, outDir), readVariables);
+            const { built, signals, env, cache } = config;
             const needs = {
                 options: { cwd: root },
                 dependsOn: ['codegen--*', '^codegen--*'],
                 inputs: [
                     workspace.input(root),
-                    `^${workspace.input(root)}`,
-                    ...(yield* workspace.configInputs(root, loaded)),
+                    ...(yield* workspace.configInputs(root, config)),
                     ...Array.fromNullishOr(env.directory).map((at) => ({ fileset: posix.join('{workspaceRoot}', at, '.env*'), includeIgnored: true })),
                     { runtime: joinShellArgs(['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes]) },
                     { env: 'NODE_ENV' },
-                    { dependentTasksOutputFiles: '**/*', transitive: true },
-                    { externalDependencies: packages },
                 ],
             };
             const server = (command: 'serve' | 'preview') => ({ ...needs, continuous: true, readyWhen: signals ? { signal: true as const } : getReadyCheckReadyWhen('@nx/vite/ready-check', posix.basename(file), command) });
