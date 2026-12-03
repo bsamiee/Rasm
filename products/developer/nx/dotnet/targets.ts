@@ -13,7 +13,6 @@ const DOTNET = executors(plugin.name, collection.executors);
 const CREDENTIAL = 'NUGET_API_KEY';
 const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll'));
 const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1' } as const;
-const TEMPORARY = { variable: 'CACHE_DIR', segments: plugin.name.split('/') } as const;
 const dumping = Effect.flatMap(Effect.all([FileSystem.FileSystem, Config.option(Config.String('DOTNET_DbgMiniDumpName'))]), ([fs, named]) => Option.match(named, { onNone: () => Effect.void, onSome: (at) => fs.makeDirectory(dirname(at), { recursive: true }) }));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -92,7 +91,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
     }));
     const formatted = (commands: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<string>>, description: string): TargetConfiguration => ({
         executor: DOTNET.format,
-        options: { commands, project, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }), temporary: TEMPORARY },
+        options: { commands, project, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }), temporary: { variable: 'CACHE_DIR', segments: plugin.name.split('/') } },
         dependsOn: ['build--dotnet'],
         inputs,
         metadata: metadata(Array.headNonEmpty(Array.headNonEmpty(commands)), description),
@@ -161,12 +160,6 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
                     `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers, one task at a time, as concurrent runs editing a source file two projects compile keep the edits of one run alone`,
                 ),
                 parallelism: false,
-            },
-        },
-        clean: {
-            dotnet: {
-                configurations: { cache: { folders: [TEMPORARY] } },
-                metadata: { description: `Under configuration cache empties the folder dotnet format runs take as TMPDIR, where Roslyn's MSBuild build host leaves the socket of its named pipe` },
             },
         },
         attach: { ...(node.packable && { gh: { dependsOn: ['pack--dotnet'] } }) },
