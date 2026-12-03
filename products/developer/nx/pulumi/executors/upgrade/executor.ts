@@ -18,7 +18,7 @@ const Upgrade = Dry.annotate({
     description: `Moves the version of each package ${TABLE} of the project's package.json names to the newest GitHub release of its Pulumi plugin, tag v<version> of pulumi/pulumi-<source>, and the provider version of each package whose parameters name a Terraform provider address, [<host>/]<namespace>/<type>, and its version to the newest version the provider registry of that host lists, ${REGISTRY} where the address names none, prereleases included, among the releases published at or after the pinned one where the source dates them, rewriting each version in place, and the URL and digest of each release asset ${ASSETS} names to the asset of the newest release of its GitHub repository holding one of that name with the version swapped; under a dry run prints each move and writes nothing`,
 });
 const Provider = Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.SemVerFromString]);
-const Releases = Schema.Array(Schema.Struct({ tag_name: Schema.String, published_at: Schema.DateTimeUtcFromString, assets: Schema.Array(Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) })) }));
+const Releases = Schema.Array(Schema.Struct({ tag_name: Schema.String, published_at: Schema.DateTimeUtcFromString, assets: Schema.Array(Schema.Struct({ name: Schema.String, browser_download_url: Schema.String, digest: Schema.NullOr(Schema.String) })) }));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
 const Versions = Schema.Struct({ versions: Schema.Array(Schema.Struct({ version: Schema.String, discovered: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) })) });
 
@@ -28,7 +28,7 @@ const byVersion = Order.mapInput(SemVer.Order, ({ version }: { readonly version:
 
 const client = Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk);
 
-const digests = (assets: readonly { readonly name: string; readonly digest: string | null }[]) => Record.fromEntries(assets.flatMap(({ name, digest }) => Array.fromNullishOr(digest).map((held) => [name, held] as const)));
+const digests = (assets: (typeof Releases.Type)[number]['assets']) => Record.fromEntries(assets.flatMap(({ name, browser_download_url: url, digest }) => Array.fromNullishOr(digest).map((held) => [name, { url, digest: held }] as const)));
 
 const newest =
     <L extends { readonly version: SemVer.SemVer; readonly at: Option.Option<DateTime.Utc> }>(listed: readonly L[]) =>
@@ -45,10 +45,10 @@ const versioned = (path: readonly (string | number)[]) => (to: { readonly versio
 
 const located = (url: string) => Option.flatMap(Option.fromNullishOr(RELEASE.exec(url)?.groups), ({ repository = '', tag = '', asset = '' }) => Option.map(Result.getSuccess(SemVer.parse(tag.replace(/^v/u, ''))), (current) => ({ repository, current, asset })));
 
-const relocated = (path: readonly string[], repository: string, current: SemVer.SemVer, asset: string) => (to: { readonly version: SemVer.SemVer; readonly tag: string; readonly assets: Readonly<Record<string, string>> }) => {
-    const renamed = asset.replaceAll(SemVer.format(current), SemVer.format(to.version));
-    return Option.map(Record.get(to.assets, renamed), (digest) => [[[...path, 'url'], `https://github.com/${repository}/releases/download/${to.tag}/${renamed}`] as const, [[...path, 'digest'], digest] as const]);
-};
+const relocated =
+    (path: readonly string[], current: SemVer.SemVer, asset: string) =>
+    (to: { readonly version: SemVer.SemVer; readonly assets: ReturnType<typeof digests> }) =>
+        Option.map(Record.get(to.assets, asset.replaceAll(SemVer.format(current), SemVer.format(to.version))), ({ url, digest }) => [[[...path, 'url'], url] as const, [[...path, 'digest'], digest] as const]);
 
 const released = (repository: string) =>
     Stream.paginate(new URL(`${repository}/releases?per_page=100`, REPOSITORIES), (page) =>
@@ -58,7 +58,7 @@ const released = (repository: string) =>
         }),
     ).pipe(
         Stream.runCollect,
-        Effect.map((releases) => Array.filterMap(releases, ({ tag_name: tag, published_at: at, assets }) => Result.map(SemVer.parse(tag.replace(/^v/u, '')), (version) => ({ version, tag, at: Option.some(at), origin: `tag ${tag}, published ${DateTime.formatIso(at)}`, assets: digests(assets) })))),
+        Effect.map((releases) => Array.filterMap(releases, ({ tag_name: tag, published_at: at, assets }) => Result.map(SemVer.parse(tag.replace(/^v/u, '')), (version) => ({ version, at: Option.some(at), origin: `tag ${tag}, published ${DateTime.formatIso(at)}`, assets: digests(assets) })))),
     );
 
 const provided = Effect.fnUntraced(function* (address: string) {
@@ -69,7 +69,7 @@ const provided = Effect.fnUntraced(function* (address: string) {
     const { 'providers.v1': providers } = yield* http.get(new URL('.well-known/terraform.json', site)).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Discovery)));
     const { versions } = yield* http.get(new URL(`${path}/versions`, new URL(providers, site))).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Versions)));
     return Array.filterMap(versions, ({ version, discovered }) =>
-        Result.map(SemVer.parse(version), (parsed) => ({ version: parsed, tag: version, assets: Record.empty<string, string>(), at: discovered, origin: Option.match(discovered, { onNone: () => host, onSome: (at) => `${host}, discovered ${DateTime.formatIso(at)}` }) })),
+        Result.map(SemVer.parse(version), (parsed) => ({ version: parsed, assets: digests([]), at: discovered, origin: Option.match(discovered, { onNone: () => host, onSome: (at) => `${host}, discovered ${DateTime.formatIso(at)}` }) })),
     );
 });
 
@@ -111,7 +111,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
                 Array.fromOption,
             ),
         ]).flat(),
-        ...Record.collect(nx?.metadata?.pulumi?.assets ?? {}, (name, { url }) => Option.map(located(url), ({ repository, current, asset }) => ({ name, subject: `github.com/${repository}`, current, writes: relocated([...assets, name], repository, current, asset), listed: released(repository) }))).flatMap(
+        ...Record.collect(nx?.metadata?.pulumi?.assets ?? {}, (name, { url }) => Option.map(located(url), ({ repository, current, asset }) => ({ name, subject: `github.com/${repository}`, current, writes: relocated([...assets, name], current, asset), listed: released(repository) }))).flatMap(
             Array.fromOption,
         ),
     ];
