@@ -65,7 +65,7 @@ const createNodes: CreateNodes = [
                             ...((member.listed || !Schema.is(Named.to)(manifest)) && { name: member.name }),
                             metadata: { technologies: ['python'] },
                             ...(member.packaged && { tags: ['release'], release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { lock: member.lock } } } }),
-                            implicitDependencies: Array.dedupe([...member.linked, ...checks.flatMap(Struct.get('paths'))])
+                            implicitDependencies: member.linked
                                 .filter((root) => root !== member.root && roots.has(root))
                                 .map((root) => `directory:${escapeGlob(root)}`),
                             targets: targets({ ...member, checks }, settings, stated, anchor, Option.contains(pruning, member.root)),

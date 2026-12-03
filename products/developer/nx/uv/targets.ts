@@ -117,7 +117,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
     const distributions = Option.fromUndefinedOr(outputPath);
     const folder = Option.getOrElse(distributions, () => posix.join(member.workspace, 'dist'));
     const environed = Option.fromUndefinedOr(environmentPath);
-    const built = [folder].filter(inside(member.root)).map((held) => `!${posix.join('{projectRoot}', posix.relative(member.root, held), '**', '*')}`);
+    const built = [folder].filter(inside(member.root)).map((held) => `!${posix.join('{workspaceRoot}', escapeGlob(held), '**', '*')}`);
     const settings = [...UV.pins, UV.settings].map((file) => posix.join('{workspaceRoot}', escapeGlob(member.workspace), file));
     const project = [...settings, posix.join('{workspaceRoot}', escapeGlob(member.lock))];
     const checked = member.checks.map((stated) => {
@@ -166,7 +166,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
             options: { cwd, ...Option.match(environment, { onNone: () => ({}), onSome: (at) => ({ env: { UV_PROJECT_ENVIRONMENT: posix.relative(member.workspace, at) } }) }) },
             cache: true,
             inputs: [
-                ...row.sources.map((glob) => posix.join('{projectRoot}', '**', glob)),
+                ...Array.cartesianWith(stated.paths, row.sources, (root, glob) => posix.join('{workspaceRoot}', escapeGlob(root), '**', glob)),
                 ...built,
                 ...Array.cartesianWith(Array.dedupe([cwd, ...stated.paths, ...Array.fromNullishOr(stated.config).map(posix.dirname)].flatMap(above)), row.configs, (at, file) => posix.join('{workspaceRoot}', escapeGlob(at), file)),
                 ...row.variables.map((env) => ({ env })),
