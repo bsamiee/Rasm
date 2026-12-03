@@ -17,5 +17,6 @@
     "permissions": ["activeTab", "favicon", "scripting", "storage", "tabGroups", "tabs"],
     "host_permissions": ["<all_urls>"],
     "incognito": "split",
+    "message_serialization": "structured_clone",
     "cross_origin_embedder_policy": { "value": "require-corp" }
 }

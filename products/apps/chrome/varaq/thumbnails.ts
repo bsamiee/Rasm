@@ -1,6 +1,6 @@
 import { Rendition } from '@rasm/media/rendition';
 import { Effect } from 'effect';
-import { delMany, getMany, keys, set } from 'idb-keyval';
+import { delMany, entries, keys, set } from 'idb-keyval';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +22,10 @@ const Thumbnails = {
         const closed = new Set(stored).difference(new Set(tabs.map((tab) => tab.url)));
         yield* Effect.promise(() => delMany([...closed]));
     }),
-    of: (urls: readonly string[]) => Effect.promise(() => getMany<Blob | undefined>([...urls])),
+    stored: Effect.map(
+        Effect.promise(() => entries<string, Blob>()),
+        (stored) => new Map(stored),
+    ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

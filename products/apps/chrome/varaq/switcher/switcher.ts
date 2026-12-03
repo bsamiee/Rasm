@@ -3,7 +3,6 @@ import { Colors } from '#/colors';
 import { localize } from '#/locale';
 import { Message } from '#/message';
 import { Tabs } from '#/tabs';
-import { Thumbnails } from '#/thumbnails';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -109,12 +108,11 @@ const strip = ({ cards, rest, query, caption, template }: Effect.Success<typeof 
             const text = count();
             query.ariaNotify(ranked.length === 0 ? browser.i18n.getMessage('none') : text);
         }),
-        shoot: Effect.map(Thumbnails.of(tabs.map(({ url = '' }) => url)), (images) =>
-            [...tabOf.keys()].forEach((card, index) => {
-                const image = images[index];
+        draw: (images: ReadonlyMap<string, Blob>): void =>
+            tabOf.forEach(({ url = '' }, card) => {
+                const image = images.get(url);
                 write(card, image === undefined ? {} : { '.shot': { src: URL.createObjectURL(image) } });
             }),
-        ),
     };
 };
 
@@ -240,7 +238,6 @@ const serve = Effect.fnUntraced(
             Effect.forever,
             Effect.forkChild,
         );
-        yield* Effect.forkChild(Effect.ignoreCause(shown.shoot, { log: 'Warn' }));
         yield* Deferred.await(released).pipe(
             Effect.map(() => (view.query.readOnly ? choose(shown.tab()) : undefined)),
             Effect.forkChild,
@@ -269,6 +266,9 @@ browser.runtime.onMessage.addListener((message: unknown, _sender, respond) => {
     }
     if (Message.guards.Opened(message) && message.key === KEY) {
         Deferred.doneUnsafe(opened, Effect.succeed(message));
+    }
+    if (Message.guards.Thumbnails(message) && message.key === KEY) {
+        Queue.offerUnsafe(acts, ({ draw }) => Effect.sync(() => draw(message.images)));
     }
     if (Message.guards.Step(message) && Deferred.isDoneUnsafe(opened) && !Deferred.isDoneUnsafe(chosen)) {
         Queue.offerUnsafe(acts, ({ step }) => Effect.sync(() => step(message.by)));

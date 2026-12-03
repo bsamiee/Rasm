@@ -3,6 +3,7 @@ import { SecureRandom } from 'effect/crypto';
 import { open } from '#/content-script?injection';
 import { Message } from '#/message';
 import { Tabs } from '#/tabs';
+import { Thumbnails } from '#/thumbnails';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -60,6 +61,8 @@ const ready = Effect.fnUntraced(function* (key: string) {
     const taken = yield* take(key);
     if (Option.isSome(taken)) {
         yield* Effect.promise(() => browser.runtime.sendMessage(taken.value));
+        const images = yield* Thumbnails.stored;
+        yield* Effect.promise(() => browser.runtime.sendMessage(Message.cases.Thumbnails.make({ key, images })));
     }
 });
 
