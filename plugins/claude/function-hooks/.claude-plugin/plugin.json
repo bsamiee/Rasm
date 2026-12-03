@@ -1,6 +1,6 @@
 {
     "name": "function-hooks",
-    "version": "0.2.9",
+    "version": "0.3.0",
     "description": "Hooks that correct agent commands",
     "author": {
         "name": "Bardia Samiee"
