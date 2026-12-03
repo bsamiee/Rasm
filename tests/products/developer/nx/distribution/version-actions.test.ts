@@ -1,12 +1,10 @@
 import { effect } from '@effect/vitest';
 import { createNodes } from '@rasm/nx-distribution';
 import HostVersionActions from '@rasm/nx-distribution/release/version-actions';
-import { Workspace, it as workspaced } from '@rasm/testing/nx';
-import { Array, Cause, Effect, Record, Schema, Struct } from 'effect';
-import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
+import { versionActions, Workspace, it as workspaced } from '@rasm/testing/nx';
+import { Effect, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
-import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
 import { assert, describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -28,12 +26,8 @@ const MANIFESTS = {
 
 const inferred = Effect.fnUntraced(function* (workspace: Workspace, file: string, text: string, name: string) {
     const graph = yield* Effect.promise(() => workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [file]: text }).graph({ createNodes }));
-    const { nxReleaseConfig } = yield* Effect.promise(async () => createNxReleaseConfig(graph, await createProjectFileMapUsingProjectGraph(graph), readNxJson(workspace.root).release));
-    const [node, [group, configured]] = yield* Effect.all([Effect.fromNullishOr(graph.nodes[name]), Effect.fromOption(Array.head(Record.toEntries(nxReleaseConfig?.groups ?? {})))]).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${name} is no project of one release group`)));
-    const { docker: _docker, ...released } = configured;
-    const actions = new HostVersionActions({ ...released, name: group, resolvedVersionPlans: false }, node, { ...released.version, versionActionsOptions: node.data.release?.version?.versionActionsOptions ?? {}, manifestRootsToUpdate: [], dockerOptions: {} });
     const tree = new FsTree(workspace.root, false);
-    yield* Effect.promise(() => actions.init(tree));
+    const actions = yield* Effect.promise(() => versionActions(HostVersionActions, tree, graph, name, readNxJson(workspace.root).release));
     return { actions, tree };
 });
 

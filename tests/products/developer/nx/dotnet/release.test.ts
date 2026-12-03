@@ -5,15 +5,12 @@ import type { ProjectGraph } from '@nx/devkit';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import DotnetVersionActions from '@rasm/nx-dotnet/release/version-actions';
-import type { Workspace } from '@rasm/testing/nx';
-import type { ReleaseGroupWithName } from 'nx/src/command-line/release/config/filter-release-groups';
-import type { FinalConfigForProject } from 'nx/src/command-line/release/utils/release-graph';
+import { versionActions, type Workspace } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 import { it } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const GROUP: ReleaseGroupWithName = { name: 'dotnet', projects: ['Lib'], projectsRelationship: 'independent', resolvedVersionPlans: false };
 const TRACKED = '<ItemGroup>\n    <AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" />\n  </ItemGroup>';
 const HEADER = '; Unshipped analyzer release\n; https://github.com/dotnet/roslyn/blob/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.Analyzers/ReleaseTrackingAnalyzers.Help.md\n';
 const UNSHIPPED = `${HEADER}\n### New Rules\n\nRule ID | Category | Severity | Notes\n--------|----------|----------|-------\n`;
@@ -28,26 +25,9 @@ const FILES = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const actions = async (root: string, graph: ProjectGraph) => {
-    const node = graph.nodes['Lib'];
-    const settled: FinalConfigForProject = {
-        specifierSource: 'prompt',
-        currentVersionResolver: 'disk',
-        currentVersionResolverMetadata: {},
-        fallbackCurrentVersionResolver: 'disk',
-        versionPrefix: 'auto',
-        preserveLocalDependencyProtocols: false,
-        preserveMatchingDependencyRanges: false,
-        adjustSemverBumpsForZeroMajorVersion: false,
-        applyPreidToDependents: false,
-        versionActionsOptions: node?.data.release?.version?.versionActionsOptions ?? {},
-        manifestRootsToUpdate: [],
-        dockerOptions: {},
-    };
-    const versioned = new DotnetVersionActions(GROUP, node ?? { name: 'Lib', type: 'lib', data: { root: 'libs/Lib' } }, settled);
+const released = async (root: string, graph: ProjectGraph) => {
     const tree = new FsTree(root, false);
-    await versioned.init(tree);
-    return { versioned, tree };
+    return { actions: await versionActions(DotnetVersionActions, tree, graph, 'Lib'), tree };
 };
 
 const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('dotnet', ['msbuild', 'libs/Lib/Lib.csproj', '-getProperty:Version'], { encoding: 'utf-8' })).trim();
@@ -57,9 +37,9 @@ const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('d
 describe('release of a packable project stating its Version', () => {
     it('writes the version MSBuild then evaluates, and moves the unshipped rules of the project and its unreleased reference under the release', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph({ createNodes, createDependencies });
-        const { versioned, tree } = await actions(workspace.root, graph);
+        const { actions, tree } = await released(workspace.root, graph);
 
-        await versioned.updateProjectVersion(tree, '1.3.0');
+        await actions.updateProjectVersion(tree, '1.3.0');
         flushChanges(workspace.root, tree.listChanges());
 
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8');
@@ -81,9 +61,9 @@ describe('release of a packable project stating its Version', () => {
 
     it('writes a prerelease version and leaves the unshipped rules in place', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph({ createNodes, createDependencies });
-        const { versioned, tree } = await actions(workspace.root, graph);
+        const { actions, tree } = await released(workspace.root, graph);
 
-        await versioned.updateProjectVersion(tree, '1.3.0-alpha.1');
+        await actions.updateProjectVersion(tree, '1.3.0-alpha.1');
         flushChanges(workspace.root, tree.listChanges());
 
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8');
@@ -92,9 +72,9 @@ describe('release of a packable project stating its Version', () => {
 
     it('bumps a prerelease version by its prerelease number where a dependency was bumped', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph({ createNodes, createDependencies });
-        const { versioned } = await actions(workspace.root, graph);
+        const { actions } = await released(workspace.root, graph);
 
-        const { newVersion } = await versioned.calculateNewVersion('1.3.0-alpha.1', 'patch', 'DEPENDENCY_WAS_BUMPED', {}, 'alpha');
+        const { newVersion } = await actions.calculateNewVersion('1.3.0-alpha.1', 'patch', 'DEPENDENCY_WAS_BUMPED', {}, 'alpha');
 
         expect(newVersion).toBe('1.3.0-alpha.2');
     });

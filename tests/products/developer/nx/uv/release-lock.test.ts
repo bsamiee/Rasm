@@ -5,7 +5,8 @@ import { type ProjectGraph, readCachedProjectGraph } from '@nx/devkit';
 import { FsTree } from '@nx/devkit/internal';
 import { createNodes } from '@rasm/nx-uv';
 import UvVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-uv/release/version-actions';
-import { assert, describe, expect, vi } from 'vitest';
+import { versionActions } from '@rasm/testing/nx';
+import { describe, expect, vi } from 'vitest';
 import { it } from '#/fixtures';
 
 vi.mock(import('@nx/devkit'), async (actual) => ({ ...(await actual()), readCachedProjectGraph: vi.fn<() => ProjectGraph>() }));
@@ -32,24 +33,8 @@ describe('readDependencies', () => {
     it('reports the members the manifest of a member names, as uv export lists them, and none a project.json alone declares', async ({ workspace }) => {
         execFileSync(...workspace.write(LINKED).spawned('uv', ['lock', '--offline', '--quiet']));
         const graph = await workspace.graph({ createNodes });
-        const node = graph.nodes['application'];
-        assert(node !== undefined, 'application is a node of the graph');
         const tree = new FsTree(workspace.root, false);
-        const actions = new UvVersionActions({ name: 'default', projects: ['application'], projectsRelationship: 'independent', resolvedVersionPlans: false, version: {}, changelog: false, releaseTag: {}, versionPlans: false }, node, {
-            specifierSource: 'prompt',
-            currentVersionResolver: 'disk',
-            currentVersionResolverMetadata: {},
-            fallbackCurrentVersionResolver: 'disk',
-            versionPrefix: 'auto',
-            preserveLocalDependencyProtocols: false,
-            preserveMatchingDependencyRanges: false,
-            adjustSemverBumpsForZeroMajorVersion: false,
-            applyPreidToDependents: false,
-            versionActionsOptions: { lock: 'uv.lock' },
-            manifestRootsToUpdate: [],
-            dockerOptions: {},
-        });
-        await actions.init(tree);
+        const actions = await versionActions(UvVersionActions, tree, graph, 'application');
 
         const dependencies = await actions.readDependencies(tree, graph);
 
@@ -70,25 +55,7 @@ describe('readCurrentVersionFromRegistry', () => {
         });
         execFileSync(...workspace.spawned('uv', ['build', '--wheel', '--quiet', '--out-dir', join(workspace.root, 'nested/proj/wheels')], { cwd: join(workspace.root, 'released') }));
         const tree = new FsTree(workspace.root, false);
-        const actions = new UvVersionActions(
-            { name: 'default', projects: ['my-lib'], projectsRelationship: 'independent', resolvedVersionPlans: false, version: {}, changelog: false, releaseTag: {}, versionPlans: false },
-            { name: 'my-lib', type: 'lib', data: { root: 'nested/proj/packages/my-lib' } },
-            {
-                specifierSource: 'prompt',
-                currentVersionResolver: 'registry',
-                currentVersionResolverMetadata: {},
-                fallbackCurrentVersionResolver: 'disk',
-                versionPrefix: 'auto',
-                preserveLocalDependencyProtocols: false,
-                preserveMatchingDependencyRanges: false,
-                adjustSemverBumpsForZeroMajorVersion: false,
-                applyPreidToDependents: false,
-                versionActionsOptions: { lock: 'nested/proj/uv.lock' },
-                manifestRootsToUpdate: [],
-                dockerOptions: {},
-            },
-        );
-        await actions.init(tree);
+        const actions = await versionActions(UvVersionActions, tree, { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'nested/proj/packages/my-lib', release: { version: { versionActionsOptions: { lock: 'nested/proj/uv.lock' } } } } } }, dependencies: {} }, 'my-lib');
 
         const { currentVersion } = await actions.readCurrentVersionFromRegistry(tree);
 

@@ -6,10 +6,8 @@ import { DependencyType, type ProjectGraph, type readCachedProjectGraph, type Tr
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import CargoVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-cargo/release/version-actions';
-import { it } from '@rasm/testing/nx';
+import { it, versionActions } from '@rasm/testing/nx';
 import { Arbitrary, Effect, Schema } from 'effect';
-import type { ReleaseGroupWithName } from 'nx/src/command-line/release/config/filter-release-groups';
-import type { FinalConfigForProject } from 'nx/src/command-line/release/utils/release-graph';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit'), async (actual) => ({
@@ -27,29 +25,11 @@ vi.mock(import('@nx/devkit'), async (actual) => ({
 
 const MANIFEST = 'packages/my-lib/Cargo.toml';
 const graph: ProjectGraph = { nodes: { dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency' } } }, dependencies: {} };
-const independent: ReleaseGroupWithName = { name: 'crates', projects: ['my-lib'], projectsRelationship: 'independent', resolvedVersionPlans: false };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const actioned = async (tree: Tree, versionActionsOptions: Readonly<Record<string, unknown>>, projectName = 'my-lib') => {
-    const settled: FinalConfigForProject = {
-        specifierSource: 'prompt',
-        currentVersionResolver: 'disk',
-        currentVersionResolverMetadata: {},
-        fallbackCurrentVersionResolver: 'disk',
-        versionPrefix: 'auto',
-        preserveLocalDependencyProtocols: false,
-        preserveMatchingDependencyRanges: false,
-        adjustSemverBumpsForZeroMajorVersion: false,
-        applyPreidToDependents: false,
-        versionActionsOptions,
-        manifestRootsToUpdate: [],
-        dockerOptions: {},
-    };
-    const actions = new CargoVersionActions(independent, { name: projectName, type: 'lib', data: { root: 'packages/my-lib' } }, settled);
-    await actions.init(tree);
-    return actions;
-};
+const actioned = (tree: Tree, project = 'my-lib') =>
+    versionActions(CargoVersionActions, tree, { nodes: { [project]: { name: project, type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } } }, dependencies: {} }, project, { groups: { crates: { projects: [project], projectsRelationship: 'independent' } } });
 
 const written = (files: Readonly<Record<string, string>>) => {
     const tree = createTreeWithEmptyWorkspace();
@@ -88,7 +68,7 @@ describe('requirement edits', () => {
         Effect.fnUntraced(function* ({ padding, comment }) {
             const before = requiring(padding, comment);
             const tree = written({ 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: before });
-            const actions = yield* Effect.promise(() => actioned(tree, { workspace: 'Cargo.toml', lock: 'Cargo.lock' }));
+            const actions = yield* Effect.promise(() => actioned(tree));
 
             yield* Effect.promise(() => actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' }));
 
@@ -109,7 +89,7 @@ describe('requirement edits', () => {
         };
         const inferred = await workspace.write({ ...manifests, 'packages/my-lib/src/lib.rs': '', 'packages/dependency/src/lib.rs': '', 'packages/unrelated/src/lib.rs': '' }).graph({ createNodes, createDependencies });
         const tree = written(manifests);
-        const actions = await actioned(tree, { workspace: 'Cargo.toml', lock: 'Cargo.lock' }, 'my_lib');
+        const actions = await actioned(tree, 'my_lib');
 
         const dependencies = await actions.readDependencies(tree, inferred);
         const current = await actions.readCurrentVersionOfDependency(tree, inferred, 'dependency');
@@ -128,7 +108,7 @@ describe('package versions', () => {
         Effect.fnUntraced(function* ({ parts, prerelease }) {
             const version = [parts.join('.'), ...(prerelease.length === 0 ? [] : [prerelease.join('.')])].join('-');
             const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', [MANIFEST]: '# kept\n[package]\nname = "my-lib"\nversion = "1.0.0"\n\n[dependencies]\nserde = "1.0.0"\n' });
-            const actions = yield* Effect.promise(() => actioned(tree, { workspace: 'Cargo.toml', lock: 'Cargo.lock' }));
+            const actions = yield* Effect.promise(() => actioned(tree));
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 
@@ -138,7 +118,7 @@ describe('package versions', () => {
 
     it('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {
         const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n\n[workspace.package]\nversion = "3.2.1"\n', [MANIFEST]: '[package]\nname = "my-lib"\nversion.workspace = true\n' });
-        const actions = await actioned(tree, { workspace: 'Cargo.toml', lock: 'Cargo.lock' });
+        const actions = await actioned(tree);
 
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ manifestPath: 'Cargo.toml', currentVersion: '3.2.1' });
         await expect(actions.validate(tree)).rejects.toThrow(`${MANIFEST}: inherits the version in Cargo.toml, which every inheriting member shares, so my-lib needs a fixed release group in place of the independent group crates`);

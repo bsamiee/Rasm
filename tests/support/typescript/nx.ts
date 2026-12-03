@@ -7,10 +7,12 @@ import { devNull, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { type ExecutorContext, getOutputsForTargetAndConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, type TaskGraph } from '@nx/devkit';
+import { type ExecutorContext, getOutputsForTargetAndConfiguration, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, type TaskGraph, type Tree } from '@nx/devkit';
 import { below } from '@rasm/nx/inference';
 import { NxError } from '@rasm/nx/runtime';
 import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
+import type { VersionActions } from 'nx/release';
+import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { LoadedNxPlugin, resolveNxTokensInOptions, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
@@ -141,6 +143,17 @@ const targetOptions = <A>(schema: Schema.Decoder<A>, graph: ProjectGraph, projec
         Effect.flatMap(({ node, options }) => Schema.decodeEffect(schema)(resolveNxTokensInOptions(options, node.data, `${project}:${target}`))),
         Effect.runPromise,
     );
+
+const versionActions = async <A extends VersionActions>(Actions: new (...args: ConstructorParameters<typeof VersionActions>) => A, tree: Tree, graph: ProjectGraph, project: string, release: NxJsonConfiguration['release'] = { projects: [project], projectsRelationship: 'independent' }) => {
+    const { error, nxReleaseConfig } = await createNxReleaseConfig(graph, {}, release);
+    const [node, [name, { docker: _docker, ...group }]] = Option.getOrThrowWith(
+        Option.all([Record.get(graph.nodes, project), Record.findFirst(nxReleaseConfig?.groups ?? {}, ({ projects }) => projects.includes(project))]),
+        () => new Cause.UnknownError(error, `${project} is no project of one release group`),
+    );
+    const actions = new Actions({ ...group, name, resolvedVersionPlans: false }, node, { ...group.version, versionActionsOptions: node.data.release?.version?.versionActionsOptions ?? group.version.versionActionsOptions, manifestRootsToUpdate: [], dockerOptions: {} });
+    await actions.init(tree);
+    return actions;
+};
 
 const listen = (port = 0, listener?: RequestListener) => {
     const server = createServer(listener).listen(port, '127.0.0.1');
@@ -318,4 +331,4 @@ const it = test
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { bounded, environment, it, listen, outputs, pathed, refusing, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, Workspace };
+export { bounded, environment, it, listen, outputs, pathed, refusing, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, versionActions, Workspace };

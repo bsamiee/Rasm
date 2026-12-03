@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import AppleVersionActions from '@rasm/nx-apple/release/version-actions';
+import { versionActions } from '@rasm/testing/nx';
 import { Effect, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -59,26 +60,7 @@ const MANIFESTS = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const createVersionActions = async (tree: Tree, manifest: string): Promise<AppleVersionActions> => {
-    const releaseGroup: ConstructorParameters<typeof AppleVersionActions>[0] = { name: 'release-group', projects: ['my-lib'], projectsRelationship: 'independent', resolvedVersionPlans: false };
-    const finalConfigForProject: ConstructorParameters<typeof AppleVersionActions>[2] = {
-        specifierSource: 'prompt',
-        currentVersionResolver: 'disk',
-        currentVersionResolverMetadata: {},
-        fallbackCurrentVersionResolver: 'disk',
-        versionPrefix: 'auto',
-        preserveLocalDependencyProtocols: false,
-        preserveMatchingDependencyRanges: false,
-        adjustSemverBumpsForZeroMajorVersion: false,
-        applyPreidToDependents: false,
-        versionActionsOptions: { manifest },
-        manifestRootsToUpdate: [],
-        dockerOptions: {},
-    };
-    const versionActions = new AppleVersionActions(releaseGroup, { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib' } }, finalConfigForProject);
-    await versionActions.init(tree);
-    return versionActions;
-};
+const createVersionActions = (tree: Tree, manifest: string) => versionActions(AppleVersionActions, tree, { nodes: { 'my-lib': { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { manifest } } } } } }, dependencies: {} }, 'my-lib');
 
 describe(AppleVersionActions, () => {
     it.effect.prop(
@@ -88,11 +70,11 @@ describe(AppleVersionActions, () => {
             const [version, { stated, text }] = [parts.join('.'), MANIFESTS[manifest]];
             const tree = createTreeWithEmptyWorkspace();
             tree.write(`packages/my-lib/${manifest}`, text);
-            const versionActions = yield* Effect.promise(() => createVersionActions(tree, manifest));
+            const actions = yield* Effect.promise(() => createVersionActions(tree, manifest));
 
-            yield* Effect.promise(() => versionActions.updateProjectVersion(tree, version));
+            yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 
-            assert.deepStrictEqual([tree.read(`packages/my-lib/${manifest}`, 'utf-8'), yield* Effect.promise(() => versionActions.readCurrentVersionFromSourceManifest(tree))], [text.replace(stated, stated.replace('1.0.0', version)), { currentVersion: version, manifestPath: `packages/my-lib/${manifest}` }]);
+            assert.deepStrictEqual([tree.read(`packages/my-lib/${manifest}`, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [text.replace(stated, stated.replace('1.0.0', version)), { currentVersion: version, manifestPath: `packages/my-lib/${manifest}` }]);
         }),
         { arbitrary: { runs: 40 } },
     );
@@ -103,9 +85,9 @@ describe(AppleVersionActions, () => {
     ])('rejects a malformed $name without changing it', async ({ manifest, input }) => {
         const tree = createTreeWithEmptyWorkspace();
         tree.write(`packages/my-lib/${manifest}`, input);
-        const versionActions = await createVersionActions(tree, manifest);
+        const actions = await createVersionActions(tree, manifest);
 
-        await expect(versionActions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`Cannot update packages/my-lib/${manifest}`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`Cannot update packages/my-lib/${manifest}`);
         expect(tree.read(`packages/my-lib/${manifest}`, 'utf-8')).toBe(input);
     });
 
@@ -113,9 +95,9 @@ describe(AppleVersionActions, () => {
         const tree = createTreeWithEmptyWorkspace();
         const manifest = MANIFESTS['Viewer.xcodeproj/project.xcproj'].text.replace('"MARKETING_VERSION": "1.0.0",', '"MARKETING_VERSION": "1.0.0",\n    "MARKETING_VERSION": "5.5.5",');
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', manifest);
-        const versionActions = await createVersionActions(tree, 'Viewer.xcodeproj/project.xcproj');
+        const actions = await createVersionActions(tree, 'Viewer.xcodeproj/project.xcproj');
 
-        await expect(versionActions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/^Cannot update packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .* differs from the form Xcode writes, so rewriting it would change more than MARKETING_VERSION/su);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(/^Cannot update packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .* differs from the form Xcode writes, so rewriting it would change more than MARKETING_VERSION/su);
         expect(tree.read('packages/my-lib/Viewer.xcodeproj/project.xcproj', 'utf-8')).toBe(manifest);
     });
 });

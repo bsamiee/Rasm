@@ -1,39 +1,21 @@
 import { assert, describe, expect, it } from '@effect/vitest';
-import type { ProjectGraphProjectNode } from '@nx/devkit';
+import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import CmakeVersionActions from '@rasm/nx-cmake/release/version-actions';
+import { versionActions } from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
-import type { ReleaseGroupWithName } from 'nx/src/command-line/release/config/filter-release-groups';
-import type { FinalConfigForProject } from 'nx/src/command-line/release/utils/release-graph';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'packages/my-lib/CMakeLists.txt';
-const node: ProjectGraphProjectNode = { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib' } };
-const group: ReleaseGroupWithName = { name: 'release-group', projects: ['my-lib'], projectsRelationship: 'independent', resolvedVersionPlans: false };
-const settled: FinalConfigForProject = {
-    specifierSource: 'prompt',
-    currentVersionResolver: 'disk',
-    currentVersionResolverMetadata: {},
-    fallbackCurrentVersionResolver: 'disk',
-    versionPrefix: 'auto',
-    preserveLocalDependencyProtocols: false,
-    preserveMatchingDependencyRanges: false,
-    adjustSemverBumpsForZeroMajorVersion: false,
-    applyPreidToDependents: false,
-    versionActionsOptions: {},
-    manifestRootsToUpdate: [],
-    dockerOptions: {},
-};
+const graph: ProjectGraph = { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib' } } }, dependencies: {} };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const manifested = async (text: string) => {
     const tree = createTreeWithEmptyWorkspace();
     tree.write(MANIFEST, text);
-    const actions = new CmakeVersionActions(group, node, settled);
-    await actions.init(tree);
-    return { tree, actions };
+    return { tree, actions: await versionActions(CmakeVersionActions, tree, graph, 'my-lib') };
 };
 
 describe('project(VERSION) in CMakeLists.txt', () => {

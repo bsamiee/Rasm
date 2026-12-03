@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import type { ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import UvVersionActions from '@rasm/nx-uv/release/version-actions';
+import { versionActions } from '@rasm/testing/nx';
 import { Arbitrary, Effect, Option, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -10,7 +11,7 @@ const MANIFEST = 'packages/my-lib/pyproject.toml';
 const DEPENDENCY = { 'packages/dependency/pyproject.toml': '[project]\nname = "dependency"\nversion = "1.0.0"\n' };
 const GRAPH: ProjectGraph = {
     nodes: {
-        'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib' } },
+        'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { lock: 'uv.lock' } } } } },
         dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency' } },
     },
     dependencies: {},
@@ -35,26 +36,7 @@ const RELEASES = Arbitrary.schema(Release).pipe(
 const versioned = async (files: Readonly<Record<string, string>>) => {
     const tree: Tree = createTreeWithEmptyWorkspace();
     Object.entries(files).forEach(([path, text]) => tree.write(path, text));
-    const actions = new UvVersionActions(
-        { name: 'default', projects: ['my-lib'], projectsRelationship: 'independent', resolvedVersionPlans: false, version: {}, changelog: false, releaseTag: {}, versionPlans: false },
-        { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib' } },
-        {
-            specifierSource: 'prompt',
-            currentVersionResolver: 'disk',
-            currentVersionResolverMetadata: {},
-            fallbackCurrentVersionResolver: 'disk',
-            versionPrefix: 'auto',
-            preserveLocalDependencyProtocols: false,
-            preserveMatchingDependencyRanges: false,
-            adjustSemverBumpsForZeroMajorVersion: false,
-            applyPreidToDependents: false,
-            versionActionsOptions: { lock: 'uv.lock' },
-            manifestRootsToUpdate: [],
-            dockerOptions: {},
-        },
-    );
-    await actions.init(tree);
-    return { tree, actions };
+    return { tree, actions: await versionActions(UvVersionActions, tree, GRAPH, 'my-lib') };
 };
 
 const read = async (version: string): Promise<unknown> => {
