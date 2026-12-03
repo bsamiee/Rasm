@@ -1,11 +1,10 @@
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
-import { recorded } from '@rasm/nx/worker';
+import { imported, recorded } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Filter, MutableRef, Predicate, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
@@ -17,8 +16,8 @@ const Emitted = Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String });
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.Type) {
-    const vite = yield* Effect.promise((): Promise<{ readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix }> => import(pathToFileURL(createRequire(at).resolve('vite')).href));
-    const imported = yield* recorded;
+    const vite = yield* imported<{ readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix }>('vite', at);
+    const edges = yield* recorded;
     yield* Effect.sync(() => Object.assign(process, { cwd: () => dirname(at) }));
     const stated = MutableRef.make(false);
     const capture = {
@@ -40,7 +39,7 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
             }),
         catch: (cause) => new Cause.UnknownError(cause, `${at} does not load for vite ${command}`),
     });
-    const dependencies = [...config.configFileDependencies, ...Array.filterMap(Array.dedupe(imported.map(([url]) => url)), Filter.try(fileURLToPath))];
+    const dependencies = [...config.configFileDependencies, ...Array.filterMap(Array.dedupe(edges.map(([url]) => url)), Filter.try(fileURLToPath))];
     const directory = config.envDir === false ? null : config.envDir;
     const env = {
         directory,
@@ -58,7 +57,7 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
     const signals = config.plugins.some(({ name }) => name === nxReadySignal().name);
     const implied = (!library && (entry || signals)) || MutableRef.get(stated);
     const emitted = yield* Effect.forEach(
-        imported.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils'),
+        edges.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils'),
         ([url]) =>
             Effect.tryPromise({ try: (): Promise<unknown> => import(url), catch: (cause) => new Cause.UnknownError(cause, `${at} loads no ${url}`) }).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(Emitted)),

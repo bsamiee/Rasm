@@ -1,9 +1,7 @@
 import { ChildProcess as NodeChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type TaskGraph } from '@nx/devkit';
@@ -126,8 +124,6 @@ const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<s
 
 const toml = (text: string, subject: string) => Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new Cause.UnknownError(cause, `${subject} does not read as TOML`));
 
-const imported = <A>(specifier: string, from: string) => Effect.tryPromise({ try: (): Promise<A> => import(pathToFileURL(createRequire(from).resolve(specifier)).href), catch: (cause) => new Cause.UnknownError(cause, `${from} resolves no ${specifier}`) });
-
 const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess>, reply: S, failed: (cause: unknown) => NxError) =>
     Effect.acquireDisposable(start).pipe(
         Effect.flatMap((peer) => Effect.raceFirst(Effect.tryPromise({ try: (signal) => once(peer, 'message', { signal }), catch: failed }), Effect.flatMap(Effect.tryPromise({ try: (signal) => once(peer, 'exit', { signal }), catch: failed }), failed))),
@@ -137,4 +133,4 @@ const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, dried, executor, Folder, imported, legible, located, NxError, request, run, spawned, toml, Words };
+export { batched, dried, executor, Folder, legible, located, NxError, request, run, spawned, toml, Words };

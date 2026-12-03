@@ -2,7 +2,7 @@ import { join, posix, relative } from 'node:path';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getFilesInDirectoryUsingContext, isRelativePath } from '@nx/devkit/internal';
 import { above, caching, required } from '@rasm/nx/inference';
-import { imported } from '@rasm/nx/runtime';
+import { imported } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Filter, Function, Option, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { ESLint } from 'eslint';
 import { connected } from '#/programs';

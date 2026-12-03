@@ -1,9 +1,8 @@
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
 import type { ProjectConfiguration, ProjectGraph, ProjectGraphProjectNode, TargetConfiguration, TargetDependencyConfig } from '@nx/devkit';
 import { Array, Cache, Cause, Duration, Effect, Exit, FileSystem, Match, Option, Path, Predicate, Record, Schema, Trie } from 'effect';
 import type { createTaskId, getOutputs, normalizeDependencyConfigDefinition } from 'nx/src/tasks-runner/utils';
 import type { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { imported } from '#/worker';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,11 +66,7 @@ const graphs = Effect.runSync(
         Effect.fnUntraced(function* ([root, file]: readonly [root: string, file: string, modified: number, size: bigint]) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const graph = yield* Effect.flatMap(fs.readFileString(file), Schema.decodeEffect(Cached));
-            const runner = yield* Effect.tryPromise({
-                try: (): Promise<{ readonly createTaskId: typeof createTaskId; readonly getOutputs: typeof getOutputs; readonly normalizeDependencyConfigDefinition: typeof normalizeDependencyConfigDefinition }> =>
-                    import(pathToFileURL(createRequire(path.join(root, 'package.json')).resolve('nx/src/tasks-runner/utils')).href),
-                catch: (cause) => new Cause.UnknownError(cause, `${root} resolves no nx`),
-            });
+            const runner = yield* imported<{ readonly createTaskId: typeof createTaskId; readonly getOutputs: typeof getOutputs; readonly normalizeDependencyConfigDefinition: typeof normalizeDependencyConfigDefinition }>('nx/src/tasks-runner/utils', path.join(root, 'package.json'));
             const { nodes } = graph;
             const targets = Record.values(nodes).flatMap((node) => Record.collect(node.data.targets ?? {}, (target, stated) => ({ node, target, stated })));
             const names = Array.dedupe(targets.map(({ target }) => target));
@@ -100,10 +95,7 @@ const graphs = Effect.runSync(
 
 const tasks = Effect.fnUntraced(function* (root: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const nx = yield* Effect.tryPromise({
-        try: (): Promise<{ readonly workspaceDataDirectoryForWorkspace: typeof workspaceDataDirectoryForWorkspace }> => import(pathToFileURL(createRequire(path.join(root, 'package.json')).resolve('nx/src/utils/cache-directory')).href),
-        catch: (cause) => new Cause.UnknownError(cause, `${root} resolves no nx`),
-    });
+    const nx = yield* imported<{ readonly workspaceDataDirectoryForWorkspace: typeof workspaceDataDirectoryForWorkspace }>('nx/src/utils/cache-directory', path.join(root, 'package.json'));
     const folder = yield* Effect.try({ try: () => nx.workspaceDataDirectoryForWorkspace(root), catch: (cause) => new Cause.UnknownError(cause, `nx refuses the workspace data directory of ${root}`) });
     const file = path.join(folder, 'project-graph.json');
     const { mtime, size } = yield* fs.stat(file);

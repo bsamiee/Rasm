@@ -3,7 +3,7 @@ import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve 
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
 import { type Anchor, caching, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
-import { imported } from '@rasm/nx/runtime';
+import { imported } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';

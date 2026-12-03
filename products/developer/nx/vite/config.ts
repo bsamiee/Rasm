@@ -4,7 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { normalizePath } from '@nx/devkit';
 import { below, inside, parsed, required, within } from '@rasm/nx/inference';
-import { imported, NxError, request } from '@rasm/nx/runtime';
+import { NxError, request } from '@rasm/nx/runtime';
+import { imported } from '@rasm/nx/worker';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import type { parseSync } from 'vite';
 
