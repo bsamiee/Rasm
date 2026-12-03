@@ -1,34 +1,34 @@
 import { executor, Folder, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, FileSystem, Option, Path, Schema } from 'effect';
-import { built, HOSTS } from '#/host-packages';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Package = Schema.Struct({
-    outputPath: Schema.String.annotate({ description: 'Folder, relative to the workspace root, receiving the package, each earlier package of the project in it removed first' }),
-    nativeSdks: Schema.Array(Folder).pipe(Schema.optionalKey).annotate({ description: "Version header of each native SDK the package's native libraries can link, a .yak linking one taking that SDK's Rhino release as its distribution tag", default: [] }),
-    __unparsed__: Words,
-}).annotate({
-    title: 'Package',
-    description: "Packs each host package the project's other builds wrote, else its tracked source folder: a .ccx zip for an Adobe UXP manifest.json, a .zip for a Chrome Manifest V3 manifest.json, a .zip for a Claude Code .claude-plugin/plugin.json, a .yak through yak build for a manifest.yml",
-});
+import { Effect, FileSystem, Path, Schema } from 'effect';
+import { find } from '#/host-packages';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __unparsed__: words }, context) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const { folders } = yield* built(context, nativeSdks);
-    const destination = path.join(context.root, outputPath);
-    const packed = Array.getSomes(folders.map((found) => Option.zipWith(Option.fromUndefinedOr(found.host.build?.pack), Option.fromUndefinedOr(found.host.archive), (pack, archive) => ({ found, pack, file: path.join(destination, `${found.name}${archive}`) }))));
-    yield* fs.makeDirectory(destination, { recursive: true });
-    const archives = new Set(packed.map(({ file }) => path.extname(file)));
-    const previous = new Set((yield* fs.readDirectory(destination)).filter((name) => archives.has(path.extname(name))).map((name) => path.join(destination, name)));
-    yield* Effect.forEach(previous, (file) => fs.remove(file), { discard: true });
-    yield* Array.match(packed, {
-        onEmpty: () => new Cause.UnknownError(folders, `${context.project.name} finds none of ${Array.dedupe(HOSTS.flatMap(({ manifest, build }) => (build?.pack === undefined ? [] : [manifest]))).join(', ')} in what its builds wrote`),
-        onNonEmpty: Effect.forEach(({ found, pack, file }) => pack({ ...found, names: found.names.filter((name) => !previous.has(path.join(found.at, name))) }, file, words), { discard: true }),
-    });
-});
+const execute = executor(
+    Schema.Struct({
+        outputPath: Schema.String.annotate({ description: 'Folder, relative to the workspace root, receiving the package, each earlier package of the project in it removed first' }),
+        nativeSdks: Schema.Array(Folder).pipe(Schema.optionalKey).annotate({ description: "Version header of each native SDK the package's native libraries can link, a .yak linking one taking that SDK's Rhino release as its distribution tag", default: [] }),
+        __unparsed__: Words,
+    }).annotate({
+        title: 'Package',
+        description: "Packs each host package the project's other builds wrote, else its tracked source folder: a .ccx zip for an Adobe UXP manifest.json, a .zip for a Chrome Manifest V3 manifest.json, a .zip for a Claude Code .claude-plugin/plugin.json, a .yak through yak build for a manifest.yml",
+    }),
+    function* (stated, context) {
+        const [fs, path, folders] = yield* Effect.all([FileSystem.FileSystem, Path.Path, find(context, ({ host, packed }) => (packed ? undefined : host.build?.pack))]);
+        const destination = path.join(context.root, stated.outputPath);
+        yield* fs.makeDirectory(destination, { recursive: true });
+        const held = (yield* fs.readDirectory(destination)).map((name) => path.join(destination, name));
+        yield* Effect.forEach(
+            folders,
+            Effect.fnUntraced(function* ([found, pack]) {
+                const earlier = held.filter((file) => file.endsWith(found.host.archive));
+                yield* Effect.forEach(earlier, (file) => fs.remove(file), { discard: true });
+                yield* pack({ ...found, names: found.names.filter((name) => !earlier.includes(path.join(found.at, name))), tags: context.project.data.tags ?? [] }, path.join(destination, `${found.name}${found.host.archive}`), stated);
+            }),
+            { discard: true },
+        );
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

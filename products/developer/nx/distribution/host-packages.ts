@@ -3,29 +3,21 @@ import { constants, openAsBlob } from 'node:fs';
 import { basename, dirname, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
-import { escapeGlob } from '@nx/devkit';
-import { createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
-import { globbed, inside } from '@rasm/nx/files';
-import { PLATFORM } from '@rasm/nx/inference';
+import type { NodeServices } from '@effect/platform-node/NodeServices';
+import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
+import { inside } from '@rasm/nx/files';
 import { install } from '@rasm/nx/install';
 import { type executor, type Folder, line, spawned } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
-import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Path, pipe, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml, Yaml, Zip } from 'effect/encoding';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import type { ChildProcessSpawner } from 'effect/process';
 import { applyEdits, modify } from 'jsonc-parser';
 import { parseDocument, Scalar } from 'yaml';
 import { Association, UNREAL } from '#/engine';
-import collection from '#/executors.json' with { type: 'json' };
-import type { Serve } from '#/executors/serve/executor';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Services = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
-type Step<A = void> = Effect.Effect<A, Error, Services>;
-type Stored<A = void> = Effect.Effect<A, Error, Services | HttpClient.HttpClient>;
 
 interface Fields {
     readonly name: string;
@@ -38,17 +30,18 @@ interface Fields {
     readonly packages?: NonNullable<Plugin['nx']>['packages'];
 }
 
-interface Found {
-    readonly host: Host;
+interface Found extends Fields {
+    readonly host: Host & { readonly archive: string };
     readonly at: string;
-    readonly name: string;
     readonly version: string;
-    readonly foreign: boolean;
-    readonly platforms: readonly string[];
     readonly text: string;
     readonly names: readonly string[];
-    readonly os: readonly string[];
-    readonly sdks: readonly string[];
+    readonly packed: boolean;
+}
+
+interface Stated {
+    readonly nativeSdks?: readonly (typeof Folder.Type)[];
+    readonly __unparsed__: readonly string[];
 }
 
 interface Host {
@@ -65,17 +58,23 @@ interface Host {
     readonly read: (text: string, file: string) => Effect.Effect<Option.Option<Fields>, Cause.UnknownError>;
     readonly write?: (text: string, version: string, file: string) => Effect.Effect<string, Error>;
     readonly build?: {
-        readonly executor: keyof typeof collection.executors;
+        readonly executor: 'extension-build' | 'package' | 'unreal-build';
         readonly command: string;
         readonly help?: string;
         readonly lock?: string;
         readonly runtime?: readonly string[];
         readonly outputs?: (fields: Fields) => readonly string[];
-        readonly pack?: (folder: Found, file: string, words: readonly string[]) => Step;
+        readonly pack?: (folder: Found & { readonly tags: readonly string[] }, file: string, stated: Stated) => Effect.Effect<void, Error, NodeServices>;
     };
-    readonly install?: { readonly command: string; readonly help?: string; readonly platforms?: readonly string[]; readonly unpacked?: true; readonly run: (found: Found, words: readonly string[]) => Step };
-    readonly serve?: { readonly command: string; readonly run: (found: Found, options: typeof Serve.Type) => Step };
-    readonly publish?: { readonly store: string; readonly command: string; readonly credential: string; readonly held: (found: Found, store: string, token: string) => Stored<boolean>; readonly push: (found: Found, store: string, token: string, words: readonly string[]) => Stored<Option.Option<string>> };
+    readonly install?: { readonly command: string; readonly help?: string; readonly platforms?: readonly string[]; readonly unpacked?: true; readonly run: (found: Found, words: readonly string[]) => Effect.Effect<void, Error, NodeServices> };
+    readonly serve?: string;
+    readonly publish?: {
+        readonly store: string;
+        readonly command: string;
+        readonly credential: string;
+        readonly held: (found: Found, store: string, token: string) => Effect.Effect<boolean, Error, NodeServices | HttpClient.HttpClient>;
+        readonly push: (found: Found, store: string, token: string, stated: Stated) => Effect.Effect<Option.Option<string>, Error, NodeServices | HttpClient.HttpClient>;
+    };
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -86,21 +85,17 @@ const LOCATED = "shutil.which('blender_ext.py', os.F_OK)";
 const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${LOCATED}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
 const BLENDER: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', linux: 'linux', win32: 'windows' };
 const YAK: Readonly<Record<string, string>> = { darwin: 'mac', win32: 'win' };
-const TAG = /-(?:rh(?<major>\d+)_(?<minor>\d+)|any)-(?<platform>mac|win|any)\.yak$/iu;
-const NATIVE = { release: /^#define VERSION_WITH_PERIODS (?<major>\d+)\.(?<minor>\d+)\./mu, linked: /^\t(?<name>.+) \(compatibility version [^)]*\)$/gmu } as const;
 const ANALYSIS = ['-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] as const;
 const FOLDERS = { build: 'package', test: 'report', pack: 'archive' } as const;
-const WEBSTORE = { api: 'https://chromewebstore.googleapis.com', publisher: 'CHROME_WEB_STORE_PUBLISHER', poll: Duration.seconds(2), upload: Duration.minutes(5) } as const;
+const WEBSTORE = { api: 'https://chromewebstore.googleapis.com', publisher: 'CHROME_WEB_STORE_PUBLISHER' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const OsTag = Schema.TemplateLiteralParser(['os:', Schema.String]);
 const Platforms = Schema.String.pipe(Schema.Array, Schema.optionalKey);
 const Extension = Schema.Struct({ schema_version: Schema.String, id: Schema.String, version: Schema.String, platforms: Platforms, build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Platforms })) })) });
 const Listed = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Platforms })) });
 const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors: Schema.Array(Schema.String), description: Schema.String });
 const Pushed = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
-const Release = Schema.Struct({ major: Schema.FiniteFromString, minor: Schema.FiniteFromString });
 const Stub = Schema.fromJsonString(Schema.Struct({ main_library: Schema.Struct({ install_names: Schema.Array(Schema.Struct({ name: Schema.String })) }) }));
 const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, key: Schema.optionalKey(Schema.Uint8ArrayFromBase64) }));
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
@@ -122,34 +117,30 @@ const exact = (text: string, version: string, file: string) =>
         Effect.as(applyEdits(text, modify(text, ['version'], version, {}))),
     );
 
-const versioned = (text: string, pattern: RegExp) => Option.map(Schema.decodeUnknownOption(Release)(pattern.exec(text)?.groups), (parts) => SemVer.make({ ...parts, patch: 0 }));
-
-const tagged = ({ major, minor }: SemVer.SemVer) => `rh${major}_${minor}`;
-
-const older = (name: string, wanted: Option.Option<SemVer.SemVer>) => Option.filter(wanted, (release) => Option.match(versioned(name, TAG), { onNone: () => true, onSome: SemVer.isLessThan(release) }));
-
-const stubbed = Effect.fnUntraced(function* (version: string) {
+const retag = Effect.fnUntraced(function* ({ nativeSdks = [] }: Stated, files: readonly string[]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const lib = path.join(path.dirname(version), 'lib');
-    const stubs = yield* Effect.catchReason(fs.readDirectory(lib), 'PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()));
-    const libraries = yield* Effect.forEach(
-        stubs.filter((stub) => path.extname(stub) === '.tbd'),
-        (stub) => Effect.flatMap(fs.readFileString(path.join(lib, stub)), Schema.decodeEffect(Stub)),
+    const stubs = yield* Effect.forEach(Array.getSomes(nativeSdks), (header) =>
+        Effect.map(
+            fs.glob('*.tbd', { root: path.join(path.dirname(header), 'lib') }),
+            Array.map((name) => ({ header, stub: path.join(path.dirname(header), 'lib', name) })),
+        ),
     );
-    const header = yield* Effect.transposeOption(Option.as(Option.liftPredicate(libraries, Array.isReadonlyArrayNonEmpty), fs.readFileString(version)));
-    return { version, release: Option.flatMap(header, (text) => versioned(text, NATIVE.release)), names: libraries.flatMap(({ main_library }) => main_library.install_names.map(Struct.get('name'))) };
-});
-
-const required = Effect.fnUntraced(function* (headers: readonly string[], files: readonly string[]) {
-    const sdks = (yield* Effect.forEach(headers, stubbed)).filter(({ names }) => Array.isReadonlyArrayNonEmpty(names));
-    const linked = Array.isReadonlyArrayNonEmpty(sdks) && Array.isReadonlyArrayNonEmpty(files) ? yield* Effect.map(spawned(['otool', '-L', ...files]), (printed) => new Set(printed.matchAll(NATIVE.linked).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])))) : new Set<string>();
-    return yield* Option.match(
-        Array.findFirst(sdks, ({ names }) => names.some((name) => linked.has(name))),
-        {
-            onNone: () => Effect.succeedNone,
-            onSome: ({ version, release }) => Effect.asSome(Effect.fromOption(release, () => new Cause.UnknownError(version, `${version} states no VERSION_WITH_PERIODS`))),
-        },
+    const libraries = yield* Effect.forEach(stubs.flat(), ({ header, stub }) => Effect.map(Effect.flatMap(fs.readFileString(stub), Schema.decodeEffect(Stub)), ({ main_library }) => ({ header, names: main_library.install_names })));
+    const linked = libraries.length > 0 && Array.isReadonlyArrayNonEmpty(files) ? yield* spawned(['otool', '-L', ...files]) : '';
+    const sdk = Array.findFirst(libraries, ({ names }) => names.some(({ name }) => linked.includes(`\t${name} (compatibility version `)));
+    const wanted = yield* Effect.transposeOption(
+        Option.map(sdk, ({ header }) =>
+            fs.readFileString(header).pipe(
+                Effect.flatMap((text) => Effect.fromResult(SemVer.parse(text.replace(/^[^]*^#define VERSION_WITH_PERIODS (?<release>\d+\.\d+)\.[^]*$/mu, '$<release>.0')))),
+                Effect.mapError((cause) => new Cause.UnknownError(cause, `${header} states no VERSION_WITH_PERIODS`)),
+            ),
+        ),
     );
+    return (name: string) =>
+        Option.map(
+            Option.filter(wanted, (release) => !Option.exists(Result.getSuccess(SemVer.parse(name.replace(/^.*-rh(?<major>\d+)_(?<minor>\d+)-(?:mac|win|any)\.yak$/iu, '$<major>.$<minor>.0'))), SemVer.isGreaterThanOrEqualTo(release))),
+            ({ major, minor }) => name.replace(/-(?:rh\d+_\d+|any)(?=-(?:mac|win|any)\.yak$)/iu, `-rh${major}_${minor}`),
+        );
 });
 
 const webstore = Effect.fnUntraced(function* ({ at, text, version }: Found, store: string, token: string) {
@@ -164,14 +155,14 @@ const webstore = Effect.fnUntraced(function* ({ at, text, version }: Found, stor
             .slice(0, 32)
             .replaceAll(/./gu, (digit) => (Number.parseInt(digit, 16) + 10).toString(36))}`;
         const status = Effect.flatMap(authorized.get(`${WEBSTORE.api}/v2/${item}:fetchStatus`), HttpClientResponse.schemaBodyJson(Status));
-        const settled = Effect.map(Effect.repeat(status, { schedule: Schedule.spaced(WEBSTORE.poll), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' }), Struct.get('lastAsyncUploadState'));
+        const settled = Effect.map(Effect.repeat(status, { schedule: Schedule.spaced('2 seconds'), until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS' }), Struct.get('lastAsyncUploadState'));
         return {
             held: Effect.map(status, ({ publishedItemRevisionStatus, submittedItemRevisionStatus }) => [publishedItemRevisionStatus, submittedItemRevisionStatus].flatMap(Struct.get('distributionChannels')).map(Struct.get('crxVersion')).includes(version)),
             pushed: HttpClientRequest.bodyFile(HttpClientRequest.post(`${WEBSTORE.api}/upload/v2/${item}:upload`), at, { contentType: 'application/zip' }).pipe(
                 Effect.flatMap((request) => authorized.execute(request)),
                 Effect.flatMap(HttpClientResponse.schemaBodyJson(Uploaded)),
                 Effect.flatMap(({ uploadState }) => (uploadState === 'IN_PROGRESS' ? settled : Effect.succeed(uploadState))),
-                Effect.timeout(WEBSTORE.upload),
+                Effect.timeout('5 minutes'),
                 Effect.filterOrFail(
                     (state) => state === 'SUCCEEDED',
                     (state) => new Cause.UnknownError(state, `${at} uploads to ${store} in state ${state}, so nothing is submitted for review`),
@@ -183,13 +174,13 @@ const webstore = Effect.fnUntraced(function* ({ at, text, version }: Found, stor
     });
 });
 
-const routed = (file: string, text: string) =>
+const route = (file: string, text: string) =>
     Effect.findFirstFilter(
         HOSTS.filter(({ manifest }) => Glob.match(Glob.make(`**/${manifest}`), file)),
         (host) => Effect.map(host.read(text, file), Option.match({ onNone: () => Result.failVoid, onSome: (fields) => Result.succeed({ file, host, fields }) })),
     );
 
-const copied = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'names'>, to: string) {
+const copy = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'names'>, to: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     return yield* Effect.forEach(names, (name) => {
         const destination = path.join(to, name);
@@ -197,76 +188,43 @@ const copied = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'n
     });
 });
 
-const zipped = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'names'>, file: string) {
+const zip = Effect.fnUntraced(function* ({ at, names }: Pick<Found, 'at' | 'names'>, file: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const entries = yield* Effect.forEach(names.toSorted(), (name) => Effect.map(fs.stat(path.join(at, name)), (info) => ({ name, info })));
     yield* Stream.fromIterable(entries.filter(({ name, info }) => info.type === 'File' && path.extname(name) !== '.map')).pipe(
-        Stream.map(({ name, info }) => Zip.fileStream(name.split(path.sep).join('/'), fs.stream(path.join(at, name)), { mode: info.mode & (constants.S_IRWXU + constants.S_IRWXG + constants.S_IRWXO) })),
+        Stream.map(({ name, info }) => Zip.fileStream(name, fs.stream(path.join(at, name)), { mode: info.mode & (constants.S_IRWXU + constants.S_IRWXG + constants.S_IRWXO) })),
         Stream.pipeThroughChannel(Zip.encode()),
         Stream.run(fs.sink(file)),
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not write`)),
     );
 });
 
-const archived = (file: string) => Stream.unwrap(FileSystem.FileSystem.useSync((fs) => fs.stream(file))).pipe(Stream.pipeThroughChannel(Zip.decode()));
+const unzip = (file: string) => Stream.unwrap(FileSystem.FileSystem.useSync((fs) => fs.stream(file))).pipe(Stream.pipeThroughChannel(Zip.decode()));
 
-const entry = (file: string, glob: Glob.Glob) =>
-    archived(file).pipe(
-        Stream.filter(({ header }) => Glob.match(glob, header.path)),
-        Stream.mapEffect(({ header, body }) =>
-            body.pipe(
-                Stream.decodeText,
-                Stream.mkString,
-                Effect.map((text) => ({ at: header.path, text })),
-            ),
-        ),
-        Stream.runHead,
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not read as a zip archive`)),
+const find = Effect.fnUntraced(function* <A>({ files, project, projectGraph, root, targetName = '' }: Parameters<Parameters<typeof executor>[1]>[1], choose: (found: Found) => A | undefined) {
+    const [fs, path, written] = yield* Effect.all([FileSystem.FileSystem, Path.Path, files]);
+    const technologies = project.data.targets?.[targetName]?.metadata?.technologies ?? [];
+    const host = yield* Effect.fromOption(Array.findFirst(HOSTS, (row): row is Found['host'] => row.archive !== undefined && technologies.includes(row.technology)));
+    const sources = written.length > 0 ? written : ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(({ file }) => file);
+    const found = yield* Effect.forEach(
+        [...written.filter((file) => file.endsWith(host.archive)).map((file) => posix.join(file, host.manifest)), ...sources.filter((file) => Glob.match(Glob.make(`**/${host.manifest}`, { dot: true }), file))],
+        Effect.fnUntraced(function* (file) {
+            const folder = posix.join(file, posix.relative(host.manifest, '.'));
+            const [at, packed] = [path.join(root, folder), folder.endsWith(host.archive)];
+            const opened = unzip(at).pipe(
+                Stream.filter(({ header }) => Glob.match(Glob.make(`{,*/}${host.manifest}`), header.path)),
+                Stream.mapEffect(({ body }) => body.pipe(Stream.decodeText, Stream.mkString)),
+                Stream.runHead,
+                Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} does not read as a zip archive`)),
+            );
+            const text = packed ? yield* Effect.flatMap(opened, Effect.fromOption) : yield* fs.readFileString(path.join(root, file));
+            const { version, ...fields } = yield* Effect.flatMap(host.read(text, path.join(root, file)), Effect.fromOption);
+            const held: Found = { ...fields, version: yield* Effect.fromNullishOr(version), host, at, text, packed, names: sources.filter(inside(folder)).map((other) => posix.relative(folder, other)) };
+            return held;
+        }, Effect.catchNoSuchElement),
     );
-
-const extracted = Effect.fnUntraced(function* (file: string) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const stage = yield* fs.makeTempDirectoryScoped();
-    return yield* archived(file).pipe(
-        Stream.filter(({ header }) => header.type === 'File'),
-        Stream.mapEffect(({ header, body }) =>
-            Effect.fromOption(path.resolveWithin(stage, header.path), () => new Cause.UnknownError(header.path, `${file} holds ${header.path}, an entry outside its own root`)).pipe(
-                Effect.tap((to) => fs.makeDirectory(path.dirname(to), { recursive: true })),
-                Effect.tap((to) => Stream.run(body, fs.sink(to))),
-            ),
-        ),
-        Stream.runCollect,
-    );
-});
-
-const stated = (host: Host, at: string, text: string, file: string, names: readonly string[], placed: Pick<Found, 'os' | 'sdks'>) =>
-    Effect.map(
-        host.read(text, file),
-        Option.match({
-            onNone: () => Result.failVoid,
-            onSome: ({ name, version, foreign = false, platforms = [] }) => Result.map(Result.fromNullishOr(version, Function.constVoid), (known): Found => ({ host, at, name, version: known, foreign, platforms, text, names, ...placed })),
-        }),
-    );
-
-const built = Effect.fnUntraced(function* ({ files, project, projectGraph, root }: Parameters<Parameters<typeof executor>[1]>[1], sdks: readonly (typeof Folder.Type)[]) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const written = (yield* files).map((file) => path.join(root, file));
-    const placed = { sdks: Array.getSomes(sdks), os: Array.filterMap(project.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
-    const rows = HOSTS.filter(({ technology }) => project.data.metadata?.technologies?.includes(technology) === true);
-    const owners = createProjectRootMappings(projectGraph.nodes);
-    const sources = Array.isReadonlyArrayNonEmpty(written) ? written : (yield* globbed(root, [posix.join(escapeGlob(project.data.root), '**')])).filter((file) => findProjectForPath(file, owners) === project.name).map((file) => path.join(root, file));
-    const packages = yield* Effect.filterMapEffect(
-        Array.cartesian(written, rows).filter(([file, { archive }]) => archive !== undefined && file.endsWith(archive)),
-        ([file, host]) => Effect.flatMap(entry(file, Glob.make(`{,*/}${host.manifest}`)), Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), [], placed) })),
-    );
-    const under = (folder: string) => sources.filter(inside(folder)).map((other) => path.relative(folder, other));
-    const folders = yield* Effect.filterMapEffect(
-        Array.cartesianWith(sources, rows, (file, host) => ({ host, file, folder: path.join(file, path.relative(host.manifest, '.')) })).filter(
-            ({ host, file, folder }) => (host.build?.pack !== undefined || host.install?.unpacked === true) && Glob.match(Glob.make(host.manifest), path.relative(folder, file).split(path.sep).join('/')),
-        ),
-        ({ host, file, folder }) => Effect.flatMap(fs.readFileString(file), (text) => stated(host, folder, text, file, under(folder), placed)),
-    );
-    return { packages, folders };
+    const chosen = Array.getSomes(found).flatMap((each) => Array.fromNullishOr(choose(each)).map((operation) => [each, operation] as const));
+    return Array.isReadonlyArrayNonEmpty(chosen) ? chosen : yield* new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${host.manifest} it takes in what ${written.length > 0 ? 'its builds wrote' : 'its folder holds'}`);
 });
 
 // --- [HOSTS] ---------------------------------------------------------------------------
@@ -306,7 +264,7 @@ const HOSTS: readonly Host[] = [
             store: 'https://extensions.blender.org',
             command: 'POST /api/v1/extensions/<id>/versions/upload/',
             credential: 'BLENDER_EXTENSIONS_TOKEN',
-            held: ({ name, version, platforms }, store) =>
+            held: ({ name, version, platforms = [] }, store) =>
                 HttpClient.get(`${store}/api/v1/extensions/`).pipe(
                     Effect.flatMap(HttpClientResponse.filterStatusOk),
                     Effect.flatMap(HttpClientResponse.schemaBodyJson(Listed)),
@@ -340,20 +298,22 @@ const HOSTS: readonly Host[] = [
             executor: 'package',
             command: 'yak build',
             help: 'yak build --help',
-            pack: Effect.fnUntraced(function* ({ at, os, names, sdks }, file, words) {
+            pack: Effect.fnUntraced(function* (found, file, stated) {
                 const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                 const stage = yield* fs.makeTempDirectoryScoped();
-                const flags = pipe(
-                    Option.liftPredicate(os, Predicate.isTupleOf(1)),
-                    Option.flatMap(([system]) => Record.get(YAK, system)),
-                    Option.toArray,
-                    Array.flatMap((named) => ['--platform', named]),
-                );
-                const wanted = yield* required(sdks, yield* copied({ at, names }, stage));
-                yield* spawned(['yak', 'build', ...flags, ...words], { cwd: stage });
+                const platforms = Object.entries(YAK).flatMap(([os, name]) => (found.tags.includes(`os:${os}`) ? [name] : []));
+                const rename = yield* retag(stated, yield* copy(found, stage));
+                yield* spawned(['yak', 'build', ...(platforms.length === 1 ? ['--platform', ...platforms] : []), ...stated.__unparsed__], { cwd: stage });
                 yield* Effect.forEach(
-                    (yield* fs.readDirectory(stage)).filter((name) => path.extname(name) === '.yak'),
-                    (name) => fs.copyFile(path.join(stage, name), path.join(path.dirname(file), Option.match(older(name, wanted), { onNone: () => name, onSome: (release) => name.replace(TAG, `-${tagged(release)}-$<platform>.yak`) }))),
+                    yield* fs.glob('*.yak', { root: stage }),
+                    (name) =>
+                        fs.copyFile(
+                            path.join(stage, name),
+                            path.join(
+                                path.dirname(file),
+                                Option.getOrElse(rename(name), () => name),
+                            ),
+                        ),
                     { discard: true },
                 );
             }, Effect.scoped),
@@ -368,14 +328,26 @@ const HOSTS: readonly Host[] = [
                     Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Pushed.Type>({ distributions: [] }), orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), HttpClientResponse.schemaBodyJson(Pushed)) })),
                     Effect.map(({ distributions }) => distributions.some(({ filename }) => filename.toLowerCase() === basename(at).toLowerCase())),
                 ),
-            push: Effect.fnUntraced(function* ({ at, sdks }, store, token, words) {
-                const wanted = yield* required(sdks, yield* extracted(at));
-                yield* Option.match(older(basename(at), wanted), {
+            push: Effect.fnUntraced(function* ({ at }, store, token, stated) {
+                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+                const stage = yield* fs.makeTempDirectoryScoped();
+                const members = yield* unzip(at).pipe(
+                    Stream.filter(({ header }) => header.type === 'File'),
+                    Stream.mapEffect(({ header, body }) =>
+                        Effect.fromOption(path.resolveWithin(stage, header.path), () => new Cause.UnknownError(header.path, `${at} holds ${header.path}, an entry outside its own root`)).pipe(
+                            Effect.tap((to) => fs.makeDirectory(path.dirname(to), { recursive: true })),
+                            Effect.tap((to) => Stream.run(body, fs.sink(to))),
+                        ),
+                    ),
+                    Stream.runCollect,
+                );
+                const rename = yield* retag(stated, members);
+                yield* Option.match(rename(basename(at)), {
                     onNone: () => Effect.void,
-                    onSome: (release) => new Cause.UnknownError(release, `${at} carries a distribution tag older than ${tagged(release)}, the Rhino release of the C++ SDK its native libraries link, so earlier releases would install a package they cannot load; pack it again where that SDK is installed`),
+                    onSome: (name) => new Cause.UnknownError(name, `${at} carries a distribution tag older than ${name}, the tag of the Rhino release its native libraries link the C++ SDK of, so earlier releases would install a package they cannot load; pack it again where that SDK is installed`),
                 });
-                yield* spawned(['yak', 'push', at, '--source', store, ...words], { env: { YAK_TOKEN: token } });
-                return Option.none<string>();
+                yield* spawned(['yak', 'push', at, '--source', store, ...stated.__unparsed__], { env: { YAK_TOKEN: token } });
+                return Option.none();
             }, Effect.scoped),
         },
     },
@@ -386,7 +358,7 @@ const HOSTS: readonly Host[] = [
         output: '.',
         read: (text) => Effect.succeed(Option.map(Schema.decodeOption(UxpManifest.Package)(text), ({ id, version }) => ({ name: id, version: SemVer.format(version) }))),
         write: exact,
-        build: { executor: 'package', command: 'a zip archive named .ccx', pack: zipped },
+        build: { executor: 'package', command: 'a zip archive named .ccx', pack: zip },
         install: {
             command: "a copy swapped into the per-user UXP plug-in folder, with the plug-in's row swapped into the PluginsInfo registry of a host that reads one, then the removal of its earlier folders and CEP extension",
             platforms: UxpPackage.platforms,
@@ -395,7 +367,7 @@ const HOSTS: readonly Host[] = [
                 const fs = yield* FileSystem.FileSystem;
                 const manifest = yield* Effect.mapError(Schema.decodeEffect(UxpManifest.Package)(found.text), (cause) => new Cause.UnknownError(cause, `${found.at} holds no UXP manifest`));
                 const [{ target, registry, earlier }, plugin] = yield* Effect.all([UxpPackage.placement(manifest), fs.makeTempDirectoryScoped()]);
-                yield* copied(found, plugin);
+                yield* copy(found, plugin);
                 const staged = yield* Effect.forEach(Option.toArray(registry), ({ file, text }) =>
                     Effect.map(
                         Effect.tap(fs.makeTempFileScoped(), (written) => fs.writeFileString(written, text)),
@@ -406,10 +378,7 @@ const HOSTS: readonly Host[] = [
                 yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { discard: true });
             }, Effect.scoped),
         },
-        serve: {
-            command: 'a client of the UXP Developer Tools service that loads the build into each running host its manifest names, prints the debugger address of each session, reloads it on each rebuild, and unloads it at exit',
-            run: ({ at }, options) => Effect.flatMap(Effect.tryPromise({ try: () => import('@rasm/uxp/serve'), catch: (cause) => new Cause.UnknownError(cause, '@rasm/uxp/serve does not load') }), ({ serve }) => serve(at, options)),
-        },
+        serve: 'a client of the UXP Developer Tools service that loads the build into each running host its manifest names, prints the debugger address of each session, reloads it on each rebuild, and unloads it at exit',
     },
     {
         manifest: 'manifest.json',
@@ -418,7 +387,7 @@ const HOSTS: readonly Host[] = [
         output: '.',
         read: (text, file) => Effect.succeed(Option.map(Schema.decodeOption(Chrome)(text), ({ version }) => ({ name: basename(dirname(file), posix.extname(dirname(file))), version }))),
         write: exact,
-        build: { executor: 'package', command: 'a zip archive of the extension folder', pack: zipped },
+        build: { executor: 'package', command: 'a zip archive of the extension folder', pack: zip },
         publish: {
             store: 'https://chrome.google.com/webstore/devconsole',
             command: 'the Chrome Web Store API upload, then publish',
@@ -438,7 +407,7 @@ const HOSTS: readonly Host[] = [
         output: '.',
         read: (text) => Effect.succeed(Schema.decodeOption(Claude)(text)),
         write: exact,
-        build: { executor: 'package', command: 'a zip archive of the plugin folder', pack: zipped },
+        build: { executor: 'package', command: 'a zip archive of the plugin folder', pack: zip },
     },
     {
         manifest: '*.uproject',
@@ -474,7 +443,7 @@ const HOSTS: readonly Host[] = [
                 onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
                 onSuccess: ({ Version }) => applyEdits(text, [...modify(text, ['VersionName'], version, {}), ...modify(text, ['Version'], (Version ?? 0) + 1, {})]),
             }),
-        build: { executor: 'unreal-build', command: 'AutomationTool BuildPlugin -StrictIncludes', runtime: [PLATFORM.runtime] },
+        build: { executor: 'unreal-build', command: 'AutomationTool BuildPlugin -StrictIncludes', runtime: ['node -p process.platform+process.arch'] },
         operations: {
             test: 'UnrealEditor-Cmd -ExecCmds="Automation RunTests ^<plug-in name>.;Quit" -nullrhi -unattended in each project loading the plug-in, then a read of each test state from the exported report',
             pack: "the Fab store checks, then one zip per engine of the tracked sources with each installed package and that engine's EngineVersion",
@@ -485,4 +454,4 @@ const HOSTS: readonly Host[] = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYSIS, BUILDER, built, EXTENSION, type Fields, FOLDERS, HOSTS, type Host, Linked, Project, routed, zipped };
+export { ANALYSIS, BUILDER, EXTENSION, type Fields, find, FOLDERS, HOSTS, type Host, Linked, Project, route, zip };

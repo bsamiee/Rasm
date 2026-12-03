@@ -105,7 +105,7 @@ describe('build--uxp and build--chrome', () => {
     it('refuses an earlier build that wrote no manifest, naming the manifests it looks for', async ({ workspace }) => {
         const graph = await workspace.write({ ...clipper, '.artifacts/vite/clipper/worker-loader.js': "import './assets/worker.js';\n" }).graph({ createNodes }, settings);
 
-        await expect(workspace.execute(execute, graph, 'Clipper', 'build--chrome')).rejects.toThrow('Clipper finds none of manifest.yml, manifest.json, .claude-plugin/plugin.json in what its builds wrote');
+        await expect(workspace.execute(execute, graph, 'Clipper', 'build--chrome')).rejects.toThrow('Clipper:build--chrome finds no manifest.json it takes in what its builds wrote');
     });
 });
 

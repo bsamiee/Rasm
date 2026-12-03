@@ -10,7 +10,7 @@ import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Console, Effect, Equivalence, FileSystem, Function, Glob, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { engine, identity } from '#/engine';
-import { ANALYSIS, FOLDERS, Linked, Project, zipped } from '#/host-packages';
+import { ANALYSIS, FOLDERS, Linked, Project, zip } from '#/host-packages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -155,7 +155,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         yield* fs.writeFileString(path.join(root, path.basename(descriptor)), applyEdits(text, modify(text, ['EngineVersion'], `${version}.0`, {})));
         const sources = yield* fs.readDirectory(stage, { recursive: true });
         yield* stored(text, tracked, root, sources);
-        yield* zipped({ at: stage, names: sources }, placed('pack', `${name}-${version}.zip`));
+        yield* zip({ at: stage, names: sources }, placed('pack', `${name}-${version}.zip`));
     }, Effect.scoped);
     const compiled = <E, R>(built: (each: Loading) => Effect.Effect<void, E, R>) => (editor ? Effect.forEach(loading, built, { discard: true }) : Effect.forEach(engines, (each) => Effect.andThen(linked(each), packaged(each)), { discard: true }));
     const packed = Effect.gen(function* () {

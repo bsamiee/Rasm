@@ -8,7 +8,7 @@ import { Folder, line, run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import collection from '#/executors.json' with { type: 'json' };
-import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
+import { FOLDERS, HOSTS, type Host, route } from '#/host-packages';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -56,7 +56,7 @@ const read = Effect.fnUntraced(function* (manifests: readonly string[], anchor: 
         manifests,
         (file) =>
             fs.readFileString(join(workspaceRoot, file)).pipe(
-                Effect.flatMap((text) => routed(file, text)),
+                Effect.flatMap((text) => route(file, text)),
                 Effect.mapError((error): [string, Error] => [file, error]),
             ),
         { concurrency: 'unbounded' },
@@ -168,7 +168,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
             test: Option.filter(operated('test', { cache: true, inputs: loaded, dependsOn: [`install--${technology}`], outputs: [placed('test')] }), () => Array.isReadonlyArrayNonEmpty(hosting)),
             pack: operated('pack', { cache: true, inputs: engined, dependsOn: [builder], outputs: [placed('pack')] }),
             install: installed,
-            serve: Option.map(Option.fromUndefinedOr(offered.serve), ({ command }): TargetConfiguration => ({
+            serve: Option.map(Option.fromUndefinedOr(offered.serve), (command): TargetConfiguration => ({
                 executor: EXECUTORS.serve,
                 continuous: true,
                 dependsOn: [`build--!(${technology})`],

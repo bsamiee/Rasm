@@ -1,12 +1,12 @@
 import { versionActions } from '@rasm/nx/versioning';
 import { Cause, Effect, Option } from 'effect';
-import { routed } from '#/host-packages';
+import { route } from '#/host-packages';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hosted = (text: string, at: string) =>
     Effect.flatMap(
-        routed(at, text),
+        route(at, text),
         Effect.fromOption(() => new Cause.UnknownError(text, `${at} is no host manifest`)),
     );
 
