@@ -42,8 +42,8 @@
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
         "effect": "catalog:",
-        "resolve.exports": "catalog:",
-        "yaml": "catalog:"
+        "jsonc-parser": "catalog:",
+        "resolve.exports": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",

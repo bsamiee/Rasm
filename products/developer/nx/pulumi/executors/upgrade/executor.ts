@@ -1,9 +1,9 @@
 import { join } from 'node:path';
 import { Dry } from '@rasm/nx/release';
 import { dried, executor } from '@rasm/nx/runtime';
-import { Array, Cause, DateTime, Effect, FileSystem, Match, Option, Order, Predicate, pipe, Record, Result, Schema, SemVer, Stream } from 'effect';
+import { Array, DateTime, Effect, FileSystem, Option, Order, Predicate, Record, Result, Schema, SemVer, Stream } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
-import { Composer, CST, Parser, Scalar, YAMLMap, YAMLSeq } from 'yaml';
+import { applyEdits, modify } from 'jsonc-parser';
 import { ASSETS, Manifest, RELEASE, TABLE } from '#/plugin';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -73,21 +73,6 @@ const provided = Effect.fnUntraced(function* (address: string) {
     );
 });
 
-const scalar = (root: unknown, path: readonly (string | number)[]) =>
-    pipe(
-        path.reduce<unknown>(
-            (node, key) =>
-                Match.value(node).pipe(
-                    Match.when(Match.instanceOf(YAMLMap), (map) => map.get(key)),
-                    Match.when(Match.instanceOf(YAMLSeq), (seq) => (Predicate.isNumber(key) ? seq.at(key) : undefined)),
-                    Match.orElse(() => undefined),
-                ),
-            root,
-        ),
-        Option.liftPredicate((node: unknown): node is Scalar => node instanceof Scalar),
-        Option.flatMapNullishOr(({ srcToken }) => srcToken),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(Upgrade, function* ({ dryRun }, context) {
@@ -96,8 +81,6 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const file = join(root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
     const { nx } = yield* Schema.decodeEffect(Manifest)(text);
-    const tokens = Array.fromIterable(new Parser().parse(text));
-    const document = yield* Effect.fromOption(Array.head(Array.fromIterable(new Composer({ keepSourceTokens: true }).compose(tokens))));
     const [keys, assets] = [TABLE.split('.'), ASSETS.split('.')];
     const pins = [
         ...Record.collect(nx?.metadata?.pulumi?.packages ?? {}, (name, { source, version, parameters }) => [
@@ -119,16 +102,9 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const moves = found.flat();
     yield* Effect.forEach(moves, ({ name, subject, current, to }) => Effect.logInfo(`${name} ${subject} ${SemVer.format(current)} -> ${SemVer.format(to.version)} (${to.origin}) in ${file}`), { discard: true });
     yield* Effect.forEach(failures, (failure) => Effect.logError(failure), { discard: true });
-    const edits = yield* Effect.forEach(
-        moves.flatMap(({ writes, to }) => Option.getOrElse(writes(to), Array.empty)),
-        ([path, value]) =>
-            Effect.map(
-                Effect.fromOption(scalar(document.value, path), () => new Cause.NoSuchElementError(`${file} holds no scalar at ${path.join('.')}`)),
-                (token) => [token, value] as const,
-            ),
-    );
-    const written = Effect.forEach(edits, ([token, value]) => Effect.sync(() => CST.setScalarValue(token, value)), { discard: true }).pipe(Effect.andThen(() => fs.writeFileString(join(context.root, file), tokens.map((token) => CST.stringify(token)).join(''))));
-    yield* Effect.when(written, Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dry));
+    const edits = moves.flatMap(({ writes, to }) => Option.getOrElse(writes(to), Array.empty));
+    const rewritten = applyEdits(text, edits.flatMap(([path, value]) => modify(text, [...path], value, {})));
+    yield* Effect.when(fs.writeFileString(join(context.root, file), rewritten), Effect.succeed(Array.isReadonlyArrayNonEmpty(edits) && !dry));
     return { success: failures.length === 0 };
 });
 
