@@ -72,13 +72,14 @@ describe('tasks', () => {
         expect(reported(await checked(cleaned('lib', { 'build--tsc': run({ cache: true, dependsOn: ['clean'] }) }), cache), rows)).toStrictEqual(rows);
     });
 
-    it('reports cached outputs git tracks under a configuration or where .nxignore alone ignores them, cached outputs holding another cached output, an output outside the workspace, and a cached target no clean target names', async () => {
+    it('reports cached outputs git tracks under a configuration or where .nxignore alone ignores them, cached outputs holding another cached output from the literal folder of each glob, an output outside the workspace, and a cached target no clean target names', async () => {
         const rows = [
             'lib | lib:build--tsc:inplace writes libs/lib/src, which git does not ignore',
             'lib | lib:codegen--tsc writes libs/lib/generated, which git does not ignore',
             'lib | lib:build--tsc writes ../escaped outside the workspace',
             'lib | lib:build--tsc:inplace writes ../escaped outside the workspace',
             'lib | lib:check--tsc writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/packed of lib:pack--tsc',
+            'lib | lib:emit--tsc writes .artifacts/emit, which holds .artifacts/emit/docs of lib:docs--tsc',
             'bare | bare:build--tsc is cached and declares outputs no @rasm/nx:clean target of bare names',
         ];
         const lib = cleaned(
@@ -88,6 +89,8 @@ describe('tasks', () => {
                 'check--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }),
                 'pack--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib/packed'] }),
                 'codegen--tsc': run({ cache: true, outputs: ['{projectRoot}/generated'] }),
+                'emit--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib?/types'] }),
+                'docs--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/docs'] }),
             },
             ['src/index.ts'],
         );
