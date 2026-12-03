@@ -1,6 +1,6 @@
-import { join, posix, relative } from 'node:path';
+import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type CreateNodesResultArray, DependencyType, normalizePath, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { type CreateNodesResultArray, DependencyType, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
 import { infer, PLATFORM } from '@rasm/nx/inference';
@@ -23,7 +23,7 @@ const describe = (description: string, help?: string) => ({ description, ...(hel
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPatterns(Array.dedupe(HOSTS.map(({ manifest }) => `**/${manifest}`))), Options, function* (files, settings, { workspaceRoot, exec, isProject, input, link, forEach }) {
+const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPatterns(Array.dedupe(HOSTS.map(({ manifest }) => `**/${manifest}`))), Options, function* (files, settings, { workspaceRoot, exec, isProject, relativize, input, link, forEach }) {
     const fs = yield* FileSystem.FileSystem;
     const workspaces = (yield* globbed(workspaceRoot, ['**/package.json'])).filter((file) => isProject(posix.dirname(file)));
     const patterns = HOSTS.flatMap(({ lock }) => (lock === undefined ? [] : [`**/${lock}`]));
@@ -43,7 +43,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         }),
     ).filter(({ contained, referenced }) => contained || referenced);
     const graph = Graph.fromSnapshot({ type: 'directed', nodes: items.map((data, index) => ({ index, data })), edges: uses.map(({ plugin, user }, index) => ({ index, source: items.indexOf(plugin), target: items.indexOf(user), data: undefined })) });
-    const engine = ['node', normalizePath(relative(workspaceRoot, fileURLToPath(import.meta.resolve('#/engine'))))];
+    const engine = ['node', relativize(fileURLToPath(import.meta.resolve('#/engine')))];
     const edges = items.flatMap(({ root, packages = {} }) => Record.values(packages).map(({ project }): RawProjectGraphDependency => ({ source: root, target: project, type: DependencyType.implicit })));
     yield* link(() => edges);
     return items.map((item, index): CreateNodesResultArray[number] => {
