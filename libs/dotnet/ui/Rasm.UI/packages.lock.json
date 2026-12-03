@@ -101,6 +101,12 @@
         "resolved": "2.5.0",
         "contentHash": "sG+mrPpXwxlXknRK5VqWUGiOmDACa9X+3ftlkQIMgOZUqxVOQSe0+HIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
       },
+      "Rasm.Analyzers": {
+        "type": "Direct",
+        "requested": "[0.1.0-alpha.1, )",
+        "resolved": "0.1.0-alpha.1",
+        "contentHash": "wMQFxum4orO8bz4X1QdFWgquduQmqhH76B7BLMd2JKbGSAkrhnSOM3BQwUzOCMKssolYK3qD92lbfyGhZcsm5Q=="
+      },
       "RBush.Signed": {
         "type": "Direct",
         "requested": "[4.0.0, )",

@@ -83,6 +83,12 @@
           "Microsoft.Extensions.Http": "9.0.4"
         }
       },
+      "Rasm.Analyzers": {
+        "type": "Direct",
+        "requested": "[0.1.0-alpha.1, )",
+        "resolved": "0.1.0-alpha.1",
+        "contentHash": "wMQFxum4orO8bz4X1QdFWgquduQmqhH76B7BLMd2JKbGSAkrhnSOM3BQwUzOCMKssolYK3qD92lbfyGhZcsm5Q=="
+      },
       "RhinoCommon": {
         "type": "Direct",
         "requested": "[9.0.26300.9401, )",

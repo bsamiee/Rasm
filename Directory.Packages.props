@@ -5,6 +5,7 @@
         <GlobalPackageReference Include="ErrorProne.NET.CoreAnalyzers"                    Version="0.9.0-beta.4" />                        <!-- Roslyn analyzers for correctness and performance defects -->
         <GlobalPackageReference Include="Meziantou.Analyzer"                              Version="3.0.342" />                             <!-- Roslyn analyzers enforcing C# design, usage, security, and performance rules -->
         <GlobalPackageReference Include="Microsoft.VisualStudio.Threading.Analyzers"      Version="18.12.1" />                             <!-- Roslyn analyzers flagging async deadlocks and threading hazards -->
+        <GlobalPackageReference Include="Rasm.Analyzers"                                  Version="0.1.0-alpha.1" Condition="'$(IsRoslynComponent)' != 'true'" /> <!-- Roslyn analyzers, code fixes, and a plug-in shell generator of this repository, applied to every project but the Roslyn components building it -->
         <GlobalPackageReference Include="Roslynator.Analyzers"                            Version="5.0.1" />                               <!-- C# code quality analyzers, refactorings, and code fixes -->
     </ItemGroup>
 

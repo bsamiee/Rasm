@@ -89,6 +89,12 @@
         "resolved": "3.3.7",
         "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
       },
+      "Rasm.Analyzers": {
+        "type": "Direct",
+        "requested": "[0.1.0-alpha.1, )",
+        "resolved": "0.1.0-alpha.1",
+        "contentHash": "wMQFxum4orO8bz4X1QdFWgquduQmqhH76B7BLMd2JKbGSAkrhnSOM3BQwUzOCMKssolYK3qD92lbfyGhZcsm5Q=="
+      },
       "RhinoCommon": {
         "type": "Direct",
         "requested": "[9.0.26300.9401, )",
@@ -929,6 +935,12 @@
         "requested": "[3.3.7, )",
         "resolved": "3.3.7",
         "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
+      },
+      "Rasm.Analyzers": {
+        "type": "Direct",
+        "requested": "[0.1.0-alpha.1, )",
+        "resolved": "0.1.0-alpha.1",
+        "contentHash": "wMQFxum4orO8bz4X1QdFWgquduQmqhH76B7BLMd2JKbGSAkrhnSOM3BQwUzOCMKssolYK3qD92lbfyGhZcsm5Q=="
       },
       "Rhino.Inside": {
         "type": "Direct",

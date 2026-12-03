@@ -144,9 +144,6 @@ sources = [
     "../../../../../Directory.Packages.props",
     "../../../../../NuGet.config",
     "../../../../../global.json",
-    "../../../roslyn/Directory.Build.props",
-    "../../../roslyn/Rasm.Analyzers*/*.{cs,csproj,json,md}",
-    "../../../roslyn/Rasm.Analyzers/build/Rasm.Analyzers.props",
 ]
 
 # --- [WORKSPACE]

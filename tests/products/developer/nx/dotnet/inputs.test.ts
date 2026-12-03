@@ -53,7 +53,12 @@ describe('task hashes', () => {
     it.for(['build--dotnet', 'test--dotnet'])('hashes in %s each variable an NxEnvironmentInput item names, and no other', async (target, { workspace }) => {
         const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj', { test: true, environment: ['HOST_INSTALLER'] })]) }).graph({ createNodes, createDependencies });
 
-        const [first, next, unnamed, again] = [await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe' }), await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_2.exe' }), await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe', OTHER_INSTALLER: 'other.exe' }), await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe' })];
+        const [first, next, unnamed, again] = [
+            await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe' }),
+            await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_2.exe' }),
+            await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe', OTHER_INSTALLER: 'other.exe' }),
+            await hashed(workspace, graph, 'Lib', target, { HOST_INSTALLER: 'host_1.exe' }),
+        ];
 
         expect([first === next, first === unnamed, first === again]).toStrictEqual([false, true, true]);
     });
@@ -127,7 +132,7 @@ describe('analyzer binary', () => {
 
         const graph = await workspace
             .write({
-                'package.json': JSON.stringify({ name: '@fixture/root', workspaces: ['plugin'] }),
+                'package.json': JSON.stringify({ name: '@fixture/root', workspaces: ['plugin'], nx: {} }),
                 'Workspace.slnx': '<Solution />\n',
                 'plugin/package.json': JSON.stringify({ name: '@fixture/plugin' }),
                 'plugin/analyzer/Analyzer.csproj': PROJECT,
@@ -140,39 +145,34 @@ describe('analyzer binary', () => {
     });
 
     it.for([
-        { edited: `${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`, text: 'rebuilt', published: false, pack: true, suite: true },
-        { edited: `${PLUGIN}/analyzer/Program.cs`, text: 'return 1;\n', published: true, pack: false, suite: true },
-        { edited: `${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n', published: true, pack: false, suite: true },
-        { edited: `${PLUGIN}/analyzer/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n', published: true, pack: false, suite: true },
-        { edited: 'products/developer/roslyn/Rasm.Analyzers/Names.cs', text: 'namespace Rasm.Analyzers;\n\ninternal static class Edited;\n', published: true, pack: false, suite: false },
-    ])(
-        'selects build--mise ($published) after editing $edited, and hashes the analyzer dll mise publishes into the package pack, and the dll and the sources mise publishes it from into the plugin suite, so the edit reruns the pack ($pack) and the suite ($suite)',
-        async ({ edited, text, published, pack, suite }, { workspace }) => {
-            const tasks = [
-                ['@rasm/nx-dotnet', 'pack--pnpm'],
-                ['@rasm/test-nx-dotnet', 'test--vitest'],
-            ] as const;
-            const before = await workspace
-                .write({
-                    '.gitignore': 'dist/\n',
-                    'package.json': JSON.stringify({ name: '@fixture/root', workspaces: [PLUGIN, SUITE] }),
-                    ...stated(PLUGIN, 'pack--pnpm', { 'pack--pnpm': { dependsOn: ['build--*'], inputs: ['default', { dependentTasksOutputFiles: '**/*' }] } }),
-                    ...stated(SUITE, 'test--vitest'),
-                    [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: PROJECT,
-                    [`${PLUGIN}/analyzer/Program.cs`]: 'return 0;\n',
-                    [`${PLUGIN}/analyzer/packages.lock.json`]: '{ "version": 2 }\n',
-                    'products/developer/roslyn/Rasm.Analyzers/Names.cs': 'namespace Rasm.Analyzers;\n',
-                    [`${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`]: 'built',
-                    ...report([node(`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`)]),
-                })
-                .graph({ createNodes, createDependencies });
-            const first = await Promise.all(tasks.map(([project, target]) => hashed(workspace, before, project, target)));
+        { edited: `${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`, text: 'rebuilt', published: false, pack: true },
+        { edited: `${PLUGIN}/analyzer/Program.cs`, text: 'return 1;\n', published: true, pack: false },
+        { edited: `${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n', published: true, pack: false },
+        { edited: `${PLUGIN}/analyzer/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n', published: true, pack: false },
+    ])('selects build--mise ($published) after editing $edited, and hashes the analyzer dll mise publishes into the package pack, and the dll and the sources mise publishes it from into the plugin suite, so the edit reruns the pack ($pack) and the suite', async ({ edited, text, published, pack }, { workspace }) => {
+        const tasks = [
+            ['@rasm/nx-dotnet', 'pack--pnpm'],
+            ['@rasm/test-nx-dotnet', 'test--vitest'],
+        ] as const;
+        const before = await workspace
+            .write({
+                '.gitignore': 'dist/\n',
+                'package.json': JSON.stringify({ name: '@fixture/root', workspaces: [PLUGIN, SUITE] }),
+                ...stated(PLUGIN, 'pack--pnpm', { 'pack--pnpm': { dependsOn: ['build--*'], inputs: ['default', { dependentTasksOutputFiles: '**/*' }] } }),
+                ...stated(SUITE, 'test--vitest'),
+                [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: PROJECT,
+                [`${PLUGIN}/analyzer/Program.cs`]: 'return 0;\n',
+                [`${PLUGIN}/analyzer/packages.lock.json`]: '{ "version": 2 }\n',
+                [`${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`]: 'built',
+                ...report([node(`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`)]),
+            })
+            .graph({ createNodes, createDependencies });
+        const first = await Promise.all(tasks.map(([project, target]) => hashed(workspace, before, project, target)));
 
-            const after = await workspace.write({ [edited]: text }).graph({ createNodes, createDependencies });
-            const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: after, nxJson: readNxJson(workspace.root), targets: ['build--mise'], touchedFiles: calculateFileChanges([edited]) });
+        const after = await workspace.write({ [edited]: text }).graph({ createNodes, createDependencies });
+        const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: after, nxJson: readNxJson(workspace.root), targets: ['build--mise'], touchedFiles: calculateFileChanges([edited]) });
 
-            expect(affectedTaskIds.has('@rasm/nx-dotnet:build--mise')).toBe(published);
-            await expect(Promise.all(tasks.map(async ([project, target], index) => (await hashed(workspace, after, project, target)) !== first[index]))).resolves.toStrictEqual([pack, suite]);
-        },
-    );
+        expect(affectedTaskIds.has('@rasm/nx-dotnet:build--mise')).toBe(published);
+        await expect(Promise.all(tasks.map(async ([project, target], index) => (await hashed(workspace, after, project, target)) !== first[index]))).resolves.toStrictEqual([pack, true]);
+    });
 });
