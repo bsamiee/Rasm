@@ -155,4 +155,4 @@ const execute = executor(Upgrade, function* ({ supported, dryRun: dry }, context
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Upgrade };
+export { execute };

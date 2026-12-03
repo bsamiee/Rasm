@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { Cargo, execute } from '@rasm/nx-cargo/executors/cargo';
-import { it, shimmed, targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-cargo/executors/cargo';
+import { it, shimmed } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 import { cargo, toolchain } from '#/fixtures';
 
@@ -29,7 +29,7 @@ describe('install--cargo', () => {
         const graph = await workspace.write(crates).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const { success } = await execute(await targetOptions(Cargo, graph, 'cli', 'install--cargo'), workspace.context(graph, 'cli', 'install--cargo'));
+        const { success } = await workspace.execute(execute, graph, 'cli', 'install--cargo');
 
         expect(success).toBe(true);
         expect([execFileSync(...workspace.spawned(join(workspace.root, '.install/bin/cli'), [], { encoding: 'utf-8' })), execFileSync(...workspace.spawned(join(workspace.root, '.install/bin/second'), [], { encoding: 'utf-8' }))]).toStrictEqual(['checked\n', '']);
@@ -43,7 +43,7 @@ describe('install--cargo', () => {
         const graph = await workspace.write({ ...crates, '.install/bin': '' }).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const { success } = await execute(await targetOptions(Cargo, graph, 'cli', 'install--cargo'), workspace.context(graph, 'cli', 'install--cargo'));
+        const { success } = await workspace.execute(execute, graph, 'cli', 'install--cargo');
 
         expect(success).toBe(false);
     });

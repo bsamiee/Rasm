@@ -27,4 +27,4 @@ const execute = deliver(Attach, function* ({ dryRun, __unparsed__: words }, { fi
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Attach, execute };
+export { execute };

@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-distribution';
 import { execute as install } from '@rasm/nx-distribution/executors/install';
-import { execute as unreal, Unreal } from '@rasm/nx-distribution/executors/unreal-build';
-import { it, pathed, targetOptions, taskGraph } from '@rasm/testing/nx';
+import { execute as unreal } from '@rasm/nx-distribution/executors/unreal-build';
+import { it, pathed, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -54,7 +54,7 @@ describe('platforms a host runs on', () => {
         host.platform = 'darwin';
         const graph = await workspace.write(files).graph({ createNodes });
 
-        await expect(unreal(await targetOptions(Unreal, graph, 'Game', 'build--unreal'), workspace.context(graph, 'Game', 'build--unreal'))).rejects.toThrow(
+        await expect(workspace.execute(unreal, graph, 'Game', 'build--unreal')).rejects.toThrow(
             new RegExp(`^${RegExp.escape(join(workspace.root, 'Game/Game.uproject'))} associates the engine at ${RegExp.escape(join(workspace.root, 'Engine'))}, which holds no Engine/Build/Build\\.version: PlatformError: NotFound: `, 'u'),
         );
     });

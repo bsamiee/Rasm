@@ -39,4 +39,4 @@ const execute = deliver(Publish, function* ({ dryRun, cwd: at, package: named, p
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Publish };
+export { execute };

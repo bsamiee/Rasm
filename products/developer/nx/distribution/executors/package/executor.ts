@@ -32,4 +32,4 @@ const execute = executor(Package, function* ({ outputPath, nativeSdks = [], __un
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Package };
+export { execute };

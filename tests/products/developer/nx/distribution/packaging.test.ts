@@ -1,10 +1,9 @@
 import { globSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { ZipFile } from 'node:zlib';
-import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-distribution';
-import { execute, Package } from '@rasm/nx-distribution/executors/package';
-import { it, shimmed, type Workspace, targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-distribution/executors/package';
+import { it, shimmed, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -33,8 +32,6 @@ const listing = 'contents=$(find . -type f | sort)\nprintf "%s\\n" "$contents" >
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const packed = async (workspace: Workspace, graph: ProjectGraph, project: string, target: string) => execute(await targetOptions(Package, graph, project, target), workspace.context(graph, project, target));
-
 const listed = (workspace: Workspace, archive: string) => {
     const opened = ZipFile.openSync(join(workspace.root, archive));
     const entries = [...opened.keys()].toSorted();
@@ -48,7 +45,7 @@ describe('build--uxp and build--chrome', () => {
     it('packs the tracked source of a UXP plug-in into a .ccx holding its manifest at the root', async ({ workspace }) => {
         const graph = await workspace.write(panel).graph({ createNodes }, settings);
 
-        await packed(workspace, graph, 'com.example.panel', 'build--uxp');
+        await workspace.execute(execute, graph, 'com.example.panel', 'build--uxp');
 
         expect(globSync('.artifacts/distribution/com.example.panel/*.ccx', { cwd: workspace.root }).flatMap((archive) => listed(workspace, archive))).toStrictEqual(['index.html', 'manifest.json', 'scripts/main.js']);
     });
@@ -57,7 +54,7 @@ describe('build--uxp and build--chrome', () => {
         const graph = await workspace.write(panel).graph({ createNodes }, settings);
         const before = workspace.files('tmp');
 
-        await packed(workspace, graph, 'com.example.panel', 'build--uxp');
+        await workspace.execute(execute, graph, 'com.example.panel', 'build--uxp');
 
         const written = workspace.files('tmp').difference(before);
         expect([...written]).toStrictEqual([...workspace.cached(graph, 'com.example.panel', 'build--uxp')]);
@@ -73,7 +70,7 @@ describe('build--uxp and build--chrome', () => {
             })
             .graph({ createNodes }, settings);
 
-        await packed(workspace, graph, 'com.example.panel', 'build--uxp');
+        await workspace.execute(execute, graph, 'com.example.panel', 'build--uxp');
 
         const archives = globSync('.artifacts/distribution/com.example.panel/*.ccx', { cwd: workspace.root });
         expect(archives).toHaveLength(1);
@@ -83,7 +80,7 @@ describe('build--uxp and build--chrome', () => {
     it('replaces every earlier archive of its kind in the output folder and keeps other files', async ({ workspace }) => {
         const graph = await workspace.write({ ...panel, '.artifacts/distribution/com.example.panel/com.example.panel-1.2.2.ccx': 'stale', '.artifacts/distribution/com.example.panel/notes.txt': 'kept' }).graph({ createNodes }, settings);
 
-        await packed(workspace, graph, 'com.example.panel', 'build--uxp');
+        await workspace.execute(execute, graph, 'com.example.panel', 'build--uxp');
 
         const left = readdirSync(join(workspace.root, '.artifacts/distribution/com.example.panel'));
         expect(left.filter((name) => name.endsWith('.ccx')).flatMap((archive) => listed(workspace, join('.artifacts/distribution/com.example.panel', archive)))).toStrictEqual(['index.html', 'manifest.json', 'scripts/main.js']);
@@ -100,7 +97,7 @@ describe('build--uxp and build--chrome', () => {
             })
             .graph({ createNodes }, settings);
 
-        await packed(workspace, graph, 'Clipper', 'build--chrome');
+        await workspace.execute(execute, graph, 'Clipper', 'build--chrome');
 
         expect(globSync('.artifacts/distribution/Clipper/*.zip', { cwd: workspace.root }).flatMap((archive) => listed(workspace, archive))).toStrictEqual(['assets/worker.js', 'manifest.json', 'worker-loader.js']);
     });
@@ -108,7 +105,7 @@ describe('build--uxp and build--chrome', () => {
     it('refuses an earlier build that wrote no manifest, naming the manifests it looks for', async ({ workspace }) => {
         const graph = await workspace.write({ ...clipper, '.artifacts/vite/clipper/worker-loader.js': "import './assets/worker.js';\n" }).graph({ createNodes }, settings);
 
-        await expect(packed(workspace, graph, 'Clipper', 'build--chrome')).rejects.toThrow('Clipper finds none of manifest.yml, manifest.json, .claude-plugin/plugin.json in what its builds wrote');
+        await expect(workspace.execute(execute, graph, 'Clipper', 'build--chrome')).rejects.toThrow('Clipper finds none of manifest.yml, manifest.json, .claude-plugin/plugin.json in what its builds wrote');
     });
 });
 
@@ -151,7 +148,7 @@ describe('build--yak', () => {
             })
             .graph({ createNodes }, { ...settings, nativeSdks: { yak: [{ variable, segments: ['Version.h'] }] } });
 
-        await packed(workspace, graph, 'marker', 'build--yak');
+        await workspace.execute(execute, graph, 'marker', 'build--yak');
 
         const [, ...inspected] = readFileSync(log, 'utf-8').trim().split('\n');
         expect({ inspected: inspected.map((file) => basename(file)), packed: readFileSync(join(workspace.root, '.artifacts/distribution/marker/marker-1.2.3-rh9_2-any.yak'), 'utf-8').trim().split('\n') }).toStrictEqual({ inspected: ['manifest.yml', 'marker.dll'], packed: ['./manifest.yml', './marker.dll'] });
@@ -161,7 +158,7 @@ describe('build--yak', () => {
         shimmed(join(workspace.root, '.bin'), { yak: listing });
         const graph = await workspace.write({ 'rhino/manifest.yml': yak, 'rhino/marker-1.2.2-any-any.yak': 'earlier archive' }).graph({ createNodes });
 
-        await packed(workspace, graph, 'marker', 'build--yak');
+        await workspace.execute(execute, graph, 'marker', 'build--yak');
 
         expect(readFileSync(join(workspace.root, 'rhino/marker-1.2.3-any-any.yak'), 'utf-8').trim()).toBe('./manifest.yml');
     });

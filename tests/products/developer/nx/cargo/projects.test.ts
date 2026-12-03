@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
-import { Cargo } from '@rasm/nx-cargo/executors/cargo';
+import { execute } from '@rasm/nx-cargo/executors/cargo';
 import { refused } from '@rasm/testing/errors';
 import { it, outputs, pathed, targetOptions } from '@rasm/testing/nx';
 import { Effect, Predicate, Schema, Struct } from 'effect';
@@ -208,7 +208,7 @@ describe('stored readings', () => {
 
         const graph = await workspace.graph(cargo);
 
-        const { commands } = await targetOptions(Cargo, graph, 'cli', 'install--cargo');
+        const { commands } = await targetOptions(execute.options, graph, 'cli', 'install--cargo');
         expect(commands.map(({ args }) => args[0])).toStrictEqual([`+${folder}`]);
     });
 

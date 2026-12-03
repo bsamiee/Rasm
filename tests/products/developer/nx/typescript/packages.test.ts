@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-typescript';
-import { execute, Pack } from '@rasm/nx-typescript/executors/pack';
-import { it, targetOptions, taskGraph } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-typescript/executors/pack';
+import { it, taskGraph } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -30,7 +30,7 @@ describe('package tarballs', () => {
     ])('packs with $manager one tarball holding the files the manifest lists into the missing outputPath folder, where Nx caches it', async ({ manager, files }, { workspace }) => {
         const graph = await workspace.write({ ...files, 'libs/lib/package.json': '{"name":"lib","version":"1.0.0","files":["index.js"]}', 'libs/lib/index.js': 'export {};', 'libs/lib/notes.txt': 'unlisted' }).graph({ createNodes }, { outputPath: `.artifacts/${manager}/{projectName}` });
 
-        const { success } = await execute(await targetOptions(Pack, graph, 'lib', `pack--${manager}`), workspace.context(graph, 'lib', `pack--${manager}`));
+        const { success } = await workspace.execute(execute, graph, 'lib', `pack--${manager}`);
 
         const written = readdirSync(join(workspace.root, `.artifacts/${manager}/lib`)).map((name) => `.artifacts/${manager}/lib/${name}`);
         const listed = written.flatMap((tarball) => spawnSync(...workspace.spawned('tar', ['-tzf', join(workspace.root, tarball)], { encoding: 'utf-8' })).stdout.split('\n')).filter((entry) => entry.length > 0);

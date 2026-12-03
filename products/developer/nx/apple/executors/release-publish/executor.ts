@@ -60,4 +60,4 @@ const execute = deliver(Publish, function* ({ exports, dryRun, __unparsed__: wor
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Publish };
+export { execute };

@@ -62,4 +62,4 @@ const execute = executor(Clean, function* ({ targets, commands, cwd, folders, pa
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Clean, execute };
+export { execute };

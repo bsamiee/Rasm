@@ -34,4 +34,4 @@ const execute = deliver(Publish, function* ({ publish, preview, credential, flag
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Publish };
+export { execute };

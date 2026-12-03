@@ -4,8 +4,7 @@ import { machine } from 'node:os';
 import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
-import { Install } from '@rasm/nx-apple/executors/install';
-import { execute, Run } from '@rasm/nx-apple/executors/run';
+import { execute } from '@rasm/nx-apple/executors/run';
 import { it as nx, outputs, targetOptions, taskGraph, unportable, type Workspace } from '@rasm/testing/nx';
 import { Array, Effect, Function, Option, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -208,18 +207,17 @@ describe('SwiftPM packages as swift package describe reports them', () => {
     it('writes each declared output of build--swift-build where swift build puts the product, and nothing outside the package build folder', async ({ fixture: { graph, workspace } }) => {
         const before = workspace.files('tmp', 'packages/signer/.build');
 
-        const { success } = await execute(await targetOptions(Run, graph, 'Signer', 'build--swift-build'), workspace.context(graph, 'Signer', 'build--swift-build'));
+        const { success } = await workspace.execute(execute, graph, 'Signer', 'build--swift-build');
 
         const declared = outputs(graph, 'Signer', 'build--swift-build');
         expect({ success, declared: declared.length, missing: declared.filter((output) => !existsSync(join(workspace.root, output))), files: workspace.files('tmp', 'packages/signer/.build') }).toStrictEqual({ success: true, declared: 1, missing: [], files: before });
     });
 
-    it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ fixture: { graph } }) => {
+    it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', ({ fixture: { graph } }) => {
         const signer = graph.nodes['Signer']?.data;
-        const install = await targetOptions(Install, graph, 'Signer', 'install--swift-package');
 
-        expect({ install, packHashesPlist: signer?.targets?.['pack--ditto']?.inputs?.includes('{workspaceRoot}/packages/signer/Sources/Signer/Info.plist'), version: signer?.release?.version?.versionActionsOptions }).toStrictEqual({
-            install: { package: 'packages/signer', product: 'signer-cli', entitlements: 'packages/signer/Sources/Signer/Signer.entitlements', __unparsed__: [] },
+        expect({ install: signer?.targets?.['install--swift-package']?.options as unknown, packHashesPlist: signer?.targets?.['pack--ditto']?.inputs?.includes('{workspaceRoot}/packages/signer/Sources/Signer/Info.plist'), version: signer?.release?.version?.versionActionsOptions }).toStrictEqual({
+            install: { package: 'packages/signer', product: 'signer-cli', entitlements: 'packages/signer/Sources/Signer/Signer.entitlements' },
             packHashesPlist: true,
             version: { manifest: 'Sources/Signer/Info.plist' },
         });
@@ -291,7 +289,7 @@ describe('Xcode projects and their shared schemes', () => {
     });
 
     it('archives the application its install command installs at /Applications/Viewer.app below its DSTROOT, as xcodebuild resolves that command', async ({ fixture: { graph, workspace } }) => {
-        const { runs } = await targetOptions(Run, graph, 'Viewer', 'install--xcodebuild');
+        const { runs } = await targetOptions(execute.options, graph, 'Viewer', 'install--xcodebuild');
         const [tool, ...install] = runs[0] ?? [];
 
         expect({ invocations: runs.length, tool, landed: settings(workspace, install).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
@@ -304,9 +302,7 @@ describe('Xcode projects and their shared schemes', () => {
             vi.unstubAllEnvs();
         });
 
-        const inferred = await targetOptions(Run, graph, 'Viewer', 'install--xcodebuild');
-
-        const { success } = await execute({ ...inferred, __unparsed__: [`LOCAL_APPS_DIR=${applications}`] }, workspace.context(graph, 'Viewer', 'install--xcodebuild'));
+        const { success } = await workspace.execute(execute, graph, 'Viewer', 'install--xcodebuild', undefined, { __unparsed__: [`LOCAL_APPS_DIR=${applications}`] });
 
         const ledger = join(root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist');
         const approved = ['kScreenCaptureApprovalLastAlerted', 'kScreenCapturePrivacyHintDate'].map((field) => execFileSync(...workspace.spawned('plutil', ['-extract', `example\\.fixture\\.viewer.${field}`, 'raw', '-o', '-', ledger], { encoding: 'utf-8' })).trim());
@@ -329,7 +325,7 @@ describe('Xcode projects and their shared schemes', () => {
 describe('a package a workspace scheme lists', () => {
     it('builds and tests the package through its workspace scheme in place of swift build and swift test, hashing the Package.resolved the workspace one links to', async ({ fixture: { graph } }) => {
         const targets = ['build--xcodebuild', 'check--xcodebuild', 'test--xcodebuild'] as const;
-        const [build, test] = await Promise.all([targetOptions(Run, graph, 'Fixture-Package', 'build--xcodebuild'), targetOptions(Run, graph, 'Fixture-Package', 'test--xcodebuild')]);
+        const [build, test] = await Promise.all([targetOptions(execute.options, graph, 'Fixture-Package', 'build--xcodebuild'), targetOptions(execute.options, graph, 'Fixture-Package', 'test--xcodebuild')]);
 
         expect({
             compiled: Array.intersection(['build--swift-build', 'check--swift-build', 'test--swift', ...targets], Record.keys(graph.nodes['Fixture-Package']?.data.targets ?? {})),
@@ -342,7 +338,7 @@ describe('a package a workspace scheme lists', () => {
         const scheme = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
         const planned = XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
         const graph = await modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': PLAN, 'Performance.xctestplan': PLAN }).graph({ createNodes, createDependencies }, { outputPath: 'dist' });
-        const sanitized = (configuration: string) => targetOptions(Run, graph, 'Fixture-Package', 'test--xcodebuild', configuration);
+        const sanitized = (configuration: string) => targetOptions(execute.options, graph, 'Fixture-Package', 'test--xcodebuild', configuration);
         const [asan, tsan] = await Promise.all([sanitized('asan'), sanitized('tsan')]);
         const targets = graph.nodes['Fixture-Package']?.data.targets;
         const [run = []] = invoked('test');
@@ -438,7 +434,7 @@ describe('a package a workspace scheme lists', () => {
             vi.unstubAllEnvs();
         });
 
-        const { success } = await execute(await targetOptions(Run, graph, 'Fixture-Package', 'test--xcodebuild'), workspace.context(graph, 'Fixture-Package', 'test--xcodebuild'));
+        const { success } = await workspace.execute(execute, graph, 'Fixture-Package', 'test--xcodebuild');
 
         expect(success).toBe(true);
     });

@@ -107,4 +107,4 @@ const batch = batched(Build, (graph, inputs, context) => ordered(graph, context.
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Build, batch, execute };
+export { batch, execute };

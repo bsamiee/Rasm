@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createNodes } from '@rasm/nx-uv';
-import { Clean, execute } from '@rasm/nx/executors/clean';
-import { targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx/executors/clean';
 import { describe, expect, vi } from 'vitest';
 import { BUILT, it } from '#/fixtures';
 
@@ -33,9 +32,9 @@ describe('clean--uv', () => {
         const runs = [await workspace.run(graph, 'library', 'check--mypy'), await workspace.run(graph, 'library', 'test--pytest')];
         const written = [...workspace.files().difference(before)].filter(kept);
 
-        await execute(await targetOptions(Clean, graph, 'library', 'clean--uv'), workspace.context(graph, 'library', 'clean--uv'));
+        await workspace.execute(execute, graph, 'library', 'clean--uv');
         const plain = [...workspace.files()].filter(kept);
-        await execute(await targetOptions(Clean, graph, 'library', 'clean--uv', 'cache'), workspace.context(graph, 'library', 'clean--uv', 'cache'));
+        await workspace.execute(execute, graph, 'library', 'clean--uv', 'cache');
         const emptied = [...workspace.files()].filter(kept);
 
         expect(runs.map(({ success }) => success)).toStrictEqual([true, true]);

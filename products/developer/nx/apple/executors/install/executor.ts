@@ -30,4 +30,4 @@ const execute = executor(Install, function* ({ package: root, product, entitleme
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Install };
+export { execute };

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, globSync } from 'node:fs';
 import { join } from 'node:path';
-import { Cargo, execute } from '@rasm/nx-cargo/executors/cargo';
-import { it, outputs, targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-cargo/executors/cargo';
+import { it, outputs } from '@rasm/testing/nx';
 import { Array } from 'effect';
 import { describe, expect } from 'vitest';
 import { cargo, toolchain } from '#/fixtures';
@@ -30,7 +30,7 @@ describe('build--cargo', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const before = globSync('**', { cwd: workspace.root });
 
-        const { success } = await execute(await targetOptions(Cargo, graph, 'cli', 'build--cargo'), workspace.context(graph, 'cli', 'build--cargo'));
+        const { success } = await workspace.execute(execute, graph, 'cli', 'build--cargo');
 
         expect(success).toBe(true);
         expect(outputs(graph, 'cli', 'build--cargo')).toStrictEqual([`${folder(host)}/cli`]);

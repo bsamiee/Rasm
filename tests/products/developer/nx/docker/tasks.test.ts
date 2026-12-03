@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { stderr } from 'node:process';
 import { readTargetOptions } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-docker';
-import { Clean, execute } from '@rasm/nx/executors/clean';
-import { it, shimmed, targetOptions, taskGraph } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx/executors/clean';
+import { it, shimmed, taskGraph } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { workspaceRoot } from 'nx/src/utils/workspace-root';
@@ -104,7 +104,7 @@ describe('engine project', () => {
         shimmed(join(workspace.root, '.cache/bin'), { colima: `printf 'colima %s\\n' "$1" >> '${recorded}'\nif [ "$1" = status ]; then exit 1; fi`, docker: `printf 'docker %s\\n' "$1" >> '${recorded}'` });
         const graph = await workspace.write(HOSTED).graph({ createNodes });
 
-        await execute(await targetOptions(Clean, graph, 'docker', 'clean--docker', configuration), workspace.context(graph, 'docker', 'clean--docker', configuration));
+        await workspace.execute(execute, graph, 'docker', 'clean--docker', configuration);
 
         expect(readFileSync(recorded, 'utf-8').trimEnd().split('\n')).toStrictEqual(steps);
     });

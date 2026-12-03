@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Cargo, execute } from '@rasm/nx-cargo/executors/cargo';
-import { execute as publish, Publish } from '@rasm/nx-cargo/executors/release-publish';
-import { outputs, shimmed, taskGraph, targetOptions, it as workspaced } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-cargo/executors/cargo';
+import { execute as publish } from '@rasm/nx-cargo/executors/release-publish';
+import { outputs, shimmed, taskGraph, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 import { cargo, toolchain } from '#/fixtures';
 
@@ -42,7 +42,7 @@ const it = workspaced.extend('tagged', ({ workspace }) => async (release: object
     shimmed(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
     vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false,"pubtime":"2026-01-01T00:00:00Z"}\n', { status }) : new Response(null, { status: 404 })));
     vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
-    await publish(await targetOptions(Publish, graph, 'app', 'nx-release-publish'), workspace.context(graph, 'app', 'nx-release-publish'));
+    await workspace.execute(publish, graph, 'app', 'nx-release-publish');
     return existsSync(join(workspace.root, 'cargo.txt')) ? readFileSync(join(workspace.root, 'cargo.txt'), 'utf-8').replaceAll(workspace.root, '<root>').trim().split('\n') : [];
 });
 
@@ -51,7 +51,7 @@ describe('pack--cargo', () => {
         const graph = await workspace.write(crates).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const { success } = await execute(await targetOptions(Cargo, graph, 'app', 'pack--cargo'), workspace.context(graph, 'app', 'pack--cargo'));
+        const { success } = await workspace.execute(execute, graph, 'app', 'pack--cargo');
 
         const [archive = ''] = outputs(graph, 'app', 'pack--cargo');
         expect(success).toBe(true);

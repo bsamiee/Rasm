@@ -5,9 +5,9 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type NxJsonConfiguration, readJsonFile } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-distribution';
-import { Package, execute as pack } from '@rasm/nx-distribution/executors/package';
+import { execute as pack } from '@rasm/nx-distribution/executors/package';
 import { execute as attach } from '@rasm/nx/executors/attach';
-import { shimmed, targetOptions, it as workspaced } from '@rasm/testing/nx';
+import { shimmed, it as workspaced } from '@rasm/testing/nx';
 import { Array, Effect, Option, Predicate, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { assert, describe, expect, vi } from 'vitest';
@@ -72,7 +72,7 @@ describe('attach--gh', () => {
     it('uploads the zip an extension with no Nx configuration packs, with the visible files the pack targets of each package requiring it wrote', async ({ workspace, released }) => {
         const { graph, recorded } = await released(clipper, ['clipper@1.2.4']);
 
-        await pack(await targetOptions(Package, graph, 'clipper', 'build--chrome'), workspace.context(graph, 'clipper', 'build--chrome'));
+        await workspace.execute(pack, graph, 'clipper', 'build--chrome');
         await attach({}, workspace.context(graph, 'clipper', 'attach--gh'));
 
         expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'clipper@1.2.4', '--clobber', '.artifacts/playwright/test-clipper/media/screenshot-copy.png', '.artifacts/playwright/test-clipper/media/small-promo-tile.png', 'clipper/clipper.zip']);

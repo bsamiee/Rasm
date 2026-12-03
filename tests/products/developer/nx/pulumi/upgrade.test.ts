@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-pulumi';
-import { execute, Upgrade } from '@rasm/nx-pulumi/executors/upgrade';
-import { it as workspaced, targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-pulumi/executors/upgrade';
+import { it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -38,13 +38,13 @@ const program = (pulumi: string) => `{\n  "name": "infra", "bin": "./stacks.mjs"
 
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('upgraded', ({ workspace }) => async (pulumi: string, served: Readonly<Record<string, Response>>, options: typeof Upgrade.Encoded = {}) => {
+    .extend('upgraded', ({ workspace }) => async (pulumi: string, served: Readonly<Record<string, Response>>, options: object = {}) => {
         vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
             const { url } = new Request(input, init);
             return Promise.resolve(served[url]?.clone() ?? Response.json({ message: 'Not Found' }, { status: 404 }));
         });
         const graph = await workspace.write({ ...WORKSPACE, 'packages/infra/package.json': program(pulumi) }).graph({ createNodes });
-        const [ended] = await Promise.allSettled([execute({ ...(await targetOptions(Upgrade, graph, 'infra', 'upgrade--pulumi')), ...options }, workspace.context(graph, 'infra', 'upgrade--pulumi'))]);
+        const [ended] = await Promise.allSettled([workspace.execute(execute, graph, 'infra', 'upgrade--pulumi', undefined, options)]);
         return { ...ended, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };
     });
 

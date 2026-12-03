@@ -43,4 +43,4 @@ const execute = deliver(Publish, function* ({ credential, dryRun, nativeSdks = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Publish };
+export { execute };

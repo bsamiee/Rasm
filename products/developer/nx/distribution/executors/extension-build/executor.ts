@@ -150,4 +150,4 @@ const execute = executor(Build, function* ({ outputPath: folder, operation, __un
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Build, execute };
+export { execute };

@@ -35,4 +35,4 @@ const execute = executor(Format, function* ({ commands, project, frameworks = []
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Format };
+export { execute };

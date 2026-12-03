@@ -3,7 +3,7 @@ import { posix, relative } from 'node:path';
 import { platform } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
-import { Build } from '@rasm/nx-dotnet/executors/build';
+import { execute } from '@rasm/nx-dotnet/executors/build';
 import { outputs, unportable, type Workspace } from '@rasm/testing/nx';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
@@ -54,7 +54,7 @@ const roles = (workspace: Workspace, graph: ProjectGraph) =>
                     name: graph.nodes[name]?.data.name,
                     pack: 'pack--dotnet' in targets,
                     test: 'test--dotnet' in targets,
-                    verb: Option.getOrUndefined(Option.map(Schema.decodeUnknownOption(Build)(targets['build--dotnet']?.options), ({ command: [verb] }) => verb)),
+                    verb: Option.getOrUndefined(Option.map(Schema.decodeUnknownOption(execute.options)(targets['build--dotnet']?.options), ({ command: [verb] }) => verb)),
                     windows: (graph.nodes[name]?.data.tags ?? []).includes('os:win32'),
                     references: new Set((graph.dependencies[name] ?? []).flatMap(({ target }) => [graph.nodes[target]?.data.root ?? target])),
                 },

@@ -55,4 +55,4 @@ const execute = executor(Upgrade, function* ({ cwd: root, dryRun }, context) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Upgrade };
+export { execute };

@@ -22,4 +22,4 @@ const { execute, batch } = decides(Nextest, ({ messages, crate }) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batch, execute, Nextest };
+export { batch, execute };

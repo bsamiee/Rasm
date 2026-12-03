@@ -64,4 +64,4 @@ const execute = executor(Upgrade, function* ({ package: root, dryRun: dry }, con
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Upgrade };
+export { execute };

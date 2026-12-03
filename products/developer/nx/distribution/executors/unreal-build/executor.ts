@@ -178,4 +178,4 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Unreal };
+export { execute };

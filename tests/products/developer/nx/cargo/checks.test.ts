@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { Cargo, execute } from '@rasm/nx-cargo/executors/cargo';
-import { it, targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-cargo/executors/cargo';
+import { it } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 import { cargo, toolchain } from '#/fixtures';
 
@@ -28,7 +28,7 @@ describe('check--clippy', () => {
         const graph = await workspace.write({ ...crates, ...files }).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const { success } = await execute(await targetOptions(Cargo, graph, project, 'check--clippy'), workspace.context(graph, project, 'check--clippy'));
+        const { success } = await workspace.execute(execute, graph, project, 'check--clippy');
 
         expect(success).toBe(passed);
     });

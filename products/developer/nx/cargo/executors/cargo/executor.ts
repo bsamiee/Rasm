@@ -132,7 +132,7 @@ const scheduled = (judged: Judged, context: ExecutorContext, inputs: Readonly<Re
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const decides = (options: Schema.Decoder<Cargo>, judged: Judged) => ({
+const decides = <S extends Schema.Decoder<Cargo>>(options: S, judged: Judged) => ({
     execute: executor(options, function* (cargo, context) {
         const target = yield* Effect.fromNullishOr(context.targetName);
         const id = `${context.project.name}:${target}`;

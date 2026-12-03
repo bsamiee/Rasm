@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
-import { Build, execute } from '@rasm/nx-dotnet/executors/build';
-import { targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-dotnet/executors/build';
 import { Array, Result } from 'effect';
 import { expect } from 'vitest';
 import { it } from '#/analyzer';
@@ -28,7 +27,7 @@ it.for([
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await execute(await targetOptions(Build, graph, 'App', 'build--dotnet', 'interface'), workspace.context(graph, 'App', 'build--dotnet', 'interface'));
+    const { success } = await workspace.execute(execute, graph, 'App', 'build--dotnet', 'interface');
 
     const declared = workspace.cached(graph, 'App', 'build--dotnet', 'interface').union(workspace.cached(graph, 'Core', 'build--dotnet'));
     const written = [...workspace.files().difference(before)];
@@ -52,7 +51,7 @@ it('builds a reference in the configuration it shares with a project whose defau
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await execute(await targetOptions(Build, graph, 'App', 'build--dotnet', 'staging'), workspace.context(graph, 'App', 'build--dotnet', 'staging'));
+    const { success } = await workspace.execute(execute, graph, 'App', 'build--dotnet', 'staging');
 
     const built = [...workspace.files().difference(before)].filter((file) => file.includes('/bin/')).map((file) => file.split('/').slice(0, 4).join('/'));
     expect({ success, built: new Set(built) }).toStrictEqual({ success: true, built: new Set(['apps/App/bin/Staging', 'libs/Core/bin/Staging']) });
@@ -66,7 +65,7 @@ it.for([
     execFileSync(...workspace.spawned('dotnet', ['build', 'apps/Tool/Tool.csproj', '--configuration', 'Debug'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await execute(await targetOptions(Build, graph, 'Tool', target), workspace.context(graph, 'Tool', target));
+    const { success } = await workspace.execute(execute, graph, 'Tool', target);
 
     const produced = [...workspace.files().difference(before)].filter((file) => written.test(file));
     expect({ success, produced: produced.length, cached: produced.filter((file) => workspace.cached(graph, 'Tool', target).has(file)).length }).toStrictEqual({ success: true, produced: 1, cached: 1 });

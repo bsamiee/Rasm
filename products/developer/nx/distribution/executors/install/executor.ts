@@ -24,4 +24,4 @@ const execute = executor(Install, function* ({ __unparsed__: words }, context) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Install };
+export { execute };

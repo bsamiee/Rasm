@@ -1,10 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ProjectGraph } from '@nx/devkit';
-import { batch, Cargo } from '@rasm/nx-cargo/executors/cargo';
+import { batch } from '@rasm/nx-cargo/executors/cargo';
 import { batch as suites } from '@rasm/nx-cargo/executors/nextest';
-import { batchInputs, it, spanned, taskGraph } from '@rasm/testing/nx';
+import { it, spanned } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { cargo, shared, toolchain } from '#/fixtures';
@@ -27,13 +26,6 @@ const crates = {
 
 const ran = (test: string) => `#[test]\nfn ${test}() {\n    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();\n    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/ran"), at.to_string()).unwrap();\n}\n`;
 
-const planned = async (graph: ProjectGraph, target: string, projects: readonly string[] = ['app', 'two']) => {
-    const scheduled = taskGraph(graph, projects, [target]);
-    return { scheduled, inputs: await batchInputs(Cargo, graph, scheduled) };
-};
-
-const settled = async <R>(results: AsyncIterable<{ readonly task: string; readonly result: R }>) => Record.fromIterableWith(await Array.fromAsync(results), ({ task, result }): readonly [string, R] => [task, result]);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('cargo batch', () => {
@@ -47,9 +39,8 @@ describe('cargo batch', () => {
             })
             .graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
-        const { scheduled, inputs } = await planned(graph, 'build--cargo');
 
-        const results = await settled(batch(scheduled, inputs, {}, workspace.context(graph, 'app', 'build--cargo')));
+        const results = await workspace.batch(batch, graph, ['app', 'two'], 'build--cargo');
 
         expect(Record.map(results, ({ success, status }) => ({ success, status }))).toStrictEqual({ 'two:build--cargo': { success: false, status: undefined }, 'app:build--cargo': { success: false, status: 'skipped' } });
         expect([results['two:build--cargo']?.terminalOutput.includes('absent_function'), existsSync(join(workspace.root, 'target/debug/app'))]).toStrictEqual([true, true]);
@@ -58,10 +49,9 @@ describe('cargo batch', () => {
     it('stamps each crate from the start of its command to the last message of its own package, the dependency ending before its dependent', async ({ workspace }) => {
         const graph = await workspace.write(crates).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
-        const { scheduled, inputs } = await planned(graph, 'build--cargo');
         const before = vi.getRealSystemTime();
 
-        const results = await settled(batch(scheduled, inputs, {}, workspace.context(graph, 'app', 'build--cargo')));
+        const results = await workspace.batch(batch, graph, ['app', 'two'], 'build--cargo');
 
         const after = vi.getRealSystemTime();
         expect(results).toStrictEqual({ 'two:build--cargo': spanned(before, after), 'app:build--cargo': spanned(before, after) });
@@ -75,9 +65,8 @@ describe('cargo batch', () => {
         const graph = await workspace.write({ ...shared, ...written }).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const built = Record.fromIterableWith(['a', 'b'], (crate) => [`${crate}:build--cargo`, spawnSync(...workspace.spawned('cargo', ['build', '--package', crate, '--quiet'])).status === 0] as const);
-        const { scheduled, inputs } = await planned(graph, 'build--cargo', ['a', 'b']);
 
-        const results = await settled(batch(scheduled, inputs, {}, workspace.context(graph, 'a', 'build--cargo')));
+        const results = await workspace.batch(batch, graph, ['a', 'b'], 'build--cargo');
 
         expect([built, Record.map(results, ({ success }) => success)]).toStrictEqual([alone, alone]);
     });
@@ -90,9 +79,8 @@ describe('nextest batch', () => {
     ])('fails the crate holding $case and passes the crate whose tests pass', async ({ source, said }, { workspace }) => {
         const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': source }).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
-        const { scheduled, inputs } = await planned(graph, 'test--nextest');
 
-        const results = await settled(suites(scheduled, inputs, {}, workspace.context(graph, 'app', 'test--nextest')));
+        const results = await workspace.batch(suites, graph, ['app', 'two'], 'test--nextest');
 
         expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'two:test--nextest': false, 'app:test--nextest': true });
         expect([results['two:test--nextest']?.terminalOutput.includes(said), results['app:test--nextest']?.terminalOutput.includes(said)]).toStrictEqual([true, false]);
@@ -101,10 +89,9 @@ describe('nextest batch', () => {
     it('stamps each crate from the start of its command to the suite event of its own package, which follows the run of its own test', async ({ workspace }) => {
         const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': `pub fn two() -> u32 {\n    2\n}\n\n${ran('two_ran')}`, 'crates/app/src/main.rs': `fn main() {\n    println!("{}", two::two());\n}\n\n${ran('app_ran')}` }).graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
-        const { scheduled, inputs } = await planned(graph, 'test--nextest');
         const before = vi.getRealSystemTime();
 
-        const results = await settled(suites(scheduled, inputs, {}, workspace.context(graph, 'app', 'test--nextest')));
+        const results = await workspace.batch(suites, graph, ['app', 'two'], 'test--nextest');
 
         const after = vi.getRealSystemTime();
         expect(results).toStrictEqual({ 'two:test--nextest': spanned(before, after), 'app:test--nextest': spanned(before, after) });

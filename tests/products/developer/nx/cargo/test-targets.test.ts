@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { Cargo, execute } from '@rasm/nx-cargo/executors/cargo';
-import { it, targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx-cargo/executors/cargo';
+import { it } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 import { cargo, toolchain } from '#/fixtures';
 
@@ -31,7 +31,7 @@ describe('test tools', () => {
             .graph(cargo);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const { success } = await execute(await targetOptions(Cargo, graph, 'kit', 'test--cargo'), workspace.context(graph, 'kit', 'test--cargo'));
+        const { success } = await workspace.execute(execute, graph, 'kit', 'test--cargo');
 
         expect([success, existsSync(join(workspace.root, 'rust/crates/kit/doc-ran'))]).toStrictEqual([true, true]);
     });

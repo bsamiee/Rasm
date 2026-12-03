@@ -1,6 +1,6 @@
 import { createNodes } from '@rasm/nx-vite';
-import { Clean, execute } from '@rasm/nx/executors/clean';
-import { it as nx, targetOptions, taskGraph } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx/executors/clean';
+import { it as nx, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -127,7 +127,7 @@ describe('projects the Vite targets join', () => {
         const before = workspace.files('node_modules', 'tmp');
         await workspace.run(graph, 'web', 'build--vite');
         const built = workspace.files('node_modules', 'tmp').difference(before);
-        await execute(await targetOptions(Clean, graph, 'web', 'clean--vite'), workspace.context(graph, 'web', 'clean--vite'));
+        await workspace.execute(execute, graph, 'web', 'clean--vite');
 
         expect({ built: built.size > 0, left: [...workspace.files('node_modules', 'tmp').symmetricDifference(before)] }).toStrictEqual({ built: true, left: [] });
     });

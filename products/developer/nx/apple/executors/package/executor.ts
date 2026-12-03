@@ -72,4 +72,4 @@ const execute = executor(Package, function* ({ exports, products, __unparsed__: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Application, execute, Package };
+export { Application, execute };

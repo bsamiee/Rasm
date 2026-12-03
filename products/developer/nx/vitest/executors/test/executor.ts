@@ -138,4 +138,4 @@ if (import.meta.main) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batch, execute, Test };
+export { batch, execute };

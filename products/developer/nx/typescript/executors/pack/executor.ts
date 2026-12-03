@@ -22,4 +22,4 @@ const execute = executor(Pack, function* ({ argv, outputPath }, context) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute, Pack };
+export { execute };

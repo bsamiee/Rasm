@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-workspace';
-import { execute, Upgrade } from '@rasm/nx/executors/upgrade';
-import { it, shimmed, targetOptions } from '@rasm/testing/nx';
+import { execute } from '@rasm/nx/executors/upgrade';
+import { it, shimmed } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -22,7 +22,7 @@ describe('upgrade--pixi', () => {
     ])('runs pixi $ran at the workspace root holding pixi.lock, under $case', async ({ options, ran }, { workspace }) => {
         shimmed(join(workspace.root, '.bin'), { pixi: `printf '%s\\n' "$PWD" "$@" > "${join(workspace.root, 'ran.txt')}"` });
         const graph = await workspace.write({ 'package.json': '{ "name": "repo" }', 'pixi.lock': 'version: 6\n' }).graph({ createNodes });
-        await execute({ ...(await targetOptions(Upgrade, graph, 'repo', 'upgrade--pixi')), ...options }, workspace.context(graph, 'repo', 'upgrade--pixi'));
+        await workspace.execute(execute, graph, 'repo', 'upgrade--pixi', undefined, options);
 
         expect(readFileSync(join(workspace.root, 'ran.txt'), 'utf-8').trim().split('\n')).toStrictEqual([workspace.root, ...ran]);
     });
@@ -35,7 +35,7 @@ describe('upgrade--jactionlint', () => {
     ])('runs jactionlint update $mode at the workspace root with no file, as jactionlint reads every workflow and action file of the repository itself, under $case', async ({ options, mode }, { workspace }) => {
         shimmed(join(workspace.root, '.bin'), { jactionlint: `printf '%s\\n' "$PWD" "$@" > "${join(workspace.root, 'ran.txt')}"` });
         const graph = await workspace.write(repository).graph({ createNodes });
-        await execute({ ...(await targetOptions(Upgrade, graph, 'repo', 'upgrade--jactionlint')), ...options }, workspace.context(graph, 'repo', 'upgrade--jactionlint'));
+        await workspace.execute(execute, graph, 'repo', 'upgrade--jactionlint', undefined, options);
 
         expect(readFileSync(join(workspace.root, 'ran.txt'), 'utf-8').trim().split('\n')).toStrictEqual([workspace.root, 'update', mode]);
     });

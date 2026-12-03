@@ -1,9 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-vitest';
-import { batch, execute, Test } from '@rasm/nx-vitest/executors/test';
-import { batchInputs, spanned, targetOptions, taskGraph, type Workspace } from '@rasm/testing/nx';
+import { batch, execute } from '@rasm/nx-vitest/executors/test';
+import { spanned } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
@@ -12,10 +11,6 @@ import { it } from '#/installed';
 
 const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
 const REFUSAL = 'Vitest received --browser flag, but no project had a browser configuration.';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const executed = async (workspace: Workspace, graph: ProjectGraph, project: string) => execute(await targetOptions(Test, graph, project, 'test--vitest'), workspace.context(graph, project, 'test--vitest'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -29,7 +24,7 @@ describe('test--vitest runs', () => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': passing }).graph({ createNodes }, settings);
         const before = workspace.files();
 
-        const result = await executed(workspace, graph, 'a');
+        const result = await workspace.execute(execute, graph, 'a', 'test--vitest');
 
         const written = workspace.files().difference(before);
         const caches = [...written].filter((file) => basename(file) === 'CACHEDIR.TAG').map(dirname);
@@ -57,7 +52,7 @@ describe('test--vitest runs', () => {
             })
             .graph({ createNodes });
 
-        const result = await executed(workspace, graph, 'a');
+        const result = await workspace.execute(execute, graph, 'a', 'test--vitest');
 
         expect(result).toStrictEqual({ success: true });
         expect(existsSync(join(workspace.root, 'b-ran'))).toBe(false);
@@ -73,7 +68,7 @@ describe('test--vitest runs', () => {
             })
             .graph({ createNodes });
 
-        await expect(executed(workspace, graph, 'a')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(execute, graph, 'a', 'test--vitest')).resolves.toStrictEqual({ success: true });
     });
 
     it.for([
@@ -83,7 +78,7 @@ describe('test--vitest runs', () => {
     ])('decides a run finding no test file from passWithNoTests $case', async ({ test, success }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': `export default { test: ${test} };\n` }).graph({ createNodes });
 
-        await expect(executed(workspace, graph, 'a')).resolves.toStrictEqual({ success });
+        await expect(workspace.execute(execute, graph, 'a', 'test--vitest')).resolves.toStrictEqual({ success });
     });
 
     it('fails a run whose import duration limit fails while every test passes', async ({ workspace }) => {
@@ -97,7 +92,7 @@ describe('test--vitest runs', () => {
             })
             .graph({ createNodes });
 
-        const result = await executed(workspace, graph, 'a');
+        const result = await workspace.execute(execute, graph, 'a', 'test--vitest');
 
         expect(result).toStrictEqual({ success: false });
     });
@@ -106,7 +101,7 @@ describe('test--vitest runs', () => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': passing }).graph({ createNodes });
         const log = vi.spyOn(console, 'log');
 
-        const result = await execute({ ...(await targetOptions(Test, graph, 'a', 'test--vitest')), __unparsed__: ['--browser'] }, workspace.context(graph, 'a', 'test--vitest'));
+        const result = await workspace.execute(execute, graph, 'a', 'test--vitest', undefined, { __unparsed__: ['--browser'] });
 
         expect(result).toStrictEqual({ success: false });
         expect(log).toHaveBeenCalledWith(expect.stringContaining(REFUSAL));
@@ -127,15 +122,11 @@ describe('batched test--vitest tasks', () => {
                 'packages/b/b.test.ts': "import { expect, test } from 'vitest';\n\ntest('breaks', () => { void Promise.reject(new Error('stray')); expect(1).toBe(2); });\n",
             })
             .graph({ createNodes }, { outputPath: '.artifacts/vitest/{projectName}' });
-        const tasks = taskGraph(graph, ['a', 'b'], ['test--vitest']);
 
-        const results = await Array.fromAsync(batch(tasks, await batchInputs(Test, graph, tasks), {}, workspace.context(graph, 'a', 'test--vitest')));
+        const results = await workspace.batch(batch, graph, ['a', 'b'], 'test--vitest');
 
-        expect(results.map(({ task, result: { success } }) => [task, success])).toStrictEqual([
-            ['a:test--vitest', true],
-            ['b:test--vitest', false],
-        ]);
-        expect([results[0]?.result.terminalOutput.includes('stray'), results[1]?.result.terminalOutput.includes('FAIL b b.test.ts > breaks'), results[1]?.result.terminalOutput.includes('unhandled error')]).toStrictEqual([false, true, true]);
+        expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'a:test--vitest': true, 'b:test--vitest': false });
+        expect([results['a:test--vitest']?.terminalOutput.includes('stray'), results['b:test--vitest']?.terminalOutput.includes('FAIL b b.test.ts > breaks'), results['b:test--vitest']?.terminalOutput.includes('unhandled error')]).toStrictEqual([false, true, true]);
         expect(readFileSync(join(workspace.root, 'runs.log'), 'utf-8')).toBe('run\n');
         expect([...workspace.files()].flatMap((file) => (file.startsWith('.artifacts/') ? [dirname(file)] : []))).toStrictEqual(['.artifacts/vitest/a/attachments']);
     });
@@ -150,10 +141,9 @@ describe('batched test--vitest tasks', () => {
                 'packages/b/package.json': '{"name":"b","type":"module"}',
             })
             .graph({ createNodes });
-        const tasks = taskGraph(graph, ['a', 'b'], ['test--vitest']);
         const before = vi.getRealSystemTime();
 
-        const results = Record.fromIterableWith(await Array.fromAsync(batch(tasks, await batchInputs(Test, graph, tasks), {}, workspace.context(graph, 'a', 'test--vitest'))), ({ task, result }) => [task, result] as const);
+        const results = await workspace.batch(batch, graph, ['a', 'b'], 'test--vitest');
 
         const after = vi.getRealSystemTime();
         expect(results).toStrictEqual({ 'a:test--vitest': spanned(before, after), 'b:test--vitest': spanned(before, after) });
@@ -172,14 +162,9 @@ describe('batched test--vitest tasks', () => {
                 'packages/b/b.test.ts': holds,
             })
             .graph({ createNodes });
-        const tasks = taskGraph(graph, ['a', 'b'], ['test--vitest']);
-        const inputs = Record.map(await batchInputs(Test, graph, tasks), (options) => ({ ...options, __unparsed__: ['--browser'] }));
 
-        const results = await Array.fromAsync(batch(tasks, inputs, {}, workspace.context(graph, 'a', 'test--vitest')));
+        const results = await workspace.batch(batch, graph, ['a', 'b'], 'test--vitest', { __unparsed__: ['--browser'] });
 
-        expect(results.map(({ task, result: { success, terminalOutput } }) => [task, success, terminalOutput.includes(REFUSAL)])).toStrictEqual([
-            ['a:test--vitest', false, true],
-            ['b:test--vitest', false, true],
-        ]);
+        expect(Record.map(results, ({ success, terminalOutput }) => [success, terminalOutput.includes(REFUSAL)])).toStrictEqual({ 'a:test--vitest': [false, true], 'b:test--vitest': [false, true] });
     });
 });

@@ -4,7 +4,7 @@ import { posix, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
-import { Clean } from '@rasm/nx/executors/clean';
+import { execute } from '@rasm/nx/executors/clean';
 import { based, inside } from '@rasm/nx/files';
 import { EXECUTORS } from '@rasm/nx/inference';
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
@@ -19,7 +19,7 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Located = Schema.Struct({ cwd: Schema.String });
-const Cleaned = Clean.mapFields(Struct.pick(['targets']));
+const Cleaned = execute.options.mapFields(Struct.pick(['targets']));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

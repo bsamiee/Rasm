@@ -122,8 +122,6 @@ const targetOptions = <S extends Schema.Constraint>(schema: S, graph: ProjectGra
         readTargetOptions({ project, target, ...(configuration === undefined ? {} : { configuration }) }, { root: workspaceRoot, cwd: workspaceRoot, isVerbose: false, projectGraph: graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph), nxJsonConfiguration: readNxJson(workspaceRoot) }),
     );
 
-const batchInputs = <S extends Schema.Constraint>(schema: S, graph: ProjectGraph, tasks: TaskGraph) => Effect.runPromise(Effect.all(Record.map(tasks.tasks, ({ target }) => Effect.promise(() => targetOptions(schema, graph, target.project, target.target, target.configuration)))));
-
 const versionActions = <A extends VersionActions>(Actions: new (...args: ConstructorParameters<typeof VersionActions>) => A, tree: Tree, graph: ProjectGraph, project: string, release?: NxJsonConfiguration['release']) =>
     Effect.gen(function* () {
         const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(graph, {}, release ?? { projects: [project], projectsRelationship: 'independent' }));
@@ -282,6 +280,20 @@ class Workspace {
             nxJsonConfiguration: readNxJson(this.root),
         };
     }
+    execute<R>(execute: (options: unknown, context: ExecutorContext) => R, graph: ProjectGraph, project: string, target: string, configuration?: string, overrides: object = {}) {
+        const context = this.context(graph, project, target, configuration);
+        return execute({ ...readTargetOptions<object>({ project, target, ...(configuration === undefined ? {} : { configuration }) }, context), ...overrides }, context);
+    }
+    batch<R>(batch: (tasks: TaskGraph, options: unknown, overrides: unknown, context: ExecutorContext) => AsyncIterable<{ readonly task: string; readonly result: R }>, graph: ProjectGraph, projects: readonly [string, ...string[]], target: string, overrides: object = {}) {
+        const [context, tasks] = [this.context(graph, projects[0], target), taskGraph(graph, projects, [target])];
+        const results = batch(
+            tasks,
+            Record.map(tasks.tasks, ({ target: at }) => ({ ...readTargetOptions<object>(at, context), ...overrides })),
+            {},
+            context,
+        );
+        return globalThis.Array.fromAsync(results, ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
+    }
     run(graph: ProjectGraph, projectName: string, targetName: string, configurationName?: string) {
         return ran(this.context(graph, projectName, targetName, configurationName), graph, projectName, targetName).pipe(Effect.runPromise);
     }
@@ -325,4 +337,4 @@ const it = test
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batchInputs, bounded, environment, it, listen, outputs, pathed, refusing, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, versionActions, Workspace };
+export { bounded, environment, it, listen, outputs, pathed, refusing, shimmed, spanned, targetOptions, taskGraph, typescript, unportable, versionActions, Workspace };
