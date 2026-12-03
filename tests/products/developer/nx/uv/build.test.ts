@@ -5,13 +5,13 @@ import { createNodes } from '@rasm/nx-uv';
 import type { Workspace } from '@rasm/testing/nx';
 import { Array, Effect } from 'effect';
 import { describe, expect } from 'vitest';
-import { it } from '#/fixtures';
+import { BUILT, it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MEMBER = {
     'pyproject.toml': '[tool.uv.workspace]\nmembers = ["proj/*"]\n',
-    'proj/my-lib/pyproject.toml': '[project]\nname = "my-lib"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nreadme = "README.md"\n\n[build-system]\nrequires = ["uv_build>=0.13,<0.14"]\nbuild-backend = "uv_build"\n',
+    'proj/my-lib/pyproject.toml': `[project]\nname = "my-lib"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nreadme = "README.md"\n${BUILT}`,
     'proj/my-lib/README.md': '# my-lib\n',
     'proj/my-lib/src/my_lib/__init__.py': 'def one() -> int:\n    return 1\n',
 };

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-uv';
 import { unportable } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/fixtures';
+import { BUILT, it } from '#/fixtures';
 
 vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
@@ -12,7 +12,6 @@ vi.mock(import('node:path'), async (actual) => {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const uv = { createNodes };
-const BUILT = '\n[build-system]\nrequires = ["uv_build>=0.13,<0.14"]\nbuild-backend = "uv_build"\n';
 const PYTHON = {
     'python/pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[dependency-groups]\ndev = ["pytest>=8"]\n\n[tool.uv.workspace]\nmembers = ["libs/app", "libs/middle", "libs/deep/core"]\n',
     'python/libs/app/pyproject.toml': `[project]\nname = "app"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["middle"]\n\n[tool.uv.sources]\nmiddle = { workspace = true }\n${BUILT}`,

@@ -3,13 +3,13 @@ import { createNodes } from '@rasm/nx-uv';
 import { Clean, execute } from '@rasm/nx/executors/clean';
 import { targetOptions } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/fixtures';
+import { BUILT, it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TESTED = {
     'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[dependency-groups]\ndev = ["mypy"]\ntest = ["pytest>=8"]\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n',
-    'proj/library/pyproject.toml': '[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[build-system]\nrequires = ["uv_build>=0.13,<0.14"]\nbuild-backend = "uv_build"\n',
+    'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${BUILT}`,
     'proj/library/src/library/__init__.py': 'def one() -> int:\n    return 1\n',
     'proj/library/tests/test_library.py': 'from library import one\n\n\ndef test_one() -> None:\n    assert one() == 1\n',
 };

@@ -7,13 +7,12 @@ import { createNodes } from '@rasm/nx-uv';
 import UvVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-uv/release/version-actions';
 import { versionActions } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/fixtures';
+import { BUILT, it } from '#/fixtures';
 
 vi.mock(import('@nx/devkit'), async (actual) => ({ ...(await actual()), readCachedProjectGraph: vi.fn<() => ProjectGraph>() }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BUILT = '\n[build-system]\nrequires = ["uv_build>=0.13,<0.14"]\nbuild-backend = "uv_build"\n';
 const WORKSPACE = {
     'pyproject.toml': '[tool.uv.workspace]\nmembers = ["packages/my-lib"]\n',
     'packages/my-lib/pyproject.toml': `[project]\nname = "My_Lib"\nversion = "1.0.0"\nrequires-python = ">=3.13"\n${BUILT}`,

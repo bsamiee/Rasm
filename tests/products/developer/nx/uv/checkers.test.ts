@@ -4,12 +4,11 @@ import { createNodes } from '@rasm/nx-uv';
 import { targetOptions, type Workspace } from '@rasm/testing/nx';
 import { Array, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/fixtures';
+import { BUILT, it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const uv = { createNodes };
-const BUILT = '\n[build-system]\nrequires = ["uv_build>=0.13,<0.14"]\nbuild-backend = "uv_build"\n';
 const LIBRARY = {
     'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${BUILT}`,
     'proj/library/src/library/__init__.py': 'def one() -> int:\n    return 1\n',
