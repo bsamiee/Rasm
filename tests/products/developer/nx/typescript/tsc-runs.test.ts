@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createNodes } from '@rasm/nx-typescript';
 import { it, typescript } from '@rasm/testing/nx';
@@ -74,6 +74,16 @@ describe('running the tsc targets', () => {
         expect([...written]).toContain(emitted);
         expect([...written.difference(cached)]).toStrictEqual([]);
         expect([...cached.intersection(before)]).toStrictEqual([]);
+    });
+
+    it('removes from its outDir the outputs of a source deleted since the last build, keeping files tsc does not write', async ({ workspace }) => {
+        workspace.install(typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"include":["*.ts"],"compilerOptions":{"composite":true,"outDir":"dist","sourceMap":true}}', 'libs/lib/retired.ts': 'export {};', 'libs/lib/dist/native.node': '' });
+        const built = await workspace.run(await workspace.graph({ createNodes }), 'lib', 'build--tsc');
+        workspace.remove('libs/lib/retired.ts');
+
+        const rebuilt = await workspace.run(await workspace.graph({ createNodes }), 'lib', 'build--tsc');
+
+        expect([built.success, rebuilt.success, readdirSync(join(workspace.root, 'libs/lib/dist')).toSorted()]).toStrictEqual([true, true, ['index.d.ts', 'index.js', 'index.js.map', 'native.node', 'tsconfig.tsbuildinfo']]);
     });
 
     it('checks a program its tsconfig sets noEmit for without writing a file or inferring a build', async ({ workspace }) => {

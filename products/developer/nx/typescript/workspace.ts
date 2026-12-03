@@ -59,7 +59,7 @@ const loaded = Effect.fnUntraced(function* (workspaceRoot: string, root: string)
 
 const resolvable = (name: string, from: string) => UndefinedOr.liftThrowable(findPackageJSON)(name, pathToFileURL(from)) !== undefined;
 
-const tarball = (manager: PackageManager, outputPath: string | undefined, { manifest: { version, private: unpublished, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string, released: readonly string[], anchor: Anchor, compiler: string | undefined) => {
+const tarball = (manager: PackageManager, outputPath: string | undefined, { manifest: { version, private: unpublished, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string, released: readonly string[], anchor: Anchor) => {
     const { argv, to } = MANAGERS[manager];
     const catalogs = getCatalogManager(anchor.workspaceRoot)?.getCatalogDefinitionFilePaths() ?? [];
     const packed = `pack--${manager}`;
@@ -80,7 +80,7 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, { mani
         pack: {
             [manager]: {
                 executor: EXECUTORS.pack,
-                options: { ...(manager === 'pnpm' && compiler !== undefined ? { compiler } : {}), ...UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }) },
+                options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
                 ...packing,
                 inputs: [...packing.inputs, { externalDependencies: [] }],
                 outputs: [templated(root)(posix.join(outputPath ?? root, '*.tgz'))],

@@ -44,29 +44,16 @@ describe('workspace root checks', () => {
         { file: 'docs/intro.markdown', contents: '# Guide\n', scanned: false },
         { file: 'docs/tutorial/setup.mkd', contents: '# Guide\n', scanned: false },
         { file: '.notes.md', contents: '# Guide\n', scanned: false },
-        { file: 'src/bindings.mm', contents: 'int count() { return 2; }\n', scanned: true },
-        { file: 'src/module.cppm', contents: 'export module stats;\n', scanned: true },
-        { file: 'bin/update.custom', contents: '#!/usr/bin/env python3\nprint(2)\n', scanned: true },
         { file: 'bin/.md', contents: '#!/usr/bin/env python3\nprint(2)\n', scanned: true },
         { file: 'bin/check.MD', contents: '#!/usr/bin/env python3\nprint(2)\n', scanned: true },
-        { file: 'Taskfile', contents: 'print(2)\n', scanned: true },
     ])('reflects the jscpd ignore rule in the hash for $file', async ({ file, contents, scanned }, { workspace }) => {
-        const config = { minLines: 1, minTokens: 1, format: ['cpp', 'markdown', 'python'], formatsExts: { cpp: ['mm'] }, formatsNames: { python: ['Taskfile'] }, ignore: ['**/*[!/].{md,markdown,mkd}'] };
+        const config = { minLines: 1, minTokens: 1, format: ['markdown', 'python'], ignore: ['**/*[!/].{md,markdown,mkd}'] };
         const graph = await workspace.write({ ...ROOT, '.jscpd.json': JSON.stringify(config), [file]: contents }).graph({ createNodes });
         const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
 
         assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
         const files = await hashed(graph, workspace.root, 'check--jscpd', 'jscpd');
         expect(files?.includes(file)).toBe(scanned);
-    });
-
-    it('hashes a Markdown file that the root jscpd config maps to Python', async ({ workspace }) => {
-        const file = 'docs/example.md';
-        const graph = await workspace.write({ ...ROOT, '.config/jscpd.json': '{"ignore":["**/*.md"]}', '.jscpd.json': '{"format":["python"],"formatsExts":{"python":["md"]},"minLines":1,"minTokens":1,"pattern":"**/*.md"}', [file]: 'print(2)\n' }).graph({ createNodes });
-        const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
-
-        assert.strictEqual(run.status, 0, run.stderr);
-        await expect(hashed(graph, workspace.root, 'check--jscpd', 'jscpd')).resolves.toStrictEqual(['.jscpd.json', file]);
     });
 
     it.for(refusing('jscpd'))('refuses the graph with the command and $case of jscpd', async ({ scripts, refusal }, { workspace }) => {

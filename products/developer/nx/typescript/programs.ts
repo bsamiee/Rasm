@@ -3,7 +3,7 @@ import { normalizePath, type ProjectConfiguration, type TargetConfiguration } fr
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
 import { type Anchor, caching, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/runtime';
-import type { API, ParsedCommandLine, Program as NativeProgram } from '@typescript/native/sync';
+import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { MANIFEST } from '#/workspace';
@@ -24,6 +24,7 @@ interface Lint {
 
 const CONFIG = 'tsconfig.json';
 const READ = '{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}';
+const REMOVAL = 'for (const at of fs.globSync(process.argv.slice(1))) fs.rmSync(at, { force: true })';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,7 +57,7 @@ const connected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
     return yield* Effect.acquireDisposable(Effect.sync(() => new native.API({ cwd: workspaceRoot })));
 });
 
-const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, owners: ProjectRootMappings, configs: Array.NonEmptyReadonlyArray<string>, outputFiles?: (program: NativeProgram) => readonly string[]) {
+const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, owners: ProjectRootMappings, configs: Array.NonEmptyReadonlyArray<string>) {
     const unopened = (cause: unknown) => new Cause.UnknownError(cause, `${compiler}/sync opens no snapshot of ${workspaceRoot}`);
     const api = yield* connected(workspaceRoot, compiler, Array.headNonEmpty(configs));
     const fs = yield* FileSystem.FileSystem;
@@ -73,28 +74,16 @@ const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
         const owned = [...local].filter((at) => at !== file);
         const references = [...(Array.isReadonlyArrayEmpty(read.fileNames) ? [] : referenced(read)), ...owned.flatMap(linked)];
         const external = [...reached(references, linked, local)].filter((at) => !local.has(at));
-        return { entry: { file, parsed: read, chain: [file], loaded: read.fileNames, emitted: [] as readonly string[] }, owned, external };
+        return { entry: { file, parsed: read, chain: [file], loaded: read.fileNames }, owned, external };
     };
     const reads = configs.map((config) => [config, Result.try({ try: () => parsed(config), catch: (cause) => new Cause.UnknownError(cause, `${config} does not parse as a tsconfig`) })] as const);
     const files = yield* Effect.filter(Array.dedupe(Array.getSuccesses(reads.map(([, read]) => read)).flatMap(({ entry, owned, external }) => [entry.file, ...owned, ...external])), (at) => fs.exists(at));
     const snapshot = yield* Effect.acquireDisposable(Effect.try({ try: () => api.createSnapshot({ openProjects: files }), catch: unopened }));
-    const local = new Set(Array.getSuccesses(reads.map(([, read]) => read)).flatMap(({ entry, owned }) => [entry.file, ...owned]));
-    const configured = (file: string) =>
-        Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), ({ parsedCommandLine, program }) => {
-            const emitted = local.has(file) && parsedCommandLine.options.noEmit !== true && parsedCommandLine.fileNames.length > 0 ? (outputFiles?.(program) ?? []) : [];
-            return [file, { file, parsed: parsedCommandLine, chain: program.getConfigFileNames(), loaded: program.getSourceFileNames(), emitted }] as const;
-        });
+    const configured = (file: string) => Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), (project) => [file, { file, parsed: project.parsedCommandLine, chain: project.program.getConfigFileNames(), loaded: project.program.getSourceFileNames() }] as const);
     const opened = new Map(yield* Effect.try({ try: () => Array.getSomes(files.map(configured)), catch: unopened }));
     const members = (listed: readonly string[]) => Array.getSomes(listed.map((file) => Option.fromUndefinedOr(opened.get(file))));
     return reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => ({ config, entry: opened.get(entry.file) ?? entry, members: members(owned), external: members(external), absent: Array.difference([...owned, ...external], [...opened.keys()]) }))] as const);
 }, Effect.scoped);
-
-const expectedOutputs = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, roots: readonly string[], root: string) {
-    const reads = yield* solved(workspaceRoot, compiler, new Map(roots.map((at) => [at, at] as const)), [posix.join(root, CONFIG)], (program) => [...program.emitToString().outputFiles.keys()]);
-    const [, read] = yield* Effect.fromOption(Array.head(reads));
-    const { entry, members } = yield* Effect.fromResult(read);
-    return new Set([entry, ...members].flatMap(({ emitted: files }) => files.map((file) => normalizePath(relative(workspaceRoot, file)))));
-});
 
 const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typeof solved>>[number][1]) =>
     Result.map(solution, ({ config, entry, members, external, absent }) => {
@@ -109,10 +98,9 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
             const base = join(options.outDir ?? dirname(file), inside('.')(offset) ? offset : '.');
             const scripts = options.emitDeclarationOnly === true ? [] : [join(base, `**/*.{js,cjs,mjs,jsx}${options.sourceMap === true ? '{,.map}' : ''}`), ...(loaded.some((at) => extname(at) === '.json') ? [join(base, '**/*.json')] : [])];
             const declarations = options.declaration === true || options.composite === true ? [join(options.declarationDir ?? base, `**/*.{d.ts,d.cts,d.mts}${options.declarationMap === true ? '{,.map}' : ''}`)] : [];
-            return {
-                emitted: options.noEmit === true ? [] : [...scripts, ...declarations].map(local),
-                informed: options.incremental === true || options.composite === true || projectReferences.length > 0 ? [local(options.tsBuildInfoFile ?? join(resolve(options.outDir ?? dirname(file), offset), `${basename(file, '.json')}.tsbuildinfo`))] : [],
-            };
+            const emitted = options.noEmit === true ? [] : [...scripts, ...declarations].map(local);
+            const informed = options.incremental === true || options.composite === true || projectReferences.length > 0 ? [local(options.tsBuildInfoFile ?? join(resolve(options.outDir ?? dirname(file), offset), `${basename(file, '.json')}.tsbuildinfo`))] : [];
+            return { emitted, informed, cleared: Array.isReadonlyArrayEmpty(emitted) || [base, options.declarationDir ?? base].some((at) => inside(at)(dirname(file))) ? [] : [...emitted, ...informed] };
         });
         return {
             absent: absent.map(local),
@@ -120,6 +108,7 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
             commands: Array.zipWith(checked, configs, ({ parsed: { projectReferences = [] } }, at) => line(['tsc', ...(projectReferences.length > 0 ? ['--build'] : []), ...[at].filter((named) => named !== CONFIG).flatMap((named) => (projectReferences.length > 0 ? [named] : ['-p', named]))])),
             outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
             informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
+            cleared: Array.dedupe(placed.flatMap(({ cleared }) => cleared)),
             chain: entry.chain.map(local).filter(hashed),
             sources: Array.dedupe([...[entry, ...members, ...external].flatMap<string>(({ chain }) => chain), ...[entry, ...holding].flatMap(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(local)).filter(within),
         };
@@ -179,7 +168,7 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
 
 const compiled =
     (root: string, stated: Stated, packages: readonly string[], synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
-    ({ commands, outputs, informed, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
+    ({ commands, outputs, informed, cleared, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
         const [token, unlisted] = [templated(root), new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join))];
         const typed = {
             dependsOn: ['codegen--*', '^codegen--*', 'typegen--*', '^typegen--*', '^build--tsc'],
@@ -191,7 +180,7 @@ const compiled =
         } satisfies TargetConfiguration;
         const tsc = {
             executor: 'nx:run-commands',
-            options: { commands, cwd: root, parallel: false },
+            options: { commands: Array.match(cleared, { onEmpty: () => commands, onNonEmpty: (stale) => [{ command: line(['node', '--eval', REMOVAL, ...stale.map((at) => posix.relative(root, at))]), forwardAllArgs: false }, ...commands] }), cwd: root, parallel: false },
             dependsOn: typed.dependsOn,
             cache: true,
             inputs: [...typed.inputs, { externalDependencies: [...packages] }],
@@ -222,7 +211,16 @@ const compiled =
                 check: { tsc: { ...tsc, outputs: informed.map(token), metadata: { description: 'Type-checks every program of the project with tsc', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--extendedDiagnostics'] } } } } },
             }),
             onNonEmpty: (written) => ({
-                build: { tsc: { ...tsc, outputs: Array.dedupe([...written, ...informed]).map(token), metadata: { description: 'Emits JavaScript and declarations with tsc, type-checking every program it builds', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--listEmittedFiles'] } } } } },
+                build: {
+                    tsc: {
+                        ...tsc,
+                        outputs: Array.dedupe([...written, ...informed]).map(token),
+                        metadata: {
+                            description: Array.isReadonlyArrayEmpty(cleared) ? 'Emits JavaScript and declarations with tsc, type-checking every program it builds' : "Empties its programs' output folders of earlier tsc outputs, then emits JavaScript and declarations with tsc, type-checking every program it builds",
+                            help: { command: `${anchor.exec} tsc --help`, example: { args: ['--listEmittedFiles'] } },
+                        },
+                    },
+                },
                 check: {
                     tsc: { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--extendedDiagnostics'] } } } },
                 },
@@ -233,4 +231,4 @@ const compiled =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { compiled, CONFIG, connected, Declared, expectedOutputs, type Lint, programmed };
+export { compiled, CONFIG, connected, Declared, type Lint, programmed };

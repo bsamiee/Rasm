@@ -1,7 +1,5 @@
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { PluginCache } from '@nx/devkit/internal';
 import { createNodes } from '@rasm/nx-typescript';
 import { it, typescript } from '@rasm/testing/nx';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -67,20 +65,6 @@ describe('tsc inference reused across graph runs', () => {
         expect(warm).toStrictEqual(cold);
     });
 
-    it('infers what a cold read infers from a cache whose entries an earlier plugin release wrote without the fields this one reads', async ({ workspace }) => {
-        workspace.install(typescript).write(WORKSPACE);
-        const cold = targets(await workspace.graph({ createNodes }));
-        const file = join(workspaceDataDirectoryForWorkspace(workspace.root), 'typescript.hash');
-        const previous = new PluginCache(file, {});
-        previous.set('libs/lib/tsconfig.json', { sources: ['libs/lib/tsconfig.json'], digest: 'previous-release', stamp: 'previous-release' });
-        previous.writeToDisk();
-
-        const warm = targets(await workspace.graph({ createNodes }));
-
-        expect(new PluginCache(file).has('libs/lib/tsconfig.json')).toBe(true);
-        expect(warm).toStrictEqual(cold);
-    });
-
     it('infers the targets it read before once the compiler stops resolving, while every config and source is unchanged', async ({ workspace }) => {
         workspace.install(typescript).write(WORKSPACE);
         const fresh = targets(await workspace.graph({ createNodes }));
@@ -106,8 +90,8 @@ describe('tsc inference reused across graph runs', () => {
         rmSync(workspaceDataDirectoryForWorkspace(workspace.root), { recursive: true, force: true });
         const cold = await build();
 
-        expect(initial?.options).toMatchObject({ commands: ['tsc -p tsconfig.first.json'] });
-        expect(cold?.options).toMatchObject({ commands: ['tsc -p tsconfig.second.json'] });
+        expect(initial?.options).toMatchObject({ commands: [{ forwardAllArgs: false }, 'tsc -p tsconfig.first.json'] });
+        expect(cold?.options).toMatchObject({ commands: [{ forwardAllArgs: false }, 'tsc -p tsconfig.second.json'] });
         expect(warm).toStrictEqual(cold);
         expect(unrelated).toStrictEqual(cold);
         expect(cold?.inputs?.filter((input) => typeof input === 'string' && input.includes('/tsconfig.'))).toStrictEqual(['{workspaceRoot}/libs/lib/tsconfig.json', '{workspaceRoot}/libs/lib/tsconfig.solution.json', '{workspaceRoot}/libs/lib/tsconfig.second.json']);

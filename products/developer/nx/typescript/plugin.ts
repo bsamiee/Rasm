@@ -94,10 +94,6 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const standalone = yield* Effect.findFirst(listed.has(MANIFEST) ? ['src', 'lib'] : [], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at))));
     const lints = yield* linted(workspaceRoot, settings.compiler, anchor.exec, resolvable('eslint', join(workspaceRoot, MANIFEST)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
     const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => Array.cartesianWith(['{workspaceRoot}'], chain.filter(Predicate.not(child(root))), posix.join));
-    const compiler = (root: string) => {
-        const program = programs.get(posix.join(root, CONFIG));
-        return program !== undefined && Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.outputs) ? settings.compiler : undefined;
-    };
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
         const lint = Option.map(oxlint, Function.apply(root));
@@ -111,7 +107,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
             Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, [settings.compiler, ...settings.patches], synced, anchor, lint))),
             Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(resolvable('cf', join(workspaceRoot, file))))),
-            Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor, compiler(root)))),
+            Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor))),
         );
         return { projects: Record.getSomes({ [root]: merged.combine(linting, branch) }) };
     });

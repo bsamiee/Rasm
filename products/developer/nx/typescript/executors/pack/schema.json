@@ -16,10 +16,6 @@
                 "type": "string"
             }
         },
-        "compiler": {
-            "type": "string",
-            "description": "Native TypeScript compiler package used to distinguish retired compiler outputs from files the pnpm tarball still needs"
-        },
         "outputPath": {
             "type": "string",
             "description": "Folder, relative to the workspace root, the tarball goes to, made before the pack runs"
