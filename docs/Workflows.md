@@ -49,8 +49,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
 - Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable` over `check,test,build,pack--dotnet`, Rhino, Unreal, and Claude Code projects aside, so .NET packs place native assets as releases do
 - Row `Windows` runs `check,test -c headless` over `os:win32` projects, Rust crates and Claude Code projects aside
-- Action `tools` deletes the Android SDK, system .NET, GHC, and CodeQL on GitHub-hosted Linux, as mise supplies .NET and a job's tools outgrow the free disk
-- Jobs loading `ci-llvm` wait for it before their installs, as LLVM unpacks to about 12 GB, and other jobs delete beside them
+- Action `tools` deletes Android SDK, system .NET, GHC, and CodeQL on hosted Linux with under 40 GiB free, as LLVM unpacks to about 12 GB
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
 - Rows `Linux` and `macOS` run `nx sync:check` and `nx conformance:check`, as CI task runs skip sync, no Nx task runs conformance, and Apple projects enter the macOS graph alone
@@ -74,15 +73,15 @@ Composite actions and the mise environments jobs load:
 - Workflows accept YAML anchors, and runner 2.338.2 rejects them in composite action manifests before any job step runs
 - Runners fail a job before its first step where a tracked symlink of the archive names an untracked file
 - Action `tools` replaces a restored mise with its newest release, as an older mise refuses a newer lock format
-- Mise caches hold one entry per platform keyed by its locks, saved by one row each, and rows loading `ci-llvm` or `ci-clangsharp` install their tools over it
+- Row `macOS` alone caches mise tools in `CI`, as restores on Linux and Windows took as long as cold installs
 - Job containers install mise tools in the runner's tool cache, outside the checkout
 - Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
 - Action `tools` sets `RUSTUP_INIT_SKIP_PATH_CHECK`, as macOS runner images hold a Homebrew rustup that `rustup-init` reports as an installed Rust before mise installs its own
 - Action `tools` downloads Xcode's `MetalToolchain` component on macOS where the repository tracks a `.metal` file and Xcode lacks it
-- Hosted Linux rows load mise environment `ci-linux` with further environments per row, and macOS, Windows, and Unreal jobs load `ci`, row `Windows` with `ci-llvm`
-- Environment `ci` sets `enable_tools` to the tools its jobs' steps, Nx tasks, and graph creation run, and skips Playwright browsers
+- Row `Linux` loads mise environment `ci-linux` with further environments, Rust rows and infra jobs `ci-graph`, browser jobs `ci-browser`, and macOS, Windows, and Unreal jobs `ci`, row `Windows` with `ci-llvm`
+- Environments `ci`, `ci-graph`, and `ci-browser` set `enable_tools` to the tools their jobs' steps, Nx tasks, and graph creation run, `dotnet` in each
 - Environment `ci-linux` sets `disable_tools` to the tools no Linux job runs, as the full Linux set outgrows the free disk, and a new tool row joins Linux jobs by itself
-- Environment `ci-linux` skips the Blender and darkroom environments, as Nx Python targets sync their own environments through `uv run`
+- CI environments skip Blender and darkroom environments, every one but `ci-linux` the root Python one, `ci-graph` and `ci-browser` vcpkg, and every one but `ci-browser` Playwright browsers
 - Mise environments replace each other's arrays, so Linux jobs take an environment of their own in place of rows added to `ci`
 - Environment `ci-llvm` states alias `llvm`, which `enable_tools` of `ci` names, so Windows rows install the base LLVM row
 - Linux rows loading `ci-llvm` install a second LLVM row under that alias, as `disable_tools` of `ci-linux` names the base row alone
@@ -90,7 +89,6 @@ Composite actions and the mise environments jobs load:
 - Row `Windows` loads LLVM for the resource directory Rasm.Rhino's binding generation reads
 - Environment `ci-linux` limits the ClangSharp generator row to macOS and Windows, as a tool `disable_tools` names stays off in later environments
 - Row `Linux` loads `ci-clangsharp`, which restates that row by name at its `mise.lock` version, as binding builds hash `mise current` of the row
-- Environment `ci-no-uv` disables mise's uv dependency provider on rows whose tasks read no root Python environment
 - Environment `ci` states row `http:lldb`, the `lldb-dap` of LLVM's macOS archive, as a Mac with Nix takes an LLDB built with Python from it
 - Environments state a `[tools]` row only with a lock of their own file, as a locked install fails on a row its lock lacks
 
@@ -104,20 +102,21 @@ Actions caches and cargo state of each workflow:
 - Graph caches save whether a run passes or fails, keyed by a hash of every `*.hash` file, as those files change with plugin entries alone
 - Graph cache saves skip a hash the restored key ends with
 - Graph caches save from runs on `main` and `jdx/mise-action` tool caches from pushes to `main` alone, as a pull request's cache serves its own re-runs alone
-- `jdx/mise-action` keys hosted jobs' tools by platform, bootstrap arguments, `mise.lock`, the `mise.ci*` environment files, and `rust-toolchain.toml`
+- `jdx/mise-action` keys macOS tools by platform, bootstrap arguments, `mise.lock`, the `mise.ci.*` environment files, and `rust-toolchain.toml`
 - Tool cache keys leave out `mise.toml` and the OS and machine mise files, as `mise.lock` pins every tool and those files change with hooks and rows no tool reads
-- GitHub-hosted jobs hold rustup and cargo homes inside the mise folder `jdx/mise-action` caches, and a restored cache holds the Rust toolchain
+- GitHub-hosted jobs hold rustup and cargo homes inside the mise folder, which the macOS tool cache saves with the Rust toolchain
 - Hosted jobs restore both analyzers and mise freshness state as one entry, as an entry per analyzer overwrote the other's freshness rows
 - Analyzer entries key on a hash of both providers' freshness rows, the source hashes mise compares, so a changed source or `sources` list keys a new entry
-- Analyzer entries save from pushes to `main` on rows setting `save` where that hash differs from the restored entry's
+- Analyzer entries save from pushes to `main` where that hash differs from the restored entry's
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves
-- GitHub-hosted Linux jobs with the uv dependency provider enabled restore `.cache/uv` before mise bootstrap
+- Jobs loading `ci-linux` restore `.cache/uv` before mise bootstrap
 - CI rows setting `cmake` restore vcpkg binary archives and registry data before tool setup, as mise provider `vcpkg` writes the registry data
 - Cache entries of vcpkg save from pushes to `main` keyed by a hash of their archives, which vcpkg names by ABI hash
 - CI rows setting `cmake` run `typegen--cmake` before selecting tasks
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
-- Rust rows keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would evict the mise entries every row restores
+- Rust rows keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would pass the 10 GB repository limit
 - Cargo state holds the cargo build folder, Dylint outputs and drivers, and the registry and git database of the mise cargo home
+- Saves drop cargo units a passing run left older than the checkout, as a restored state otherwise keeps each earlier lock's units
 - Cargo state keys name row, architecture, `rust-toolchain.toml`, and `Cargo.lock`, and a changed lock restores the newest state of its toolchain
 - Rust rows restore state only where `nx show projects` lists a project in scope for their targets
 - Pushes missing the exact state key run Rust tasks past the Nx cache, then save state, as state saved over cache hits lacks the new build
