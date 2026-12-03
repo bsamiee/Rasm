@@ -1,4 +1,5 @@
-use core::iter;
+use core::pin::pin;
+use core::{iter, mem};
 use std::sync::Arc;
 
 use dap_types::{
@@ -12,6 +13,7 @@ use rasm_mcp::{Call, Row};
 use serde::{Deserialize, Serialize};
 
 use super::{Capability, Core, Debuggee, Phase, stops};
+use crate::adapter::Feature;
 use crate::tools::{Context, Derang, Evaluate, Form, Read, Subject};
 use crate::{DerangError, Fault, Retry};
 
@@ -192,34 +194,56 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { session: _, expression, 
     let thread = thread.or(stopped);
     let framed = (stopped.is_some() || frame.is_some()).then(|| debuggee.frame(thread, frame.unwrap_or_default()));
     let frame_id = OptionFuture::from(framed).await.transpose()?.map(|held| held.id);
-    let connection = &debuggee.connection;
+    let (connection, profile) = (&debuggee.connection, session.adapter.language.profile());
+    let asked = |text: String, context: EvaluateArgumentsContext| EvaluateArguments { expression: text, frame_id, line: None, column: None, source: None, context: Some(context), format: None };
     let (value, kind, reference) = match form {
-        Form::Set { value, reference: Some(reference) } => {
-            debuggee.needs([Capability::SetVariable])?;
-            rescoped(session, index, &debuggee, reference).await?;
-            let set = connection.request::<requests::SetVariable>(SetVariableArguments { variables_reference: reference, name: expression, value, format: None }).await?;
-            (set.value, set.type_, set.variables_reference.unwrap_or_default())
-        }
-        Form::Set { value, reference: None } => {
-            debuggee.needs([Capability::SetExpression])?;
-            let set = connection.request::<requests::SetExpression>(SetExpressionArguments { expression, value, frame_id, format: None }).await?;
-            (set.value, set.type_, set.variables_reference.unwrap_or_default())
-        }
-        Form::Evaluated { context } => {
-            let (expression, asked) = match context {
-                Context::Repl => (format!("{}{expression}", session.adapter.language.profile().console), EvaluateArgumentsContext::Repl),
-                Context::Watch => (expression, EvaluateArgumentsContext::Watch),
-                Context::Clipboard => {
-                    debuggee.needs([Capability::ClipboardContext])?;
-                    (expression, EvaluateArgumentsContext::Clipboard)
-                }
-            };
-            let answer = connection.request::<requests::Evaluate>(EvaluateArguments { expression, frame_id, line: None, column: None, source: None, context: Some(asked), format: None }).await?;
+        Form::Set { value, reference: None } if debuggee.can(Capability::SetExpression) => {
+            connection.request::<requests::SetExpression>(SetExpressionArguments { expression: expression.clone(), value, frame_id, format: None }).await?;
+            let answer = connection.request::<requests::Evaluate>(asked(expression, EvaluateArgumentsContext::Watch)).await?;
             session.update(index, |own| own.origins.entry(answer.variables_reference).or_default().extend(frame_id));
             (answer.result, answer.type_, answer.variables_reference)
         }
+        Form::Set { value, reference } => {
+            debuggee.needs([Capability::SetVariable])?;
+            let holder = match (reference, frame_id) {
+                (Some(reference), _) => rescoped(session, index, &debuggee, reference).await.map(|()| reference)?,
+                (None, Some(frame_id)) => {
+                    let listed = scopes(session, index, &debuggee, frame_id).await?;
+                    let holding = stream::iter(listed.into_iter().filter(|scope| scope.variables_reference > 0).map(Ok)).try_filter_map(async |scope: Scope| {
+                        let held = variables(session, index, &debuggee, scope.variables_reference, None, None).await?;
+                        Ok::<_, DerangError>(held.iter().any(|variable| variable.name == expression).then_some(scope.variables_reference))
+                    });
+                    pin!(holding).try_next().await?.ok_or(Retry::Undeclared { capability: Capability::SetExpression })?
+                }
+                (None, None) => return Err(DerangError::Thread),
+            };
+            let set = connection.request::<requests::SetVariable>(SetVariableArguments { variables_reference: holder, name: expression, value, format: None }).await?;
+            (set.value, set.type_, set.variables_reference.unwrap_or_default())
+        }
+        Form::Evaluated { context } => {
+            let (text, wanted, repl) = match context {
+                Context::Repl => (format!("{}{expression}", profile.console), EvaluateArgumentsContext::Repl, true),
+                Context::Watch => (expression, EvaluateArgumentsContext::Watch, false),
+                Context::Clipboard => debuggee.needs([Capability::ClipboardContext]).map(|()| (expression, EvaluateArgumentsContext::Clipboard, false))?,
+            };
+            let selected = thread.zip(frame_id.map(|_| frame.unwrap_or_default())).filter(|_| repl && profile.has(Feature::Selection));
+            let selection = selected.into_iter().flat_map(|(chosen, level)| [format!("thread select -t {chosen}"), format!("frame select {level}")]);
+            let commands = stream::iter(selection.map(|command| Ok(asked(format!("{}{command}", profile.console), EvaluateArgumentsContext::Repl))));
+            commands.try_for_each(async |arguments| connection.request::<requests::Evaluate>(arguments).await.map(drop)).await?;
+            let answer = connection.request::<requests::Evaluate>(asked(text, wanted)).await?;
+            let fenced = OptionFuture::from(repl.then(|| connection.request::<requests::Threads>(ThreadsArgument {}))).await.transpose().map(|answered| answered.map(|held| held.threads));
+            let fence = match fenced {
+                Err(DerangError::Fault(Fault::Refused { command: _, message: _, detail: _ })) => None,
+                answered => answered?,
+            };
+            session.update(index, |own| {
+                own.origins.entry(answer.variables_reference).or_default().extend(frame_id);
+                own.threads = fence.as_ref().map_or_else(|| mem::take(&mut own.threads), |listed| listed.iter().map(|held| held.id).collect());
+            });
+            (answer.result, answer.type_, answer.variables_reference)
+        }
     };
-    let result = Row::new(["result"]).value(value).facts(facts(kind.as_deref(), reference));
+    let result = Row::new(["result"]).value(Some(value).filter(|value| !value.is_empty()).unwrap_or_else(|| "none".to_owned())).facts(facts(kind.as_deref(), reference));
     Ok(iter::once(result).chain(stops::heard(session, vec!["output".to_owned()])).collect())
 }
 

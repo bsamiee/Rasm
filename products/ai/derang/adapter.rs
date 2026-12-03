@@ -83,6 +83,7 @@ pub(crate) enum Language {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Feature {
     Native,
+    Selection,
     Named,
     Tracer,
     Delegated,
@@ -333,8 +334,8 @@ impl Language {
             Self::Javascript => Profile { kind: "pwa-node", features: &[Feature::Delegated], .. },
             Self::Python => Profile { kind: "debugpy", features: &[Feature::Named, Feature::Tracer], .. },
             Self::Dotnet => Profile { kind: "coreclr", entry: "stopAtEntry", process: "processId", .. },
-            Self::Cpp | Self::Swift => Profile { kind: "lldb-dap", console: "`", features: &[Feature::Native], .. },
-            Self::Rust => Profile { kind: "lldb", features: &[Feature::Native], .. },
+            Self::Cpp | Self::Swift => Profile { kind: "lldb-dap", console: "`", features: &[Feature::Native, Feature::Selection], .. },
+            Self::Rust => Profile { kind: "lldb", features: &[Feature::Native, Feature::Selection], .. },
             Self::Extendscript => Profile { kind: "extendscript", .. },
         }
     }
