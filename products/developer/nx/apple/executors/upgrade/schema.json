@@ -36,19 +36,18 @@
         },
         "__unparsed__": {
             "type": "array",
-            "items": {
-                "type": "string"
-            },
             "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
             "hidden": true,
-            "x-priority": "internal"
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
         }
     },
     "required": ["packages", "requirements"],
     "additionalProperties": true,
-    "title": "Upgrade",
     "description": "Moves the lower bound of each requirement of Package.swift to the highest semver tag of its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update"
 }

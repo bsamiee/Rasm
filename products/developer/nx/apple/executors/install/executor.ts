@@ -13,7 +13,6 @@ const execute = executor(
         sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'The codesign invocation that takes --sign <identity> and the signed file' }),
         product: Schema.String.annotate({ description: 'Executable product the plugin infers from swift package describe' }),
     }).annotate({
-        title: 'Install',
         description:
             "Builds a SwiftPM executable product in release, signs a copy staged beside ~/.local/bin/<product>, the per-user folder launchd's PATH holds, under the Apple Development identity with the hardened runtime, and exchanges it with the executable installed there by one rename, or two where the volume exchanges none",
     }),

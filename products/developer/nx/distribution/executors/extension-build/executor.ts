@@ -38,7 +38,6 @@ const execute = executor(
         manifest: Schema.String.annotate({ description: 'blender_manifest.toml of the extension, relative to the workspace root' }),
         builder: Schema.Array(Schema.String).annotate({ description: 'uv arguments that run blender_ext.py' }),
     }).annotate({
-        title: 'Extension build',
         description:
             "Builds the Blender extension archives its blender_manifest.toml declares through Blender's blender_ext.py, with no Blender installed, one archive per platform the manifest lists and one for every platform where it lists none; a project holding pyproject.toml builds one staged copy per platform the manifest lists, or one for every platform where it lists none, that bundles its local dependencies as subpackages and as wheels the registry dependencies uv installs from the exported lock for its platforms at the one Python minor its requires-python pins as ==<major>.<minor>.*, leaving out each package its blender dependency group pins as one Blender bundles",
     }),

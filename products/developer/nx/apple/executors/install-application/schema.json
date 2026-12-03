@@ -38,6 +38,5 @@
     },
     "required": ["runs"],
     "additionalProperties": true,
-    "title": "Install application",
     "description": "Builds each application, then, once every invocation succeeds, writes its PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME its build settings state, both alert dates at 4000-01-01, a running replayd signaled to read it where an approval under the HOME of this process moved, so the application's first screen capture raises no alert, exchanges each bundle with the one installed at its INSTALL_PATH by one rename, or two where the volume exchanges none, launches each one holding Contents/Library/LaunchAgents once more with open -n -g -j -W, behind the user's windows, so its SMAppService registration replaces the agents still running the build it swapped out, and names each one whose Contents/MacOS holds the executable of a running process in the last line as needing a relaunch"
 }

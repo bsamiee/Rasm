@@ -62,6 +62,5 @@
     },
     "required": ["tree", "configure"],
     "additionalProperties": true,
-    "title": "Cmake",
     "description": "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build and runs the project's tests, install, or packaging commands, words after -- reaching the last command"
 }

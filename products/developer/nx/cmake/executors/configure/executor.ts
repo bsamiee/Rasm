@@ -11,7 +11,6 @@ const execute = executor(
         presets: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Configure presets cmake --preset runs at once, each in its own build folder, a failed one stopping no other' }),
         graphed: Schema.optionalKey(Schema.Literal(true)).annotate({ description: 'Fails where the project graph holds a project after the configures that the graph of the run lacks, as the run selected none of its tasks' }),
     }).annotate({
-        title: 'Configure',
         description: 'Configures a CMake tree under each configure preset at once with cmake --preset, which installs the packages the preset states, and records each tree with the File API queries whose reply the graph reads, words after -- reaching each cmake --preset',
     }),
     function* ({ tree, presets, graphed, __unparsed__: words }, context) {

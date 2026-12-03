@@ -1,7 +1,6 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "version": 2,
-    "title": "ExecutorSchemas",
     "description": "Writes the schema.json and the description of each executors.json row from the options schema its implementation declares, and fails on a row declaring none; runs through nx sync",
     "type": "object",
     "properties": {}

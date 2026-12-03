@@ -14,7 +14,6 @@ const execute = executor(
         packages: Schema.Record(Schema.String, Schema.String).annotate({ description: 'Folder of each workspace crate the crate reaches through path dependencies, relative to the Nx workspace root, by package name, published beside it under a dry run' }),
         registry: Schema.optionalKey(Schema.String).annotate({ description: 'Registry the crate names alone in its publish list, which cargo publish infers; it selects the sparse index this executor reads and the token variable it requires' }),
     }).annotate({
-        title: 'Release publish',
         hidden: true,
         description:
             "Publishes a crate with cargo publish at the version of the project's tag at the checked-out commit, the tag nx release made from release.releaseTag.pattern, where the registry token variable Cargo reads (CARGO_REGISTRY_TOKEN, or CARGO_REGISTRIES_<NAME>_TOKEN for a named registry) is set and the sparse index of the registry lists no such version; names the variable where it is unset, publishes nothing where nx release released no version of the project at that commit or the registry holds it, and under a dry run runs cargo publish --dry-run over the crate and its workspace dependencies whatever the tags; runs through nx release publish",

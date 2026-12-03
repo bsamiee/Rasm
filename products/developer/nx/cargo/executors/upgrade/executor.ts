@@ -15,7 +15,6 @@ const Row = Schema.Union([Schema.String, Schema.Struct({ version: Schema.String,
 
 const execute = executor(
     Schema.Struct({ dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey) }).annotate({
-        title: 'Upgrade',
         description:
             'Moves every dependency requirement of a Cargo workspace to its newest release with cargo upgrade --incompatible allow, then each crates.io requirement on a stable release to the newest prerelease above it with cargo upgrade --package <crate>@<version>, then the lock with cargo update; a prerelease counts where it names no commit build and was published at or after the newest stable release, as cargo upgrade follows prereleases only from a requirement already on one',
     }),

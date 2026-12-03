@@ -13,7 +13,6 @@ const execute = executor(
         commands: Schema.NonEmptyArray(Schema.String).pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Commands run in turn after the build, as argument vectors: ctest over the tests of the project, cmake --install of its build, or cpack of its install tree' }),
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Artifacts the targets write, the files vcpkg lists for a port the configure installs, or the folder cpack writes to, which the target's outputs name through {options.outputs.<n>}" }),
     }).annotate({
-        title: 'Cmake',
         description: "Configures a CMake tree with cmake --preset and records it for the graph, then builds targets there with cmake --build and runs the project's tests, install, or packaging commands, words after -- reaching the last command",
     }),
     function* ({ tree, configure: preset, build, commands = [], __unparsed__: words }, context) {

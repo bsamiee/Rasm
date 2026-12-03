@@ -26,6 +26,13 @@
                 "type": "string"
             }
         },
+        "outputs": {
+            "type": "array",
+            "description": "Files the configuration writes, which the target's outputs name through {options.outputs.<n>}",
+            "items": {
+                "type": "string"
+            }
+        },
         "__unparsed__": {
             "type": "array",
             "description": "Words after -- of the run, appended after the configured arguments",
@@ -37,17 +44,9 @@
             "items": {
                 "type": "string"
             }
-        },
-        "outputs": {
-            "type": "array",
-            "description": "Files the configuration writes, which the target's outputs name through {options.outputs.<n>}",
-            "items": {
-                "type": "string"
-            }
         }
     },
     "required": ["runs"],
     "additionalProperties": true,
-    "title": "Run",
     "description": "Runs swift and xcodebuild invocations in order with Nx's per-task environment removed and git status.branch off after the caller's GIT_CONFIG_<n> entries, stopping at the first failure"
 }

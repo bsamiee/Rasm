@@ -18,7 +18,6 @@ const execute = executor(
             description: 'Builds in a tree of its own under clang-tidy-fixes of each build folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, and applies the fixes with clang-apply-replacements --format before the next preset builds',
         }),
     }).annotate({
-        title: 'ClangTidy',
         description:
             "Configures a CMake tree under each configure preset that sets CMAKE_<LANG>_CLANG_TIDY with cmake --preset and records it for the graph, then builds the targets that the File API reply lists for the project's source folder there with cmake --build, whose compiles report clang-tidy findings, or builds them in a tree of its own under clang-tidy-fixes with fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command of each preset",
     }),

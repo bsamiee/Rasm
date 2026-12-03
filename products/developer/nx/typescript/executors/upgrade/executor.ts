@@ -48,7 +48,6 @@ const execute = executor(
             }),
         ).annotate({ description: 'Pinned names, as a catalog or manifest spells them, whose moves stay among the versions an installed package lists in place of the dist-tag heads' }),
     }).annotate({
-        title: 'Upgrade',
         description:
             "Moves every exact version a catalog or a package manifest of the workspace pins, npm: aliases included, to the newest of the package's undeprecated dist-tag heads, or of the versions an installed package lists for a supported name, among those published at or after the pinned version, ranked by release, then stable before prerelease, then publish time, ranges staying as floors, then moves the lockfile with the lock commands",
     }),

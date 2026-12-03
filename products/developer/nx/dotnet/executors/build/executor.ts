@@ -18,7 +18,6 @@ const execute = batchExecutor(
             description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents, which the plugin infers where a reached project lacks the configuration',
         }),
     }).annotate({
-        title: 'Build',
         description: "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log",
     }),
     (tasks, { root, taskGraph }) => {

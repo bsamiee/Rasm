@@ -7,7 +7,6 @@ import { find } from '#/host-packages';
 
 const execute = executor(
     Schema.Struct({}).annotate({
-        title: 'Install',
         description: "Installs what the project's build wrote in the run's configuration where its host loads it: each package built for this platform through the host's own installer, or the unpacked build folder for a host loading one",
     }),
     function* ({ __unparsed__: words }, context) {

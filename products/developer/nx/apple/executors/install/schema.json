@@ -48,6 +48,5 @@
     },
     "required": ["run", "sign", "product"],
     "additionalProperties": true,
-    "title": "Install",
     "description": "Builds a SwiftPM executable product in release, signs a copy staged beside ~/.local/bin/<product>, the per-user folder launchd's PATH holds, under the Apple Development identity with the hardened runtime, and exchanges it with the executable installed there by one rename, or two where the volume exchanges none"
 }

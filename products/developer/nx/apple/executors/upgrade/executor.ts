@@ -16,7 +16,6 @@ const execute = executor(
         packages: Schema.Array(Schema.String).annotate({ description: 'Package folders the plugin infers, each passed as --package-path' }),
         requirements: Schema.Array(Schema.Struct({ package: Schema.String, url: Schema.String, from: Schema.SemVerFromString })).annotate({ description: 'Remote requirements of each Package.swift whose range ends at the next major, the range from: states' }),
     }).annotate({
-        title: 'Upgrade',
         description:
             "Moves the lower bound of each requirement of Package.swift to the highest semver tag of its repository, a prerelease tag counting where it names no commit build and was published at or after the bound's own tag, as SwiftPM admits a prerelease only into a range with a prerelease bound, then moves Package.resolved with swift package update",
     }),

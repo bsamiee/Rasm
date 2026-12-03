@@ -97,6 +97,13 @@
             "type": "boolean",
             "description": "Decides the task by the libtest-json-plus suite events of its package in place of compiler artifacts, failing a package a passing run reports no suite of"
         },
+        "outputs": {
+            "type": "array",
+            "description": "Paths the commands write, which the target's outputs name through {options.outputs.<n>}",
+            "items": {
+                "type": "string"
+            }
+        },
         "__unparsed__": {
             "type": "array",
             "description": "Words after -- of the run, appended after the configured arguments",
@@ -108,17 +115,9 @@
             "items": {
                 "type": "string"
             }
-        },
-        "outputs": {
-            "type": "array",
-            "description": "Paths the commands write, which the target's outputs name through {options.outputs.<n>}",
-            "items": {
-                "type": "string"
-            }
         }
     },
     "required": ["cwd", "commands"],
     "additionalProperties": true,
-    "title": "Cargo",
     "description": "Runs cargo commands from a workspace root, one process per command for every selected package, each task decided by the compiler messages or nextest suites of its own package, or by the exit status where the command prints neither"
 }

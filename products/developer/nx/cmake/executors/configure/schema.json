@@ -40,6 +40,5 @@
     },
     "required": ["tree", "presets"],
     "additionalProperties": true,
-    "title": "Configure",
     "description": "Configures a CMake tree under each configure preset at once with cmake --preset, which installs the packages the preset states, and records each tree with the File API queries whose reply the graph reads, words after -- reaching each cmake --preset"
 }

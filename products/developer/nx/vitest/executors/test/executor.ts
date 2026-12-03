@@ -17,7 +17,6 @@ const Options = Schema.Struct({
     projects: Schema.Array(Schema.String).annotate({ description: 'Vitest projects the task runs, passed as --project' }),
     attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: "Folder the task's projects write attachments to, relative to the workspace root, the run's attachmentsDir where the task runs alone" }),
 }).annotate({
-    title: 'Test',
     description: "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects",
 });
 const Run = Schema.fromJsonString(Schema.Struct({ root: Schema.String, words: Schema.Array(Schema.String), group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Schema.toType(Options), project: Schema.Struct({ data: Schema.Struct({ root: Schema.String }) }) })) }));

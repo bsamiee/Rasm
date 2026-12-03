@@ -28,20 +28,19 @@
         },
         "__unparsed__": {
             "type": "array",
-            "items": {
-                "type": "string"
-            },
             "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
             "hidden": true,
-            "x-priority": "internal"
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
         }
     },
     "required": ["cwd", "package", "packages"],
     "additionalProperties": true,
-    "title": "Release publish",
     "description": "Publishes a crate with cargo publish at the version of the project's tag at the checked-out commit, the tag nx release made from release.releaseTag.pattern, where the registry token variable Cargo reads (CARGO_REGISTRY_TOKEN, or CARGO_REGISTRIES_<NAME>_TOKEN for a named registry) is set and the sparse index of the registry lists no such version; names the variable where it is unset, publishes nothing where nx release released no version of the project at that commit or the registry holds it, and under a dry run runs cargo publish --dry-run over the crate and its workspace dependencies whatever the tags; runs through nx release publish",
     "hidden": true
 }

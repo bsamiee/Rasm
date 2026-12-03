@@ -33,6 +33,5 @@
     },
     "required": ["config", "projects"],
     "additionalProperties": true,
-    "title": "Test",
     "description": "Runs vitest run once in a child process over projects of tasks sharing a configuration and its options, with one Vite server and one worker pool the configuration's maxWorkers sizes, and decides each task from test modules of its own projects"
 }

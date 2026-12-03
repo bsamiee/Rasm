@@ -7,7 +7,6 @@ import { applyEdits, modify } from 'jsonc-parser';
 
 const execute = executor(
     Schema.Struct({ dryRun: Schema.Boolean.annotate({ description: 'Prints each move and writes nothing, as NX_DRY_RUN=true does' }).pipe(Schema.optionalKey), images: Schema.Record(Schema.String, Schema.String).annotate({ description: 'Image reference each name of nx.metadata.docker.images holds' }) }).annotate({
-        title: 'Upgrade',
         description:
             "Moves the tag of each image nx.metadata.docker.images of the project's package.json names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them, rewriting each reference in place; under a dry run prints each move and writes nothing",
     }),

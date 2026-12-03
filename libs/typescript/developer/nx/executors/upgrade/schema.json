@@ -101,19 +101,18 @@
         },
         "__unparsed__": {
             "type": "array",
-            "items": {
-                "type": "string"
-            },
             "description": "Words after -- of the run, appended after the configured arguments",
             "$default": {
                 "$source": "unparsed"
             },
             "hidden": true,
-            "x-priority": "internal"
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
         }
     },
     "required": ["commands", "cwd"],
     "additionalProperties": true,
-    "title": "Upgrade",
     "description": "Runs a tool's upgrade commands in order, and under a dry run each command's own dry run in its place, printing a command without one"
 }

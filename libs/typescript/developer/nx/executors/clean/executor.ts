@@ -24,7 +24,6 @@ const execute = executor(
             .annotate({ description: "Folders whose entries are removed, the entry holding Nx's workspace data emptied by nx reset once the run's tasks end", default: [] }),
         patterns: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Glob patterns relative to the workspace root, each match is removed as a declared output is', default: [] }),
     }).annotate({
-        title: 'Clean',
         description:
             "Runs the tool's own clean commands when given, stopping at the first that fails, then removes the outputs the named targets of the project declare and the matches of the named patterns, keeping each file the workspace tracks as source, and empties the named folders, attempting every removal and failing with each one that failed",
     }),

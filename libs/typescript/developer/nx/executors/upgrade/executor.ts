@@ -16,7 +16,7 @@ const execute = executor(
             }),
         ).annotate({ description: 'Commands run in order, stopping at the first failure' }),
         cwd: Schema.String.annotate({ description: 'Folder the commands run in, relative to the workspace root', default: '.' }),
-    }).annotate({ title: 'Upgrade', description: "Runs a tool's upgrade commands in order, and under a dry run each command's own dry run in its place, printing a command without one" }),
+    }).annotate({ description: "Runs a tool's upgrade commands in order, and under a dry run each command's own dry run in its place, printing a command without one" }),
     function* ({ commands, cwd, dryRun }, { root }) {
         yield* Effect.forEach(
             commands,
