@@ -42,12 +42,17 @@ describe('inferred projects', () => {
     });
 
     it.for([
-        { case: 'a workflow preset stating a displayName', files: { 'CMakePresets.json': presets({ default: {} }, { workflowPresets: [{ name: 'default', displayName: 'Default build', steps: [{ type: 'configure', name: 'default' }] }] }) } },
-        { case: 'a presets file an include names through ${fileDir}', files: { 'CMakePresets.json': JSON.stringify({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': presets({ default: {} }) } },
-    ])('lists the projects of $case', async ({ files }, { workspace }) => {
+        { case: 'a workflow preset stating a displayName', files: { 'CMakePresets.json': presets({ default: {} }, { workflowPresets: [{ name: 'default', displayName: 'Default build', steps: [{ type: 'configure', name: 'default' }] }] }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
+        {
+            case: 'a workflow preset whose displayName cmake pads to a longer name',
+            files: { 'CMakePresets.json': presets({ default: {}, examples: { FIXTURE_EXAMPLES: true } }, { workflowPresets: [{ name: 'examples', displayName: 'Examples', steps: [{ type: 'configure', name: 'examples' }] }, { name: 'default-workflow', steps: [{ type: 'configure', name: 'default' }] }] }) },
+            projects: ['Fixture', 'fixture_core', 'fixture_examples', 'fixture_tool'],
+        },
+        { case: 'a presets file an include names through ${fileDir}', files: { 'CMakePresets.json': JSON.stringify({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': presets({ default: {} }) }, projects: ['Fixture', 'fixture_core', 'fixture_tool'] },
+    ])('lists the projects of $case', async ({ files, projects }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...tree, ...files }));
 
-        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Fixture', 'fixture_core', 'fixture_tool']);
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(projects);
     });
 
     it('gives upgrade--vcpkg to the project owning the vcpkg.json of VCPKG_MANIFEST_DIR the configure reads', async ({ workspace }) => {
@@ -94,6 +99,26 @@ describe('graph cache', () => {
 
         expect({ nodes: bare.nodes, dependencies: bare.dependencies }).toStrictEqual({ nodes: tooled.nodes, dependencies: tooled.dependencies });
         await expect(targetOptions(Cmake, edited, 'fixture_core', 'build--cmake').then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/default/libs/core/libfixture_core.a', 'build/default/libs/core/fixture_core_test', 'build/default/libs/core/fixture_core_tool']);
+    });
+
+    it('warns of a configure preset no recorded tree answers on the graph it serves from the cache, as on the graph it computes', async ({ workspace }) => {
+        workspace.write({ ...tree, 'CMakePresets.json': presets({ pending: {} }) });
+        const warned = vi.spyOn(console, 'warn');
+        await workspace.graph(cmake);
+        expect(warned).toHaveBeenCalledWith(expect.stringContaining('configure presets pending'));
+        warned.mockClear();
+
+        await workspace.graph(cmake);
+
+        expect(warned).toHaveBeenCalledWith(expect.stringContaining('configure presets pending'));
+    });
+
+    it('lists the projects of a preset that a gitignored CMakeUserPresets.json adds once written after the graph was stored', async ({ workspace }) => {
+        await configuredGraph(workspace.write({ ...tree, '.gitignore': 'CMakeUserPresets.json\n', 'CMakePresets.json': presets({ default: {} }) }));
+
+        const graph = await configuredGraph(workspace.write({ 'CMakeUserPresets.json': presets({ examples: { FIXTURE_EXAMPLES: true } }) }));
+
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Fixture', 'fixture_core', 'fixture_examples', 'fixture_tool']);
     });
 });
 
