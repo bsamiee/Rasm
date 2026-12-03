@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdint>
+#include <flat_map>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -38,11 +39,6 @@ struct Row {
     RasmRhinoHandle list;
     RasmRhinoScalar shown;
     std::vector<std::shared_ptr<CRhinoUserInterfaceControl>> controls;
-};
-
-struct Footprint {
-    unsigned int viewport;
-    ON_4iRect rectangle;
 };
 
 struct Group {
@@ -188,14 +184,13 @@ public:
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
         display::shade(*state, pipeline, rectangle, look);
         CRhinoUserInterfaceGrid::Draw(pipeline);
-        std::erase_if(footprints_, [serial = viewport->RuntimeSerialNumber()](const Footprint& footprint) { return footprint.viewport == serial; });
-        footprints_.push_back(Footprint{.viewport = viewport->RuntimeSerialNumber(), .rectangle = display::pixels_of(rectangle)});
+        footprints_.insert_or_assign(viewport->RuntimeSerialNumber(), display::pixels_of(rectangle));
     }
 
     auto covers(const CRhinoMouseEventArgs& mouse) const -> bool {
         const CRhinoViewport* const viewport = mouse.Viewport();
-        return Visible() && viewport != nullptr
-               && std::ranges::any_of(footprints_, [&](const Footprint& footprint) { return footprint.viewport == viewport->RuntimeSerialNumber() && mouse.IsMouseOver(footprint.rectangle, false); });
+        const auto found = viewport == nullptr ? footprints_.end() : footprints_.find(viewport->RuntimeSerialNumber());
+        return Visible() && found != footprints_.end() && mouse.IsMouseOver(found->second, false);
     }
 
 private:
@@ -204,69 +199,57 @@ private:
     std::vector<Slot> slots_;
     std::vector<PanelCell> cells_;
     std::vector<Row> rows_;
-    std::vector<Footprint> footprints_;
-};
-
-class PointerCallback final : public CRhinoMouseCallback {
-public:
-    explicit PointerCallback(std::weak_ptr<Overlay> overlay) noexcept
-        : overlay_{std::move(overlay)} {}
-
-    auto OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void override;
-
-    auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
-        const ProtectedRegion region;
-        const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        const CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
-        if (overlay == nullptr || found == nullptr) {
-            return;
-        }
-        const CRhinoMouseEventArgs mouse{point.x, point.y, button, &found->ActiveViewport()};
-        if (!claims(*overlay, mouse)) {
-            dismiss(*overlay, mouse, display::Clock::now());
-        }
-    }
-
-private:
-    std::weak_ptr<Overlay> overlay_;
+    std::flat_map<unsigned int, ON_4iRect> footprints_;
 };
 
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-struct Panels {
+struct Panels final : public CRhinoMouseCallback {
+    explicit Panels(std::weak_ptr<Overlay> shown) noexcept
+        : overlay{std::move(shown)} {}
+
     Panels(const Panels&) = delete("panel grids live in a document at their address");
     Panels(Panels&&) = delete("panel grids live in a document at their address");
     auto operator=(const Panels&) -> Panels& = delete("panel grids live in a document at their address");
     auto operator=(Panels&&) -> Panels& = delete("panel grids live in a document at their address");
 
-    explicit Panels(std::weak_ptr<Overlay> overlay) noexcept
-        : pointer_callback{std::move(overlay)} {}
+    ~Panels() override;
 
-    ~Panels() {
-        for (const std::shared_ptr<Panel>& grid : grids) {
-            retire(*grid);
+    auto OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void override {
+        const std::shared_ptr<Overlay> shown = overlay.lock();
+        CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
+        if (shown == nullptr || found == nullptr) {
+            return;
         }
-    }
-
-    std::vector<std::shared_ptr<Panel>> grids;
-    PointerCallback pointer_callback;
-};
-
-namespace {
-
-auto PointerCallback::OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void {
-    const std::shared_ptr<Overlay> overlay = overlay_.lock();
-    CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
-    if (overlay != nullptr && found != nullptr) {
-        overlay->pointer = PointerPosition{.viewport = found->ActiveViewport().RuntimeSerialNumber(), .at = ON_2fPoint{static_cast<float>(point.x), static_cast<float>(point.y)}};
-        if (std::ranges::any_of(overlay->panels->grids, [](const std::shared_ptr<Panel>& grid) { return grid->Visible() && has_flag(grid->placement().flags, RasmRhinoPanelFlagBitsAtPointer); })) {
+        shown->pointer = PointerPosition{.viewport = found->ActiveViewport().RuntimeSerialNumber(), .at = ON_2fPoint{static_cast<float>(point.x), static_cast<float>(point.y)}};
+        if (std::ranges::any_of(grids, [](const std::shared_ptr<Panel>& grid) { return grid->Visible() && has_flag(grid->placement().flags, RasmRhinoPanelFlagBitsAtPointer); })) {
             found->Redraw();
         }
     }
-}
 
+    auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
+        const ProtectedRegion region;
+        const std::shared_ptr<Overlay> shown = overlay.lock();
+        const CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
+        if (shown == nullptr || found == nullptr) {
+            return;
+        }
+        const CRhinoMouseEventArgs mouse{point.x, point.y, button, &found->ActiveViewport()};
+        if (!claims(*shown, mouse)) {
+            dismiss(*shown, mouse, display::Clock::now());
+        }
+    }
+
+    std::weak_ptr<Overlay> overlay;
+    std::vector<std::shared_ptr<Panel>> grids{};
+};
+
+Panels::~Panels() {
+    for (const std::shared_ptr<Panel>& grid : grids) {
+        retire(*grid);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -307,7 +290,7 @@ auto layout(Overlay& overlay) -> void {
             ProtectedRegion::end(std::move(stale));
         }
     }
-    panels.pointer_callback.Enable(std::ranges::any_of(
+    panels.Enable(std::ranges::any_of(
         panels.grids, [](const std::shared_ptr<Panel>& grid) { return has_flag(grid->placement().flags, RasmRhinoPanelFlagBitsAtPointer) || grid->placement().dismissed.count != 0U; }));
 }
 
