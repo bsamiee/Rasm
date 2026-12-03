@@ -29,7 +29,7 @@ const read = Effect.fnUntraced(function* ({ workspaceRoot, isProject, load, rela
     const projects = yield* Effect.forEach(suite.listed || isProject(dirname(file)) ? suite.projects : [], ({ base, ...project }) => {
         const home = relativize(base);
         const folders = suite.listed ? ancestorDirectories(posix.join(home, 'package.json')) : [dirname(file)];
-        const owner = Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root isProject`));
+        const owner = Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root holds`));
         return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(relativize).filter(isWorkspacePath) }));
     });
     const grouped = Array.groupBy(projects, Struct.get('root'));
