@@ -2,6 +2,7 @@ import { globSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import { createNodes } from '@rasm/nx-distribution';
+import { execute as extension } from '@rasm/nx-distribution/executors/extension-build';
 import { execute } from '@rasm/nx-distribution/executors/package';
 import { it, shimmed, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
@@ -40,6 +41,18 @@ const listed = (workspace: Workspace, archive: string) => {
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+describe('build--blender', () => {
+    it('stages the sources of an extension whose folder name holds glob characters', async ({ workspace }) => {
+        const uv = `case "$*" in *export*) printf 'requires-python = "==3.13.*"\\npackages = []\\n' ;; *--target*) for folder; do :; done; mkdir -p "$folder" ;; *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; (cd "$2" && find . -type f | sort) > "$4/marker_tools-1.2.3.zip" ;; esac`;
+        shimmed(join(workspace.root, '.bin'), { uv });
+        const graph = await workspace.write({ 'tools[1]/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n', 'tools[1]/pyproject.toml': '', 'tools[1]/panels/mark.py': '' }).graph({ createNodes }, settings);
+
+        await workspace.execute(extension, graph, 'marker_tools', 'build--blender');
+
+        expect(readFileSync(join(workspace.root, '.artifacts/distribution/marker_tools/marker_tools-1.2.3.zip'), 'utf-8')).toBe('./blender_manifest.toml\n./panels/mark.py\n./pyproject.toml\n');
+    });
+});
 
 describe('build--uxp and build--chrome', () => {
     it('packs the tracked source of a UXP plug-in into a .ccx holding its manifest at the root', async ({ workspace }) => {

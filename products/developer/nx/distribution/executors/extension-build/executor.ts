@@ -1,13 +1,10 @@
 import { hash } from 'node:crypto';
 import { patch } from '@decimalturn/toml-patch';
-import type { ExecutorContext } from '@nx/devkit';
-import { globbed } from '@rasm/nx/files';
+import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Option, Path, Record, Result, Schema, Struct } from 'effect';
+import { Array, Boolean, Cause, Config, Effect, FileSystem, Option, Path, Record, Schema, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
-import type { ChildProcess } from 'effect/process';
-import { BUILDER, EXTENSION } from '#/host-packages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,132 +18,128 @@ const TARGETS: Record.ReadonlyRecord<string, string> = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Build = Schema.Struct({
-    outputPath: Schema.String.annotate({ description: 'Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first' }),
-    operation: Schema.Literals(['build', 'check']).annotate({ description: "What runs: the archive build, or blender_ext.py validate over the project's source folder", default: 'build' }),
-    __unparsed__: Words,
-}).annotate({
-    title: 'Extension build',
-    description:
-        "Builds the Blender extension archives the project's blender_manifest.toml declares through Blender's blender_ext.py, with no Blender installed, one archive per platform the manifest lists and one for every platform where it lists none, or for a check validates the manifest and files of the source folder with blender_ext.py validate; a project holding pyproject.toml builds one staged copy per platform the manifest lists, or one for every platform where it lists none, that bundles its local dependencies as subpackages and as wheels the registry dependencies uv installs from the exported lock for its platforms at the one Python minor its requires-python pins as ==<major>.<minor>.*, leaving out each package its blender dependency group pins as one Blender bundles",
-});
-class Manifest extends Schema.Opaque<Manifest>()(Schema.Struct({ id: Schema.String, platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) {}
-const Minor = Schema.TemplateLiteralParser(['==', Schema.Natural, '.', Schema.Natural, '.*']);
+const Manifest = Schema.Struct({ id: Schema.String, platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const Locked = Schema.Struct({
-    'requires-python': Schema.String,
+    'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/u, { expected: 'a single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
     packages: Schema.Array(Schema.Struct({ name: Schema.String, directory: Schema.optionalKey(Schema.Struct({ path: Schema.String })), wheels: Schema.Struct({ url: Schema.String, hashes: Schema.Struct({ sha256: Schema.String }) }).pipe(Schema.Array, Schema.optionalKey) })),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const uv = (args: readonly string[], cwd: string, options: ChildProcess.CommandOptions = {}) => spawned(['uv', '--color', 'never', ...args], { cwd, ...options });
-
-const locked = (args: readonly string[], cwd: string) => uv(args, cwd).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
-
-const keyed = (stem: string, tags: readonly string[]) => {
-    const expanded = tags.flatMap((tag) => {
-        const [platform, abi, python] = tag.split('-').toReversed();
-        return Function.pipe(
-            python?.split('.') ?? [],
-            Array.cartesianWith(abi?.split('.') ?? [], (interpreter, binary) => `${interpreter}-${binary}`),
-            Array.cartesianWith(platform?.split('.') ?? [], (prefix, system) => `${prefix}-${system}`),
-        );
-    });
-    return [stem.split('-', 2).join(' ').toLowerCase().replaceAll(/[_.]+/gu, '-'), ...Array.dedupe(expanded).toSorted()].join(' ');
-};
-
-const fetched = Effect.fnUntraced(function* (url: string, sha256: string, file: string, store: Option.Option<string>) {
-    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const kept = Option.map(store, (folder) => path.join(folder, `${sha256}.whl`));
-    const held = yield* Effect.filter(Option.toArray(kept), fs.exists);
-    const bytes = yield* Option.match(Array.head(held), {
-        onSome: (at) => fs.readFile(at),
-        onNone: () =>
-            Effect.flatMap(HttpClient.get(url), HttpClientResponse.filterStatusOk).pipe(
-                Effect.flatMap((response) => response.arrayBuffer),
-                Effect.map((buffer) => new Uint8Array(buffer)),
+const identify = (stem: string, tags: readonly string[] = [stem]) => {
+    const columns = Array.makeBy(3, (column) =>
+        Array.dedupe(
+            tags.flatMap(
+                (tag) =>
+                    tag
+                        .split('-')
+                        .at(column - 3)
+                        ?.split('.') ?? [],
             ),
-    });
-    yield* hash('sha256', bytes, 'hex') === sha256 ? fs.writeFile(file, bytes) : new Cause.UnknownError(sha256, `${held[0] ?? url} does not hash to ${sha256}, the sha256 its lock states`);
-    yield* Effect.forEach(
-        held.length > 0 ? [] : Option.toArray(Option.all({ folder: store, at: kept })),
-        ({ folder, at }) => Effect.scoped(Effect.flatMap(fs.makeTempDirectoryScoped({ directory: folder }), (staging) => Effect.andThen(fs.writeFile(path.join(staging, path.basename(at)), bytes), fs.rename(path.join(staging, path.basename(at)), at)))),
-        { discard: true },
+        ).toSorted(),
     );
-}, Effect.provide(FetchHttpClient.layer));
-
-const staged = Effect.fnUntraced(function* (context: ExecutorContext, root: string, text: string, document: Record.ReadonlyRecord<string, unknown>, declared: Manifest) {
-    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const [source, work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
-    const member = path.join(context.root, root);
-    const registry = path.join(work, 'pylock.toml');
-    const exported = ['export', '--locked', '--no-default-groups', '--no-emit-project', '--format', 'pylock.toml'];
-    const [bundled, whole] = yield* Effect.all([locked(['export', '--locked', '--only-group', 'blender', '--format', 'pylock.toml'], member), locked(exported, member)], { concurrency: 'unbounded' });
-    const [, major, , minor] = yield* Effect.mapError(Schema.decodeUnknownEffect(Minor)(whole['requires-python']), (cause) => new Cause.UnknownError(cause, `requires-python ${whole['requires-python']} pins no single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in`));
-    const registered = yield* locked([...exported, '--no-emit-local', '--output-file', registry, ...bundled.packages.flatMap(({ name }) => ['--no-emit-package', name])], member);
-    const wheels = new Map(registered.packages.flatMap(({ wheels: built = [] }) => built).map(({ url, hashes }) => Function.pipe(decodeURIComponent(path.basename(new URL(url).pathname, '.whl')), (stem) => [keyed(stem, [stem]), { url, sha256: hashes.sha256, file: `${stem}.whl` }] as const)));
-    const files = yield* globbed(context.root, [path.join(root, '**', '*')]);
-    yield* Effect.forEach(
-        files.filter((file) => path.basename(file) !== EXTENSION),
-        (file) => Effect.andThen(fs.makeDirectory(path.dirname(path.join(source, path.relative(root, file))), { recursive: true }), fs.copyFile(path.join(context.root, file), path.join(source, path.relative(root, file)))),
-        { concurrency: 'unbounded' },
-    );
-    yield* Effect.forEach(Array.getSomes(whole.packages.map(({ directory }) => Option.fromUndefinedOr(directory?.path))), (local) => uv(['build', local, '--wheel', '--out-dir', vendor], member), { concurrency: 'unbounded' });
-    const vendored = (yield* fs.readDirectory(vendor)).filter((file) => path.extname(file) === '.whl').map((wheel) => path.join(vendor, wheel));
-    yield* uv(['run', '--script', yield* path.fromFileUrl(new URL(import.meta.resolve('#/executors/extension-build/vendored.py'))), source, ...vendored], context.root);
-    const selected = yield* Effect.forEach(
-        declared.platforms ?? Record.keys(TARGETS),
-        Effect.fnUntraced(function* (platform) {
-            const target = yield* Effect.mapError(Effect.fromNullishOr(TARGETS[platform]), (cause) => new Cause.UnknownError(cause, `${EXTENSION} lists platform ${platform}, where uv selects wheels for ${Record.keys(TARGETS).join(', ')}`));
-            const folder = path.join(work, platform);
-            yield* uv(['pip', 'install', '--requirements', registry, '--only-binary', ':all:', '--python', `${major}.${minor}`, '--python-platform', target, '--target', folder], member);
-            const installed = (yield* fs.readDirectory(folder)).filter((name) => path.extname(name) === '.dist-info');
-            const records = yield* Effect.forEach(installed, (info) => fs.readFileString(path.join(folder, info, 'WHEEL')), { concurrency: 'unbounded' });
-            const [present, missing] = Array.separate(Array.zipWith(installed, records, (info, record) => Result.fromNullishOr(wheels.get(keyed(path.basename(info, '.dist-info'), record.match(/(?<=^Tag:\s*)\S+$/gmu) ?? [])), Function.constant(info))));
-            return yield* Array.match(missing, { onEmpty: () => Effect.succeed(present), onNonEmpty: (names) => new Cause.UnknownError(names, `${names.join(', ')} uv installs for ${platform} carry the tags of no wheel the lock names`) });
-        }),
-        { concurrency: 'unbounded' },
-    );
-    const pool = path.join(work, 'wheels');
-    const store = Option.map(yield* Config.option(Config.String('CACHE_DIR')), (folder) => path.join(folder, 'blender', 'wheels'));
-    yield* Effect.forEach([pool, ...Option.toArray(store)], (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
-    yield* Effect.forEach(Array.dedupeWith(selected.flat(), Equivalence.mapInput(Equivalence.String, Struct.get('file'))), ({ url, sha256, file }) => fetched(url, sha256, path.join(pool, file), store), { concurrency: 'unbounded', discard: true });
-    const builds = declared.platforms === undefined ? [{ stated: document, chosen: selected.flat() }] : Array.zipWith(declared.platforms, selected, (platform, chosen) => ({ stated: { ...document, platforms: [platform] }, chosen }));
-    return yield* Effect.forEach(
-        builds,
-        Effect.fnUntraced(function* ({ stated, chosen }) {
-            const stage = yield* fs.makeTempDirectoryScoped();
-            const listed = Array.dedupe(chosen.map(Struct.get('file'))).toSorted();
-            yield* fs.copy(source, stage);
-            yield* fs.makeDirectory(path.join(stage, 'wheels'));
-            yield* Effect.forEach(listed, (file) => fs.copyFile(path.join(pool, file), path.join(stage, 'wheels', file)), { concurrency: 'unbounded', discard: true });
-            yield* fs.writeFileString(path.join(stage, EXTENSION), patch(text, { ...stated, wheels: listed.map((file) => `./wheels/${file}`) }));
-            return stage;
-        }),
-        { concurrency: 'unbounded' },
-    );
-});
+    return [stem.split('-', 2).join('-').toLowerCase().replaceAll(/[_.]+/gu, '-'), ...columns.map((parts) => parts.join('.'))].join(' ');
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Build, function* ({ outputPath: folder, operation, __unparsed__: words }, context) {
-    const { root } = context.project.data;
-    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    yield* {
-        check: uv([...BUILDER, 'validate', root, ...words], context.root, { stdout: 'inherit' }),
-        build: Effect.gen(function* () {
-            const text = yield* fs.readFileString(path.join(context.root, root, EXTENSION));
-            const document = yield* Effect.fromResult(Toml.parse(text));
-            const declared = yield* Schema.decodeUnknownEffect(Manifest)(document);
-            const bundle = yield* fs.exists(path.join(context.root, root, 'pyproject.toml'));
-            yield* fs.makeDirectory(path.join(context.root, folder), { recursive: true });
-            const stale = (yield* fs.readDirectory(path.join(context.root, folder))).filter((name) => name.startsWith(`${declared.id}-`) && path.extname(name) === '.zip');
-            yield* Effect.forEach(stale, (name) => fs.remove(path.join(context.root, folder, name)), { discard: true });
-            const sources = bundle ? yield* staged(context, root, text, document, declared) : [root];
-            yield* Effect.forEach(sources, (source) => uv([...BUILDER, 'build', ...(declared.platforms === undefined ? [] : ['--split-platforms']), '--source-dir', source, '--output-dir', folder, ...words], context.root), { concurrency: 'unbounded', discard: true });
-        }),
-    }[operation];
-});
+const execute = executor(
+    Schema.Struct({
+        outputPath: Schema.String.annotate({ description: 'Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first' }),
+        manifest: Schema.String.annotate({ description: 'blender_manifest.toml of the extension, relative to the workspace root' }),
+        builder: Schema.Array(Schema.String).annotate({ description: 'uv arguments that run blender_ext.py' }),
+        __unparsed__: Words,
+    }).annotate({
+        title: 'Extension build',
+        description:
+            "Builds the Blender extension archives its blender_manifest.toml declares through Blender's blender_ext.py, with no Blender installed, one archive per platform the manifest lists and one for every platform where it lists none; a project holding pyproject.toml builds one staged copy per platform the manifest lists, or one for every platform where it lists none, that bundles its local dependencies as subpackages and as wheels the registry dependencies uv installs from the exported lock for its platforms at the one Python minor its requires-python pins as ==<major>.<minor>.*, leaving out each package its blender dependency group pins as one Blender bundles",
+    }),
+    function* ({ outputPath, manifest, builder, __unparsed__: words }, { project, projectGraph, root }) {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const [member, name, output] = [path.join(root, path.dirname(manifest)), path.basename(manifest), path.join(root, outputPath)];
+        const uv = (args: readonly string[], cwd = member) => spawned(['uv', '--color', 'never', ...args], { cwd });
+        const lock = (args: readonly string[]) => uv(['export', '--locked', '--format', 'pylock.toml', ...args]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
+        const text = yield* fs.readFileString(path.join(root, manifest));
+        const document = yield* Effect.fromResult(Toml.parse(text));
+        const { id, platforms } = yield* Schema.decodeUnknownEffect(Manifest)(document);
+        const build = (source: string) => uv([...builder, 'build', ...(platforms === undefined ? [] : ['--split-platforms']), '--source-dir', source, '--output-dir', output, ...words], root);
+        yield* fs.makeDirectory(output, { recursive: true });
+        yield* Effect.forEach(yield* fs.glob(`${id}-*.zip`, { root: output }), (stale) => fs.remove(path.join(output, stale)), { discard: true });
+        if (!(yield* fs.exists(path.join(member, 'pyproject.toml')))) {
+            yield* build(member);
+            return;
+        }
+        const [source, work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
+        const registry = path.join(work, 'pylock.toml');
+        const exported = ['--no-default-groups', '--no-emit-project'];
+        const [bundled, whole] = yield* Effect.all([lock(['--only-group', 'blender']), lock(exported)], { concurrency: 'unbounded' });
+        const registered = yield* lock([...exported, '--no-emit-local', '--output-file', registry, ...bundled.packages.flatMap((held) => ['--no-emit-package', held.name])]);
+        const wheels = new Map(
+            registered.packages
+                .flatMap((held) => held.wheels ?? [])
+                .map(({ url, hashes: { sha256 } }) => ({ url, sha256, file: decodeURIComponent(path.basename(new URL(url).pathname)) }))
+                .map((wheel) => [identify(path.basename(wheel.file, '.whl')), wheel]),
+        );
+        const owned = (yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? [];
+        yield* Effect.forEach(
+            owned.map(({ file }) => ({ from: path.join(root, file), to: path.join(source, path.relative(member, path.join(root, file))) })),
+            ({ from, to }) => Effect.andThen(fs.makeDirectory(path.dirname(to), { recursive: true }), fs.copyFile(from, to)),
+            { concurrency: 'unbounded', discard: true },
+        );
+        yield* Effect.forEach(
+            whole.packages.flatMap(({ directory }) => Array.fromNullishOr(directory?.path)),
+            (local) => uv(['build', local, '--wheel', '--out-dir', vendor]),
+            { concurrency: 'unbounded', discard: true },
+        );
+        const vendored = yield* fs.glob('*.whl', { root: vendor });
+        yield* uv(['run', '--script', yield* path.fromFileUrl(new URL(import.meta.resolve('#/executors/extension-build/vendored.py'))), source, ...vendored.map((wheel) => path.join(vendor, wheel))], root);
+        const installed = yield* Effect.forEach(
+            platforms ?? Record.keys(TARGETS),
+            Effect.fnUntraced(function* (platform) {
+                const target = yield* Effect.mapError(Effect.fromNullishOr(TARGETS[platform]), (cause) => new Cause.UnknownError(cause, `${name} lists platform ${platform}, where uv selects wheels for ${Record.keys(TARGETS).join(', ')}`));
+                const folder = path.join(work, platform);
+                yield* uv(['pip', 'install', '--requirements', registry, '--only-binary', ':all:', '--python', whole['requires-python'], '--python-platform', target, '--target', folder]);
+                return (yield* fs.glob('*.dist-info/WHEEL', { root: folder })).map((record) => ({ platform, record: path.join(folder, record) }));
+            }),
+            { concurrency: 'unbounded' },
+        );
+        const chosen = yield* Effect.validate(
+            installed.flat(),
+            Effect.fnUntraced(function* ({ platform, record }) {
+                const info = path.basename(path.dirname(record), '.dist-info');
+                const wheel = wheels.get(identify(info, (yield* fs.readFileString(record)).match(/(?<=^Tag:\s*)\S+$/gmu) ?? []));
+                return { platform, wheel: yield* Effect.mapError(Effect.fromNullishOr(wheel), (cause) => new Cause.UnknownError(cause, `${info} uv installs for ${platform} carries the tags of no wheel the lock names`)) };
+            }),
+        );
+        const store = Option.match(yield* Config.option(Config.String('CACHE_DIR')), { onNone: () => path.join(work, 'wheels'), onSome: (folder) => path.join(folder, 'blender', 'wheels') });
+        yield* fs.makeDirectory(store, { recursive: true });
+        const absent = yield* Effect.filter(Array.dedupe(chosen.map(Struct.get('wheel'))), ({ sha256 }) => Effect.map(fs.exists(path.join(store, `${sha256}.whl`)), Boolean.not));
+        yield* Effect.forEach(
+            absent,
+            Effect.fnUntraced(function* ({ url, sha256 }) {
+                const response = yield* Effect.flatMap(HttpClient.get(url), HttpClientResponse.filterStatusOk);
+                const bytes = new Uint8Array(yield* response.arrayBuffer);
+                const part = path.join(yield* fs.makeTempDirectoryScoped({ directory: store }), sha256);
+                yield* hash('sha256', bytes, 'hex') === sha256 ? fs.writeFile(part, bytes) : new Cause.UnknownError(sha256, `${url} does not hash to ${sha256}, the sha256 its lock states`);
+                yield* fs.rename(part, path.join(store, `${sha256}.whl`));
+            }, Effect.provide(FetchHttpClient.layer)),
+            { concurrency: 'unbounded', discard: true },
+        );
+        yield* Effect.forEach(
+            platforms === undefined ? [{ stated: document, held: chosen }] : platforms.map((platform) => ({ stated: { ...document, platforms: [platform] }, held: chosen.filter((each) => each.platform === platform) })),
+            Effect.fnUntraced(function* ({ stated, held }) {
+                const stage = yield* fs.makeTempDirectoryScoped();
+                const files = Array.dedupe(held.map(Struct.get('wheel'))).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
+                yield* fs.copy(source, stage);
+                yield* fs.makeDirectory(path.join(stage, 'wheels'));
+                yield* Effect.forEach(files, ({ from, to }) => fs.copyFile(from, path.join(stage, to)), { concurrency: 'unbounded', discard: true });
+                yield* fs.writeFileString(path.join(stage, name), patch(text, { ...stated, wheels: files.map(Struct.get('to')).toSorted() }));
+                yield* build(stage);
+            }),
+            { concurrency: 'unbounded', discard: true },
+        );
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

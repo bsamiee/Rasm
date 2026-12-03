@@ -97,7 +97,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         const linked = Array.dedupe([...declared.filter((other) => other !== item && hosts(other).includes(item)), ...uses(item)].map((other) => other.fields.name));
         const outputPath = settings.outputPath ?? posix.join('{projectRoot}', output);
         const sdks = Array.match(settings.nativeSdks?.[technology] ?? [], { onEmpty: () => ({}), onNonEmpty: (nativeSdks) => ({ nativeSdks }) });
-        const options = standalone ? { outputPath, descriptor: item.file, hosts: loading.map((other) => other.file), dependencies: uses(item).map((other) => other.file), ...(Record.isEmptyRecord(packages) ? {} : { packages }) } : { outputPath, ...sdks };
+        const options = standalone ? { outputPath, descriptor: item.file, hosts: loading.map((other) => other.file), dependencies: uses(item).map((other) => other.file), ...(Record.isEmptyRecord(packages) ? {} : { packages }) } : { outputPath, ...sdks, ...build?.options?.(item.file) };
         const inputs: NonNullable<TargetConfiguration['inputs']> = [
             item.named,
             `^${item.named}`,
@@ -159,6 +159,14 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
             })),
             typegen: operated('typegen', { inputs: UNSTATED }),
             check: Option.firstSomeOf([
+                Option.map(Option.fromUndefinedOr(offered.check), ({ command, run: validate }): TargetConfiguration => ({
+                    executor: 'nx:run-commands',
+                    options: { command: validate(item.root) },
+                    cache: true,
+                    inputs: engined,
+                    outputs: [],
+                    metadata: { description: `Checks the ${technology} project its ${manifest} declares with ${command}`, help: { command: ran, example: { options: {} } } },
+                })),
                 operated('check', { cache: true, inputs: engined, ...Array.match(required, { onEmpty: () => ({}), onNonEmpty: (dependsOn) => ({ dependsOn }) }), outputs: [] }),
                 Option.as(
                     Option.filter(Option.fromUndefinedOr(build), () => standalone),

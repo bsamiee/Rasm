@@ -61,11 +61,13 @@ interface Host {
         readonly executor: 'extension-build' | 'package' | 'unreal-build';
         readonly command: string;
         readonly help?: string;
+        readonly options?: (manifest: string) => Readonly<Record<string, unknown>>;
         readonly lock?: string;
         readonly runtime?: readonly string[];
         readonly outputs?: (fields: Fields) => readonly string[];
         readonly pack?: (folder: Found & { readonly tags: readonly string[] }, file: string, stated: Stated) => Effect.Effect<void, Error, NodeServices>;
     };
+    readonly check?: { readonly command: string; readonly run: (root: string) => string };
     readonly install?: { readonly command: string; readonly help?: string; readonly platforms?: readonly string[]; readonly unpacked?: true; readonly run: (found: Found, words: readonly string[]) => Effect.Effect<void, Error, NodeServices> };
     readonly serve?: string;
     readonly publish?: {
@@ -79,7 +81,6 @@ interface Host {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EXTENSION = 'blender_manifest.toml';
 const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
 const LOCATED = "shutil.which('blender_ext.py', os.F_OK)";
 const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${LOCATED}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
@@ -231,7 +232,7 @@ const find = Effect.fnUntraced(function* <A>({ files, project, projectGraph, roo
 
 const HOSTS: readonly Host[] = [
     {
-        manifest: EXTENSION,
+        manifest: 'blender_manifest.toml',
         technology: 'blender',
         archive: '.zip',
         output: '.',
@@ -247,11 +248,12 @@ const HOSTS: readonly Host[] = [
         build: {
             executor: 'extension-build',
             command: 'blender_ext.py build',
+            options: (manifest) => ({ manifest, builder: BUILDER }),
             help: line(['uv', ...BUILDER, 'build', '--help']),
             lock: 'uv.lock',
             runtime: [line(['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${LOCATED}, 'rb'), 'sha256').hexdigest())`])],
         },
-        operations: { check: 'blender_ext.py validate' },
+        check: { command: 'blender_ext.py validate', run: (root) => line(['uv', ...BUILDER, 'validate', root]) },
         install: {
             command: 'blender --command extension install-file',
             help: 'blender --command extension install-file --help',
@@ -454,4 +456,4 @@ const HOSTS: readonly Host[] = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYSIS, BUILDER, EXTENSION, type Fields, find, FOLDERS, HOSTS, type Host, Linked, Project, route, zip };
+export { ANALYSIS, type Fields, find, FOLDERS, HOSTS, type Host, Linked, Project, route, zip };
