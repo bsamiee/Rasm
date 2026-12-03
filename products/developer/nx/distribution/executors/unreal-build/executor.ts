@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { escapeGlob } from '@nx/devkit';
 import { createTaskId, quoteShellArg } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { installed } from '@rasm/nx/installation';
+import { install } from '@rasm/nx/install';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Equivalence, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
@@ -171,7 +171,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         pack: packed,
         install: Effect.flatMap(
             Effect.forEach(users, (at) => Effect.map(located(at), ({ version, project }) => [placed('build', version, name), path.join(path.dirname(project), 'Plugins', name)] as const)),
-            installed,
+            (pairs) => install(pairs),
         ),
     }[operation];
     return { success: true };

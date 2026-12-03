@@ -1,7 +1,7 @@
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import { inside } from '@rasm/nx/files';
-import { installed } from '@rasm/nx/installation';
+import { install } from '@rasm/nx/install';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -13,7 +13,7 @@ class Run extends Schema.Opaque<Run>()(
         runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations the plugin infers, each a program and its arguments' }),
         applications: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({
             description:
-                "Bundle names of the applications the invocations archive, each invocation taking -archivePath <n>.xcarchive in a temporary folder, once every invocation succeeds each bundle under an archive's Products copied beside its path below / and put there by one renamex_np, RENAME_SWAP exchanging it with the bundle installed there, or where the volume refuses that rename with ENOTSUP, EINVAL, or EXDEV by two renames moving the installed bundle aside first, leaving the path empty between them, so a failed invocation leaves the installed bundle untouched, then each one holding Contents/Library/LaunchAgents launched once more with open -n -g -j -W, behind the user's windows, so its SMAppService registration replaces the agents still running the build it swapped out, and one whose Contents/MacOS holds the executable a running process launched from named in the last line as needing a relaunch",
+                "Bundle names of the applications the invocations archive, each invocation taking -archivePath <n>.xcarchive in a temporary folder, once every invocation succeeds each bundle under an archive's Products copied beside its path below / and exchanged with the bundle installed there by one rename, or two where the volume exchanges none, so a failed invocation leaves the installed bundle untouched, then each one holding Contents/Library/LaunchAgents launched once more with open -n -g -j -W, behind the user's windows, so its SMAppService registration replaces the agents still running the build it swapped out, and one whose Contents/MacOS holds the executable of a running process named in the last line as needing a relaunch",
         }),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({
             description:
@@ -119,10 +119,11 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
     const kept = Option.match(Option.fromUndefinedOr(symbols), { onNone: () => [], onSome: (folder) => archived.flat().map(({ moved: [from], dsym }) => [dsym, join(resolve(root, folder), `${basename(from)}.dSYM`)] as const) });
     const archivedSymbols = yield* Effect.filter(kept, ([from]) => fs.exists(from));
     yield* Effect.forEach(archivedSymbols, ([from, to]) => Effect.andThen(fs.remove(to, { recursive: true, force: true }), fs.copy(from, to)), { discard: true });
-    const running = yield* installed(staged);
+    yield* install(staged);
     const registering = yield* Effect.filter(staged, ([, to]) => fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents')));
     yield* Effect.forEach(registering, ([, to]) => spawned(['open', '-n', '-g', '-j', '-W', to], { cwd: root }), { discard: true });
-    const stale = staged.filter(([, to]) => running.some(inside(join(to, 'Contents', 'MacOS'))));
+    const running = staged.length === 0 ? '' : yield* spawned(['ps', '-axo', 'comm='], { cwd: root });
+    const stale = staged.filter(([, to]) => running.split('\n').some(inside(join(to, 'Contents', 'MacOS'))));
     yield* stale.length === 0 ? Effect.void : Effect.logInfo(`${stale.map(([, to]) => basename(to, '.app')).join(', ')} runs the build it launched from, relaunch it to run this one`);
     return { success };
 });

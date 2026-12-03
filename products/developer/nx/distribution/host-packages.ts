@@ -8,7 +8,7 @@ import { createProjectRootMappings, findProjectForPath } from '@nx/devkit/intern
 import { packaged } from '@rasm/nx/delivery';
 import { globbed, inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
-import { installed } from '@rasm/nx/installation';
+import { install } from '@rasm/nx/install';
 import { type Folder, line, spawned } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
@@ -404,7 +404,7 @@ const HOSTS: readonly Host[] = [
                         (written) => [written, file] as const,
                     ),
                 );
-                yield* installed([[plugin, target], ...staged]);
+                yield* install([[plugin, target], ...staged]);
                 yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { discard: true });
             }, Effect.scoped),
         },
