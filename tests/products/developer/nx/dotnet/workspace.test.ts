@@ -5,7 +5,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { Build } from '@rasm/nx-dotnet/executors/build';
 import { outputs, unportable, type Workspace } from '@rasm/testing/nx';
-import { Option, Record, Schema } from 'effect';
+import { Option, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { it as base } from '#/analyzer';
 
@@ -24,21 +24,13 @@ const FILES = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Evaluated = Schema.fromJsonString(
-    Schema.Struct({
-        Properties: Schema.Struct({ MSBuildProjectName: Schema.String, PackageId: Schema.String, IsPackable: Schema.String, IsPublishable: Schema.String, IsTestProject: Schema.String, TargetPlatformIdentifier: Schema.String, OutputPath: Schema.String, PublishDir: Schema.String }),
-        Items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }),
-    }),
-);
+const Properties = Schema.Struct({ MSBuildProjectName: Schema.String, PackageId: Schema.String, IsPackable: Schema.String, IsPublishable: Schema.String, IsTestProject: Schema.String, TargetPlatformIdentifier: Schema.String, OutputPath: Schema.String, PublishDir: Schema.String });
+const Evaluated = Schema.fromJsonString(Schema.Struct({ Properties, Items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const evaluated = (workspace: Workspace, project: string, configuration: string) =>
-    Option.getOrThrow(
-        Schema.decodeOption(Evaluated)(
-            execFileSync(...workspace.spawned('dotnet', ['msbuild', project, `-p:Configuration=${configuration}`, '-getProperty:MSBuildProjectName,PackageId,IsPackable,IsPublishable,IsTestProject,TargetPlatformIdentifier,OutputPath,PublishDir', '-getItem:ProjectReference'], { encoding: 'utf-8' })),
-        ),
-    );
+    Schema.decodeSync(Evaluated)(execFileSync(...workspace.spawned('dotnet', ['msbuild', project, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference'], { encoding: 'utf-8' })));
 
 const roles = (workspace: Workspace, graph: ProjectGraph) =>
     PROJECTS.map((project) => {
