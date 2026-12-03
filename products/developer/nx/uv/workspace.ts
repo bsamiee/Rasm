@@ -146,7 +146,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
                       selection: member.owning || shadowed ? ['--all-packages'] : ['--package', member.name],
                       patterns: Array.cartesianWith(checked, matches, ({ root }, file) => posix.join(escapeGlob(root), '**', file)),
                       group: Option.getOrUndefined(group)?.name,
-                      projects: Array.dedupe([...checked.map(({ name }) => name), ...named(from.filter(loaded(row.plugins)))]),
+                      projects: named(from.filter(loaded(row.plugins))),
                   })
                 : Result.failVoid;
         }),
