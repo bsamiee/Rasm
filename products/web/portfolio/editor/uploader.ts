@@ -55,7 +55,7 @@ const uppy = Atom.make((get) => {
 const unreadableMessage = Match.type<string>().pipe(
     Match.when(Match.is(...PdfAsset.fields.mime.literals), () => 'Browser cannot read PDF. Remove it and add new export'),
     Match.when(Match.is(...VideoAsset.fields.mime.literals), () => 'Browser cannot play video. Remove it and add H.264 MP4 or VP9 WebM export'),
-    Match.orElse(() => 'Browser cannot read image. Remove it and add new export'),
+    Match.orElse(() => 'Browser cannot read or resize image. Remove it and add new export'),
 );
 const refused = {
     UploadRefused: ({ message }: UploadRefused) => message,
@@ -90,7 +90,7 @@ const prepare = Effect.fnUntraced(
                 MediaError: ({ reason }) =>
                     Match.valueTags(reason, {
                         Protected: () => 'PDF is password protected. Remove it and add unlocked export',
-                        Unsupported: () => 'Browser cannot resize image. Retry in another browser',
+                        Unsupported: () => 'Browser cannot encode image. Add it in another browser',
                         Unreadable: () => unreadableMessage(type),
                         Missing: () => unreadableMessage(type),
                         Unavailable: () => 'Browser cannot read file. Retry or add it again',

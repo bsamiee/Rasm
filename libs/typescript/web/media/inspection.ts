@@ -1,5 +1,6 @@
 import { Array, Data, Duration, Effect, Match, Option, Schema, String, type Types } from 'effect';
 import { MediaError } from '#/error';
+import { Rendition } from '#/rendition';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,22 +22,10 @@ const { $is, $match, Image, Video, Pdf } = Data.taggedEnum<Inspection>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bitmap = (source: ImageBitmapSource, fail: (cause: unknown) => MediaError, options?: ImageBitmapOptions) => Effect.acquireRelease(Effect.tryPromise({ try: () => createImageBitmap(source, options), catch: fail }), (opened) => Effect.sync(() => opened.close()));
 const image = Effect.fnUntraced(function* (file: File, { scaling, concurrency, ...encoding }: Options) {
-    const unsupported = MediaError.of('Unsupported', file.name);
-    const source = yield* bitmap(file, MediaError.of('Unreadable', file.name));
-    const renditions = yield* Effect.forEach(
-        Array.unfold(scaling.nextWidth(source.width), (width) => (width >= scaling.minimumWidth ? Option.some([width, scaling.nextWidth(width)] as const) : Option.none())),
-        Effect.fnUntraced(function* (width: number) {
-            const resized = yield* bitmap(source, unsupported, { resizeWidth: width, resizeQuality: 'high' });
-            const canvas = new OffscreenCanvas(resized.width, resized.height);
-            const context = yield* Effect.mapError(Effect.fromNullishOr(canvas.getContext('bitmaprenderer')), unsupported);
-            context.transferFromImageBitmap(resized);
-            const blob = yield* Effect.tryPromise({ try: () => canvas.convertToBlob(encoding), catch: unsupported });
-            return { width, file: new File([blob], `${width}`, { type: blob.type }) };
-        }, Effect.scoped),
-        { concurrency },
-    );
+    const source = yield* Rendition.bitmap(file, file.name);
+    const widths = Array.unfold(scaling.nextWidth(source.width), (width) => (width >= scaling.minimumWidth ? Option.some([width, scaling.nextWidth(width)] as const) : Option.none()));
+    const renditions = yield* Effect.forEach(widths, (width) => Rendition(source, { ...encoding, width, subject: file.name }).pipe(Effect.map((blob) => ({ width, file: new File([blob], `${width}`, { type: blob.type }) }))), { concurrency });
     return Image({ width: source.width, height: source.height, renditions: renditions.filter((rendition) => rendition.file.size < file.size) });
 }, Effect.scoped);
 const video = Effect.fnUntraced(function* (file: File) {
