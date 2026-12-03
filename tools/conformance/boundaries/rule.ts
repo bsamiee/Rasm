@@ -1,6 +1,6 @@
 import { createConformanceRule } from '@nx/conformance';
 import boundaries from '@nx/conformance/enforce-project-boundaries';
-import { DependencyType, type ProjectGraph, type ProjectGraphProjectNode } from '@nx/devkit';
+import type { ProjectGraph, ProjectGraphProjectNode } from '@nx/devkit';
 import { below, inside } from '@rasm/nx/inference';
 import { Array, Option, Order, Record } from 'effect';
 
@@ -12,7 +12,6 @@ interface Options {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CODED: ReadonlySet<string> = new Set([DependencyType.static, DependencyType.dynamic]);
 const LENGTH = Order.mapInput(Order.Number, (path: string) => path.length);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,7 +38,7 @@ const layered = ({ nodes, dependencies }: ProjectGraph, { layers }: Options) => 
         data: { ...node.data, tags: [...(node.data.tags ?? []), ...Array.dedupe([...Option.toArray(layer).map((folder) => `layer:${folder}`), ...Option.toArray(source).map(({ tag }) => tag)])] },
     }));
     const bounded = new Set(Record.keys(Record.filter(placed, ({ source }) => Option.isSome(source))));
-    const coupled = Record.map(dependencies, (edges, from) => (bounded.has(from) ? edges.filter(({ type }) => CODED.has(type)) : []));
+    const coupled = Record.map(dependencies, (edges, from) => (bounded.has(from) ? edges : []));
     const depConstraints = Record.collect(
         Record.fromIterableWith(Array.getSomes(Record.values(placed).map(({ source }) => source)), ({ tag, allowed }) => [tag, allowed]),
         (sourceTag, onlyDependOnProjectsWithTags) => ({ sourceTag, onlyDependOnProjectsWithTags }),
@@ -53,7 +52,7 @@ export default createConformanceRule<Options>({
     name: 'boundaries',
     category: 'consistency',
     description:
-        'Holds every code dependency between projects to the folder layers its options name through enforce-project-boundaries: the deepest named folder holding a project sets its layer, a project in a layer with a dependsOn row depends only on projects in the layers that row lists, and a scoped layer lets it also depend on the projects of its outermost project in that folder; implicit edges, which project files other than the source declare, and the edges of projects in no layer with a dependsOn row pass',
+        'Holds every dependency between projects to the folder layers its options name through enforce-project-boundaries: the deepest named folder holding a project sets its layer, a project in a layer with a dependsOn row depends only on projects in the layers that row lists, and a scoped layer lets it also depend on the projects of its outermost project in that folder; the edges of projects in no layer with a dependsOn row pass',
     implementation: (context) => {
         const { projectGraph, depConstraints } = layered(context.projectGraph, context.ruleOptions);
         return boundaries.default.implementation({ ...context, projectGraph, ruleOptions: { depConstraints } });

@@ -10,9 +10,10 @@ const LAYERS = { layers: { libs: { dependsOn: ['libs', 'tests/support'] }, produ
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('boundaries', () => {
-    it('holds each code dependency of a project to the layers its deepest named folder lists, a scoped layer adding the projects of its outermost project there', async () => {
+    it('holds each dependency of a project, implicit ones included, to the layers its deepest named folder lists, a scoped layer adding the projects of its outermost project there', async () => {
         const rows = [
             'core | A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "app")',
+            'edge | A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "app")',
             'other | A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")',
         ];
         const { data, error } = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options: LAYERS });
