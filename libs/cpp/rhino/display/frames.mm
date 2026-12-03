@@ -1,10 +1,13 @@
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLPixelFormat.h>
+#include <boost/scope/scope_exit.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -104,6 +107,29 @@ auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> light
     }
 }
 
+auto read_depth(CRhinoDisplayPipeline& pipeline, RasmRhinoViewportRectangle region, std::span<float> pixels, std::optional<float&> min_depth, std::optional<float&> max_depth)
+    -> std::expected<void, Refusal> {
+    if (region.width <= 0 || region.height <= 0) {
+        return std::unexpected{Refusal::Invalid};
+    }
+    const auto width = static_cast<std::size_t>(region.width);
+    const auto height = static_cast<std::size_t>(region.height);
+    if (width > std::numeric_limits<std::size_t>::max() / height || pixels.size() < width * height) {
+        return std::unexpected{Refusal::Invalid};
+    }
+    float low = 0.0F;
+    float high = 0.0F;
+    const bool read = pipeline.GetDepthBuffer(pixels.data(), region.left, region.top, region.width, region.height, min_depth ? &low : nullptr, max_depth ? &high : nullptr);
+    return require(read, Refusal::Declined).transform([&] {
+        if (min_depth) {
+            *min_depth = low;
+        }
+        if (max_depth) {
+            *max_depth = high;
+        }
+    });
+}
+
 }
 
 auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal> {
@@ -112,25 +138,49 @@ auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expecte
     });
 }
 
-auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth) -> std::expected<Pushed, Refusal> {
-    return present(pipeline.Engine(), Refusal::Declined).and_then([&](CRhinoDisplayEngine& engine) {
-        return require(!clears_depth || (pipeline.CanSaveDepthBuffer() && pipeline.SaveDepthBuffer()), Refusal::Unsupported).transform([&] {
-            Pushed pushed{
-                .lights = lights.transform([&engine](std::span<const ON_Light>) { return lights_of(engine); }),
-                .projection = projection.has_value(),
-                .depth = clears_depth,
-            };
-            if (projection) {
-                pipeline.PushProjection(*projection);
+auto push(CRhinoDisplayPipeline& pipeline,
+          std::optional<const ON_Viewport&> projection,
+          std::optional<std::span<const ON_Light>> lights,
+          bool clears_depth,
+          bool saves_back_buffer,
+          bool disables_color_write) -> std::expected<Pushed, Refusal> {
+    return present(pipeline.Engine(), Refusal::Declined).and_then([&](CRhinoDisplayEngine& engine) -> std::expected<Pushed, Refusal> {
+        Pushed pushed{.lights = std::nullopt, .projection = false, .depth = false, .back_buffer = false, .color_write = false};
+        bool committed = false;
+        const auto rollback = boost::scope::make_scope_exit([&] {
+            if (!committed) {
+                restore(pipeline, pushed);
             }
-            if (lights) {
-                replace_lights(engine, *lights);
-            }
-            if (clears_depth) {
-                engine.ClearDepthBuffer();
-            }
-            return pushed;
         });
+        if (saves_back_buffer) {
+            if (!pipeline.SaveBackBuffer()) {
+                return std::unexpected{Refusal::Unsupported};
+            }
+            pushed.back_buffer = true;
+        }
+        if (clears_depth) {
+            if (!pipeline.CanSaveDepthBuffer() || !pipeline.SaveDepthBuffer()) {
+                return std::unexpected{Refusal::Unsupported};
+            }
+            pushed.depth = true;
+        }
+        if (projection) {
+            pipeline.PushProjection(*projection);
+            pushed.projection = true;
+        }
+        if (lights) {
+            pushed.lights = lights_of(engine);
+            replace_lights(engine, *lights);
+        }
+        if (clears_depth) {
+            engine.ClearDepthBuffer();
+        }
+        if (disables_color_write) {
+            engine.PushColorWriting(false);
+            pushed.color_write = true;
+        }
+        committed = true;
+        return pushed;
     });
 }
 
@@ -139,8 +189,14 @@ auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) -> void {
     if (engine == nullptr) {
         return;
     }
+    if (pushed.color_write) {
+        engine->PopColorWriting();
+    }
     if (pushed.depth) {
         pipeline.RestoreDepthBuffer();
+    }
+    if (pushed.back_buffer) {
+        pipeline.RestoreBackBuffer();
     }
     if (pushed.lights) {
         replace_lights(*engine, *pushed.lights);
@@ -168,7 +224,9 @@ rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, 
                                      return push(target,
                                                  borrowed(static_cast<const ON_Viewport*>(projection)),
                                                  listed.transform([](const std::vector<ON_Light>& list) { return std::span<const ON_Light>{list}; }),
-                                                 has_flag(held, RasmRhinoFramePushFlagBitsClearsDepth));
+                                                 has_flag(held, RasmRhinoFramePushFlagBitsClearsDepth),
+                                                 has_flag(held, RasmRhinoFramePushFlagBitsSavesBackBuffer),
+                                                 has_flag(held, RasmRhinoFramePushFlagBitsDisablesColorWrite));
                                  })
                                  .transform([saves, attributes](Pushed pushed) {
                                      auto owned = std::make_unique<RasmRhinoPriorFrame>(std::nullopt, std::move(pushed));
@@ -189,13 +247,24 @@ extern "C" RasmRhinoStatus rasm_rhino_display_frame_pop(void* pipeline, RasmRhin
     CRhinoDisplayPipeline& target = *static_cast<CRhinoDisplayPipeline*>(pipeline);
     const std::unique_ptr<RasmRhinoPriorFrame> adopted{prior};
     return status_of(require(target.Engine() != nullptr && (!adopted->attributes || target.m_pDisplayAttrs != nullptr), Refusal::Declined).and_then([&target, &adopted] {
-        const bool restored = !std::exchange(adopted->pushed.depth, false) || target.RestoreDepthBuffer();
+        CRhinoDisplayEngine& engine = *target.Engine();
+        const bool color_ok = !std::exchange(adopted->pushed.color_write, false) || engine.PopColorWriting();
+        const bool depth_ok = !std::exchange(adopted->pushed.depth, false) || target.RestoreDepthBuffer();
+        const bool back_ok = !std::exchange(adopted->pushed.back_buffer, false) || target.RestoreBackBuffer();
         restore(target, adopted->pushed);
         if (adopted->attributes) {
             *target.m_pDisplayAttrs = *adopted->attributes;
         }
-        return require(restored, Refusal::Declined);
+        return require(color_ok && depth_ok && back_ok, Refusal::Declined);
     }));
+}
+
+extern "C" RasmRhinoStatus
+rasm_rhino_display_depth_read(void* pipeline, RasmRhinoViewportRectangle region, float* pixels, size_t count, float* _Nullable min_depth, float* _Nullable max_depth) noexcept {
+#pragma clang unsafe_buffer_usage begin
+    const std::span<float> buffer{pixels, count};
+#pragma clang unsafe_buffer_usage end
+    return status_of(read_depth(*static_cast<CRhinoDisplayPipeline*>(pipeline), region, buffer, borrowed(min_depth), borrowed(max_depth)));
 }
 
 }

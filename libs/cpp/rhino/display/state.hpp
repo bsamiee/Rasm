@@ -46,17 +46,21 @@ struct Pushed {
     std::optional<std::vector<ON_Light>> lights;
     bool projection;
     bool depth;
+    bool back_buffer{};
+    bool color_write{};
 };
 
 // --- [IMAGES]
 
 struct Bitmap {
     std::vector<std::byte> pixels;
+    CRhinoCacheHandle cache{};
+    std::array<std::array<CRhinoCacheHandle, 3>, 3> slices{};
+    CRhinoDisplayEngine::PixelFormat format;
     int width;
     int height;
     int row_stride;
-    CRhinoCacheHandle cache{};
-    std::array<std::array<CRhinoCacheHandle, 3>, 3> slices{};
+    bool bottom_up;
 };
 
 struct Raster {
@@ -345,7 +349,12 @@ struct State {
 
 auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal>;
 
-auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth) -> std::expected<Pushed, Refusal>;
+auto push(CRhinoDisplayPipeline& pipeline,
+          std::optional<const ON_Viewport&> projection,
+          std::optional<std::span<const ON_Light>> lights,
+          bool clears_depth,
+          bool saves_back_buffer = false,
+          bool disables_color_write = false) -> std::expected<Pushed, Refusal>;
 
 auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) -> void;
 

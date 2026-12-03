@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using MetalPerformanceShaders;
@@ -24,7 +23,7 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Filters {
+internal static unsafe class Filters {
     private const float SliceSpacing = 12f / 31f;
 
     // --- [EXTENT]
@@ -115,7 +114,7 @@ internal static class Filters {
 
     private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution) =>
         (from taps in IO.lift(Odd(convolution.Width, convolution.Height, convolution.Weights.AsSpan(), 0f))
-         from kernel in use(() => Weighted(target.Scope.Encoder.Device, taps.Width, taps.Height, taps.Values))
+         from kernel in use(IO.lift(() => Weighted(target.Scope.Encoder.Device, taps.Width, taps.Height, taps.Values)))
          from convolved in Bordered(target, kernel, convolution.Border, (long)taps.Width * taps.Height)
          select convolved).Bracket();
 
@@ -128,13 +127,13 @@ internal static class Filters {
         return (width | 1, height | 1, odd);
     }
 
-    private static MPSImageConvolution Weighted(IMTLDevice device, int width, int height, float[] values) {
+    private static Fin<MPSImageConvolution> Weighted(IMTLDevice device, int width, int height, float[] values) {
+        void* handle = null;
+        RasmMetalStatus status;
         fixed (float* weights = values)
-            return Construct(device, (nuint)width, (nuint)height, (nint)weights);
+            status = NativeMethods.rasm_metal_mps_convolution_create((void*)device.Handle, (uint)width, (uint)height, weights, (nuint)values.Length, &handle);
+        return Denoiser.Adopted<MPSImageConvolution>(status, (nint)handle, (width, height));
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern MPSImageConvolution Construct(IMTLDevice device, nuint kernelWidth, nuint kernelHeight, nint kernelWeights);
 
     // --- [BORDERS]
 
@@ -315,16 +314,14 @@ internal static class Filters {
         from taps in IO.lift(Odd(reach + 1, 1, [.. Enumerable.Repeat(1f / (reach + 1), reach + 1)], 0f))
         from row in target.Scope.Scratch(wide)
         from mean in target.Scope.Scratch(grown)
-        from across in use(() => {
-            MPSImageConvolution kernel = Weighted(target.Scope.Encoder.Device, taps.Width, 1, taps.Values);
+        from across in use(IO.lift(() => Weighted(target.Scope.Encoder.Device, taps.Width, 1, taps.Values).Map(kernel => {
             (kernel.EdgeMode, kernel.Offset) = (MPSImageEdgeMode.Clamp, new MPSOffset { X = (taps.Width / 2) - reach });
             return kernel;
-        })
-        from down in use(() => {
-            MPSImageConvolution kernel = Weighted(target.Scope.Encoder.Device, 1, taps.Width, taps.Values);
+        })))
+        from down in use(IO.lift(() => Weighted(target.Scope.Encoder.Device, 1, taps.Width, taps.Values).Map(kernel => {
             (kernel.EdgeMode, kernel.Offset) = (MPSImageEdgeMode.Clamp, new MPSOffset { Y = (taps.Width / 2) - reach });
             return kernel;
-        })
+        })))
         from swept in target.Scope.Encode(across, target.Source, row, taps.Width)
         from climbed in target.Scope.Encode(down, row, mean, taps.Width)
         select mean;

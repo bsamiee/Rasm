@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
+using CommunityToolkit.HighPerformance;
 using Metal;
 using ObjCRuntime;
 using Rasm.Rhino.Document;
@@ -10,6 +11,15 @@ using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.Rhino.Display;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum DisplayPixelFormat {
+    Rgba32f = 0,
+    Rgba16f = 1,
+    Rgba8 = 2,
+    Bgra8 = 3,
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,20 +39,29 @@ public abstract partial record DisplayImage {
 
     public sealed record Svg(string Text) : DisplayImage;
 
-    public sealed record Pixels(ReadOnlyMemory<byte> Bgra, Size Size) : DisplayImage;
+    public sealed record Pixels(ReadOnlyMemory<byte> Data, Size Size, DisplayPixelFormat Format = DisplayPixelFormat.Bgra8, bool BottomUp = false) : DisplayImage;
 
     // --- [NATIVE]
 
     [SupportedOSPlatform("macos27.0")]
     internal unsafe IO<RasmRhinoHandle> Acquire() =>
-        Native.Acquire(Switch<object>(svg: static _ => nameof(Svg), pixels: static pixels => pixels.Size), Switch<Entry<RasmRhinoHandle>>(
+        Native.Acquire(Switch<object>(svg: static _ => nameof(Svg), pixels: static pixels => (pixels.Size, pixels.Format, pixels.BottomUp)), Switch<Entry<RasmRhinoHandle>>(
             svg: static svg => (session, image) => {
                 using StringWrapper text = new(svg.Text);
                 return NativeMethods.rasm_rhino_display_svg_image_define(session, (void*)text.ConstPointer, image);
             },
             pixels: static pixels => (session, image) => {
-                fixed (byte* bytes = pixels.Bgra.Span)
-                    return NativeMethods.rasm_rhino_display_bitmap_image_define(session, new RasmRhinoBitmap { pixels = bytes, length = (nuint)pixels.Bgra.Length, width = pixels.Size.Width, height = pixels.Size.Height }, image);
+                fixed (byte* bytes = pixels.Data.Span) {
+                    RasmRhinoBitmap bitmap = new() {
+                        pixels = bytes,
+                        length = (nuint)pixels.Data.Length,
+                        width = pixels.Size.Width,
+                        height = pixels.Size.Height,
+                        format = pixels.Format,
+                        flags = pixels.BottomUp ? RasmRhinoBitmapFlagBits.BottomUp : default,
+                    };
+                    return NativeMethods.rasm_rhino_display_bitmap_image_define(session, bitmap, image);
+                }
             }));
 }
 
@@ -69,6 +88,18 @@ public sealed record Frame {
         from facts in Native.Call<RasmRhinoFrame>(pipeline.Viewport.Id, (_, frame) => NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame))
         from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
         select new Frame { Facts = facts, Print = print };
+
+    public static unsafe IO<(Memory2D<float> Depth, float Min, float Max)> ReadDepth(DisplayPipeline pipeline, Rectangle region) =>
+        from valid in IO.lift(Fault.Unless(region is { Width: > 0, Height: > 0 } && (long)region.Width * region.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, region))
+        from read in IO.lift(() => {
+            float[] buffer = GC.AllocateUninitializedArray<float>(region.Width * region.Height);
+            float[] bounds = new float[2];
+            return Native.Invoke<Unit>(pipeline.Viewport.Id, (_, _) => {
+                fixed (float* pixels = buffer, extremes = bounds)
+                    return NativeMethods.rasm_rhino_display_depth_read((void*)Interop.NativeNonConstPointer(pipeline), region, pixels, (nuint)buffer.Length, extremes, extremes + 1);
+            }).Map(_ => (new Memory2D<float>(buffer, region.Height, region.Width), bounds[0], bounds[1]));
+        })
+        select read;
 
     // --- [PASSES]
 
@@ -117,6 +148,12 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
 
     [SupportedOSPlatform("macos27.0")]
     public static RenderState DepthClear => Framed(None, None, RasmRhinoFramePushFlagBits.ClearsDepth);
+
+    [SupportedOSPlatform("macos27.0")]
+    public static RenderState BackBuffer => Framed(None, None, RasmRhinoFramePushFlagBits.SavesBackBuffer);
+
+    [SupportedOSPlatform("macos27.0")]
+    public static RenderState ColorWriteDisabled => Framed(None, None, RasmRhinoFramePushFlagBits.DisablesColorWrite);
 
     [SupportedOSPlatform("macos27.0")]
     public static RenderState Attributes(Action<DisplayPipelineAttributes> edit) =>
@@ -197,6 +234,6 @@ public static class Overlays {
 
     // --- [DRAWING]
 
-    internal static T Drawn<T>(Ref<bool> reported, Fin<T> step, T skipped, [CallerMemberName] string member = "") =>
+    internal static T Drawn<T>(LanguageExt.Ref<bool> reported, Fin<T> step, T skipped, [CallerMemberName] string member = "") =>
         step.IfFail(error => Session.Run(reported.Exchange(static _ => true).Bind(prior => prior ? IO.pure(skipped) : IO.fail<T>(error)), skipped, member));
 }

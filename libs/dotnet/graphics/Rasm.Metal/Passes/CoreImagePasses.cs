@@ -6,7 +6,6 @@ using CoreImage;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
-using ObjCRuntime;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
@@ -16,7 +15,7 @@ namespace Rasm.Metal.Passes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class CoreImagePasses {
+internal static unsafe class CoreImagePasses {
     private const int ClusterPasses = 20;
 
     private static readonly Fin<int> Clusters =
@@ -123,24 +122,12 @@ internal static class CoreImagePasses {
 
     // --- [RENDERING]
 
-    private static readonly nint Symbols = Dlfcn.dlopen(Constants.CoreImageLibrary, 0);
-
-    internal static Fin<CIContext> Context(IMTLDevice device) =>
-        from format in Optional(CIFormat.Rgbaf.GetConstant()).ToFin(Fault.Of(MetalReason.Missing, CIFormat.Rgbaf))
-        from options in Options([
-            ("kCIContextWorkingColorSpace", NSNull.Null), ("kCIContextOutputColorSpace", NSNull.Null),
-            ("kCIContextWorkingFormat", NSNumber.FromInt32(format)), ("kCIContextCacheIntermediates", NSNumber.FromBoolean(value: false)),
-        ])
-        select CIContext.FromMetalDevice(device, options);
-
     private static IO<CIImage> Textured(MPSImage image) =>
-        from options in use(IO.lift(static () => Options([("kCIImageColorSpace", NSNull.Null)])))
-        from textured in use(IO.lift(() => Optional(CIImage.FromMetalTexture(image.Texture, options)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat))))
-        select textured;
-
-    private static Fin<NSDictionary<NSString, NSObject>> Options(Seq<(string Symbol, NSObject Value)> entries) =>
-        entries.Traverse(static entry => Optional(Dlfcn.GetStringConstant(Symbols, entry.Symbol)).ToFin(Fault.Of(MetalReason.Missing, entry.Symbol))).As()
-            .Map(keys => new NSDictionary<NSString, NSObject>([.. keys], [.. entries.Map(static entry => entry.Value)]));
+        use(IO.lift(() => {
+            void* handle = null;
+            RasmMetalStatus status = NativeMethods.rasm_metal_ci_image_from_texture((void*)image.Texture.Handle, &handle);
+            return Denoiser.Adopted<CIImage>(status, (nint)handle, image.PixelFormat);
+        }));
 
     private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
 

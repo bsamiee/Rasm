@@ -126,6 +126,7 @@
         <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="RasmRhinoLightingSchema" Namespace="Rhino.Display" />
         <BindingRemap Include="ControlHorizontalAlignment;ControlVerticalAlignment" Declaration="RasmRhino%(Identity)" Namespace="Rhino.UI" />
         <BindingRemap Include="GumballMode;GumballScaleMode" Declaration="RasmRhino%(Identity)" Namespace="Rhino.UI.Gumball" />
+        <BindingRemap Include="DisplayPixelFormat" Declaration="RasmRhinoBitmapFormat" Namespace="Rasm.Rhino.Display" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">

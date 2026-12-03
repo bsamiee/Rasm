@@ -19,21 +19,51 @@ namespace rasm::rhino::display {
 
 namespace {
 
+// --- [TABLES] --------------------------------------------------------------------------
+
+constexpr Correspondence bitmap_formats{
+    Row{.encoded = RasmRhinoBitmapFormatRgba32f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA32F},
+    Row{.encoded = RasmRhinoBitmapFormatRgba16f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA16F},
+    Row{.encoded = RasmRhinoBitmapFormatRgba8, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA8},
+    Row{.encoded = RasmRhinoBitmapFormatBgra8, .decoded = CRhinoDisplayEngine::PixelFormat::BGRA8},
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::size_t {
+    switch (format) {
+    case CRhinoDisplayEngine::PixelFormat::RGBA32F:
+        return 16U;
+    case CRhinoDisplayEngine::PixelFormat::RGBA16F:
+        return 8U;
+    case CRhinoDisplayEngine::PixelFormat::RGBA8:
+    case CRhinoDisplayEngine::PixelFormat::BGRA8:
+        return 4U;
+    }
+    unreachable_enumerator();
+}
+
 auto bitmap_of(const RasmRhinoBitmap& bitmap) -> std::expected<Image, Refusal> {
-    return elements_of(bitmap.pixels, bitmap.length).and_then([&bitmap](std::span<const std::uint8_t> pixels) -> std::expected<Image, Refusal> {
-        const std::size_t rows = bitmap.height > 0 ? static_cast<std::size_t>(bitmap.height) : 0U;
-        const std::size_t stride = rows == 0U ? 0U : pixels.size() / rows;
-        const bool laid = bitmap.width > 0 && rows != 0U && pixels.size() == stride * rows && stride % 4U == 0U && stride >= static_cast<std::size_t>(bitmap.width) * 4U && std::in_range<int>(stride);
-        return laid ? std::expected<Image, Refusal>{Bitmap{
-                          .pixels = std::as_bytes(pixels) | std::ranges::to<std::vector>(),
-                          .width = bitmap.width,
-                          .height = bitmap.height,
-                          .row_stride = static_cast<int>(stride),
-                      }}
-                    : std::unexpected{Refusal::Invalid};
-    });
+    return build_from(
+        [&bitmap](std::span<const std::uint8_t> pixels, CRhinoDisplayEngine::PixelFormat format, RasmRhinoBitmapFlags flags) -> std::expected<Image, Refusal> {
+            const std::size_t bpp = bytes_per_pixel(format);
+            const std::size_t rows = bitmap.height > 0 ? static_cast<std::size_t>(bitmap.height) : 0U;
+            const std::size_t stride = rows == 0U ? 0U : pixels.size() / rows;
+            const bool laid =
+                bitmap.width > 0 && rows != 0U && pixels.size() == stride * rows && stride % bpp == 0U && stride >= static_cast<std::size_t>(bitmap.width) * bpp && std::in_range<int>(stride);
+            return laid ? std::expected<Image, Refusal>{Bitmap{
+                              .pixels = std::as_bytes(pixels) | std::ranges::to<std::vector>(),
+                              .format = format,
+                              .width = bitmap.width,
+                              .height = bitmap.height,
+                              .row_stride = static_cast<int>(stride),
+                              .bottom_up = has_flag(flags, RasmRhinoBitmapFlagBitsBottomUp),
+                          }}
+                        : std::unexpected{Refusal::Invalid};
+        },
+        elements_of(bitmap.pixels, bitmap.length),
+        bitmap_formats.decode(bitmap.format),
+        flag_set_of<RasmRhinoBitmapFlagBits>(bitmap.flags));
 }
 
 auto svg_of(const ON_wString& text) -> std::expected<Image, Refusal> {
@@ -81,13 +111,13 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewport
                     return require(engine.DrawBitmap(bitmap.pixels.data(),
                                                      bitmap.width,
                                                      bitmap.height,
-                                                     CRhinoDisplayEngine::PixelFormat::BGRA8,
+                                                     bitmap.format,
                                                      destination.left,
                                                      destination.top,
                                                      destination.width,
                                                      destination.height,
                                                      bitmap.row_stride,
-                                                     false,
+                                                     bitmap.bottom_up,
                                                      &bitmap.cache),
                                    Refusal::Declined);
                 });

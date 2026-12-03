@@ -9,6 +9,19 @@ RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum RasmRhinoBitmapFormat {
+    RasmRhinoBitmapFormatRgba32f,
+    RasmRhinoBitmapFormatRgba16f,
+    RasmRhinoBitmapFormatRgba8,
+    RasmRhinoBitmapFormatBgra8,
+} RasmRhinoBitmapFormat;
+
+typedef enum RasmRhinoBitmapFlagBits {
+    RasmRhinoBitmapFlagBitsBottomUp = 1U << 0U,
+} RasmRhinoBitmapFlagBits;
+
+typedef uint32_t RasmRhinoBitmapFlags;
+
 typedef enum RasmRhinoFrameFlagBits {
     RasmRhinoFrameFlagBitsThickDisplayActive = 1U << 0U,
     RasmRhinoFrameFlagBitsDisplayPrecisionErrorGreater = 1U << 1U,
@@ -19,6 +32,8 @@ typedef uint32_t RasmRhinoFrameFlags;
 typedef enum RasmRhinoFramePushFlagBits {
     RasmRhinoFramePushFlagBitsClearsDepth = 1U << 0U,
     RasmRhinoFramePushFlagBitsSavesAttributes = 1U << 1U,
+    RasmRhinoFramePushFlagBitsSavesBackBuffer = 1U << 2U,
+    RasmRhinoFramePushFlagBitsDisablesColorWrite = 1U << 3U,
 } RasmRhinoFramePushFlagBits;
 
 typedef uint32_t RasmRhinoFramePushFlags;
@@ -30,6 +45,8 @@ typedef struct RasmRhinoBitmap {
     size_t length;
     int32_t width;
     int32_t height;
+    RasmRhinoBitmapFormat format;
+    RasmRhinoBitmapFlags flags;
 } RasmRhinoBitmap;
 
 typedef struct RasmRhinoViewportRectangle {
@@ -67,6 +84,9 @@ __attribute__((nothrow)) RasmRhinoStatus
 rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, const void* _Nullable lights, RasmRhinoFramePushFlags flags, RasmRhinoPriorFrame* _Nullable* _Nonnull prior);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_pop(void* pipeline, RasmRhinoPriorFrame* prior);
+
+__attribute__((nothrow)) RasmRhinoStatus
+rasm_rhino_display_depth_read(void* pipeline, RasmRhinoViewportRectangle region, float* pixels, size_t count, float* _Nullable min_depth, float* _Nullable max_depth);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* session, RasmRhinoBitmap bitmap, RasmRhinoHandle* image);
 
