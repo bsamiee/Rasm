@@ -1,12 +1,11 @@
 import { existsSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
-import { env } from 'node:process';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration } from '@nx/devkit/internal';
 import { above, type Anchor, child, contains, executors, extended, inferringFiles, manifested, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Function, flow, Glob, Option, Record, Schema } from 'effect';
-import { ATTACHMENTS, ENVIRONMENT, EXTENSIONS, read, SUITE } from '#/config';
+import { ATTACHMENTS, EXTENSIONS, primed, read, SUITE } from '#/config';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -74,7 +73,7 @@ const createNodes: CreateNodes = [
     inferringFiles(
         Options,
         run,
-        { name: 'vitest.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')], extra: () => Effect.sync(() => [env['NODE_ENV'] ?? ENVIRONMENT.NODE_ENV]), steady: getDaemonClientEnvGeneration },
+        { name: 'vitest.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')], extra: () => Effect.sync(() => [primed().NODE_ENV]), steady: getDaemonClientEnvGeneration },
         (files) => Effect.succeed(files.filter((file) => Glob.match(SUITE, basename(file)) || !files.some((other) => dirname(other) === dirname(file) && Glob.match(SUITE, basename(other))))),
         inferred,
     ),

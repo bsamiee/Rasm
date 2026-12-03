@@ -2,13 +2,13 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { availableParallelism } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
-import process, { env } from 'node:process';
+import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@nx/devkit/internal';
 import { batched, executor, imported, NxError, request, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Clock, Effect, Exit, Formatter, Function, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
-import { ENVIRONMENT } from '#/config';
+import { primed } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -103,7 +103,7 @@ const settled = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<
 const forked = (root: string, group: Array.NonEmptyReadonlyArray<Planned>) => {
     const { config } = Array.headNonEmpty(group).options;
     const started = Effect.tap(
-        Effect.sync(() => fork(import.meta.filename, { cwd: dirname(resolve(root, config)), env: { ...env, ...ENVIRONMENT, NODE_ENV: env['NODE_ENV'] ?? ENVIRONMENT.NODE_ENV }, serialization: 'advanced' })),
+        Effect.sync(() => fork(import.meta.filename, { cwd: dirname(resolve(root, config)), env: primed(), serialization: 'advanced' })),
         (child) => Effect.sync(() => child.send({ root, group })),
     );
     return settled(group, request(started, Settled, NxError.of({ _tag: 'Failed', step: 'vitest run' }, config)));

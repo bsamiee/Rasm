@@ -14,7 +14,6 @@ import plugin from '#/package.json' with { type: 'json' };
 
 const EXTENSIONS = '{js,mjs,ts,cjs,mts,cts}';
 const SUITE = Glob.make(`vitest.config.${EXTENSIONS}`);
-const ENVIRONMENT = { TEST: 'true', VITEST: 'true', NODE_ENV: 'test' } as const;
 const ATTACHMENTS = 'attachments';
 const WORKER = fileURLToPath(import.meta.resolve('#/worker'));
 
@@ -35,6 +34,8 @@ const Loaded = Schema.TaggedUnion({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const primed = () => ({ ...env, TEST: 'true', VITEST: 'true', NODE_ENV: env['NODE_ENV'] ?? 'test' });
 
 const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file: string, { root, attachmentsDir, reports, triggers, listed, includesAllProjects, dependencies, projects }: typeof Loaded.cases.Suite.Type) {
     const entry = join(workspaceRoot, file);
@@ -87,7 +88,7 @@ const read = (anchor: Anchor, file: string, outputPath: string | undefined) => {
     const entry = join(anchor.workspaceRoot, file);
     const workerData = { file, entry, name: plugin.name, suite: Glob.match(SUITE, basename(file)), ...(outputPath !== undefined && { attachmentsDir: join(anchor.workspaceRoot, outputPath, ATTACHMENTS) }) };
     return request(
-        Effect.sync(() => new Worker(WORKER, { workerData, env: { ...env, ...ENVIRONMENT, NODE_ENV: env['NODE_ENV'] ?? ENVIRONMENT.NODE_ENV } })),
+        Effect.sync(() => new Worker(WORKER, { workerData, env: primed() })),
         Loaded,
         NxError.of({ _tag: 'Unloaded', tool: 'vitest' }, file),
     ).pipe(
@@ -102,4 +103,4 @@ const read = (anchor: Anchor, file: string, outputPath: string | undefined) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ATTACHMENTS, EXTENSIONS, ENVIRONMENT, read, SUITE };
+export { ATTACHMENTS, EXTENSIONS, primed, read, SUITE };
