@@ -50,7 +50,7 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
     if (command === 'serve') {
         return { stated: MutableRef.get(stated), env, dependencies };
     }
-    const built = config.builder === undefined ? Array.fromNullishOr(config.environments[config.build.ssr === false ? 'client' : 'ssr']) : Object.values(config.environments);
+    const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Object.values(config.environments);
     const library = config.build.lib !== false;
     const entry = existsSync(join(config.root, 'index.html'));
     const buildable = library || entry || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
