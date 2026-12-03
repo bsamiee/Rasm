@@ -208,7 +208,7 @@ const openWorkspace = (module: string, context: CreateNodesContext, name: string
                 Answered,
                 file,
             );
-            return { reply: yield* Schema.decodeUnknownEffect(schema)(reply), loaded: Array.dedupe([file, ...loaded.map((at) => normalizePath(relative(workspaceRoot, at)))]).filter(within), imports };
+            return { reply: yield* Schema.decodeUnknownEffect(schema)(reply), loaded: Array.dedupe([file, ...loaded.map((at) => normalizePath(relative(workspaceRoot, at)))]).filter(within), imports: imports.filter(([, from]) => inside(workspaceRoot)(from)) };
         }),
         configInputs: Effect.fnUntraced(function* (root: string, loaded: readonly string[], folders: readonly string[] = [root]) {
             const { walkTsconfigExtendsChain } = yield* Effect.promise(() => import('@nx/js/internal'));
