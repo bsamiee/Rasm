@@ -2705,6 +2705,7 @@ dependencies = [
  "fs-err",
  "futures",
  "itertools 0.15.0",
+ "jiff 1.1.0",
  "json-patch",
  "memchr",
  "netstat2",
@@ -2737,6 +2738,7 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "which",
 ]
 
@@ -7068,6 +7070,7 @@ dependencies = [
  "fs-err",
  "futures",
  "http",
+ "itertools 0.15.0",
  "jiff 1.1.0",
  "moka",
  "nonempty-collections",
@@ -7081,12 +7084,15 @@ dependencies = [
  "rasm-telemetry",
  "rmcp",
  "serde",
+ "serde_json",
+ "strum 0.28.0",
  "sysexits",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "url",
  "which",
 ]
 
@@ -10405,7 +10411,6 @@ name = "rasm-mcp"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
- "backon",
  "bytes",
  "data-encoding",
  "derive-where",
@@ -10415,7 +10420,6 @@ dependencies = [
  "itertools 0.15.0",
  "jsonschema",
  "matchit 0.9.2",
- "moka",
  "nonempty-collections",
  "opentelemetry",
  "opentelemetry-semantic-conventions",
@@ -10427,7 +10431,6 @@ dependencies = [
  "serde_path_to_error",
  "serde_urlencoded",
  "strsim 0.11.1",
- "strum 0.28.0",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",

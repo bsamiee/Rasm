@@ -13,11 +13,12 @@ use camino::{FromPathBufError, Utf8Path, Utf8PathBuf};
 use clap::Parser;
 use futures::StreamExt as _;
 use itertools::Itertools as _;
+use jiff::Timestamp;
 use nix::sys::signal::Signal;
 use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::{CommandError, Invocation};
-use rasm_mcp::{McpError, Next, Remedy, Router, Settings, Shared};
+use rasm_mcp::{Call, Hub, McpError, Next, Remedy, Router, Settings};
 use rasm_telemetry::process::Program;
 use rmcp::ServiceExt as _;
 use rmcp::model::Implementation;
@@ -31,7 +32,7 @@ use tracing_subscriber::layer::Identity;
 
 use crate::adapter::{CODE, Language, NodeActivation, Step, Unreachable};
 use crate::session::{Capability, Stranded};
-use crate::tools::{Action, Derang, Lifecycle, Of, Read, Resume};
+use crate::tools::{Action, Derang, Ending, Lifecycle, Of, RETENTION, Read, Resume, SessionId};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -64,8 +65,12 @@ struct Arguments {
 
 #[derive(Debug, thiserror::Error)]
 enum DerangError {
-    #[error("session {} unknown, sessions {}", asked.map_or_else(|| "target".to_owned(), |key| key.to_string()), listed(held))]
-    Session { asked: Option<u32>, held: Vec<u32> },
+    #[error("session {session}")]
+    Session { session: SessionId, source: Box<Self> },
+    #[error("session {session} ended at {at}, {by}")]
+    Ended { session: SessionId, by: Ending, at: Timestamp },
+    #[error("session {session} unknown to this process, which started at {started}")]
+    Unknown { session: SessionId, started: Timestamp },
     #[error("program exited{}", fmt::from_fn(|text| code.map_or(Ok(()), |code| write!(text, ", code {code}"))))]
     Exited { code: Option<u64> },
     #[error("session failed")]
@@ -197,19 +202,36 @@ enum Serving {
 }
 
 impl Remedy for DerangError {
-    fn next(&self) -> Option<Next> {
-        let called = match self {
-            Self::Session { asked: _, held: _ } => tools::followed(Derang::session_tool_attr, &Lifecycle::List),
-            Self::Exited { code: _ } | Self::Failed { source: _ } | Self::Detached => tools::followed(Derang::session_tool_attr, &Lifecycle::Restart { .. }),
-            Self::Thread | Self::Frame { frame: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Frames { .. }, .. }),
-            Self::Expired { reference: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Scopes { .. }, .. }),
-            Self::Died { stranded: _, source: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Output { since: 0 }, .. }),
-            Self::Unpaused { waited: _ } => tools::followed(Derang::resume_tool_attr, &Resume { action: Action::Wait, .. }),
-            Self::Running => tools::followed(Derang::resume_tool_attr, &Resume { action: Action::Pause, .. }),
-            Self::Retry(_) => return Some(Next::Retry),
-            Self::Fault(_) | Self::File(_) | Self::Path(_) | Self::Joined(_) | Self::Processes(_) | Self::Sockets(_) => None,
+    fn next(&self) -> Option<Next> { self.remedy(None) }
+}
+
+impl DerangError {
+    fn remedy(&self, scope: Option<SessionId>) -> Option<Next> {
+        let called = match (self, scope) {
+            (Self::Session { session, source }, _) => return source.remedy(Some(*session)),
+            (Self::Ended { session: _, by: _, at: _ } | Self::Unknown { session: _, started: _ }, _) => Call::new(Derang::session_tool_attr, &Lifecycle::List),
+            (Self::Exited { code: _ } | Self::Failed { source: _ } | Self::Detached, Some(session)) => Call::new(Derang::session_tool_attr, &Lifecycle::Restart { session }),
+            (Self::Thread | Self::Frame { frame: _ }, Some(session)) => Call::new(Derang::read_tool_attr, &Read { session, of: Of::Frames { .. }, .. }),
+            (Self::Expired { reference: _ }, Some(session)) => Call::new(Derang::read_tool_attr, &Read { session, of: Of::Scopes { .. }, .. }),
+            (Self::Died { stranded: _, source: _ }, Some(session)) => Call::new(Derang::read_tool_attr, &Read { session, of: Of::Output { since: 0 }, .. }),
+            (Self::Unpaused { waited: _ }, Some(session)) => Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, .. }),
+            (Self::Running, Some(session)) => Call::new(Derang::resume_tool_attr, &Resume { action: Action::Pause, session, .. }),
+            (Self::Retry(_), _) => return Some(Next::Retry),
+            (
+                Self::Exited { code: _ }
+                | Self::Failed { source: _ }
+                | Self::Detached
+                | Self::Thread
+                | Self::Frame { frame: _ }
+                | Self::Expired { reference: _ }
+                | Self::Died { stranded: _, source: _ }
+                | Self::Unpaused { waited: _ }
+                | Self::Running,
+                None,
+            )
+            | (Self::Fault(_) | Self::File(_) | Self::Path(_) | Self::Joined(_) | Self::Processes(_) | Self::Sockets(_), _) => return None,
         };
-        called.map(Next::Call)
+        Some(Next::Call(called))
     }
 }
 
@@ -251,25 +273,25 @@ fn main() -> ExitCode {
             let settings = Settings {
                 instructions: Some(
                     concat!(
-                        "Calls act on the target session, the last launched or attached, unless session names another; target names a program of the session, 0 the root and higher its children, ",
-                        "and defaults to the one that stopped, as thread defaults to its stopped thread. Answers of a stopped session carry the stop, its frames, and the locals of the first frame ",
-                        "with source, or the locals that changed since the last stop in that frame, and every answer leads with what any session did since the last call.",
+                        "Every call past session launch and attach names the session id they answered; target names a program of the session, 0 the root and higher its children, ",
+                        "and defaults to the one that stopped, as thread defaults to its stopped thread.",
                     )
                     .to_owned(),
                 ),
-                retention: Duration::from_hours(4),
+                retention: RETENTION.unsigned_abs(),
+                always_load: true,
                 ..
             };
             let identity = Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
-            let built = Shared::new(64, async |notifier| Router::new(identity, settings, notifier, async |routers| Derang::build(&routers, tracker.clone(), folder.clone())).await);
-            let shared = built.await.map_err(|source| Serving::Router { source })?;
+            let built = Hub::new(async |notifier| Router::new(identity, settings, notifier, async |routers| Derang::build(&routers, tracker.clone(), folder.clone())).await);
+            let hub = built.await.map_err(|source| Serving::Router { source })?;
             let streams = rasm_process::standard(None).map_err(|source| Serving::Attachment { attachment: Attachment::Streams, source })?;
-            let running = shared.connection().serve(streams).await.map_err(|source| Serving::Initialize { source: Box::new(source) })?;
+            let running = Box::pin(hub.connection().serve(streams)).await.map_err(|source| Serving::Initialize { source: Box::new(source) })?;
             tokio::select! {
                 _ = signals.next() => (),
                 waited = running.waiting() => waited.map_or_else(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(error), "derang service task failed"), drop),
             }
-            drop(shared);
+            drop(hub);
             tracker.close();
             tokio::select! {
                 _ = signals.next() => tracing::warn!("signal cut the sessions' release short"),

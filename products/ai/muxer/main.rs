@@ -1,14 +1,14 @@
-#![feature(default_field_values, error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
+#![feature(default_field_values, deref_patterns, error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
 #![cfg_attr(windows, feature(windows_by_handle))]
 
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Report;
+use std::io;
 use std::process::{self, ExitCode};
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
-use std::{io, panic};
 
 use axum::Router;
 use axum::body::Body;
@@ -17,19 +17,19 @@ use axum::response::{IntoResponse as _, Json};
 use axum::routing::get;
 use backon::ExponentialBuilder;
 use clap::Parser;
-use futures::future::join_all;
-use futures::{FutureExt as _, StreamExt as _, stream};
+use futures::{StreamExt as _, stream};
 use http::Method;
 use http::uri::Authority;
 use jiff::Timestamp;
 use jiff::fmt::friendly::{SpanParser, SpanPrinter};
+use moka::Entry;
 use moka::future::Cache;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::{CommandError, CommandOperation, Invocation};
 use rasm_http::HttpError;
-use rasm_mcp::{Connection, Forward, IdleTimeout, Liveness, Policy, Proxy, Status};
+use rasm_mcp::Connection;
 use rasm_telemetry::metrics;
 use rasm_telemetry::process::Program;
 use rmcp::model::Implementation;
@@ -37,7 +37,6 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Serialize;
 use tokio::runtime::Builder;
-use tokio::task;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -45,6 +44,7 @@ use tracing::Instrument as _;
 use tracing_subscriber::layer::Identity;
 
 use self::command::{Binary, Command, DIRECTORY, Launch};
+use self::proxy::{IdleTimeout, Liveness, Policy, Proxy, Relay, Status};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ struct Cli {
 struct Instance {
     proxy: Proxy,
     #[debug(skip)]
-    http: StreamableHttpService<Connection<Forward>, LocalSessionManager>,
+    http: StreamableHttpService<Connection<Relay>, LocalSessionManager>,
     launch: Arc<Mutex<Launch>>,
 }
 
@@ -143,25 +143,23 @@ struct Daemon {
 }
 
 impl Daemon {
-    async fn instance(&self, command: &Command) -> (Arc<Instance>, bool) {
+    async fn instance(&self, command: &Command) -> Entry<Command, Arc<Instance>> {
         let created = async {
             let proxy = Proxy::new(Policy { root: command.directory.clone(), ..self.policy.clone() }).await;
             let launch = Arc::<Mutex<Launch>>::default();
             let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
             let server = command.clone();
             let record = Arc::clone(&launch);
-            drop(self.tasks.spawn(proxy.clone().run(move |stop| command::start(server.clone(), Arc::clone(&record), stop)).instrument(span)));
+            drop(self.tasks.spawn(proxy.clone().run(move |stop| server.clone().start(Arc::clone(&record), stop)).instrument(span)));
             let http = proxy.http(self.bound, StreamableHttpServerConfig::default());
             Arc::new(Instance { proxy, http, launch })
         };
         let entry = self.instances.entry_by_ref(command).or_insert_with(created).await;
-        let fresh = entry.is_fresh();
-        let instance = entry.into_value();
         if self.tasks.is_closed() {
-            let proxy = instance.proxy.clone();
+            let proxy = entry.value().proxy.clone();
             drop(self.tasks.spawn(async move { proxy.stop().await }));
         }
-        (instance, fresh)
+        entry
     }
 
     fn check(self: &Arc<Self>) {
@@ -181,7 +179,7 @@ impl Daemon {
     async fn sweep(self: Arc<Self>) {
         let servers = stream::iter(self.instances.iter()).for_each_concurrent(None, async |(command, instance)| {
             let Launch { binary: Some(held), pid: _, search } = instance.launch.get_cloned() else { return };
-            match command::locate(command.program.clone(), search, command.directory.clone()).await {
+            match command.locate(search).await {
                 Ok(found) if found != held => {
                     tracing::info!(program = %command.program.display(), "server program resolves to another file, server replaced");
                     instance.proxy.replace();
@@ -190,9 +188,7 @@ impl Daemon {
                 Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), program = %command.program.display(), "server program unread"),
             }
         });
-        let path = self.build.path.clone();
-        let executable = task::spawn_blocking(move || Binary::read(path)).map(|read| read.unwrap_or_else(|error| panic::resume_unwind(error.into_panic())));
-        let ((), current) = tokio::join!(servers, executable);
+        let ((), current) = tokio::join!(servers, Binary::read(self.build.path.clone()));
         match current {
             Ok(current) if current != self.build => {
                 tracing::info!("executable replaced, exiting for the service manager to start the new build");
@@ -209,8 +205,7 @@ impl rasm_http::Service for Daemon {
 
     fn router(self: Arc<Self>, stopping: CancellationToken) -> Router {
         let snapshot = async |State(Routes { daemon, stopping: _ }): State<Routes>| {
-            let mut instances = Vec::from_iter(daemon.instances.iter());
-            instances.sort_by(|(left, _), (right, _)| left.cmp(right));
+            let instances = BTreeMap::from_iter(daemon.instances.iter());
             let readings = daemon.memory.as_ref().map_or_default(|read| read());
             let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
             let servers = instances.iter().map(|(command, instance)| {
@@ -222,11 +217,12 @@ impl rasm_http::Service for Daemon {
             Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
         };
         let forward = async |State(Routes { daemon, stopping: closing }): State<Routes>, command: Command, request: Request| {
-            let (instance, fresh) = daemon.instance(&command).await;
+            let entry = daemon.instance(&command).await;
+            let instance = entry.value();
             daemon.check();
             let method = request.method().clone();
             let response = instance.http.handle(request).await.map(Body::new);
-            if fresh && response.status().is_client_error() && instance.proxy.status().starts == 0 {
+            if entry.is_fresh() && response.status().is_client_error() && instance.proxy.status().starts == 0 {
                 daemon.instances.invalidate(&command).await;
                 instance.proxy.stop().await;
             }
@@ -248,8 +244,7 @@ impl rasm_http::Service for Daemon {
 
     async fn drain(&self) -> io::Result<()> {
         self.tasks.close();
-        let instances = Vec::from_iter(self.instances.iter());
-        join_all(instances.iter().map(|(_, instance)| instance.proxy.stop())).await;
+        stream::iter(self.instances.iter()).for_each_concurrent(None, async |(_, instance)| instance.proxy.stop().await).await;
         self.tasks.wait().await;
         Ok(())
     }
@@ -267,38 +262,37 @@ async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
     const BACKLOG: u32 = 1024;
     const GRACE: Duration = Duration::from_secs(10);
     let Invocation { args: Cli { listen, idle }, executable, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ } = invocation;
-    let build = Binary::read(executable).map_err(|source| MuxerError::Entry(CommandError::Io { operation: CommandOperation::Executable, source }))?;
+    let build = Binary::read(executable).await.map_err(|source| MuxerError::Entry(CommandError::Io { operation: CommandOperation::Executable, source }))?;
     let home = dirs::home_dir().ok_or(MuxerError::Home)?;
     let signals = rasm_cli::signals().map_err(MuxerError::Entry)?;
     let wrap = |errors: NEVec<HttpError<io::Error>>| errors.into_nonempty_iter().map(MuxerError::Http).collect::<NEVec<_>>();
-    let bound = rasm_http::bind::<io::Error>([listen.clone()], PORT, BACKLOG).await.map_err(wrap)?;
-    let (_, listeners) = bound.into_iter().next().ok_or(MuxerError::Http(HttpError::Resolve { authority: listen, source: None }))?;
+    let listeners = rasm_http::bind::<io::Error>(listen, PORT, BACKLOG).await.map_err(wrap)?;
     let instances = Cache::<Command, Arc<Instance>>::builder().build();
     let pids = {
         let instances = instances.clone();
         move || Vec::from_iter(instances.iter().filter_map(|(_, instance)| instance.launch.lock().pid).chain([process::id()]))
     };
-    let memory = match metrics::process(&*global::meter_provider(), pids) {
-        Ok(read) => Some(Box::new(read) as Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>),
-        Err(error) => {
-            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable");
-            None
-        }
-    };
     let daemon = Arc::new(Daemon {
         bound: listeners.first().0,
         policy: Policy {
-            client: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
+            client: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")).with_description(env!("CARGO_PKG_DESCRIPTION")),
             root: home,
             restart: ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(Duration::from_mins(5)).without_max_times(),
             handshake: Duration::from_secs(30),
-            liveness: Some(Liveness { quiet: Duration::from_mins(2), grace: Duration::from_mins(1) }),
+            liveness: Liveness { quiet: Duration::from_mins(2), grace: Duration::from_mins(1) },
             idle: idle.map_or(IDLE, |idle| IdleTimeout { ratio: 0, floor: idle, ceiling: idle }),
+            silence: Duration::from_secs(30),
         },
         build,
         started: Timestamp::now(),
         instances,
-        memory,
+        memory: match metrics::process(&*global::meter_provider(), pids) {
+            Ok(read) => Some(Box::new(read)),
+            Err(error) => {
+                tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable");
+                None
+            }
+        },
         checked: Mutex::new(Instant::now()),
         superseded: CancellationToken::new(),
         tasks: TaskTracker::new(),
@@ -310,10 +304,11 @@ async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod command;
+mod proxy;
 
 fn main() -> ExitCode {
     rasm_cli::run(
-        Program { scopes: Vec::from_iter([env!("CARGO_CRATE_NAME"), "rasm_http", "rasm_mcp", "rasm_process"].map(|scope| (scope, None))), .. },
+        Program { scopes: Vec::from([env!("CARGO_CRATE_NAME"), rasm_http::TARGET, rasm_mcp::TARGET, rasm_process::TARGET].map(|scope| (scope, None))), .. },
         io::stderr,
         Identity::new(),
         |_: &Cli| Builder::new_multi_thread(),

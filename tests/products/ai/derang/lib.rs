@@ -180,8 +180,6 @@ pub enum Request {
     Read {
         of: Of,
         #[serde(skip_serializing_if = "Option::is_none")]
-        session: Option<u32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         start: Option<u64>,
     },
     Evaluate {
@@ -196,7 +194,7 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Call {
     #[serde(skip_serializing_if = "Option::is_none")]
-    handle: Option<String>,
+    session: Option<String>,
     #[serde(flatten)]
     request: Request,
 }
@@ -221,10 +219,10 @@ impl Call {
     pub fn session(lifecycle: Lifecycle) -> Self { Self::from(Request::Session(lifecycle)) }
 
     #[must_use]
-    pub fn read(session: Option<u32>) -> Self { Self::from(Request::Read { of: Of::Scopes, session, start: None }) }
+    pub fn read() -> Self { Self::from(Request::Read { of: Of::Scopes, start: None }) }
 
     #[must_use]
-    pub fn frames(start: u64) -> Self { Self::from(Request::Read { of: Of::Frames, session: None, start: Some(start) }) }
+    pub fn frames(start: u64) -> Self { Self::from(Request::Read { of: Of::Frames, start: Some(start) }) }
 
     #[must_use]
     pub fn evaluate(expression: &'static str) -> Self { Self::from(Request::Evaluate { expression }) }
@@ -233,11 +231,11 @@ impl Call {
     pub fn resume(action: Action) -> Self { Self::from(Request::Resume { action, wait_seconds: STOPPED }) }
 
     #[must_use]
-    pub fn handed(self, handle: String) -> Self { Self { handle: Some(handle), ..self } }
+    pub fn named(self, session: impl Into<String>) -> Self { Self { session: Some(session.into()), ..self } }
 }
 
 impl From<Request> for Call {
-    fn from(value: Request) -> Self { Self { handle: None, request: value } }
+    fn from(value: Request) -> Self { Self { session: None, request: value } }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -275,6 +273,8 @@ pub enum HarnessError {
     Arguments { tool: &'static str, source: serde_path_to_error::Error<serde_json::Error> },
     #[error("connection {connection} did not open")]
     Connected { connection: &'static str, source: Box<ClientInitializeError> },
+    #[error("connection {connection} opened no session")]
+    Unopened { connection: &'static str },
     #[error("{tool} call of connection {connection} went unanswered")]
     Called { connection: &'static str, tool: &'static str, source: Box<ServiceError> },
     #[error("{} closed its output", program.display())]
@@ -323,7 +323,7 @@ impl Scene {
         let stderr = fs_err::tokio::File::create(self.root.join(format!("{connection}.stderr"))).await?.into_std().await.into_file();
         let (transport, _) = TokioChildProcess::builder(server).stderr(Stdio::from(stderr)).spawn()?;
         let running = ().serve(transport).await.map_err(|source| HarnessError::Connected { connection, source: Box::new(source) })?;
-        Ok(Conversation { connection, running })
+        Ok(Conversation { connection, running, session: None })
     }
 
     pub async fn prepare(&self, fixture: &Fixture) -> Result<Program, HarnessError> {
@@ -406,6 +406,7 @@ impl Scene {
             settings.add_filter(&format!("\\b{number}\\b"), format!("[{label}]"));
         }
         settings.add_filter("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "[uuid]");
+        settings.add_filter(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z", "[time]");
         settings.add_filter("0x[0-9a-fA-F]{6,}", "[address]");
         settings.add_filter(r"\\u001b\[[0-9;]*m", "");
         settings.add_filter("thread [0-9]{5,}", "thread [thread]");
@@ -433,12 +434,22 @@ impl Scene {
 pub struct Conversation {
     connection: &'static str,
     running: RunningService<RoleClient, ()>,
+    session: Option<String>,
 }
 
 impl Conversation {
-    pub async fn call(&self, transcript: &mut Vec<Exchange>, call: Call) -> Result<(), HarnessError> {
+    pub fn session(&self) -> Result<&str, HarnessError> { self.session.as_deref().ok_or(HarnessError::Unopened { connection: self.connection }) }
+
+    pub async fn call(&mut self, transcript: &mut Vec<Exchange>, call: Call) -> Result<(), HarnessError> {
         const UNORDERED: &str = "output: [console] warning: This version of LLDB has no plugin for the language \"rust\". Inspection of frame variables will be limited.";
+        const NAMED: &str = "session: ";
         let tool = <&'static str>::from(&call.request);
+        let (opens, names) = match &call.request {
+            Request::Session(Lifecycle::Launch { .. } | Lifecycle::Attach { .. }) => (true, false),
+            Request::Session(Lifecycle::List) => (false, false),
+            Request::Session(Lifecycle::Restart | Lifecycle::Detach { .. }) | Request::Read { .. } | Request::Evaluate { .. } | Request::Resume { .. } => (false, true),
+        };
+        let call = Call { session: call.session.or_else(|| self.session.clone().filter(|_| names)), ..call };
         let encoded = serde_json::to_value(&call).map_err(|source| HarnessError::Encoded { tool, source })?;
         let arguments: JsonObject = serde_path_to_error::deserialize(encoded).map_err(|source| HarnessError::Arguments { tool, source })?;
         let answered = self.running.peer().call_tool(CallToolRequestParams::new(tool).with_arguments(arguments)).await;
@@ -448,6 +459,9 @@ impl Conversation {
             Err(ServiceError::McpError(refused)) => (true, refused.message.lines().map(str::to_owned).collect()),
             Err(source) => return Err(HarnessError::Called { connection: self.connection, tool, source: Box::new(source) }),
         };
+        if opens && !failed {
+            self.session = answer.iter().find_map(|line| line.strip_prefix(NAMED)).map(str::to_owned);
+        }
         transcript.push(Exchange { connection: self.connection, tool, arguments: call, failed, answer: answer.into_iter().filter(|line| line != UNORDERED).collect() });
         Ok(())
     }

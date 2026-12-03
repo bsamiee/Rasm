@@ -1,24 +1,28 @@
+use core::num::NonZero;
 use core::{fmt, iter};
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use itertools::Itertools as _;
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
-use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
+use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock, JsonObject, Tool, object};
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::error::fail;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, derive_more::Display)]
-#[display("{tool} {given}")]
+#[display("{name} {}", Value::Object(arguments.clone()))]
 pub struct Call {
-    pub tool: Cow<'static, str>,
-    pub given: Value,
+    pub name: Cow<'static, str>,
+    pub arguments: JsonObject,
 }
 
 impl Call {
-    pub fn new(tool: impl Into<Cow<'static, str>>, given: &impl Serialize) -> Result<Self, serde_json::Error> { serde_json::to_value(given).map(|given| Self { tool: tool.into(), given }) }
+    pub fn new(tool: fn() -> Tool, arguments: &impl Serialize) -> Self { Self { name: tool().name, arguments: object(serde_json::json!(arguments)) } }
 }
 
 #[derive(Debug, Default)]
@@ -53,29 +57,33 @@ pub struct Report {
 
 impl Report {
     #[must_use]
-    pub fn text(&self) -> String {
-        const PAGE: usize = 6000;
-        fn deepest(rows: &[Row]) -> usize { rows.iter().map(|row| row.cut.map_or(0, |cut| cut.saturating_add(1)).max(deepest(&row.rows))).max().unwrap_or_default() }
-        let last = deepest(&self.rows);
-        let whole = (0..=last).map(|level| Self::print(&self.rows, 0, level, usize::MAX, 0).join("\n")).find(|text| text.len() < PAGE);
-        whole.unwrap_or_else(|| Self::print(&self.rows, 0, last, PAGE, 0).join("\n"))
-    }
-
-    fn print(rows: &[Row], depth: usize, level: usize, budget: usize, used: usize) -> Vec<String> {
-        let indent = "  ".repeat(depth);
-        let shown = rows.iter().filter(|row| row.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |spent, (at, row)| {
-            let heading = iter::chain(Some(row.head.join(" ")).filter(|head| !head.is_empty()), row.value.clone()).join(": ");
-            let stated = iter::once(heading).chain(row.facts.iter().cloned()).filter(|part| !part.is_empty()).join(", ");
-            let written = iter::once(stated).chain(row.call.as_ref().map(ToString::to_string)).join(" - ");
-            let line = (!written.is_empty()).then(|| format!("{indent}{}", written.replace('\n', &format!("\n{indent}  "))));
-            let cost = spent.saturating_add(line.as_ref().map_or(0, |line| line.len().saturating_add(1)));
-            let lines = (at == 0 || cost <= budget).then(|| iter::chain(line, Self::print(&row.rows, depth.saturating_add(1), level, budget, cost)).collect_vec())?;
-            *spent = spent.saturating_add(lines.iter().map(|text| text.len().saturating_add(1)).sum());
-            Some(lines)
-        });
-        let printed = shown.collect_vec();
-        let more = (printed.len() < rows.len()).then(|| format!("{indent}more: {}", rows.len() - printed.len()));
-        printed.into_iter().flatten().chain(more).collect()
+    pub fn render(&self, budget: NonZero<usize>) -> String {
+        fn gather_levels(rows: &[Row]) -> BTreeSet<usize> { rows.iter().flat_map(|row| iter::chain(row.cut.map(|cut| cut + 1), gather_levels(&row.rows))).collect() }
+        fn print(rows: &[Row], depth: usize, level: usize, budget: Option<NonZero<usize>>, used: usize) -> (Vec<String>, usize) {
+            let indent = "  ".repeat(depth);
+            let shown = rows.iter().filter(|row| row.cut.is_none_or(|cut| cut >= level)).enumerate().scan(used, |tally, (at, row)| {
+                let head = row.head.join(" ");
+                let heading = iter::chain(Some(head.as_str()).filter(|part| !part.is_empty()), row.value.as_deref()).join(": ");
+                let summary = iter::once(heading.as_str()).chain(row.facts.iter().map(String::as_str)).filter(|part| !part.is_empty()).join(", ");
+                let call = row.call.as_ref().map(ToString::to_string);
+                let text = iter::chain(Some(summary.as_str()).filter(|part| !part.is_empty()), call.as_deref()).join(" - ");
+                let line = Some(text.lines().join(&format!("\n{indent}  "))).filter(|joined| !joined.is_empty()).map(|joined| format!("{indent}{joined}"));
+                let cost = *tally + line.as_ref().map_or(0, |own| own.chars().count() + 1);
+                let fits = at == 0 || budget.is_none_or(|limit| cost <= limit.get());
+                let (nested, total) = fits.then(|| print(&row.rows, depth + usize::from(line.is_some()), level, budget, cost))?;
+                *tally = total;
+                Some((iter::chain(line, nested).collect_vec(), total))
+            });
+            let blocks = shown.collect_vec();
+            let tally = blocks.last().map_or(used, |(_, total)| *total);
+            let more = (blocks.len() < rows.len()).then(|| format!("{indent}more: {}", rows.len() - blocks.len()));
+            let total = tally + more.as_ref().map_or(0, |hidden| hidden.chars().count() + 1);
+            (blocks.into_iter().flat_map(|(lines, _)| lines).chain(more).collect(), total)
+        }
+        let levels = gather_levels(&self.rows);
+        let fitting = iter::once(0).chain(levels.iter().copied()).map(|level| print(&self.rows, 0, level, None, 0)).find(|(_, used)| *used <= budget.get());
+        let (lines, _) = fitting.unwrap_or_else(|| print(&self.rows, 0, levels.last().copied().unwrap_or_default(), Some(budget), 0));
+        lines.join("\n")
     }
 }
 
@@ -87,5 +95,13 @@ impl FromIterator<Row> for Report {
 }
 
 impl IntoCallToolResult for Report {
-    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> { Ok(CallToolResult::success(vec![ContentBlock::text(self.text())]).into()) }
+    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
+        BUDGET.try_get().map(|budget| CallToolResponse::from(CallToolResult::success(vec![ContentBlock::text(self.render(budget))]))).map_err(fail)
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+tokio::task_local! {
+    pub(crate) static BUDGET: NonZero<usize>;
 }

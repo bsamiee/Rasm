@@ -1,20 +1,26 @@
+#![feature(default_field_values, error_reporter)]
+
 use core::future::{pending, ready};
 use core::num::NonZero;
 use core::time::Duration;
+use std::error::Report;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 
 use futures::{FutureExt as _, StreamExt as _, stream};
-use rasm_mcp::{CompletionRouter, Elicitation, Handle, Logging, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings, Shared, Subscribe};
+use rasm_mcp::{CompletionRouter, Elicitation, Hub, HubService, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{
-    ArgumentInfo, CallToolResult, CancelledNotificationParam, ClientCapabilities, ClientConfig, CompletionContext, ContentBlock, CreateMessageRequestParams, CreateMessageResult, ElicitRequestParams,
-    ElicitResult, ElicitationAction, Implementation, LoggingLevel, LoggingMessageNotificationParam, ProgressNotificationParam, PromptMessage, ProtocolVersion, Resource, ResourceContents,
-    ResourceTemplate, ResourceUpdatedNotificationParam, Role, SamplingMessage, ServerNotification,
+    ArgumentInfo, CallToolResult, CancelledNotificationParam, ClientCapabilities, ClientConfig, CompletionContext, ContentBlock, ElicitRequestParams, ElicitResult, ElicitationAction, Implementation,
+    ProgressNotificationParam, PromptMessage, ProtocolVersion, Resource, ResourceContents, ResourceTemplate, ResourceUpdatedNotificationParam, Role, ServerNotification,
 };
+#[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
+use rmcp::model::{CreateMessageRequestParams, CreateMessageResult, SamplingMessage};
+#[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
+use rmcp::model::LoggingMessageNotificationParam;
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt as _, NotificationContext, RequestContext, RunningService, ServiceExt as _};
 use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -156,10 +162,10 @@ pub struct Conformed {
 #[derive(Debug, Clone)]
 pub enum Seen {
     Progress(ProgressNotificationParam),
-    Logged(LoggingMessageNotificationParam),
     Updated(String),
     Cancelled(CancelledNotificationParam),
     Elicited(ElicitRequestParams),
+    #[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
     Sampled(CreateMessageRequestParams),
     ToolsChanged,
     PromptsChanged,
@@ -209,9 +215,7 @@ pub struct Everything {
     pub watched: watch::Sender<u64>,
 }
 
-impl Server for Everything {
-    type State = u64;
-}
+impl Server for Everything {}
 
 #[tool_router(vis = "pub")]
 #[prompt_router]
@@ -237,31 +241,21 @@ impl Everything {
         CallToolResult::success(vec![ContentBlock::text("Multiple content types test:"), ContentBlock::image(IMAGE, "image/png"), ContentBlock::resource(resource)])
     }
 
-    #[tool(description = "Tests tool that emits log messages during execution")]
-    async fn test_tool_with_logging(Extension(logging): Extension<Logging>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
-        for message in ["Tool execution started", "Tool processing data", "Tool execution completed"] {
-            logging.send(&context, LoggingMessageNotificationParam::new(LoggingLevel::Info, Value::from(message))).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-            time::sleep(Duration::from_millis(50)).await;
-        }
-        Ok("Logging complete".to_owned())
-    }
-
     #[tool(description = "Tests error response handling")]
     fn test_error_handling() -> CallToolResult { CallToolResult::error(vec![ContentBlock::text("This tool intentionally returns an error for testing")]) }
 
     #[tool(description = "Tests tool that reports progress notifications")]
-    async fn test_tool_with_progress(Extension(progress): Extension<Progress>, context: RequestContext<RoleServer>) -> String {
+    async fn test_tool_with_progress(Extension(progress): Extension<Progress>) -> String {
         const TOTAL: f64 = 100.0;
-        if let Some(token) = context.meta.get_progress_token() {
-            for (done, message) in [(0.0, "Starting"), (50.0, "Halfway"), (TOTAL, "Complete")] {
-                time::sleep(Duration::from_millis(50)).await;
-                progress.report(ProgressNotificationParam::new(token.clone(), done).with_total(TOTAL).with_message(message));
-            }
+        for (done, message) in [(0.0, "Starting"), (50.0, "Halfway"), (TOTAL, "Complete")] {
+            time::sleep(Duration::from_millis(50)).await;
+            progress.report(done, Some(TOTAL), Some(message.to_owned()));
         }
         "Progress complete".to_owned()
     }
 
     #[tool(description = "Tests server-initiated sampling (LLM completion request)")]
+    #[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
     async fn test_sampling(Parameters(Prompted { prompt }): Parameters<Prompted>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
         let sampled = context.peer.create_message(CreateMessageRequestParams::new(vec![SamplingMessage::user_text(prompt)], 100)).await;
         let answered = sampled.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
@@ -287,6 +281,7 @@ impl Everything {
     }
 
     #[tool(description = "Fails unless the client declared the sampling capability")]
+    #[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
     fn test_missing_capability(RequestContext { meta, .. }: RequestContext<RoleServer>) -> Result<String, ErrorData> {
         let declared = meta.client_capabilities().unwrap_or_default();
         declared.sampling.map(|_| "sampling is declared".to_owned()).ok_or_else(|| ErrorData::missing_required_client_capability(ClientCapabilities::builder().enable_sampling().build()))
@@ -299,13 +294,11 @@ impl Everything {
     }
 
     #[tool(description = "Logs one message when the request set a log level")]
+    #[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
     async fn test_logging_tool(context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
         if let Some(level) = context.meta.log_level() {
-            context
-                .peer
-                .notify_logging_message(LoggingMessageNotificationParam::new(level, Value::from("logLevel was requested")))
-                .await
-                .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+            let logged = context.peer.notify_logging_message(LoggingMessageNotificationParam::new(level, Value::from("logLevel was requested"))).await;
+            logged.map_err(|error| ErrorData::internal_error(Report::new(error).to_string(), None))?;
         }
         Ok("logged".to_owned())
     }
@@ -349,12 +342,6 @@ impl Everything {
         let _left = Left(Arc::clone(&self.cancelled));
         let _released = self.kept.acquire().await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
         Ok("kept".to_owned())
-    }
-
-    #[tool(description = "Names the handle its call resolved and counts the calls made under that handle")]
-    fn test_handle(Extension(handle): Extension<Handle>, Extension(calls): Extension<watch::Sender<u64>>) -> String {
-        calls.send_modify(|count| *count = count.saturating_add(1));
-        format!("{handle} {}", *calls.borrow())
     }
 
     #[prompt(name = "test_simple_prompt", description = "A simple prompt without arguments")]
@@ -401,6 +388,7 @@ impl Recorder {
 }
 
 impl ClientHandler for Recorder {
+    #[expect(deprecated, reason = "Sampling and roots under SEP-2577 are deprecated, and revision 2025-11-25 scenarios still call both")]
     fn get_info(&self) -> ClientConfig {
         let mut info = ClientConfig::new(ClientCapabilities::builder().enable_elicitation().enable_sampling().enable_roots().build(), Implementation::new("recorder", "1.0.0"));
         info.protocol_version = self.version.clone();
@@ -412,6 +400,7 @@ impl ClientHandler for Recorder {
         self.noted(Seen::Elicited(request)).map(move |()| Ok(self.content.clone().into_iter().fold(answer, ElicitResult::with_content)))
     }
 
+    #[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
     fn create_message(&self, params: CreateMessageRequestParams, _: RequestContext<RoleClient>) -> impl Future<Output = Result<CreateMessageResult, ErrorData>> + Send + '_ {
         let answer = CreateMessageResult::new(SamplingMessage::assistant_text("This is a test response from the client"), "test-model".to_owned());
         self.noted(Seen::Sampled(params)).map(|()| Ok(answer.with_stop_reason(CreateMessageResult::STOP_REASON_END_TURN)))
@@ -420,8 +409,6 @@ impl ClientHandler for Recorder {
     fn on_cancelled(&self, params: CancelledNotificationParam, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::Cancelled(params)) }
 
     fn on_progress(&self, params: ProgressNotificationParam, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::Progress(params)) }
-
-    fn on_logging_message(&self, params: LoggingMessageNotificationParam, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::Logged(params)) }
 
     fn on_resource_updated(&self, params: ResourceUpdatedNotificationParam, _: NotificationContext<RoleClient>) -> impl Future<Output = ()> + Send + '_ { self.noted(Seen::Updated(params.uri)) }
 
@@ -449,12 +436,7 @@ async fn asked(context: RequestContext<RoleServer>, message: &str, schema: &str)
 }
 
 pub async fn routed(notifier: broadcast::Sender<ServerNotification>) -> Result<(Router<Everything>, Everything), McpError> {
-    let settings = Settings {
-        instructions: Some("Everything server for the MCP suites".to_owned()),
-        page: const { NonZero::new(50).unwrap() },
-        retention: Duration::from_mins(1),
-        versions: ProtocolVersion::KNOWN_VERSIONS,
-    };
+    let settings = Settings { instructions: Some("Everything server for the MCP suites".to_owned()), page: const { NonZero::new(50).unwrap() }, retention: Duration::from_mins(1), .. };
     let listed = |uri: &str, name: &str, mime: &str| Resource::new(uri, name).with_mime_type(mime);
     let binary = || ready(vec![ResourceContents::BlobResourceContents { uri: "test://static-binary".to_owned(), mime_type: Some("image/png".to_owned()), blob: IMAGE.to_owned(), meta: None }]);
     let matching = |values: [&str; 3], argument: &ArgumentInfo| ready(Ok::<_, ErrorData>(Vec::from_iter(values.into_iter().filter(|value| value.starts_with(&argument.value)).map(str::to_owned))));
@@ -472,7 +454,7 @@ pub async fn routed(notifier: broadcast::Sender<ServerNotification>) -> Result<(
             move |_: Everything, argument: ArgumentInfo, _: Option<CompletionContext>| matching(["1", "2", "3"], &argument),
         );
     let completions = CompletionRouter::default()
-        .prompt("test_prompt_with_arguments", move |_: Everything, argument: ArgumentInfo, _: Option<CompletionContext>| matching(["testing", "tested", "other"], &argument));
+        .prompt("test_prompt_with_arguments".to_owned(), move |_: Everything, argument: ArgumentInfo, _: Option<CompletionContext>| matching(["testing", "tested", "other"], &argument));
     let mut built = None;
     let registered = async |routers: Routers<Everything>| {
         routers.tools(Everything::tool_router())?;
@@ -487,15 +469,15 @@ pub async fn routed(notifier: broadcast::Sender<ServerNotification>) -> Result<(
     built.map(|app| (router, app)).ok_or(McpError::Stopping)
 }
 
-pub async fn everything() -> Result<(Arc<Shared<Router<Everything>>>, Everything), McpError> {
+pub async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everything), McpError> {
     let mut built = None;
-    let shared = Shared::new(64, async |notifier| {
+    let hub = Hub::new(async |notifier| {
         let (router, app) = routed(notifier).await?;
         built = Some(app);
         Ok::<_, McpError>(router)
     });
-    let shared = shared.await?;
-    built.map(|app| (shared, app)).ok_or(McpError::Stopping)
+    let hub = hub.await?;
+    built.map(|app| (hub, app)).ok_or(McpError::Stopping)
 }
 
 pub fn accepted<S>(service: S) -> (DuplexStream, AbortOnDropHandle<io::Result<()>>)
@@ -521,11 +503,11 @@ where S: Service<RoleServer> + Send + 'static {
     (Wire::new(reader, writer), serving)
 }
 
-pub async fn served<S>(shared: &Arc<Shared<S>>) -> io::Result<(String, AbortOnDropHandle<io::Result<()>>)>
-where S: ServerHandler + Subscribe + Send + Sync + 'static {
+pub async fn served<S>(hub: &Arc<Hub<S>>) -> io::Result<(String, AbortOnDropHandle<io::Result<()>>)>
+where S: ServerHandler + HubService + Send + Sync + 'static {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
-    let service = shared.http(address, LocalSessionManager::default().into(), StreamableHttpServerConfig::default());
+    let service = hub.http(address, LocalSessionManager::default().into(), StreamableHttpServerConfig::default());
     let serving = axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future();
     Ok((format!("http://{address}/mcp"), AbortOnDropHandle::new(tokio::spawn(serving))))
 }

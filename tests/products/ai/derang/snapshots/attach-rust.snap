@@ -21,8 +21,8 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "session: 1",
-      "state: running - resume {\"action\":\"wait\",\"session\":1}",
+      "session: [uuid]",
+      "state: running - resume {\"action\":\"wait\",\"session\":\"[uuid]\"}",
       "output: [console] Console is in 'commands' mode, prefix expressions with '?'.",
       "output: [console] Loading Rust formatters from [toolchain]",
       "output: [console] Attached to process [pid]"
@@ -32,6 +32,7 @@ expression: transcript
     "connection": "agent",
     "tool": "resume",
     "arguments": {
+      "session": "[uuid]",
       "action": "wait",
       "wait_seconds": 60
     },
@@ -43,7 +44,7 @@ expression: transcript
       "frame 2: std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), core::io::error::Error>, core::result::Result<(), core::io::error::Error>>, [toolchain]",
       "frame 3: std::rt::lang_start::<core::result::Result<(), core::io::error::Error>>::{closure#0}, [toolchain]",
       "frame 4: <&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
-      "frames: 11 more - read {\"session\":1,\"of\":\"frames\",\"start\":5}",
+      "frames: 11 more - read {\"session\":\"[uuid]\",\"of\":\"frames\",\"start\":5}",
       "local names: {\"ada\", \"grace\", \"linus\"}, type &str[3], ref 1021, memory [address]",
       "local paced: true, type bool, memory [address]",
       "local iter: {start:1}, type core::ops::range::RangeFrom<usize>, ref 1022, memory [address]",
@@ -54,6 +55,7 @@ expression: transcript
     "connection": "agent",
     "tool": "read",
     "arguments": {
+      "session": "[uuid]",
       "of": "scopes"
     },
     "failed": false,
@@ -73,6 +75,7 @@ expression: transcript
     "connection": "agent",
     "tool": "evaluate",
     "arguments": {
+      "session": "[uuid]",
       "expression": "value * 10"
     },
     "failed": false,
@@ -84,12 +87,13 @@ expression: transcript
     "connection": "agent",
     "tool": "session",
     "arguments": {
+      "session": "[uuid]",
       "action": "detach",
       "terminate": false
     },
     "failed": false,
     "answer": [
-      "session 1: detached",
+      "session [uuid]: detached",
       "program: running"
     ]
   }

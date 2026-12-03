@@ -1,4 +1,3 @@
-use core::future::ready;
 #[cfg(feature = "http")]
 use core::iter;
 #[cfg(feature = "http")]
@@ -15,59 +14,116 @@ use itertools::Either;
 use itertools::Itertools as _;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CancelTaskParams, CancelledNotificationParam, CompleteRequestParams, CompleteResult, CreateTaskResult, CustomNotification, CustomRequest, CustomResult,
-    DiscoverResult, GetPromptRequestParams, GetPromptResponse, GetSkillRequestParams, GetSkillResult, GetTaskParams, GetTaskResult, InitializeRequestParams, InitializeResult, ListPromptsResult,
-    ListResourceTemplatesResult, ListResourcesResult, ListSkillsResult, ListToolsResult, LoggingLevel, LoggingMessageNotificationParam, PaginatedRequestParams, ProgressNotificationParam,
-    PromptListChangedNotification, ProtocolVersion, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestParams, ReadResourceResponse, ResourceListChangedNotification,
-    ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ResourcesCapability, ServerCapabilities, ServerConfig, ServerNotification, SetLevelRequestMethod, SetLevelRequestParams,
-    SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, Task, Tool, ToolListChangedNotification, UnsubscribeRequestParams, UpdateTaskParams,
+    CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskMethod, CancelTaskParams, CancelledNotificationParam, CompleteRequestMethod, CompleteRequestParams,
+    CompleteResult, ConstString as _, CreateTaskResult, CustomNotification, CustomRequest, CustomResult, DiscoverRequestMethod, DiscoverResult, GetPromptRequestMethod, GetPromptRequestParams,
+    GetPromptResponse, GetPromptResult, GetSkillRequestMethod, GetSkillRequestParams, GetSkillResult, GetTaskMethod, GetTaskParams, GetTaskResult, InitializeRequestParams, InitializeResult,
+    InitializeResultMethod, InputRequiredResult, ListPromptsRequestMethod, ListPromptsResult, ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesRequestMethod,
+    ListResourcesResult, ListSkillsRequestMethod, ListSkillsResult, ListToolsRequestMethod, ListToolsResult, MetaObject, PaginatedRequestParams, PingRequestMethod, ProgressNotificationParam,
+    PromptListChangedNotification, ProtocolVersion, ReadResourceDirectoryRequestMethod, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestMethod,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ResourceListChangedNotification, ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ResourcesCapability,
+    ServerCapabilities, ServerConfig, ServerNotification, SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, Task, Tool, ToolListChangedNotification, UnsubscribeRequestMethod,
+    UnsubscribeRequestParams, UpdateTaskMethod, UpdateTaskParams,
 };
-use rmcp::schemars::JsonSchema;
 use rmcp::service::{NotificationContext, RequestContext, SubscriptionContext};
 #[cfg(feature = "http")]
 use rmcp::transport::streamable_http_server::SessionManager;
 #[cfg(feature = "http")]
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
-use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError};
-use serde::{Deserialize, Serialize};
+use rmcp::{ErrorData, RoleServer, ServerHandler};
 use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::task_tracker::TaskTrackerToken;
 use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use tracing::Instrument as _;
-use uuid::Uuid;
 
-use crate::{McpError, Subscribe};
+use crate::telemetry::{Instrumentation, Session, Target};
+use crate::{HubService, McpError, uses_legacy_lifecycle};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Held = BTreeMap<String, Arc<AbortOnDropHandle<()>>>;
+type SubscriptionTasks = BTreeMap<String, Arc<AbortOnDropHandle<()>>>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+pub(crate) trait Answer {
+    fn meta(&mut self) -> Option<&mut Option<MetaObject>> { None }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, derive_more::Display)]
-#[serde(transparent)]
-#[schemars(crate = "rmcp::schemars", inline, extend("format" = "uuid"))]
-#[schemars(description = "Handle an earlier result of this server named, keeping this agent's state across calls, omitted on the first call")]
-pub struct Handle(#[schemars(with = "String")] pub(crate) Uuid);
+    fn failed(&self) -> bool { false }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+    fn negotiated(&self) -> Option<&ProtocolVersion> { None }
+}
 
-#[derive(Clone, Debug, Default)]
-pub struct Logging(Arc<Mutex<Option<LoggingLevel>>>);
+macro_rules! answers {
+    ($($answer:ty),*) => {$(
+        impl Answer for $answer {
+            fn meta(&mut self) -> Option<&mut Option<MetaObject>> { Some(&mut self.meta) }
+        }
+    )*};
+}
 
-impl Logging {
-    pub async fn send(&self, context: &RequestContext<RoleServer>, message: LoggingMessageNotificationParam) -> Result<(), ServiceError> {
-        let initialized = context.protocol_version().is_none_or(|version| version.has_initialize());
-        let floor = if initialized { self.0.get_cloned() } else { context.meta.log_level() };
-        if floor.map_or(initialized, |floor| message.level as u8 >= floor as u8) { context.peer.notify_logging_message(message).await } else { Ok(()) }
+answers!(
+    DiscoverResult,
+    CompleteResult,
+    GetPromptResult,
+    ListPromptsResult,
+    ListResourcesResult,
+    ListResourceTemplatesResult,
+    ReadResourceResult,
+    ListToolsResult,
+    CallToolResult,
+    InputRequiredResult,
+    CreateTaskResult,
+    GetTaskResult,
+    ListSkillsResult,
+    GetSkillResult
+);
+
+impl Answer for () {}
+
+impl Answer for InitializeResult {
+    fn meta(&mut self) -> Option<&mut Option<MetaObject>> { Some(&mut self.meta) }
+
+    fn negotiated(&self) -> Option<&ProtocolVersion> { Some(&self.protocol_version) }
+}
+
+impl Answer for CustomResult {}
+
+impl Answer for CallToolResponse {
+    fn meta(&mut self) -> Option<&mut Option<MetaObject>> {
+        match self {
+            Self::Complete(result) => result.meta(),
+            Self::InputRequired(result) => result.meta(),
+            Self::Task(result) => result.meta(),
+            _ => None,
+        }
+    }
+
+    fn failed(&self) -> bool { matches!(self, Self::Complete(CallToolResult { is_error: Some(true), .. })) }
+}
+
+impl Answer for GetPromptResponse {
+    fn meta(&mut self) -> Option<&mut Option<MetaObject>> {
+        match self {
+            Self::Complete(result) => result.meta(),
+            Self::InputRequired(result) => result.meta(),
+            _ => None,
+        }
     }
 }
 
+impl Answer for ReadResourceResponse {
+    fn meta(&mut self) -> Option<&mut Option<MetaObject>> {
+        match self {
+            Self::Complete(result) => result.meta(),
+            Self::InputRequired(result) => result.meta(),
+            _ => None,
+        }
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
 #[derive(Debug)]
-pub struct Shared<S> {
+pub struct Hub<S> {
     service: S,
     notifier: broadcast::Sender<ServerNotification>,
     stopping: CancellationToken,
@@ -76,11 +132,11 @@ pub struct Shared<S> {
     subscribers: Mutex<BTreeMap<String, Weak<AbortOnDropHandle<()>>>>,
 }
 
-impl<S> Shared<S>
-where S: Subscribe
+impl<S> Hub<S>
+where S: HubService
 {
-    pub async fn new<X>(capacity: usize, build: impl AsyncFnOnce(broadcast::Sender<ServerNotification>) -> Result<S, X>) -> Result<Arc<Self>, X> {
-        let notifier = broadcast::Sender::new(capacity);
+    pub async fn new<X>(build: impl AsyncFnOnce(broadcast::Sender<ServerNotification>) -> Result<S, X>) -> Result<Arc<Self>, X> {
+        let notifier = broadcast::Sender::new(64);
         let service = build(notifier.clone()).await?;
         Ok(Arc::new(Self { service, notifier, stopping: CancellationToken::new(), requests: TaskTracker::new(), subscriptions: TaskTracker::new(), subscribers: Mutex::default() }))
     }
@@ -88,12 +144,14 @@ where S: Subscribe
     pub const fn service(&self) -> &S { &self.service }
 
     #[must_use]
-    pub fn connection(self: &Arc<Self>) -> Connection<S> { Connection { subscriptions: self.subscriptions(), tasks: Mutex::default(), logging: Logging::default(), handle: Handle(Uuid::new_v4()) } }
+    pub fn connection(self: &Arc<Self>) -> Connection<S> {
+        Connection { hub: Arc::clone(self), subscribed: watch::Sender::default(), accepted: Mutex::default(), relay: OnceLock::new(), tasks: Mutex::default(), session: Session::default() }
+    }
 
     #[cfg(feature = "http")]
     pub fn http<M>(self: &Arc<Self>, bound: SocketAddr, sessions: Arc<M>, config: StreamableHttpServerConfig) -> StreamableHttpService<Connection<S>, M>
     where
-        S: ServerHandler + Send + Sync + 'static,
+        S: ServerHandler,
         M: SessionManager,
     {
         let hosts = Vec::from_iter(iter::chain(config.allowed_hosts.iter().cloned(), [bound.ip().to_string()]).unique());
@@ -102,17 +160,14 @@ where S: Subscribe
             Err(AddrParseError { .. }) => format!("{host}:{}", bound.port()),
         });
         let origins = Vec::from_iter(authorities.cartesian_product(["http", "https"]).map(|(authority, scheme)| format!("{scheme}://{authority}")));
-        let shared = Arc::clone(self);
-        StreamableHttpService::new(move || Ok(shared.connection()), sessions, config.with_allowed_hosts(hosts).with_allowed_origins(origins).enforce_origin_validation())
-    }
-
-    pub(crate) fn subscriptions(self: &Arc<Self>) -> Subscriptions<S> {
-        Subscriptions { shared: Arc::clone(self), subscribed: watch::Sender::default(), accepted: Mutex::default(), broadcast: OnceLock::new() }
+        let hub = Arc::clone(self);
+        StreamableHttpService::new(move || Ok(hub.connection()), sessions, config.with_allowed_hosts(hosts).with_allowed_origins(origins))
     }
 
     pub async fn drain(&self) {
         self.requests.close();
         self.requests.wait().await;
+        self.service.drain().await;
         self.stopping.cancel();
         self.subscriptions.close();
         self.subscriptions.wait().await;
@@ -133,13 +188,13 @@ where S: Subscribe
         })
     }
 
-    fn subscribed<'uri>(&self, uris: impl IntoIterator<Item = &'uri String>) -> Held {
+    fn subscribe_all<'uri>(&self, uris: impl IntoIterator<Item = &'uri String>) -> SubscriptionTasks {
         uris.into_iter()
             .filter_map(|uri| self.subscribe(uri).map(|held| (uri.clone(), held)).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "subscription refused")).ok())
             .collect()
     }
 
-    fn listen(&self, filter: SubscriptionFilter, held: watch::Receiver<Held>) -> impl Stream<Item = ServerNotification> + Send + 'static {
+    fn listen(&self, filter: SubscriptionFilter, held: watch::Receiver<SubscriptionTasks>) -> impl Stream<Item = ServerNotification> + Send + 'static {
         BroadcastStream::new(self.notifier.subscribe()).flat_map(move |received| {
             let selected = match received {
                 Ok(ServerNotification::ResourceUpdatedNotification(updated)) if held.borrow().contains_key(&updated.params.uri) => Either::Left(Some(updated.into())),
@@ -147,7 +202,7 @@ where S: Subscribe
                 Ok(notification @ ServerNotification::PromptListChangedNotification(_)) if filter.prompts_list_changed == Some(true) => Either::Left(Some(notification)),
                 Ok(notification @ ServerNotification::ResourceListChangedNotification(_)) if filter.resources_list_changed == Some(true) => Either::Left(Some(notification)),
                 Ok(_) => Either::Left(None),
-                Err(BroadcastStreamRecvError::Lagged(_)) => Either::Right(resynced(&filter, Vec::from_iter(held.borrow().keys().cloned()))),
+                Err(BroadcastStreamRecvError::Lagged(_)) => Either::Right(resync(&filter, Vec::from_iter(held.borrow().keys().cloned()))),
             };
             stream::iter(selected.map_left(Option::into_iter))
         })
@@ -155,37 +210,117 @@ where S: Subscribe
 }
 
 #[derive(Debug)]
-pub(crate) struct Subscriptions<S> {
-    shared: Arc<Shared<S>>,
-    subscribed: watch::Sender<Held>,
-    accepted: Mutex<Held>,
-    broadcast: OnceLock<AbortOnDropHandle<()>>,
+pub struct Connection<S> {
+    hub: Arc<Hub<S>>,
+    subscribed: watch::Sender<SubscriptionTasks>,
+    accepted: Mutex<SubscriptionTasks>,
+    relay: OnceLock<AbortOnDropHandle<()>>,
+    tasks: Mutex<HashSet<String>>,
+    session: Session,
 }
 
-impl<S> ServerHandler for Subscriptions<S>
-where S: Subscribe
+impl<S> Connection<S>
+where S: ServerHandler + HubService
 {
-    fn get_info(&self) -> ServerConfig { self.shared.service.get_info() }
+    async fn serve<R>(&self, measured: Instrumentation, context: RequestContext<RoleServer>, call: impl AsyncFnOnce(RequestContext<RoleServer>) -> Result<R, ErrorData>) -> Result<R, ErrorData>
+    where R: Answer {
+        let _admitted = self.hub.requests.token();
+        let admitted = async {
+            (!self.hub.requests.is_closed()).ok_or(McpError::Stopping)?;
+            call(context).await
+        };
+        let mut answer = measured.run(admitted).await?;
+        if let Some(meta) = answer.meta()
+            && let Some(identity) = DiscoverResult::new(Vec::new(), ServerCapabilities::default()).with_server_info(ServerHandler::get_info(&self.hub.service).server_info).meta
+        {
+            meta.get_or_insert_default().extend(identity);
+        }
+        Ok(answer)
+    }
+}
 
-    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { self.shared.service.supported_protocol_versions() }
+macro_rules! serve {
+    ($($method:ident($($request:ident: $params:ty)?) -> $answer:ty = $name:expr, $target:expr $(, owner $owner:ident . $task:ident)?;)*) => {$(
+        async fn $method(&self, $($request: $params,)? context: RequestContext<RoleServer>) -> Result<$answer, ErrorData> {
+            let measured = Instrumentation::start($name, $target, &context);
+            self.serve(measured, context, async |context| {
+                $(
+                    let owned = !uses_legacy_lifecycle(&context) || self.tasks.lock().contains(&$owner.$task);
+                    owned.ok_or_else(|| McpError::Task { task: $owner.$task.clone() })?;
+                )?
+                self.hub.service.$method($($request,)? context).await
+            })
+            .await
+        }
+    )*};
+}
 
-    fn subscribe(&self, request: SubscribeRequestParams, _: RequestContext<RoleServer>) -> impl Future<Output = Result<(), ErrorData>> + Send + '_ {
-        ready(match ServerHandler::get_info(self).capabilities.resources {
-            Some(ResourcesCapability { subscribe: Some(true), .. }) =>
-                self.shared.subscribe(&request.uri).map(|held| self.subscribed.send_modify(|uris| drop(uris.insert(request.uri, held)))).map_err(ErrorData::from),
-            Some(_) | None => Err(ErrorData::method_not_found::<SubscribeRequestMethod>()),
-        })
+impl<S> ServerHandler for Connection<S>
+where S: ServerHandler + HubService
+{
+    serve! {
+        ping() -> () = PingRequestMethod::VALUE, None;
+        discover() -> DiscoverResult = DiscoverRequestMethod::VALUE, None;
+        complete(request: CompleteRequestParams) -> CompleteResult = CompleteRequestMethod::VALUE, None;
+        get_prompt(request: GetPromptRequestParams) -> GetPromptResponse = GetPromptRequestMethod::VALUE, Some(Target::Prompt(request.name.clone()));
+        list_prompts(request: Option<PaginatedRequestParams>) -> ListPromptsResult = ListPromptsRequestMethod::VALUE, None;
+        list_resources(request: Option<PaginatedRequestParams>) -> ListResourcesResult = ListResourcesRequestMethod::VALUE, None;
+        list_resource_templates(request: Option<PaginatedRequestParams>) -> ListResourceTemplatesResult = ListResourceTemplatesRequestMethod::VALUE, None;
+        read_resource(request: ReadResourceRequestParams) -> ReadResourceResponse = ReadResourceRequestMethod::VALUE, Some(Target::Resource(request.uri.clone()));
+        list_tools(request: Option<PaginatedRequestParams>) -> ListToolsResult = ListToolsRequestMethod::VALUE, None;
+        on_custom_request(request: CustomRequest) -> CustomResult = &request.method, None;
+        get_task(request: GetTaskParams) -> GetTaskResult = GetTaskMethod::VALUE, None, owner request.task_id;
+        update_task(request: UpdateTaskParams) -> () = UpdateTaskMethod::VALUE, None, owner request.task_id;
+        cancel_task(request: CancelTaskParams) -> () = CancelTaskMethod::VALUE, None, owner request.task_id;
+        list_skills(request: Option<PaginatedRequestParams>) -> ListSkillsResult = ListSkillsRequestMethod::VALUE, None;
+        get_skill(request: GetSkillRequestParams) -> GetSkillResult = GetSkillRequestMethod::VALUE, None;
+        read_resource_directory(request: ReadResourceDirectoryRequestParams) -> ReadResourceDirectoryResult = ReadResourceDirectoryRequestMethod::VALUE, None;
     }
 
-    fn unsubscribe(&self, request: UnsubscribeRequestParams, _: RequestContext<RoleServer>) -> impl Future<Output = Result<(), ErrorData>> + Send + '_ {
-        self.subscribed.send_if_modified(|uris| uris.remove(&request.uri).is_some());
-        ready(Ok(()))
+    fn get_info(&self) -> ServerConfig { ServerHandler::get_info(&self.hub.service) }
+
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { ServerHandler::supported_protocol_versions(&self.hub.service) }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> { self.hub.service.get_tool(name) }
+
+    async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
+        let measured = Instrumentation::start(InitializeResultMethod::VALUE, None, &context);
+        let initialized = self.serve(measured, context, async |admitted| self.hub.service.initialize(request, admitted).await).await;
+        initialized.inspect(|result| self.session.open(result))
+    }
+
+    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+        let measured = Instrumentation::start(CallToolRequestMethod::VALUE, Some(Target::Tool(request.name.to_string())), &context);
+        let response = self.serve(measured, context, async |admitted| self.hub.service.call_tool(request, admitted).await).await?;
+        if let CallToolResponse::Task(CreateTaskResult { task: Task { task_id, .. }, .. }) = &response {
+            self.tasks.lock().insert(task_id.clone());
+        }
+        Ok(response)
+    }
+
+    async fn subscribe(&self, request: SubscribeRequestParams, context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        let measured = Instrumentation::start(SubscribeRequestMethod::VALUE, Some(Target::Resource(request.uri.clone())), &context);
+        self.serve(measured, context, async |_| match ServerHandler::get_info(self).capabilities.resources {
+            Some(ResourcesCapability { subscribe: Some(true), .. }) =>
+                self.hub.subscribe(&request.uri).map(|held| self.subscribed.send_modify(|uris| drop(uris.insert(request.uri, held)))).map_err(ErrorData::from),
+            Some(_) | None => Err(ErrorData::method_not_found::<SubscribeRequestMethod>()),
+        })
+        .await
+    }
+
+    async fn unsubscribe(&self, request: UnsubscribeRequestParams, context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        let measured = Instrumentation::start(UnsubscribeRequestMethod::VALUE, Some(Target::Resource(request.uri.clone())), &context);
+        self.serve(measured, context, async |_| {
+            self.subscribed.send_if_modified(|uris| uris.remove(&request.uri).is_some());
+            Ok(())
+        })
+        .await
     }
 
     fn accepted_subscription_filter(&self, requested: &SubscriptionFilter) -> Option<SubscriptionFilter> {
         let mut filter = requested.supported_by(&ServerHandler::get_info(self).capabilities);
         filter.resource_subscriptions = filter.resource_subscriptions.take().map(|uris| {
-            let held = self.shared.subscribed(&uris);
+            let held = self.hub.subscribe_all(&uris);
             let kept = Vec::from_iter(held.keys().cloned());
             self.accepted.with_mut(|accepted| accepted.extend(held));
             kept
@@ -194,152 +329,43 @@ where S: Subscribe
     }
 
     async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
-        let held = self.shared.subscribed(context.accepted().resource_subscriptions.iter().flatten());
+        let held = self.hub.subscribe_all(context.accepted().resource_subscriptions.iter().flatten());
         self.accepted.with_mut(|accepted| accepted.retain(|uri, _| !held.contains_key(uri)));
-        let notifications = self.shared.listen(context.accepted().clone(), watch::channel(held).1).take_until(self.shared.stopping.cancelled()).take_until(context.cancelled());
+        let notifications = self.hub.listen(context.accepted().clone(), watch::channel(held).1).take_until(self.hub.stopping.cancelled()).take_until(context.cancelled());
         let sent = notifications.map(Ok).try_for_each(|notification| context.sink().send(notification));
         sent.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "subscription closed")).await;
         Ok(())
     }
 
-    fn on_initialized(&self, context: NotificationContext<RoleServer>) -> impl Future<Output = ()> + Send + '_ {
-        self.broadcast.get_or_init(|| {
-            let notifications = self.shared.listen(list_changes(&ServerHandler::get_info(self).capabilities), self.subscribed.subscribe());
-            let sent = async move { notifications.map(Ok).try_for_each(|notification| context.peer.send_notification(notification)).await };
-            AbortOnDropHandle::new(tokio::spawn(sent.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "connection closed"))))
-        });
-        ready(())
-    }
-}
-
-#[derive(Debug)]
-pub struct Connection<S> {
-    subscriptions: Subscriptions<S>,
-    tasks: Mutex<HashSet<String>>,
-    logging: Logging,
-    handle: Handle,
-}
-
-impl<S> Connection<S>
-where S: ServerHandler + Subscribe
-{
-    fn admitted(&self, context: &mut RequestContext<RoleServer>) -> Result<TaskTrackerToken, ErrorData> {
-        let requests = &self.subscriptions.shared.requests;
-        let held = requests.token();
-        context.extensions.insert(self.logging.clone());
-        context.extensions.insert(self.handle);
-        (!requests.is_closed()).then_some(held).ok_or_else(|| McpError::Stopping.into())
-    }
-
-    fn owned(&self, task: &str, context: &RequestContext<RoleServer>) -> Result<(), ErrorData> {
-        let stateless = context.protocol_version().is_some_and(|version| !version.has_initialize());
-        (stateless || self.tasks.lock().contains(task)).ok_or_else(|| McpError::Task { task: task.to_owned() }.into())
-    }
-}
-
-macro_rules! served {
-    ($($method:ident($request:ty $(, $task:ident)?) -> $result:ty;)*) => {$(
-        async fn $method(&self, request: $request, mut context: RequestContext<RoleServer>) -> Result<$result, ErrorData> {
-            let _held = self.admitted(&mut context)?;
-            $(self.owned(&request.$task, &context)?;)?
-            self.subscriptions.shared.service.$method(request, context).await
-        }
-    )*};
-}
-
-impl<S> ServerHandler for Connection<S>
-where S: ServerHandler + Subscribe
-{
-    served! {
-        initialize(InitializeRequestParams) -> InitializeResult;
-        complete(CompleteRequestParams) -> CompleteResult;
-        get_prompt(GetPromptRequestParams) -> GetPromptResponse;
-        list_prompts(Option<PaginatedRequestParams>) -> ListPromptsResult;
-        list_resources(Option<PaginatedRequestParams>) -> ListResourcesResult;
-        list_resource_templates(Option<PaginatedRequestParams>) -> ListResourceTemplatesResult;
-        read_resource(ReadResourceRequestParams) -> ReadResourceResponse;
-        list_tools(Option<PaginatedRequestParams>) -> ListToolsResult;
-        on_custom_request(CustomRequest) -> CustomResult;
-        get_task(GetTaskParams, task_id) -> GetTaskResult;
-        update_task(UpdateTaskParams, task_id) -> ();
-        cancel_task(CancelTaskParams, task_id) -> ();
-        list_skills(Option<PaginatedRequestParams>) -> ListSkillsResult;
-        get_skill(GetSkillRequestParams) -> GetSkillResult;
-        read_resource_directory(ReadResourceDirectoryRequestParams) -> ReadResourceDirectoryResult;
-    }
-
-    fn get_info(&self) -> ServerConfig { ServerHandler::get_info(&self.subscriptions.shared.service) }
-
-    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { ServerHandler::supported_protocol_versions(&self.subscriptions.shared.service) }
-
-    fn negotiate_initialize(&self, request: &InitializeRequestParams) -> Result<InitializeResult, ErrorData> { self.subscriptions.shared.service.negotiate_initialize(request) }
-
-    fn get_tool(&self, name: &str) -> Option<Tool> { self.subscriptions.shared.service.get_tool(name) }
-
-    async fn ping(&self, mut context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
-        let _held = self.admitted(&mut context)?;
-        self.subscriptions.shared.service.ping(context).await
-    }
-
-    async fn discover(&self, mut context: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
-        let _held = self.admitted(&mut context)?;
-        self.subscriptions.shared.service.discover(context).await
-    }
-
-    async fn call_tool(&self, request: CallToolRequestParams, mut context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        let _held = self.admitted(&mut context)?;
-        let response = self.subscriptions.shared.service.call_tool(request, context).await?;
-        if let CallToolResponse::Task(CreateTaskResult { task: Task { task_id, .. }, .. }) = &response {
-            self.tasks.lock().insert(task_id.clone());
-        }
-        Ok(response)
-    }
-
-    fn set_level(&self, request: SetLevelRequestParams, _: RequestContext<RoleServer>) -> impl Future<Output = Result<(), ErrorData>> + Send + '_ {
-        ready(ServerHandler::get_info(self).capabilities.logging.map(|_| self.logging.0.set(Some(request.level))).ok_or_else(ErrorData::method_not_found::<SetLevelRequestMethod>))
-    }
-
-    async fn subscribe(&self, request: SubscribeRequestParams, mut context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
-        let _held = self.admitted(&mut context)?;
-        self.subscriptions.subscribe(request, context).await
-    }
-
-    async fn unsubscribe(&self, request: UnsubscribeRequestParams, mut context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
-        let _held = self.admitted(&mut context)?;
-        self.subscriptions.unsubscribe(request, context).await
-    }
-
-    fn accepted_subscription_filter(&self, requested: &SubscriptionFilter) -> Option<SubscriptionFilter> { self.subscriptions.accepted_subscription_filter(requested) }
-
-    fn listen(&self, context: SubscriptionContext) -> impl Future<Output = Result<(), ErrorData>> + Send + '_ { self.subscriptions.listen(context) }
-
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
-        self.subscriptions.on_initialized(context.clone()).await;
-        self.subscriptions.shared.service.on_initialized(context).await;
+        self.relay.get_or_init(|| {
+            let filter = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build().supported_by(&ServerHandler::get_info(self).capabilities);
+            let notifications = self.hub.listen(filter, self.subscribed.subscribe()).take_until(self.hub.stopping.clone().cancelled_owned());
+            let peer = context.peer.clone();
+            let sent = async move { notifications.map(Ok).try_for_each(|notification| peer.send_notification(notification)).await };
+            AbortOnDropHandle::new(self.hub.subscriptions.spawn(sent.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "connection closed"))))
+        });
+        self.hub.service.on_initialized(context).await;
     }
 
     fn on_cancelled(&self, notification: CancelledNotificationParam, context: NotificationContext<RoleServer>) -> impl Future<Output = ()> + Send + '_ {
-        self.subscriptions.shared.service.on_cancelled(notification, context)
+        self.hub.service.on_cancelled(notification, context)
     }
 
     fn on_progress(&self, notification: ProgressNotificationParam, context: NotificationContext<RoleServer>) -> impl Future<Output = ()> + Send + '_ {
-        self.subscriptions.shared.service.on_progress(notification, context)
+        self.hub.service.on_progress(notification, context)
     }
 
-    fn on_roots_list_changed(&self, context: NotificationContext<RoleServer>) -> impl Future<Output = ()> + Send + '_ { self.subscriptions.shared.service.on_roots_list_changed(context) }
+    fn on_roots_list_changed(&self, context: NotificationContext<RoleServer>) -> impl Future<Output = ()> + Send + '_ { self.hub.service.on_roots_list_changed(context) }
 
     fn on_custom_notification(&self, notification: CustomNotification, context: NotificationContext<RoleServer>) -> impl Future<Output = ()> + Send + '_ {
-        self.subscriptions.shared.service.on_custom_notification(notification, context)
+        self.hub.service.on_custom_notification(notification, context)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn list_changes(capabilities: &ServerCapabilities) -> SubscriptionFilter {
-    SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build().supported_by(capabilities)
-}
-
-pub(crate) fn resynced<U>(filter: &SubscriptionFilter, uris: U) -> impl Iterator<Item = ServerNotification> + use<U>
+pub fn resync<U>(filter: &SubscriptionFilter, uris: U) -> impl Iterator<Item = ServerNotification> + use<U>
 where U: IntoIterator<Item = String> {
     [
         (filter.tools_list_changed, ToolListChangedNotification::default().into()),

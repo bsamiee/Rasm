@@ -31,14 +31,14 @@ fn main() -> ExitCode {
         |_: &Arguments| Builder::new_current_thread(),
         async |Invocation { args: Arguments, executable: _, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ }| {
             let mut signals = rasm_cli::signals()?;
-            let shared = match everything().await {
-                Ok((shared, _)) => shared,
+            let hub = match everything().await {
+                Ok((hub, _)) => hub,
                 Err(error) => {
                     tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "everything server refused its routers");
                     return Ok::<_, NEVec<CommandError>>(ExitCode::from(4));
                 }
             };
-            let running = match shared.connection().serve(rmcp::transport::stdio()).await {
+            let running = match Box::pin(hub.connection().serve(rmcp::transport::stdio())).await {
                 Ok(running) => running,
                 Err(error) => {
                     tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "everything server handshake failed");

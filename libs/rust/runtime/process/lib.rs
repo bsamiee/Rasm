@@ -101,6 +101,10 @@ pub type Input = Pin<Box<dyn AsyncWrite + Send>>;
 
 pub type Output = Pin<Box<dyn AsyncRead + Send>>;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+pub const TARGET: &str = env!("CARGO_CRATE_NAME");
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(derive_more::Debug)]

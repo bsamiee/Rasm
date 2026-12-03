@@ -12,7 +12,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::connect_info::Connected;
 use axum::serve::{IncomingStream, Listener};
-use futures::future::{join_all, join3, maybe_done};
+use futures::future::{join3, maybe_done};
 use futures::{FutureExt as _, Stream, StreamExt as _};
 use http::uri::Authority;
 use itertools::Itertools as _;
@@ -62,6 +62,10 @@ pub enum HttpOperation {
     Address,
 }
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+pub const TARGET: &str = env!("CARGO_CRATE_NAME");
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
@@ -101,22 +105,19 @@ where X: Into<Self>
     }
 }
 
+impl<X> From<HttpError<X>> for NEVec<HttpError<X>> {
+    fn from(value: HttpError<X>) -> Self { Self::new(value) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub async fn bind<X>(listen: impl IntoIterator<Item = Authority>, port: u16, backlog: u32) -> Result<Vec<(Authority, NEVec<(SocketAddr, TcpListener)>)>, NEVec<HttpError<X>>> {
-    let resolved = join_all(listen.into_iter().map(async |authority| {
-        let found = net::lookup_host(format!("{}:{}", authority.host(), authority.port_u16().unwrap_or(port)))
-            .await
-            .map_err(Some)
-            .and_then(|found| found.try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).ok_or(None))
-            .map_err(|source| HttpError::Resolve { authority: authority.clone(), source })?;
-        Ok((authority, found))
-    }))
-    .await
-    .into_iter()
-    .collect::<Validated<Vec<_>, _>>()
-    .ok()?;
-    let ipv4_ports = resolved.iter().flat_map(|(_, found)| found).filter(|address| address.is_ipv4()).map(SocketAddr::port).collect::<HashSet<_>>();
+pub async fn bind<X>(authority: Authority, port: u16, backlog: u32) -> Result<NEVec<(SocketAddr, TcpListener)>, NEVec<HttpError<X>>> {
+    let found = net::lookup_host(format!("{}:{}", authority.host(), authority.port_u16().unwrap_or(port)))
+        .await
+        .map_err(Some)
+        .and_then(|found| found.try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).ok_or(None))
+        .map_err(|source| HttpError::Resolve { authority, source })?;
+    let ipv4_ports = found.iter().filter(|address| address.is_ipv4()).map(SocketAddr::port).collect::<HashSet<_>>();
     let bind = |requested: SocketAddr, assigned: u16| {
         let address = SocketAddr::new(requested.ip(), assigned);
         let failed = |operation: HttpOperation| move |source: io::Error| HttpError::<X>::Io { operation, address, source };
@@ -139,16 +140,9 @@ pub async fn bind<X>(listen: impl IntoIterator<Item = Authority>, port: u16, bac
         tracing::info!({ SERVER_ADDRESS } = %bound.ip(), { SERVER_PORT } = bound.port(), "listening");
         Ok((bound, listener))
     };
-    resolved
-        .into_iter()
-        .map(|(authority, found)| {
-            let (&first, rest) = found.split_first();
-            bind(first, first.port()).map_or_else(Validated::fail, |head @ (shared, _)| {
-                rest.iter().map(|&requested| bind(requested, shared.port())).collect::<Validated<Vec<_>, _>>().map(|tail| (authority, NEVec::from((head, tail))))
-            })
-        })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
+    let (&first, rest) = found.split_first();
+    let head @ (shared, _) = bind(first, first.port())?;
+    rest.iter().map(|&requested| bind(requested, shared.port())).collect::<Validated<Vec<_>, _>>().map(|tail| NEVec::from((head, tail))).ok()
 }
 
 pub async fn accept<L>(listeners: impl IntoIterator<Item = L>, router: Router, stopping: CancellationToken) -> Vec<io::Result<()>>

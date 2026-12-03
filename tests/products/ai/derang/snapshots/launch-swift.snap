@@ -22,7 +22,7 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "session: 1",
+      "session: [uuid]",
       "state: stopped, breakpoint, breakpoint 1.1, thread [thread]",
       "frame 0: run(), [repo]/tests/products/ai/derang/fixtures/swift/main.swift:28",
       "frame 1: main, [repo]/tests/products/ai/derang/fixtures/swift/main.swift:34",
@@ -39,6 +39,7 @@ expression: transcript
     "connection": "agent",
     "tool": "read",
     "arguments": {
+      "session": "[uuid]",
       "of": "scopes"
     },
     "failed": false,
@@ -57,6 +58,7 @@ expression: transcript
     "connection": "agent",
     "tool": "evaluate",
     "arguments": {
+      "session": "[uuid]",
       "expression": "value * 10"
     },
     "failed": false,
@@ -68,6 +70,7 @@ expression: transcript
     "connection": "agent",
     "tool": "resume",
     "arguments": {
+      "session": "[uuid]",
       "action": "continue",
       "wait_seconds": 60
     },
@@ -86,12 +89,13 @@ expression: transcript
     "connection": "agent",
     "tool": "session",
     "arguments": {
+      "session": "[uuid]",
       "action": "detach",
       "terminate": true
     },
     "failed": false,
     "answer": [
-      "session 1: detached",
+      "session [uuid]: detached",
       "program: ended"
     ]
   }

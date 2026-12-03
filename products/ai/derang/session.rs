@@ -28,7 +28,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use process_wrap::tokio::KillOnDrop;
-use rasm_mcp::Row;
+use rasm_mcp::{Call, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, BufReader};
@@ -42,7 +42,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::adapter::{Adapter, Feature, GRACE, LOOPBACK, Language, Liveness, Reach, Target};
 use crate::dap::{Connection, Received};
-use crate::tools::{Action, Attached, BreakpointOptions, Context, Derang, Edit, Evaluate, Form, FunctionSpec, Of, Opened, Read, Resume, Spec, Start, followed};
+use crate::tools::{Action, Attached, BreakpointOptions, Context, Derang, Edit, Evaluate, Form, FunctionSpec, Of, Opened, Read, Resume, SessionId, Spec, Start};
 use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -433,12 +433,12 @@ impl Phase {
         }
     }
 
-    pub(crate) fn row(&self, key: u32) -> Row {
+    pub(crate) fn row(&self, session: SessionId) -> Row {
         let state = Row::new(["state"]);
-        let waited = || followed(Derang::resume_tool_attr, &Resume { action: Action::Wait, session: Some(key), .. });
+        let waited = || Call::new(Derang::resume_tool_attr, &Resume { action: Action::Wait, session, .. });
         match self {
-            Self::Starting => Row { call: waited(), ..state.value("starting") },
-            Self::Running => Row { call: waited(), ..state.value("running") },
+            Self::Starting => state.value("starting").call(waited()),
+            Self::Running => state.value("running").call(waited()),
             Self::Stopped(Stop { event, program, sequence: _ }) => {
                 let reason = (event.reason != StoppedEventReason::Unknown).then(|| spelled(&event.reason)).flatten();
                 let facts = iter::chain(reason, event.description.clone()).chain(event.text.clone()).chain(event.thread_id.map(|thread| format!("thread {thread}")));
@@ -495,6 +495,7 @@ impl Program {
 
 #[derive(Debug)]
 pub(crate) struct Core {
+    pub(crate) id: SessionId,
     pub(crate) started: Start<Opened>,
     adapter: Adapter,
     state: watch::Sender<Debuggee>,
@@ -983,10 +984,10 @@ impl Core {
         self.state.borrow().phase.clone()
     }
 
-    pub(crate) async fn snapshot(&self, key: u32) -> Vec<Row> {
+    pub(crate) async fn snapshot(&self) -> Vec<Row> {
         let held = self.debuggee();
         let (stop, previous) = match held.phase.stopped() {
-            Some(stop) => self.stopped(key, stop, &held).await,
+            Some(stop) => self.stopped(stop, &held).await,
             None => (Vec::new(), held.seen.previous.clone()),
         };
         let exited = held.registry.placed.iter().filter(|placed| matches!(held.phase, Phase::Exited { code: _ }) && placed.line().is_some() && placed.log.is_none() && placed.stops == 0);
@@ -997,33 +998,33 @@ impl Core {
             })
         });
         let children = held.programs.iter().enumerate().skip(1).map(|(index, program)| Row::new(["child".to_owned(), index.to_string()]).value(&program.name));
-        let (output, next) = self.output(key, held.seen.output, Row::new(["output"]));
+        let (output, next) = self.output(held.seen.output, Row::new(["output"]));
         self.state.send_modify(|state| state.seen = Seen { stop: held.stops, output: next, ended: held.phase.ended(), previous });
-        iter::once(held.phase.row(key)).chain(stop).chain(unhit).chain(children).chain(output).collect()
+        iter::once(held.phase.row(self.id)).chain(stop).chain(unhit).chain(children).chain(output).collect()
     }
 
-    pub(crate) fn notices(&self, key: u32) -> Vec<Row> {
-        let (held, labels) = (self.debuggee(), vec!["session".to_owned(), key.to_string()]);
+    pub(crate) fn notices(&self) -> Vec<Row> {
+        let (held, labels) = (self.debuggee(), vec!["session".to_owned(), self.id.to_string()]);
         let fresh = held.phase.stopped().map_or_else(|| held.phase.ended() && !held.seen.ended, |stop| stop.sequence > held.seen.stop);
-        let read = || followed(Derang::read_tool_attr, &Read { session: Some(key), of: Of::Frames { .. }, .. });
-        let phase = fresh.then(|| Row { head: labels.clone(), call: held.phase.stopped().and_then(|_| read()), ..held.phase.row(key) });
-        let (output, next) = self.output(key, held.seen.output, Row { head: labels, ..Row::default() });
+        let read = || Call::new(Derang::read_tool_attr, &Read { session: self.id, of: Of::Frames { .. }, .. });
+        let phase = fresh.then(|| Row { head: labels.clone(), call: held.phase.stopped().map(|_| read()), ..held.phase.row(self.id) });
+        let (output, next) = self.output(held.seen.output, Row { head: labels, ..Row::default() });
         self.state.send_modify(|state| state.seen = Seen { stop: held.stops, output: next, ended: held.phase.ended(), ..held.seen.clone() });
         phase.into_iter().chain(output).collect()
     }
 
-    fn output(&self, key: u32, since: u64, hidden: Row) -> (Vec<Row>, u64) {
+    fn output(&self, since: u64, hidden: Row) -> (Vec<Row>, u64) {
         const SHOWN_LINES: usize = 40;
         let Printed { lines, next, dropped: _ } = self.printed(since, false);
         let runs = lines.into_iter().dedup_with_count().collect_vec();
         let skipped = runs.len().saturating_sub(SHOWN_LINES);
-        let read = || followed(Derang::read_tool_attr, &Read { session: Some(key), of: Of::Output { since }, .. });
-        let earlier = (skipped > 0).then(|| Row { call: read(), ..hidden.value(format!("{skipped} earlier output lines")) });
+        let read = || Call::new(Derang::read_tool_attr, &Read { session: self.id, of: Of::Output { since }, .. });
+        let earlier = (skipped > 0).then(|| Row { call: Some(read()), ..hidden.value(format!("{skipped} earlier output lines")) });
         let shown = runs.into_iter().skip(skipped).map(|(times, line)| Row::new(["output"]).value(line).facts((times > 1).then(|| format!("{times} times"))).cut(0));
         (earlier.into_iter().chain(shown).collect(), next)
     }
 
-    async fn stopped(&self, key: u32, stop: &Stop, held: &Debuggee) -> (Vec<Row>, Option<Visited>) {
+    async fn stopped(&self, stop: &Stop, held: &Debuggee) -> (Vec<Row>, Option<Visited>) {
         const SHOWN_LOCALS: usize = 60;
         let seen = &held.seen;
         let Some(program) = held.programs.get(stop.program) else { return (Vec::new(), seen.previous.clone()) };
@@ -1056,13 +1057,13 @@ impl Core {
             changed.into_iter().chain(none).collect_vec()
         });
         let values = changed.unwrap_or_else(|| locals.iter().take(SHOWN_LOCALS).map(|value| variable("local", value).cut(2)).collect());
-        let scopes = || followed(Derang::read_tool_attr, &Read { session: Some(key), of: Of::Scopes { .. }, .. });
-        let more = locals.len().checked_sub(SHOWN_LOCALS).filter(|more| *more > 0).map(|more| Row { call: scopes(), ..Row::new(["locals"]).value(format!("{more} more")) });
-        let rows = exception.iter().flat_map(thrown_rows).chain(self.framed(key, &frames, total, 0, SHOWN_FRAMES)).chain(loaded).chain(values).chain(more).collect();
+        let scopes = || Call::new(Derang::read_tool_attr, &Read { session: self.id, of: Of::Scopes { .. }, .. });
+        let more = locals.len().checked_sub(SHOWN_LOCALS).filter(|more| *more > 0).map(|more| Row { call: Some(scopes()), ..Row::new(["locals"]).value(format!("{more} more")) });
+        let rows = exception.iter().flat_map(thrown_rows).chain(self.framed(&frames, total, 0, SHOWN_FRAMES)).chain(loaded).chain(values).chain(more).collect();
         (rows, visited)
     }
 
-    fn framed(&self, key: u32, frames: &[StackFrame], total: Option<u64>, start: u64, shown: usize) -> Vec<Row> {
+    fn framed(&self, frames: &[StackFrame], total: Option<u64>, start: u64, shown: usize) -> Vec<Row> {
         let row = |position: usize, index: u64, frame: &StackFrame| {
             let at = frame.source.as_ref().and_then(|source| source.path.as_deref()).map(|path| format!("{}:{}", self.adapter.inward(path), frame.line));
             Row { cut: (position >= SHOWN_FRAMES).then_some(1), ..Row::new(["frame".to_owned(), index.to_string()]).value(&frame.name).facts(at) }
@@ -1075,7 +1076,7 @@ impl Core {
         let end = start.saturating_add(frames.len().min(shown).saturating_cast());
         let more = total.unwrap_or_else(|| start.saturating_add(frames.len().saturating_cast())).checked_sub(end).filter(|more| *more > 0);
         let later = |count: u64| Row {
-            call: followed(Derang::read_tool_attr, &Read { session: Some(key), of: Of::Frames { start: Some(end), .. }, .. }),
+            call: Some(Call::new(Derang::read_tool_attr, &Read { session: self.id, of: Of::Frames { start: Some(end), .. }, .. })),
             ..Row::new(["frames"]).value(format!("{count} more"))
         };
         rows.chain(more.map(later)).collect()
@@ -1083,7 +1084,7 @@ impl Core {
 
     // --- [INSPECTION]
 
-    pub(crate) async fn read(&self, key: u32, Read { session: _, target, of }: Read) -> Result<Vec<Row>, DerangError> {
+    pub(crate) async fn read(&self, Read { session: _, target, of }: Read) -> Result<Vec<Row>, DerangError> {
         let current = self.current(target);
         match of {
             Of::Output { since } => {
@@ -1094,7 +1095,7 @@ impl Core {
             Of::Frames { thread, start } => {
                 let ((program, _, stopped), start) = (current?, start.unwrap_or_default());
                 let (frames, total) = program.frames(thread.or(stopped), start).await?;
-                Ok(self.framed(key, &frames, total, start, frames.len()))
+                Ok(self.framed(&frames, total, start, frames.len()))
             }
             Of::Scopes { thread, frame, scope } => {
                 let (program, index, stopped) = current?;
@@ -1280,7 +1281,7 @@ impl Core {
 }
 
 impl Session {
-    pub(crate) async fn open(started: Start<Opened>, caller: &Utf8Path, registry: Registry, tracker: &TaskTracker) -> Result<Self, DerangError> {
+    pub(crate) async fn open(id: SessionId, started: Start<Opened>, caller: &Utf8Path, registry: Registry, tracker: &TaskTracker) -> Result<Self, DerangError> {
         let ((adapter, configuration), request) = match &started.target {
             Opened::Launch(launch) => (Adapter::launched(&started, launch, caller, &registry.places()).await?, StartDebuggingRequestArgumentsRequest::Launch),
             Opened::Attach(attached) => (Adapter::attached(&started, attached, caller).await?, StartDebuggingRequestArgumentsRequest::Attach),
@@ -1290,6 +1291,7 @@ impl Session {
             Opened::Launch(_) | Opened::Attach(Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_)) => None,
         };
         let core = Arc::new(Core {
+            id,
             started,
             adapter,
             state: watch::Sender::new(Debuggee { registry, pid, .. }),

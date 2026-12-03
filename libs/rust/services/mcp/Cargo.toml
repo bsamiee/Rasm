@@ -5,7 +5,7 @@ name              = "rasm-mcp"
 version           = "0.1.0"
 edition.workspace = true
 publish           = false
-description       = "MCP service parts over rmcp: one service shared by many connections, one stdio server process shared by many client connections through an rmcp client, request tracing, agent reports with next calls, and a routed server framework with elicitation"
+description       = "MCP service parts over rmcp: one service shared by many connections, request tracing, agent reports with next calls, and a routed server framework with elicitation"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -18,27 +18,22 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-proxy     = ["http", "dep:backon", "dep:nonempty-collections", "dep:strum", "dep:url", "rmcp/client"]
-telemetry = ["dep:opentelemetry", "dep:rasm-telemetry"]
-http      = ["rmcp/transport-streamable-http-server"]
-app       = ["dep:arc-swap", "dep:moka", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:url", "dep:strsim", "rmcp/elicitation"]
+http = ["rmcp/transport-streamable-http-server"]
+app  = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:url", "dep:strsim", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-backon                             = { workspace = true, optional = true }
 futures                            = { workspace = true }
 tokio                              = { workspace = true }
 tokio-stream                       = { workspace = true }
 tokio-util                         = { workspace = true }
 arc-swap                           = { workspace = true, optional = true }
-moka                               = { workspace = true, optional = true }
 nonempty-collections               = { workspace = true, optional = true }
 thiserror                          = { workspace = true }
 validated                          = { workspace = true, optional = true }
 derive-where                       = { workspace = true, optional = true }
 derive_more                        = { workspace = true }
-strum                              = { workspace = true, optional = true }
 itertools                          = { workspace = true }
 strsim                             = { workspace = true, optional = true }
 bytes                              = { workspace = true, optional = true }
@@ -54,10 +49,10 @@ matchit                            = { workspace = true, optional = true }
 percent-encoding                   = { workspace = true, optional = true }
 url                                = { workspace = true, optional = true }
 rmcp                               = { workspace = true, features = ["server"] }
-opentelemetry                      = { workspace = true, optional = true }
+opentelemetry                      = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
-rasm-telemetry                     = { workspace = true, optional = true }
+rasm-telemetry                     = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

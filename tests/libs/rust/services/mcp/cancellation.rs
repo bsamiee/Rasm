@@ -38,7 +38,7 @@ async fn abandoned_tool_call_is_cancelled() {
 // --- [EXECUTIONS]
 
 #[tokio::test(start_paused = true)]
-async fn cancelled_destructive_call_appears_in_its_handle_results_until_its_outcome_is_delivered() {
+async fn cancelled_destructive_call_runs_until_it_returns() {
     let (shared, app) = assert_ok!(everything().await);
     let (recorder, _events) = Recorder::new(ProtocolVersion::V_2025_11_25);
     let (running, _serving) = assert_ok!(paired(shared.connection(), recorder, ClientLifecycleMode::Initialize).await);
@@ -46,13 +46,6 @@ async fn cancelled_destructive_call_appears_in_its_handle_results_until_its_outc
     assert_err!(abandoned, "the kept call outlives the wait");
     assert_ok!(assert_ok!(time::timeout(Duration::from_secs(5), app.entered.acquire()).await)).forget();
     assert_ok!(assert_ok!(time::timeout(Duration::from_secs(5), app.cancelled.acquire()).await, "the kept call is told of its cancellation")).forget();
-    let leading = async || {
-        let result = assert_ok!(running.peer().call_tool(CallToolRequestParams::new("test_handle")).await);
-        (result.content.len() > 1).then(|| result.content.first().and_then(|block| block.as_text()).map(|text| text.text.clone())).flatten()
-    };
-    assert_eq!(leading().await.as_deref(), Some("running call test_kept"), "a cancelled destructive call still running leads the next result of its handle");
     app.kept.add_permits(1);
-    assert_ok!(assert_ok!(time::timeout(Duration::from_secs(5), app.cancelled.acquire()).await, "the kept call returns once released")).forget();
-    assert_eq!(leading().await.as_deref(), Some("finished call test_kept\n  kept"), "a finished execution leads the next result of its handle with its text");
-    assert_eq!(leading().await, None, "a delivered outcome leaves the handle's record");
+    assert_ok!(assert_ok!(time::timeout(Duration::from_secs(5), app.cancelled.acquire()).await, "the kept call runs until it returns once released")).forget();
 }

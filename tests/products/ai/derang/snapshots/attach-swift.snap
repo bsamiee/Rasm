@@ -21,8 +21,8 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "session: 1",
-      "state: running - resume {\"action\":\"wait\",\"session\":1}",
+      "session: [uuid]",
+      "state: running - resume {\"action\":\"wait\",\"session\":\"[uuid]\"}",
       "output: [console] Setting source map:",
       "output: [console] (lldb) settings set target.source-map \".\" \"[repo]\" "
     ]
@@ -31,6 +31,7 @@ expression: transcript
     "connection": "agent",
     "tool": "resume",
     "arguments": {
+      "session": "[uuid]",
       "action": "wait",
       "wait_seconds": 60
     },
@@ -50,6 +51,7 @@ expression: transcript
     "connection": "agent",
     "tool": "read",
     "arguments": {
+      "session": "[uuid]",
       "of": "scopes"
     },
     "failed": false,
@@ -68,6 +70,7 @@ expression: transcript
     "connection": "agent",
     "tool": "evaluate",
     "arguments": {
+      "session": "[uuid]",
       "expression": "value * 10"
     },
     "failed": false,
@@ -79,12 +82,13 @@ expression: transcript
     "connection": "agent",
     "tool": "session",
     "arguments": {
+      "session": "[uuid]",
       "action": "detach",
       "terminate": false
     },
     "failed": false,
     "answer": [
-      "session 1: detached",
+      "session [uuid]: detached",
       "program: running"
     ]
   }

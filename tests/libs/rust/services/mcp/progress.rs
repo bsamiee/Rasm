@@ -23,7 +23,7 @@ async fn progress_reaches_the_request_that_set_its_token_in_order() {
     let arrived = [seen(&mut events).await, seen(&mut events).await, seen(&mut events).await];
     let reported = Vec::from_iter(arrived.into_iter().filter_map(|seen| match seen {
         Seen::Progress(progress) => Some((progress.progress_token, progress.progress, progress.total)),
-        Seen::Logged(_) | Seen::Updated(_) | Seen::Cancelled(_) | Seen::Elicited(_) | Seen::Sampled(_) | Seen::ToolsChanged | Seen::PromptsChanged | Seen::ResourcesChanged => None,
+        Seen::Updated(_) | Seen::Cancelled(_) | Seen::Elicited(_) | Seen::Sampled(_) | Seen::ToolsChanged | Seen::PromptsChanged | Seen::ResourcesChanged => None,
     }));
     assert_eq!(reported, [(sent.clone(), 0.0, Some(100.0)), (sent.clone(), 50.0, Some(100.0)), (sent, 100.0, Some(100.0))], "each progress value reaches the request that set the token, in order");
 }

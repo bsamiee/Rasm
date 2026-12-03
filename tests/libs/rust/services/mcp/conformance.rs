@@ -9,8 +9,8 @@ use rstest::rstest;
 
 async fn conforms(scenario: &str, revision: &str) -> Result<(), Failure> {
     Folder::scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Folder| {
-        let (shared, _app) = assert_ok!(everything().await);
-        let (url, _stop) = assert_ok!(served(&shared).await);
+        let (hub, _app) = assert_ok!(everything().await);
+        let (url, _stop) = assert_ok!(served(&hub).await);
         let baseline = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/expected-failures.yaml"));
         let outcome = assert_ok!(conformed(&url, scenario, revision, baseline, folder.path()).await);
         assert_eq!((outcome.code, outcome.checks.is_empty()), (Some(0), false), "{scenario} at {revision}:\n{}", outcome.output);
@@ -25,7 +25,6 @@ async fn conforms(scenario: &str, revision: &str) -> Result<(), Failure> {
 async fn revision_2025_11_25(
     #[values(
         "server-initialize",
-        "logging-set-level",
         "ping",
         "completion-complete",
         "tools-list",
@@ -34,7 +33,6 @@ async fn revision_2025_11_25(
         "tools-call-audio",
         "tools-call-embedded-resource",
         "tools-call-mixed-content",
-        "tools-call-with-logging",
         "tools-call-error",
         "tools-call-with-progress",
         "tools-call-sampling",

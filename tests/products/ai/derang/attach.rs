@@ -19,11 +19,11 @@ async fn program_attached_under_its_own_tmpdir_stops_reads_evaluates_and_runs_on
         let fixture = Fixture::of(language);
         let program = scene.prepare(&fixture).await?;
         let mut paced = scene.paced(&fixture, &program).await?;
-        let agent = scene.connect("agent").await?;
+        let mut agent = scene.connect("agent").await?;
         let mut transcript = Vec::new();
         agent.call(&mut transcript, Call::attach(&fixture, paced.target())).await?;
         paced.step().await?;
-        for call in [Call::resume(Action::Wait), Call::read(None), Call::evaluate("value * 10"), Call::detach(false)] {
+        for call in [Call::resume(Action::Wait), Call::read(), Call::evaluate("value * 10"), Call::detach(false)] {
             agent.call(&mut transcript, call).await?;
         }
         paced.step().await?;

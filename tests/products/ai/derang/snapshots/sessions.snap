@@ -22,14 +22,14 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "session: 1",
+      "session: [uuid]",
       "state: stopped, breakpoint, thread [thread]",
       "frame 0: derang_fixture::main, [repo]/tests/products/ai/derang/fixtures/rust/main.rs:27",
       "frame 1: <fn() -> core::result::Result<(), core::io::error::Error> as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
       "frame 2: std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), core::io::error::Error>, core::result::Result<(), core::io::error::Error>>, [toolchain]",
       "frame 3: std::rt::lang_start::<core::result::Result<(), core::io::error::Error>>::{closure#0}, [toolchain]",
       "frame 4: <&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
-      "frames: 11 more - read {\"session\":1,\"of\":\"frames\",\"start\":5}",
+      "frames: 11 more - read {\"session\":\"[uuid]\",\"of\":\"frames\",\"start\":5}",
       "local names: {\"ada\", \"grace\", \"linus\"}, type &str[3], ref 1021, memory [address]",
       "local paced: false, type bool, memory [address]",
       "local iter: {start:1}, type core::ops::range::RangeFrom<usize>, ref 1022, memory [address]",
@@ -55,12 +55,12 @@ expression: transcript
     "connection": "second",
     "tool": "read",
     "arguments": {
-      "of": "scopes",
-      "session": 1
+      "session": "[uuid]",
+      "of": "scopes"
     },
     "failed": true,
     "answer": [
-      "session 1 unknown, sessions none",
+      "session [uuid] unknown to this process, which started at [time]",
       "next: session {\"action\":\"list\"}"
     ]
   },
@@ -68,19 +68,20 @@ expression: transcript
     "connection": "second",
     "tool": "read",
     "arguments": {
-      "handle": "[uuid]",
+      "session": "[uuid]",
       "of": "scopes"
     },
     "failed": true,
     "answer": [
-      "handle [uuid] unknown",
-      "next: retry without handle"
+      "session [uuid] unknown to this process, which started at [time]",
+      "next: session {\"action\":\"list\"}"
     ]
   },
   {
     "connection": "first",
     "tool": "read",
     "arguments": {
+      "session": "[uuid]",
       "of": "frames",
       "start": 2
     },
@@ -105,18 +106,19 @@ expression: transcript
     "connection": "first",
     "tool": "session",
     "arguments": {
+      "session": "[uuid]",
       "action": "restart"
     },
     "failed": false,
     "answer": [
-      "session: 1",
+      "session: [uuid]",
       "state: stopped, breakpoint, thread [thread]",
       "frame 0: derang_fixture::main, [repo]/tests/products/ai/derang/fixtures/rust/main.rs:27",
       "frame 1: <fn() -> core::result::Result<(), core::io::error::Error> as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
       "frame 2: std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), core::io::error::Error>, core::result::Result<(), core::io::error::Error>>, [toolchain]",
       "frame 3: std::rt::lang_start::<core::result::Result<(), core::io::error::Error>>::{closure#0}, [toolchain]",
       "frame 4: <&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
-      "frames: 11 more - read {\"session\":1,\"of\":\"frames\",\"start\":5}",
+      "frames: 11 more - read {\"session\":\"[uuid]\",\"of\":\"frames\",\"start\":5}",
       "local names: {\"ada\", \"grace\", \"linus\"}, type &str[3], ref 1021, memory [address]",
       "local paced: false, type bool, memory [address]",
       "local iter: {start:1}, type core::ops::range::RangeFrom<usize>, ref 1022, memory [address]",
@@ -131,13 +133,27 @@ expression: transcript
     "connection": "first",
     "tool": "session",
     "arguments": {
+      "session": "[uuid]",
       "action": "detach",
       "terminate": true
     },
     "failed": false,
     "answer": [
-      "session 1: detached",
+      "session [uuid]: detached",
       "program: ended"
+    ]
+  },
+  {
+    "connection": "first",
+    "tool": "read",
+    "arguments": {
+      "session": "[uuid]",
+      "of": "scopes"
+    },
+    "failed": true,
+    "answer": [
+      "session [uuid] ended at [time], detached",
+      "next: session {\"action\":\"list\"}"
     ]
   },
   {
@@ -161,7 +177,7 @@ expression: transcript
     },
     "failed": false,
     "answer": [
-      "session: 2",
+      "session: [uuid]",
       "state: exited, code 0",
       "unhit [repo]/tests/products/ai/derang/fixtures/rust/main.rs:27: bound, Resolved locations: 1",
       "output: [console] Console is in 'commands' mode, prefix expressions with '?'.",
@@ -182,12 +198,13 @@ expression: transcript
     "connection": "first",
     "tool": "session",
     "arguments": {
+      "session": "[uuid]",
       "action": "detach",
       "terminate": true
     },
     "failed": false,
     "answer": [
-      "session 2: detached",
+      "session [uuid]: detached",
       "program: ended"
     ]
   }

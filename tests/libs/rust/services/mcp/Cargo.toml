@@ -45,7 +45,7 @@ rmcp                               = { workspace = true, features = ["client", "
 tracing-subscriber                 = { workspace = true }
 clap                               = { workspace = true }
 rasm-cli                           = { workspace = true }
-rasm-mcp                           = { workspace = true, features = ["app", "telemetry", "http"] }
+rasm-mcp                           = { workspace = true, features = ["app", "http"] }
 rasm-telemetry                     = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
