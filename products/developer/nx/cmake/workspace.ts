@@ -26,7 +26,8 @@ const OVERLAYS = 'VCPKG_OVERLAY_PORTS';
 const CLIENT = `client-${posix.basename(plugin.name)}`;
 const API = ['.cmake', 'api', 'v1'] as const;
 const WRITTEN = /^-- Build files have been written to: (?<folder>.+)$/mu;
-const LISTED = /^ {2}"(?<name>.+?)"(?: - .*)?$/gmu;
+const SECTION = /^Available (?<kind>\w+) presets:\n\n(?<names>(?: {2}.+\n?)+)/gmu;
+const LISTED = /^ {2}"(?<name>.+?)"(?: +- .*)?$/gmu;
 const MACRO = /\$(?<namespace>penv)?\{(?<name>\w+)\}/gu;
 const ENVIRONMENT = /\$p?env\{(?<name>\w+)\}/gu;
 const REFERENCE = /\$(?:ENV|CACHE)?\{/u;
@@ -34,15 +35,15 @@ const TOKEN = /#\[(?<comment>=*)\[[\s\S]*?\]\k<comment>\]|#[^\n]*|\[(?<bracket>=
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Preset = Schema.Struct({ name: Schema.String, hidden: Schema.optionalKey(Schema.Boolean), configurePreset: Schema.optionalKey(Schema.String) });
+const Preset = Schema.Struct({ name: Schema.String, configurePreset: Schema.optionalKey(Schema.String), inherits: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) });
 const Presets = Schema.fromJsonString(
     Schema.Struct({
         include: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-        buildPresets: Preset.pipe(Schema.Array, Schema.optionalKey),
-        testPresets: Preset.pipe(Schema.Array, Schema.optionalKey),
-        packagePresets: Preset.pipe(Schema.Array, Schema.optionalKey),
-        workflowPresets: Schema.Struct({ name: Schema.String, steps: Schema.NonEmptyArray(Schema.Struct({ type: Schema.Literals(['configure', 'build', 'test', 'package']), name: Schema.String })) }).pipe(Schema.Array, Schema.optionalKey),
-    }),
+        build: Preset.pipe(Schema.Array, Schema.optionalKey),
+        test: Preset.pipe(Schema.Array, Schema.optionalKey),
+        package: Preset.pipe(Schema.Array, Schema.optionalKey),
+        workflow: Schema.Struct({ name: Schema.String, steps: Schema.NonEmptyArray(Schema.Struct({ type: Schema.Literals(['configure', 'build', 'test', 'package']), name: Schema.String })) }).pipe(Schema.Array, Schema.optionalKey),
+    }).pipe(Schema.encodeKeys({ build: 'buildPresets', test: 'testPresets', package: 'packagePresets', workflow: 'workflowPresets' })),
 );
 const Recorded = Schema.fromJsonString(Schema.Struct({ folder: Schema.String }));
 const Replied = Schema.Struct({ jsonFile: Schema.String });
@@ -476,19 +477,23 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
     const [project, local] = yield* Effect.all([included(workspaceRoot, tree, file), Effect.flatMap(fs.exists(join(workspaceRoot, user)), (exists) => (exists ? included(workspaceRoot, tree, user) : Effect.succeed([])))], { concurrency: 'unbounded' });
     const read = Array.dedupeWith([...project, ...local], (left, right) => left.file === right.file);
     const tracked = project.map(Struct.get('file'));
-    const named = (key: 'buildPresets' | 'testPresets' | 'packagePresets', configurePreset: string) =>
-        Option.getOrUndefined(Array.findFirst(read, ({ presets }) => Array.findFirst(presets[key] ?? [], (preset) => (preset.hidden !== true && preset.configurePreset === configurePreset ? Option.some(preset.name) : Option.none()))));
-    const workflows = read.flatMap(({ presets }) => presets.workflowPresets ?? []);
-    const shown = new Set((yield* spawned(['cmake', `--list-presets=${Array.isReadonlyArrayNonEmpty(workflows) ? 'workflow' : 'configure'}`], { cwd })).matchAll(LISTED).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])));
+    const shown = new Map((yield* spawned(['cmake', '--list-presets=all'], { cwd })).matchAll(SECTION).map(({ groups }) => [groups?.['kind'], new Set(groups?.['names']?.matchAll(LISTED).flatMap(({ groups: listed }) => Array.fromNullishOr(listed?.['name'])))] as const));
+    const named = (kind: 'build' | 'test' | 'package', configurePreset: string) => {
+        const stated = read.flatMap(({ presets }) => presets[kind] ?? []);
+        const configureOf = (preset: typeof Preset.Type): Option.Option<string> =>
+            Option.orElse(Option.fromUndefinedOr(preset.configurePreset), () => Array.findFirst(Array.ensure(preset.inherits ?? []), (parent) => Option.flatMap(Array.findFirst(stated, ({ name }) => name === parent), configureOf)));
+        return Option.getOrUndefined(Array.findFirst(stated, (preset) => (shown.get(kind)?.has(preset.name) === true && Option.contains(configureOf(preset), configurePreset) ? Option.some(preset.name) : Option.none())));
+    };
+    const workflows = read.flatMap(({ presets }) => presets.workflow ?? []);
     const planned = Array.isReadonlyArrayNonEmpty(workflows)
         ? workflows
-              .filter(({ name }) => shown.has(name))
+              .filter(({ name }) => shown.get('workflow')?.has(name) === true)
               .map(({ name, steps }) => {
                   const step = (type: (typeof steps)[number]['type']) => steps.find((each) => each.type === type)?.name;
                   const configurePreset = Array.headNonEmpty(steps).name;
-                  return { name, configure: configurePreset, build: step('build'), test: step('test'), package: step('package') ?? named('packagePresets', configurePreset) };
+                  return { name, configure: configurePreset, build: step('build'), test: step('test'), package: step('package') ?? named('package', configurePreset) };
               })
-        : [...shown].map((name) => ({ name, configure: name, build: named('buildPresets', name), test: named('testPresets', name), package: named('packagePresets', name) }));
+        : [...(shown.get('configure') ?? [])].map((name) => ({ name, configure: name, build: named('build', name), test: named('test', name), package: named('package', name) }));
     const configures = Array.dedupe(planned.map(Struct.get('configure')));
     const found = yield* Effect.filterMapEffect(configures, (preset) => Effect.map(held(workspaceRoot, tree, preset), Result.fromOption(Function.constVoid)), { concurrency: 'unbounded' });
     const readings = yield* Effect.forEach(found, (index) => Effect.map(replied(index, cwd), (reading) => ({ preset: index.preset, failed: index.failed, reading })), { concurrency: 'unbounded' });
