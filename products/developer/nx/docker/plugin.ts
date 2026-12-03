@@ -25,7 +25,9 @@ const Imaged = Schema.fromJsonString(
     Schema.Struct({
         dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-        nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })) })) })),
+        nx: Schema.Struct({
+            metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 );
 
@@ -102,7 +104,7 @@ const nodes = inferring(Options, run, function* (files, { clients, memory, disk 
             const { dependencies, devDependencies, nx } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Imaged));
             const named = Record.keys({ ...dependencies, ...devDependencies });
             const reached = Array.getSomes(named.map((name) => Option.liftThrowable(readModulePackageJson)(name, [join(workspaceRoot, posix.dirname(file))])));
-            return { file, tagged: [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name)), imaged: !Record.isEmptyRecord(nx?.metadata?.docker?.images ?? {}) };
+            return { file, tagged: [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name)), imaged: !Record.isEmptyRecord(nx.metadata.docker.images) };
         }),
         { concurrency: 'unbounded' },
     );

@@ -41,7 +41,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, context) {
     const { root } = (yield* Effect.flatMap(Effect.fromNullishOr(context.projectName), (project) => Effect.fromNullishOr(context.projectGraph.nodes[project]))).data;
     const file = join(root, 'package.json');
     const text = yield* fs.readFileString(join(context.root, file));
-    const images = (yield* Schema.decodeEffect(Imaged)(text)).nx?.metadata?.docker?.images ?? {};
+    const images = (yield* Schema.decodeEffect(Imaged)(text)).nx.metadata.docker.images;
     const pins = Array.getSomes(Record.collect(images, (name, reference) => Option.map(parsed(reference), (pin) => ({ name, ...pin }))));
     const [listed, failures] = yield* Effect.partition(pins, (pin) => Effect.map(spawned(['regctl', 'tag', 'ls', pin.repository], { cwd: context.root }), (stdout) => ({ ...pin, tags: String.split(String.trim(stdout), '\n') })), { concurrency: 'unbounded' });
     const moves = Array.getSomes(listed.map(({ name, repository, current, tags }) => Option.map(newest(current, tags), (to) => ({ name, from: `${repository}:${current.tag}`, to: `${repository}:${to.tag}` }))));
