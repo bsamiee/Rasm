@@ -2,11 +2,10 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
-import { type Anchor, caching, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
+import { type Anchor, caching, hashable, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/worker';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct } from 'effect';
-import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { MANIFEST } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,8 +42,6 @@ const included = (from: string, raw: unknown): readonly string[] =>
                 return base === pattern ? [posix.join(from, pattern), posix.join(from, pattern, `**/*.${READ}`)] : [posix.join(from, base, `**/*.${READ}`)];
             }),
     });
-
-const hashed = (at: string) => within(at) && at !== getRootTsConfigFileName();
 
 const referenced = ({ projectReferences = [] }: ParsedCommandLine) => projectReferences.map(({ path: at }) => (extname(at) === '.json' ? at : join(at, CONFIG)));
 
@@ -108,7 +105,7 @@ const resolved = (workspaceRoot: string, { config, entry, members, external, abs
         outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
         informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
         cleared: Array.dedupe(placed.flatMap(({ cleared }) => cleared)),
-        chain: entry.chain.map(local).filter(hashed),
+        chain: entry.chain.map(local).filter(hashable),
         sources: Array.dedupe([...[entry, ...members, ...external].flatMap<string>(({ chain }) => chain), ...[entry, ...holding].flatMap(({ parsed, loaded }) => [...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))])].map(local)).filter(within),
     };
 };
@@ -173,7 +170,7 @@ const compiled =
         const typed = {
             dependsOn: ['codegen--*', '^codegen--*', 'typegen--*', '^typegen--*', '^build--tsc'],
             inputs: [
-                ...Array.dedupe(Array.cartesianWith(['{workspaceRoot}'], [posix.join(root, MANIFEST), ...sources.filter(hashed)], posix.join)).map((fileset) => (unlisted.has(fileset) ? { fileset, includeIgnored: true } : fileset)),
+                ...Array.dedupe(Array.cartesianWith(['{workspaceRoot}'], [posix.join(root, MANIFEST), ...sources.filter(hashable)], posix.join)).map((fileset) => (unlisted.has(fileset) ? { fileset, includeIgnored: true } : fileset)),
                 `^{projectRoot}/${MANIFEST}`,
                 { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true },
             ],

@@ -100,6 +100,8 @@ const contains = (folder: string) => {
 
 const within = (at: string) => inside('.')(at) && !at.split('/').includes('node_modules');
 
+const hashable = (at: string) => within(at) && at !== getRootTsConfigFileName();
+
 const child = (root: string) => (at: string) => posix.relative(root, posix.dirname(at)) === '';
 
 const based = (output: string) => Array.takeWhile(output.split('/'), (segment) => escapeGlob(segment) === segment).join('/');
@@ -154,7 +156,7 @@ const extended = Effect.fnUntraced(function* ({ workspaceRoot, configs }: Anchor
             { jsonCache: configs },
         ),
     );
-    return files.map((at) => normalizePath(relative(workspaceRoot, at))).filter((at) => within(at) && at !== getRootTsConfigFileName());
+    return files.map((at) => normalizePath(relative(workspaceRoot, at))).filter(hashable);
 });
 
 const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
@@ -374,6 +376,7 @@ export {
     EXECUTORS,
     executors,
     extended,
+    hashable,
     inferring,
     inferringFiles,
     inside,
