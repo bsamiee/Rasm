@@ -70,18 +70,17 @@ auto measure_line(ON_wString text, const ON_Font& font, std::optional<int> tabul
                              | std::ranges::to<std::vector>(),
                 .origin = ON_2dVector{0.0, -baseline},
             },
-        .min = ON_2dPoint{std::min(left, 0.0), (scale * static_cast<double>(font.FontMetrics().Descent())) - baseline},
-        .max = ON_2dPoint{right, (scale * static_cast<double>(font.FontMetrics().Ascent())) - baseline},
+        .min = ON_2dPoint{std::min(left, 0.0), (scale * font.FontMetrics().Descent()) - baseline},
+        .max = ON_2dPoint{right, (scale * font.FontMetrics().Ascent()) - baseline},
     };
 }
 
 auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
-    const auto dpi = static_cast<float>(look.dpi);
-    const float outset = static_cast<float>(spread) * dpi;
-    const float width = static_cast<float>(look.width) * dpi;
-    const float halo_width = static_cast<float>(look.halo_width) * dpi;
+    const auto outset = static_cast<float>(spread * look.dpi);
+    const auto width = static_cast<float>(look.width * look.dpi);
+    const auto halo_width = static_cast<float>(look.halo_width * look.dpi);
     rectangle.InflateRect(outset, outset);
-    const float radius = std::max(0.0F, std::min((static_cast<float>(look.corner) * dpi) + outset, std::min(rectangle.Width(), rectangle.Height()) * 0.5F));
+    const float radius = std::max(0.0F, std::min({static_cast<float>(look.corner * look.dpi) + outset, rectangle.Width() * 0.5F, rectangle.Height() * 0.5F}));
     const ON_Color halo = with_opacity(look.halo, look.opacity);
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const bool stroked = visible(stroke) && width > 0.0F;
@@ -131,7 +130,7 @@ auto draw_nine_slice(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRec
 
 auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
-    const double leading = scale * static_cast<double>(font.FontMetrics().LineSpace());
+    const double leading = scale * font.FontMetrics().LineSpace();
     const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) {
                                           const ON_FontGlyph* const glyph = font.CodePointGlyph(point);
                                           return glyph == nullptr ? std::nullopt : std::optional{glyph->GlyphBox().m_advance.i};
@@ -141,7 +140,7 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
     ON_wString cased = has_flag(flags, RasmRhinoStyleFlagBitsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
     if (cased.FindOneOf(L"\r\u2028\u2029") >= 0) {
         for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
-            static_cast<void>(cased.Replace(breaking, L"\n"));
+            cased.Replace(breaking, L"\n");
         }
     }
     const std::wstring_view whole{static_cast<const wchar_t*>(cased), static_cast<std::size_t>(cased.Length())};
@@ -152,8 +151,8 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
         })
         | std::ranges::to<std::vector>();
     const ON_BoundingBox box = std::ranges::fold_left(measured, ON_BoundingBox::EmptyBoundingBox, [](ON_BoundingBox held, const LineMetrics& line) {
-        static_cast<void>(held.Set(line.min, true));
-        static_cast<void>(held.Set(line.max, true));
+        held.Set(line.min, true);
+        held.Set(line.max, true);
         return held;
     });
     return Run{
@@ -183,7 +182,7 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
     }
     const auto dpi = static_cast<float>(look.dpi);
     const float reach = shadow.blur * dpi;
-    const auto corner = static_cast<int>(std::lround(reach + (static_cast<float>(look.corner) * dpi)));
+    const auto corner = static_cast<int>(std::lround(reach + (look.corner * look.dpi)));
     const ON_4iRect frame = [&] {
         ON_4fRect cast{rectangle};
         cast.OffsetRect(shadow.offset.width * dpi, shadow.offset.height * dpi);
@@ -221,11 +220,11 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
 }
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const RasmRhinoStyle& row, double dpi) -> Anchor {
-    const ON_2dVector inset{static_cast<double>(row.inset_x) * dpi, static_cast<double>(row.inset_y) * dpi};
+    const ON_2dVector inset{row.inset_x * dpi, row.inset_y * dpi};
     const ON_2dPoint low = run.min - inset;
     const ON_2dPoint high = run.max + inset;
     ON_BoundingBox box{ON_3dPoint{at.x + low.x, at.y - high.y, 0.0}, ON_3dPoint{at.x + high.x, at.y - low.y, 0.0}};
-    static_cast<void>(box.Transform(ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at})));
+    box.Transform(ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at}));
     return {.at = at, .angle = angle, .box = box};
 }
 

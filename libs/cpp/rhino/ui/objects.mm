@@ -109,7 +109,7 @@ auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::v
                           const RasmRhinoPart& row = list->rows.parts[part];
                           return owns(list->rows, target, part) && row.input.kind != RasmRhinoInputKindPassive && !has_flag(row.flags, RasmRhinoPartFlagBitsDisabled)
                                  && (row.input.kind != RasmRhinoInputKindChoose || display::equal(list->values[row.input.component].current, row.input.choice)
-                                     || std::ranges::none_of(std::views::indices(static_cast<std::uint32_t>(list->rows.parts.size())), [&](std::uint32_t other) {
+                                     || std::ranges::none_of(display::indices_of(list->rows.parts), [&](std::uint32_t other) {
                                             const RasmRhinoInput& input = list->rows.parts[other].input;
                                             return input.kind == RasmRhinoInputKindChoose && input.component == row.input.component
                                                    && (other < part || display::equal(list->values[input.component].current, input.choice));
@@ -128,7 +128,7 @@ auto next_stop(std::span<const Part> stops, std::optional<Part> focused, bool fo
 
 auto sibling_of(const display::List& list, std::uint32_t part, double steps) -> std::optional<std::uint32_t> {
     const std::uint32_t component = list.rows.parts[part].input.component;
-    const std::vector<std::uint32_t> siblings = std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())) | std::views::filter([&](std::uint32_t other) {
+    const std::vector<std::uint32_t> siblings = display::indices_of(list.rows.parts) | std::views::filter([&](std::uint32_t other) {
                                                     const RasmRhinoInput& input = list.rows.parts[other].input;
                                                     return input.kind == RasmRhinoInputKindChoose && input.component == component;
                                                 })
@@ -704,7 +704,7 @@ template <typename Base>
 auto DefinedUserInterfaceObject<Base>::OnMouseWheel(const CRhinoMouseEventArgs& mouse, int delta) -> void {
     Base::OnMouseWheel(mouse, delta);
     const ProtectedRegion region;
-    step(mouse, static_cast<double>(delta > 0) - static_cast<double>(delta < 0), false, display::Clock::now());
+    step(mouse, std::clamp(delta, -1, 1), false, display::Clock::now());
 }
 
 template <typename Base>
@@ -714,7 +714,7 @@ auto DefinedUserInterfaceObject<Base>::OnTrackpadScroll(const CRhinoMouseEventAr
     NSEvent* const event = NSApp.currentEvent;
     const bool wheel = event.type == NSEventTypeScrollWheel;
     const bool precise = wheel && event.hasPreciseScrollingDeltas;
-    step(mouse, precise ? static_cast<double>(event.scrollingDeltaY) : wheel ? static_cast<double>(event.deltaY) : static_cast<double>(vertical), precise, display::Clock::now());
+    step(mouse, precise ? event.scrollingDeltaY : wheel ? event.deltaY : vertical, precise, display::Clock::now());
 }
 
 template <typename Base>

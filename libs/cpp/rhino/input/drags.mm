@@ -150,17 +150,17 @@ auto Lowering::stop() -> void { loop_.reset(); }
 namespace {
 
 auto dpi_of(const CRhinoViewport& viewport) -> std::expected<double, Refusal> {
-    return present(viewport.DisplayPipeline(), Refusal::Missing).transform([](const CRhinoDisplayPipeline& pipeline) { return static_cast<double>(pipeline.DpiScale()); });
+    return present(viewport.DisplayPipeline(), Refusal::Missing).transform([](const CRhinoDisplayPipeline& pipeline) { return double{pipeline.DpiScale()}; });
 }
 
-auto port_of(const CRhinoViewport& viewport, ON_2iPoint window) -> ON_2iPoint {
-    static_cast<void>(viewport.ClientToScreenPort(window));
-    return window;
+auto port_of(const CRhinoViewport& viewport, ON_2iPoint window) -> ON_2dPoint {
+    viewport.ClientToScreenPort(window);
+    return ON_2dPoint{static_cast<double>(window.x), static_cast<double>(window.y)};
 }
 
 auto modifiers_of(NSEvent* event) -> std::uint32_t { return static_cast<std::uint32_t>(event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask); }
 
-auto pressure_of(NSEvent* event) -> std::optional<double> { return event.type == NSEventTypeLeftMouseDragged ? std::optional{static_cast<double>(event.pressure)} : std::nullopt; }
+auto pressure_of(NSEvent* event) -> std::optional<double> { return event.type == NSEventTypeLeftMouseDragged ? std::optional{double{event.pressure}} : std::nullopt; }
 
 auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, display::Clock::time_point now)
     -> std::expected<Pointer, Refusal> {
@@ -182,8 +182,7 @@ auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint screen, std::opt
 
 auto pointer_in(const CRhinoViewport& viewport, ON_2iPoint window, std::optional<ON_3dPoint> point, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, display::Clock::time_point now)
     -> std::expected<Pointer, Refusal> {
-    const ON_2iPoint port = port_of(viewport, window);
-    return pointer_through(viewport, ON_2dPoint{static_cast<double>(port.x), static_cast<double>(port.y)}, point, getter, event, now);
+    return pointer_through(viewport, port_of(viewport, window), point, getter, event, now);
 }
 
 }
@@ -248,8 +247,7 @@ auto step_of(const display::List& list, std::uint32_t part) -> std::optional<std
 }
 
 auto fallback_of(const display::List& list) -> std::optional<std::uint32_t> {
-    auto holds = std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size()))
-                 | std::views::filter([&list](std::uint32_t part) { return list.rows.parts[part].input.kind == RasmRhinoInputKindHold; });
+    auto holds = display::indices_of(list.rows.parts) | std::views::filter([&list](std::uint32_t part) { return list.rows.parts[part].input.kind == RasmRhinoInputKindHold; });
     return list.interaction.focused.or_else([&holds] -> std::optional<std::uint32_t> {
         const auto first = std::ranges::begin(holds);
         return first != std::ranges::end(holds) && std::ranges::next(first) == std::ranges::end(holds) ? std::optional{*first} : std::nullopt;
@@ -259,7 +257,7 @@ auto fallback_of(const display::List& list) -> std::optional<std::uint32_t> {
 auto guide(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& from, const ON_3dPoint& to) -> void {
     const ON_Color prior = pipeline.SetObjectColor(RhinoApp().AppSettings().TrackingColor());
     pipeline.DrawDottedLine(from, to);
-    static_cast<void>(pipeline.SetObjectColor(prior));
+    pipeline.SetObjectColor(prior);
 }
 
 auto tag(CRhinoDisplayPipeline& pipeline, const Capture& capture, const display::Reader& reader, display::Clock::time_point now) -> void {
@@ -269,9 +267,9 @@ auto tag(CRhinoDisplayPipeline& pipeline, const Capture& capture, const display:
     }
     const display::Look look = display::look_of(reader, now);
     const RasmRhinoStyle& row = look.row;
-    const auto dpi = static_cast<double>(pipeline.DpiScale());
+    const double dpi = pipeline.DpiScale();
     const ON_3dPoint at = screen * capture.at;
-    const display::Run run = display::measure(capture.name, reader.rows().fonts[row.font], look.font_size * dpi, static_cast<double>(row.tracking) * dpi, row.flags);
+    const display::Run run = display::measure(capture.name, reader.rows().fonts[row.font], look.font_size * dpi, row.tracking * dpi, row.flags);
     display::label(pipeline, run, display::anchor_of(run, ON_2dPoint{at.x + (look.extent * dpi), at.y}, 0.0, row, dpi), look, false);
 }
 
@@ -313,7 +311,7 @@ public:
         if (!held_) {
             return std::nullopt;
         }
-        const auto tolerance = static_cast<double>(RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol);
+        const double tolerance = RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol;
         dragging_ = dragging_ || pointer.typed.has_value() || !origin_ || dpi_of(viewport).transform([&](double dpi) { return origin_->DistanceTo(pointer.screen) > tolerance * dpi; }).value_or(false);
         if (!dragging_) {
             return ON_Xform::IdentityTransformation;
@@ -389,13 +387,12 @@ private:
 namespace {
 
 auto picks_of(const CRhinoDoc& document, const CRhinoViewport& viewport, ON_2iPoint window) -> CRhinoObjRefArray {
-    const ON_2iPoint port = port_of(viewport, window);
     CRhinoObjRefArray picked;
-    if (std::optional<CRhinoPickContext> context = context_at(viewport, ON_2dPoint{static_cast<double>(port.x), static_cast<double>(port.y)})) {
+    if (std::optional<CRhinoPickContext> context = context_at(viewport, port_of(viewport, window))) {
         context->m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
         context->m_bSkipSelected = false;
         context->UpdateClippingPlanes();
-        static_cast<void>(document.PickObjects(*context, picked, true));
+        document.PickObjects(*context, picked, true);
     }
     return picked;
 }
@@ -495,10 +492,10 @@ auto change_of(const display::List& list, std::uint32_t part, std::optional<CRhi
     const bool turns = event.type == NSEventTypeRotate;
     return motion_of(list, part, turns ? RasmRhinoMotionKindRotate : RasmRhinoMotionKindScale).transform([&](const RasmRhinoMotion& motion) {
         if (!turns) {
-            return Change{.components = motion.components, .factor = 1.0 + static_cast<double>(event.magnification), .offset = 0.0};
+            return Change{.components = motion.components, .factor = 1.0 + event.magnification, .offset = 0.0};
         }
         const bool away = view && plane_of(motion.plane).transform([&view](const ON_Plane& plane) { return plane.zaxis * view->ActiveViewport().VP().CameraZ() < 0.0; }).value_or(false);
-        return Change{.components = motion.components, .factor = 1.0, .offset = (away ? -1.0 : 1.0) * ON_RadiansFromDegrees(static_cast<double>(event.rotation))};
+        return Change{.components = motion.components, .factor = 1.0, .offset = (away ? -1.0 : 1.0) * ON_RadiansFromDegrees(event.rotation)};
     });
 }
 
@@ -703,8 +700,10 @@ auto carry(display::State& state, display::List& list, std::uint32_t part, CRhin
 
 auto window_pick_of(CRhinoView& view, const ON_4iRect& rectangle) -> std::optional<CRhinoPickContext> {
     const CRhinoViewport& viewport = view.ActiveViewport();
-    const ON_2iPoint low = port_of(viewport, ON_2iPoint{rectangle.left, rectangle.top});
-    const ON_2iPoint high = port_of(viewport, ON_2iPoint{rectangle.right, rectangle.bottom});
+    ON_2iPoint low{rectangle.left, rectangle.top};
+    ON_2iPoint high{rectangle.right, rectangle.bottom};
+    viewport.ClientToScreenPort(low);
+    viewport.ClientToScreenPort(high);
     CRhinoPickContext context;
     if (!viewport.SetClippingRegionTransformation(ON_4iRect{low.x, low.y, high.x, high.y}, context.m_pick_region)) {
         return std::nullopt;

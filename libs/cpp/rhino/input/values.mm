@@ -149,7 +149,7 @@ auto rulers_of(const display::Rows& rows [[clang::lifetimebound]], std::optional
     return drag_slice(rows, part, rows.motions, &RasmRhinoDrag::motions)
            | std::views::filter([component](const RasmRhinoMotion& motion) { return motion.kind == RasmRhinoMotionKindAlong && display::contains(motion.components, component); })
            | std::views::transform([&rows](const RasmRhinoMotion& motion) {
-                 return std::views::indices(static_cast<std::uint32_t>(rows.primitives.size())) | std::views::filter([&rows, rail = motion.rail](std::uint32_t primitive) {
+                 return display::indices_of(rows.primitives) | std::views::filter([&rows, rail = motion.rail](std::uint32_t primitive) {
                             return rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler && rows.primitives[primitive].data.ruler.rail == rail;
                         });
              })
@@ -461,7 +461,7 @@ auto increment_of(const display::Reader& reader, std::uint32_t component) -> dou
         const RasmRhinoRuler& ruler = rows.primitives[primitive].data.ruler;
         const ON_Xform placed = gauge_of(reader) * owner.placement().sized;
         for (const RasmRhinoGraduation& graduation : display::slice(rows.graduations, ruler.graduations) | std::views::filter([](const RasmRhinoGraduation& held) { return held.marks.count == 0U; })) {
-            const double tick = graduation.step / static_cast<double>(std::max(graduation.divisions, 1U));
+            const double tick = graduation.step / std::max(graduation.divisions, 1U);
             std::array<ON_3dPoint, 2> points{};
             std::array<ON_3dVector, 2> tangents{};
             sample(owner, rows.rails[ruler.rail], std::array{value, value + tick}, points, tangents);
@@ -688,7 +688,7 @@ auto attract(const display::Reader& reader,
     const display::Rows& rows = reader.rows();
     const ON_Xform& gauge = gauge_of(reader);
     const ON_3dPoint at{ON_2dPoint{gauge * pointer}};
-    const auto pickbox_radius = static_cast<double>(style_of(reader, reader.row().style).pickbox_radius);
+    const double pickbox_radius = style_of(reader, reader.row().style).pickbox_radius;
     const auto seen = [&](double value) {
         trial[component] = value;
         return ON_2dPoint{gauge * (placement_of(base, trial) * anchor)};
@@ -790,7 +790,7 @@ auto follow_pointer(display::List& list, display::Evaluation& evaluation, Hold& 
     const display::Reader reader{list, evaluation, drag.part};
     const display::Reader base{drag.base, drag.base.evaluations.front(), drag.part};
     const RasmRhinoPart& row = reader.row();
-    const std::optional<const CRhinoDoc&> document = document_of(held.document).transform([](const CRhinoDoc& opened) { return std::optional<const CRhinoDoc&>{opened}; }).value_or(std::nullopt);
+    const std::optional<const CRhinoDoc&> document = borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(held.document));
     const ON_3dPoint point = pointer.snap.transform([&](const CRhinoSnapEvent& event) { return closest(drag.settings, event.m_snap___point, viewport); }).value_or(pointer.point);
     const auto rolling = [&viewport, &evaluation](const ON_3dPoint& place) {
         const ON_3dPoint pixel = evaluation.screen * place;
@@ -1003,24 +1003,24 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
     const auto flag = [mask = settings.flags](RasmRhinoDragFlagBits bit) { return has_flag(mask, bit); };
     const auto permits = [&flag](RasmRhinoDragFlagBits bit) -> BOOL32 { return flag(bit) ? TRUE : FALSE; };
     auto* const xform = dynamic_cast<CRhinoGetXform*>(&getter);
-    static_cast<void>(settings.constraint.visit(Overloaded{
-        [](std::monostate) { return true; },
-        [&getter]<typename Shape>(const Shape& shape) { return getter.Constrain(shape) != 0; },
-        [&getter, &settings](const ON_Plane& plane) { return getter.Constrain(plane, settings.elevator != 0) != 0; },
+    settings.constraint.visit(Overloaded{
+        [](std::monostate) {},
+        [&getter]<typename Shape>(const Shape& shape) { getter.Constrain(shape); },
+        [&](const ON_Plane& plane) { getter.Constrain(plane, settings.elevator != 0); },
         [&getter, off = flag(RasmRhinoDragFlagBitsOffObject)](const Geometric& geometric) {
-            return geometric.geometry.visit(Overloaded{
-                [&getter, off](const std::shared_ptr<const ON_Curve>& curve) { return getter.Constrain(*curve, off) != 0; },
-                [&getter, off](const std::shared_ptr<const ON_Surface>& surface) { return getter.Constrain(*surface, off) != 0; },
-                [&getter, &geometric, off](const std::shared_ptr<const ON_Brep>& brep) { return getter.Constrain(*brep, geometric.wire_density, geometric.face, off) != 0; },
-                [&getter, &geometric, off](const std::shared_ptr<const ON_Mesh>& mesh) { return getter.ConstrainEx(*mesh, off, geometric.offset) != 0; },
-                [&getter, &geometric, off](const std::shared_ptr<const ON_SubD>& subd) { return getter.ConstrainEx(*subd, off, geometric.offset) != 0; },
-                [](const auto&) { return false; },
+            geometric.geometry.visit(Overloaded{
+                [&getter, off](const std::shared_ptr<const ON_Curve>& curve) { getter.Constrain(*curve, off); },
+                [&getter, off](const std::shared_ptr<const ON_Surface>& surface) { getter.Constrain(*surface, off); },
+                [&getter, &geometric, off](const std::shared_ptr<const ON_Brep>& brep) { getter.Constrain(*brep, geometric.wire_density, geometric.face, off); },
+                [&getter, &geometric, off](const std::shared_ptr<const ON_Mesh>& mesh) { getter.ConstrainEx(*mesh, off, geometric.offset); },
+                [&getter, &geometric, off](const std::shared_ptr<const ON_SubD>& subd) { getter.ConstrainEx(*subd, off, geometric.offset); },
+                [](const auto&) {},
             });
         },
-        [&getter, &flag](ConstructionPlane) { return getter.ConstrainToConstructionPlane(flag(RasmRhinoDragFlagBitsThroughBase), flag(RasmRhinoDragFlagBitsProjectsSnaps)) != 0; },
-        [&getter](TargetPlane) { return getter.ConstrainToTargetPlane() != 0; },
-        [&getter](const VirtualPlane& virtual_plane) { return getter.ConstrainToVirtualCPlaneIntersection(virtual_plane.plane) != 0; },
-    }));
+        [&](ConstructionPlane) { getter.ConstrainToConstructionPlane(flag(RasmRhinoDragFlagBitsThroughBase), flag(RasmRhinoDragFlagBitsProjectsSnaps)); },
+        [&getter](TargetPlane) { getter.ConstrainToTargetPlane(); },
+        [&getter](const VirtualPlane& virtual_plane) { getter.ConstrainToVirtualCPlaneIntersection(virtual_plane.plane); },
+    });
     if (settings.base && xform != nullptr) {
         xform->SetBasePoint(*settings.base, true);
     } else if (settings.base) {
@@ -1032,9 +1032,9 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
     if (settings.distance) {
         getter.ConstrainDistanceFromBasePoint(*settings.distance);
     }
-    static_cast<void>(getter.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data()));
+    getter.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data());
     for (const ON_3dPoint& point : settings.construction_points) {
-        static_cast<void>(getter.AddConstructionPoint(point));
+        getter.AddConstructionPoint(point);
     }
     getter.PermitObjectSnap(permits(RasmRhinoDragFlagBitsObjectSnap));
     getter.PermitOrthoSnap(permits(RasmRhinoDragFlagBitsOrtho));
@@ -1059,15 +1059,19 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
 auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> void {
     grip.ClearConstraints();
     grip.ClearSnapPoints();
-    static_cast<void>(settings.constraint.visit(Overloaded{
-        [&grip](const ON_Line& line) { return grip.Constrain(line); },
-        [&grip](const ON_Arc& arc) { return grip.Constrain(arc); },
-        [&grip](const ON_Circle& circle) { return grip.Constrain(circle); },
-        [&grip](const Geometric& geometric) { return display::cast<ON_Curve>(geometric.geometry).transform([&grip](const ON_Curve& curve) { return grip.Constrain(curve); }).value_or(false); },
-        [](const auto&) { return false; },
-    }));
+    settings.constraint.visit(Overloaded{
+        [&grip](const ON_Line& line) { grip.Constrain(line); },
+        [&grip](const ON_Arc& arc) { grip.Constrain(arc); },
+        [&grip](const ON_Circle& circle) { grip.Constrain(circle); },
+        [&grip](const Geometric& geometric) {
+            if (const auto curve = display::cast<ON_Curve>(geometric.geometry)) {
+                grip.Constrain(curve->get());
+            }
+        },
+        [](const auto&) {},
+    });
     grip.PermitObjectSnap(has_flag(settings.flags, RasmRhinoDragFlagBitsObjectSnap));
-    static_cast<void>(grip.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data()));
+    grip.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data());
 }
 
 }

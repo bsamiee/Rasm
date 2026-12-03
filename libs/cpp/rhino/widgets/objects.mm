@@ -168,8 +168,7 @@ public:
             display::List& list = *shown->list;
             const std::uint32_t inputs = inputs_of();
             const display::MarkState marked{.selected = this->IsSelected() != 0};
-            for (const std::uint32_t part :
-                 std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())) | std::views::filter([&](std::uint32_t index) { return takes(list, inputs, index); })) {
+            for (const std::uint32_t part : display::indices_of(list.rows.parts) | std::views::filter([&](std::uint32_t index) { return takes(list, inputs, index); })) {
                 display::mark(list, part, marked);
             }
             display::draw(list, *shown->state, pipeline, {.inputs = inputs}, display::Clock::now());
@@ -232,7 +231,7 @@ public:
         }
         const std::uint32_t inputs = inputs_of();
         return std::ranges::count_if(
-                   std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())),
+                   display::indices_of(list.rows.parts),
                    [&](std::uint32_t part) {
                        const display::Reader reader{list, *evaluation, part};
                        return reader.placement().visible && takes(list, inputs, part)

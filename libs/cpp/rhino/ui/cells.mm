@@ -133,7 +133,7 @@ public:
                     }
                     const display::Look look = display::style_look_of(list, display::viewless(list, now), row.style, RasmRhinoStyleStateIdle);
                     const RasmRhinoStyle& style = look.row;
-                    const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size, static_cast<double>(style.tracking), style.flags);
+                    const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size, style.tracking, style.flags);
                     return ON_2fSize{static_cast<float>(run.max.x - run.min.x) + (2.0F * style.inset_x), height};
                 })
                 .value_or(ON_2fSize{0.0F, 0.0F});
@@ -149,14 +149,13 @@ public:
         display::List& list = *found->list;
         const display::Clock::time_point now = display::Clock::now();
         const ON_4iRect port = display::pixels_of(ComputedRect(&pipeline, false));
-        const auto dpi = static_cast<double>(pipeline.DpiScale());
+        const double dpi = pipeline.DpiScale();
         if (row.kind == RasmRhinoCellKindDrawn) {
-            const std::array size{static_cast<double>(port.Width()) / dpi, static_cast<double>(port.Height()) / dpi};
+            const std::array size{port.Width() / dpi, port.Height() / dpi};
             if ((display::equal(list.values[row.component].current, size[0]) && display::equal(list.values[row.component + 1U].current, size[1]))
                 || display::ease(list, row.component, size, RasmRhinoTransition{}, now)) {
                 display::Evaluation& evaluation = display::evaluation_of(list, pipeline, now);
-                ON_Xform inverse = ON_Xform::TranslationTransformation(static_cast<double>(port.left), static_cast<double>(port.top), 0.0) * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0);
-                static_cast<void>(inverse.Invert());
+                const ON_Xform inverse = (ON_Xform::TranslationTransformation(port.left, port.top, 0.0) * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0)).Inverse();
                 for (const std::uint32_t part : display::indices_of(row.parts)) {
                     evaluation.cell_inverses[part] = list.rows.parts[part].projection.count == 0U ? inverse : ON_Xform::IdentityTransformation;
                 }
@@ -166,14 +165,8 @@ public:
         if (row.caption.count != 0U) {
             const display::Look look = display::style_look_of(list, display::evaluation_of(list, pipeline, now), row.style, state_of(list, false));
             const RasmRhinoStyle& style = look.row;
-            const display::Run run =
-                display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size * dpi, static_cast<double>(style.tracking) * dpi, style.flags);
-            display::write(pipeline,
-                           run,
-                           ON_2dPoint{static_cast<double>(port.left) + (static_cast<double>(style.inset_x) * dpi),
-                                      std::midpoint(static_cast<double>(port.top), static_cast<double>(port.bottom)) + std::midpoint(run.min.y, run.max.y)},
-                           0.0,
-                           look);
+            const display::Run run = display::measure(display::text_of(list.rows, row.caption), list.rows.fonts[style.font], look.font_size * dpi, style.tracking * dpi, style.flags);
+            display::write(pipeline, run, ON_2dPoint{port.left + (style.inset_x * dpi), (0.5 * (port.top + port.bottom)) + std::midpoint(run.min.y, run.max.y)}, 0.0, look);
         }
     }
 
@@ -326,7 +319,7 @@ public:
         if (!std::ranges::equal(items, std::views::indices(ItemCount()) | std::views::transform([this](int index) { return Item(index); }))) {
             RemoveAllItems();
             for (const ON_wString& item : items) {
-                static_cast<void>(AddItem(item.Array()));
+                AddItem(item.Array());
             }
         }
         if (row.placeholder.count != 0U && PlaceholderText() != display::text_of(list.rows, row.placeholder)) {
@@ -350,7 +343,7 @@ public:
         if (overlay == nullptr || !found || view == nullptr || SelectedIndex() < 0) {
             return;
         }
-        commit(*overlay, mouse_at(view->ActiveViewport()), list_, std::nullopt, found->row.get().component, static_cast<double>(SelectedIndex()), display::Clock::now());
+        commit(*overlay, mouse_at(view->ActiveViewport()), list_, std::nullopt, found->row.get().component, SelectedIndex(), display::Clock::now());
     }
 
 private:

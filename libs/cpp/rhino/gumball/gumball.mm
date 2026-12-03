@@ -252,7 +252,7 @@ auto box_in(const ON_Plane& plane, const Objects& objects) -> ON_BoundingBox {
     ON_BoundingBox box;
     if (to_plane.ChangeBasis(ON_Plane::World_xy, plane)) {
         for (const CRhinoObject& object : objects) {
-            static_cast<void>(object.GetTightBoundingBox(box, true, &to_plane));
+            object.GetTightBoundingBox(box, true, &to_plane);
         }
     }
     return box;
@@ -268,7 +268,7 @@ auto set_scale_by(CRhinoGumballFrame& frame, const CRhinoObject& object, double 
 auto set_scale(CRhinoGumballFrame& frame, const Objects& objects, double tolerance) -> void {
     const bool shaped = objects.size() == 1 && std::apply([&](auto... set) { return (... || set_scale_by(frame, objects.front(), tolerance, set)); }, scales);
     if (!shaped && !objects.empty()) {
-        static_cast<void>(frame.SetScaleFromBoundingBox(ON_Plane{frame.m_plane}, box_in(frame.m_plane, objects)));
+        frame.SetScaleFromBoundingBox(ON_Plane{frame.m_plane}, box_in(frame.m_plane, objects));
     }
 }
 
@@ -347,7 +347,7 @@ auto end_of(Dragger& dragger, const CRhinoGetPoint& getter, CRhinoGet::result re
         return std::nullopt;
     }
     if (dragger.m_drag_settings.m_bRelocateGumball) {
-        static_cast<void>(dragger.RelocateBaseGumball(dragger.Gumball().m_frame));
+        dragger.RelocateBaseGumball(dragger.Gumball().m_frame);
         return std::nullopt;
     }
     return Ended{{

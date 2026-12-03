@@ -81,7 +81,7 @@ public:
     static auto holds(const display::Rows& rows, std::uint32_t part) -> bool { return part < rows.parts.size() && rows.parts[part].input.kind == RasmRhinoInputKindHold; }
 
     static auto holds_of(const display::Rows& rows [[clang::lifetimebound]]) {
-        return std::views::indices(static_cast<std::uint32_t>(rows.parts.size())) | std::views::filter([&rows](std::uint32_t part) { return holds(rows, part); });
+        return display::indices_of(rows.parts) | std::views::filter([&rows](std::uint32_t part) { return holds(rows, part); });
     }
 
     // --- [LIFETIME]

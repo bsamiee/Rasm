@@ -271,7 +271,7 @@ auto check(const Rows& rows, const RasmRhinoRuler& ruler) -> std::expected<void,
                within(rows.graduations.size(), ruler.graduations),
                within(rows.rails.size(), ruler.rail),
                check_style(rows, ruler.label_style),
-               positive(static_cast<double>(ruler.spacing)),
+               positive(ruler.spacing),
                flag_set_of<RasmRhinoRulerFlagBits>(ruler.flags));
 }
 
@@ -852,7 +852,7 @@ auto check_frames(const Rows& rows, std::span<const Reads> placements, std::span
 }
 
 auto order_of(std::span<const Reads> placements) -> std::expected<std::vector<std::uint32_t>, Refusal> {
-    const auto parts = std::views::indices(static_cast<std::uint32_t>(placements.size()));
+    const auto parts = indices_of(placements);
     std::vector<std::size_t> waiting = placements | std::views::transform([](const Reads& placement) { return placement.parts.size(); }) | std::ranges::to<std::vector>();
     std::vector<std::vector<std::uint32_t>> readers(placements.size());
     for (const auto [reader, placement] : std::views::zip(parts, placements)) {
@@ -893,8 +893,7 @@ auto reads_of(std::span<const Reads> placements, std::span<const Reads> drawings
 
 auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
     const auto range = [&rows](std::uint32_t part) { return rows.parts[part].primitives; };
-    std::vector<std::uint32_t> holding =
-        std::views::indices(static_cast<std::uint32_t>(rows.parts.size())) | std::views::filter([&range](std::uint32_t part) { return range(part).count != 0U; }) | std::ranges::to<std::vector>();
+    std::vector<std::uint32_t> holding = indices_of(rows.parts) | std::views::filter([&range](std::uint32_t part) { return range(part).count != 0U; }) | std::ranges::to<std::vector>();
     std::ranges::sort(holding, {}, [&range](std::uint32_t part) { return range(part).first; });
     const std::optional<std::uint32_t> end = std::ranges::fold_left(holding, std::optional{0U}, [&range](std::optional<std::uint32_t> next, std::uint32_t part) {
         return next.and_then([held = range(part)](std::uint32_t at) { return held.first == at ? std::optional{at + held.count} : std::nullopt; });
@@ -935,7 +934,7 @@ auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
         const std::vector<std::vector<std::uint32_t>> reads = reads_of(placements, drawings, order);
         const std::flat_set<std::uint32_t> celled{std::from_range, rows.cells | std::views::transform([](const RasmRhinoCell& cell) { return indices_of(cell.parts); }) | std::views::join};
         rows.order = std::move(order);
-        return decode_each(std::views::indices(static_cast<std::uint32_t>(rows.parts.size())),
+        return decode_each(indices_of(rows.parts),
                            [&rows, &reads, &celled](std::uint32_t index) {
                                const RasmRhinoPart& part = rows.parts[index];
                                return (part.projection.count == 0U

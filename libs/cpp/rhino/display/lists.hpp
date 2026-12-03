@@ -86,9 +86,9 @@ struct Look {
     double corner;
     double font_size;
     double dpi;
-    float halo_width;
-    float dash_on;
-    float dash_off;
+    double halo_width;
+    double dash_on;
+    double dash_off;
 };
 
 struct View {
@@ -189,6 +189,8 @@ constexpr auto holds(std::size_t size, RasmRhinoRange range) noexcept -> bool { 
 constexpr auto contains(RasmRhinoRange range, std::uint32_t index) noexcept [[clang::nonallocating]] -> bool { return index - range.first < range.count; }
 
 constexpr auto indices_of(RasmRhinoRange range) noexcept { return std::views::iota(range.first, range.first + range.count); }
+
+constexpr auto indices_of(const std::ranges::sized_range auto& rows) noexcept { return std::views::indices(static_cast<std::uint32_t>(std::ranges::size(rows))); }
 
 template <std::ranges::contiguous_range Pool>
 constexpr auto slice(Pool& pool [[clang::lifetimebound]], RasmRhinoRange range) noexcept [[clang::nonallocating]] {
@@ -360,6 +362,8 @@ auto ruler_curve_of(const Reader& reader, const RasmRhinoRuler& ruler) -> std::u
 auto marks_of(const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
 
 // --- [FORMATS]
+
+auto formatting_of(std::optional<const CRhinoDoc&> document) -> ON_SHA1_Hash;
 
 auto format(const List& list, const RasmRhinoFormat& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString;
 

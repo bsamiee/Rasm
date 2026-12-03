@@ -47,9 +47,9 @@ enum class Pass : std::uint8_t {
 
 constexpr std::uint16_t hidden_line_pattern = 0xCCCCU;
 
-constexpr float hidden_line_on = static_cast<float>(std::countl_one(hidden_line_pattern));
+constexpr double hidden_line_on = std::countl_one(hidden_line_pattern);
 
-constexpr float hidden_line_off = static_cast<float>(std::countr_zero(hidden_line_pattern));
+constexpr double hidden_line_off = std::countr_zero(hidden_line_pattern);
 
 constexpr std::int32_t foremost = std::numeric_limits<std::int32_t>::max();
 
@@ -81,8 +81,6 @@ struct Order {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ROWS]
-
-auto every(std::size_t count) noexcept { return std::views::indices(static_cast<std::uint32_t>(count)); }
 
 auto parts_of(const List& list, const Selection& selection) noexcept -> RasmRhinoRange {
     return selection.parts.value_or(RasmRhinoRange{.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())});
@@ -129,7 +127,7 @@ auto next(const Reader& reader, std::span<double> stack, std::size_t top, const 
     case RasmRhinoOperationKindPlaced:
         return push(placement_coordinate(reader, operation));
     case RasmRhinoOperationKindState:
-        return push(static_cast<double>(std::to_underlying(reader.evaluation().placements[operation.component].state)));
+        return push(reader.evaluation().placements[operation.component].state);
     case RasmRhinoOperationKindModifier:
         return push(operation.component != 0U && (reader.list().interaction.modifiers & operation.component) == operation.component ? 1.0 : 0.0);
     case RasmRhinoOperationKindPointSize:
@@ -214,7 +212,7 @@ auto progress(const RasmRhinoTransition& transition, Clock::time_point since, Cl
     const auto inside = std::ranges::find_if(real, [](double root) { return root >= 0.0 && root <= 1.0; });
     const std::array<double, 4> heights{0.0, transition.y1, transition.y2, 1.0};
     double height = time;
-    static_cast<void>(ON_EvaluateBezier(1, false, 4, 1, heights.data(), 0.0, 1.0, 0, inside == real.end() ? time : *inside, 1, &height));
+    ON_EvaluateBezier(1, false, 4, 1, heights.data(), 0.0, 1.0, 0, inside == real.end() ? time : *inside, 1, &height);
     return height;
 }
 
@@ -252,10 +250,8 @@ auto paint_of(const Reader& reader, const RasmRhinoPaint& paint) noexcept -> ON_
 
 // --- [LOOKS]
 
-auto state_style_of(const RasmRhinoStyle& row [[clang::lifetimebound]], RasmRhinoStyleState state) noexcept -> const RasmRhinoStateStyle& { return std::span{row.states}[std::to_underlying(state)]; }
-
 auto resolve_look(const Reader& reader, const RasmRhinoStyle& row, RasmRhinoStyleState state) -> Look {
-    const RasmRhinoStateStyle& surface = state_style_of(row, state);
+    const RasmRhinoStateStyle& surface = std::span{row.states}[state];
     const auto scalar = [&](const RasmRhinoScalar& held) { return evaluate(reader, held); };
     const auto paint = [&](const RasmRhinoPaint& held) { return paint_of(reader, held); };
     return {
@@ -279,7 +275,6 @@ auto resolve_look(const Reader& reader, const RasmRhinoStyle& row, RasmRhinoStyl
 
 auto blend(const Look& from, const Look& to, double time) -> Look {
     const auto number = [time](double start, double end) { return std::lerp(start, end, time); };
-    const auto length = [time](float start, float end) { return std::lerp(start, end, static_cast<float>(time)); };
     return {
         .row = to.row,
         .fill = mix(from.fill, to.fill, time),
@@ -293,9 +288,9 @@ auto blend(const Look& from, const Look& to, double time) -> Look {
         .corner = number(from.corner, to.corner),
         .font_size = number(from.font_size, to.font_size),
         .dpi = to.dpi,
-        .halo_width = length(from.halo_width, to.halo_width),
-        .dash_on = length(from.dash_on, to.dash_on),
-        .dash_off = length(from.dash_off, to.dash_off),
+        .halo_width = number(from.halo_width, to.halo_width),
+        .dash_on = number(from.dash_on, to.dash_on),
+        .dash_off = number(from.dash_off, to.dash_off),
     };
 }
 
@@ -319,7 +314,7 @@ auto facing(const Reader& reader, const RasmRhinoStyle& row) -> double {
         return direction.Unitize() ? std::fabs(direction * viewport->VP().CameraZ()) : 1.0;
     }();
     const double seen = line ? 1.0 - measure : measure;
-    return std::clamp((seen - static_cast<double>(row.fade_low)) / static_cast<double>(row.fade_high - row.fade_low), 0.0, 1.0);
+    return std::clamp((seen - row.fade_low) / (row.fade_high - row.fade_low), 0.0, 1.0);
 }
 
 auto inactive_of(const Reader& reader, const RasmRhinoStyle& row, Clock::time_point now) -> double {
@@ -330,14 +325,14 @@ auto inactive_of(const Reader& reader, const RasmRhinoStyle& row, Clock::time_po
             const std::uint32_t held = press.part;
             const bool spared = rows.parts[held].group == reader.row().group
                                 || std::ranges::any_of(rows.facts[reader.part()].reads, [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[held].writes, component); });
-            return spared ? 0.0 : progress(state_style_of(row, RasmRhinoStyleStatePressed).transition, reader.list().changes[held].at, now).value_or(1.0);
+            return spared ? 0.0 : progress(std::span{row.states}[RasmRhinoStyleStatePressed].transition, reader.list().changes[held].at, now).value_or(1.0);
         })
         .value_or(0.0);
 }
 
 auto look_with(const Reader& reader, std::uint32_t style, RasmRhinoStyleState state, Clock::time_point now) -> Look {
     const RasmRhinoStyle& row = style_of(reader, style);
-    const RasmRhinoTransition& transition = state_style_of(row, state).transition;
+    const RasmRhinoTransition& transition = std::span{row.states}[state].transition;
     const Change& change = reader.list().changes[reader.part()];
     const Look entered = resolve_look(reader, row, state);
     Look look = (change.to == state ? progress(transition, change.at, now) : std::nullopt)
@@ -345,8 +340,8 @@ auto look_with(const Reader& reader, std::uint32_t style, RasmRhinoStyleState st
                     .value_or(entered);
     const double inactive = inactive_of(reader, row, now);
     look.halo = progress(transition, latest_of(reader), now).transform([&](double time) { return mix(paint_of(reader, row.preview), look.halo, time); }).value_or(look.halo);
-    look.width *= std::lerp(1.0, static_cast<double>(row.inactive_width), inactive);
-    look.opacity *= reader.placement().shown * facing(reader, row) * std::lerp(1.0, static_cast<double>(row.inactive_opacity), inactive);
+    look.width *= std::lerp(1.0, row.inactive_width, inactive);
+    look.opacity *= reader.placement().shown * facing(reader, row) * std::lerp(1.0, row.inactive_opacity, inactive);
     return look;
 }
 
@@ -356,7 +351,7 @@ auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look {
 }
 
 auto fade(Look look, float opacity) -> Look {
-    look.opacity *= static_cast<double>(opacity);
+    look.opacity *= opacity;
     return look;
 }
 
@@ -386,13 +381,13 @@ auto dark_of(const ON_Color& ground) -> bool {
 }
 
 auto port_viewport_of(const ON_4iRect& port) -> ON_Viewport {
-    const double depth = static_cast<double>(std::max({std::abs(port.right - port.left), std::abs(port.bottom - port.top), 1}));
+    const double depth = std::max({std::abs(port.right - port.left), std::abs(port.bottom - port.top), 1});
     ON_Viewport pixels;
     pixels.SetProjection(ON::parallel_view);
     pixels.SetCameraLocation(ON_3dPoint{0.0, 0.0, -depth});
     pixels.SetCameraDirection(ON_3dVector::ZAxis);
     pixels.SetCameraUp(-ON_3dVector::YAxis);
-    pixels.SetFrustum(static_cast<double>(port.left), static_cast<double>(port.right), -static_cast<double>(port.bottom), -static_cast<double>(port.top), 0.5 * depth, 1.5 * depth);
+    pixels.SetFrustum(port.left, port.right, -port.bottom, -port.top, 0.5 * depth, 1.5 * depth);
     pixels.SetScreenPort(port.left, port.right, port.bottom, port.top, 0, 1);
     return pixels;
 }
@@ -405,7 +400,7 @@ auto projection_of(const Reader& reader, const ON_4iRect& view, const ON_4iRect&
     ON_Viewport projected{*stated};
     double aspect = 0.0;
     if (projected.SetScreenPort(cell.left, cell.right, cell.bottom, cell.top, 0, 1) && projected.GetScreenPortAspect(aspect)) {
-        static_cast<void>(projected.SetFrustumAspect(aspect));
+        projected.SetFrustumAspect(aspect);
     }
     return projected;
 }
@@ -413,8 +408,7 @@ auto projection_of(const Reader& reader, const ON_4iRect& view, const ON_4iRect&
 auto is_flat(const RasmRhinoPart& part) noexcept -> bool { return part.frame_kind == RasmRhinoFrameKindScreen && part.projection.count == 0U; }
 
 auto prefix_of(const RasmRhinoPart& part, const ON_4iRect& cell, double dpi) -> ON_Xform {
-    return part.projection.count == 0U ? ON_Xform::TranslationTransformation(static_cast<double>(cell.left), static_cast<double>(cell.top), 0.0) * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0)
-                                       : ON_Xform::IdentityTransformation;
+    return part.projection.count == 0U ? ON_Xform::TranslationTransformation(cell.left, cell.top, 0.0) * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0) : ON_Xform::IdentityTransformation;
 }
 
 auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::optional<ON_Xform> {
@@ -451,7 +445,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
                        .local = local,
                        .projection = viewport.ViewProjectionContentHash(),
                        .port = port,
-                       .dpi = static_cast<double>(pipeline.DpiScale()),
+                       .dpi = pipeline.DpiScale(),
                        .point_size = static_cast<double>(attributes->m_nPointSize),
                        .serial = rhino->RuntimeSerialNumber(),
                        .dark = dark_of(ground_of(*attributes, borrowed<const CRhinoView>(window))),
@@ -548,7 +542,7 @@ auto part_frame_of(const Reader& reader, const View& view) -> PartFrame {
 }
 
 auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform {
-    const auto times = static_cast<double>(copy);
+    const double times = copy;
     return ON_Xform::TranslationTransformation(times * placement.offset) * ON_Xform::RotationTransformationFromAngleRadians(times * placement.rotation, ON_3dVector::ZAxis, ON_3dPoint::Origin);
 }
 
@@ -560,7 +554,7 @@ auto place(const Reader& reader, const View& view, Clock::time_point now) -> voi
     placement.inverse = ON_Xform::IdentityTransformation;
     const PartFrame framed = part_frame_of(reader, view);
     const double target = std::clamp(evaluate(reader, part.shown), 0.0, 1.0);
-    const double seconds = state_style_of(style_of(reader, part.style), placement.state).transition.seconds;
+    const double seconds = std::span{style_of(reader, part.style).states}[placement.state].transition.seconds;
     const double step = seconds > 0.0 ? elapsed_seconds(std::max({evaluation.at, reader.list().changes[reader.part()].at, latest_of(reader)}), now) / seconds : std::numeric_limits<double>::infinity();
     const double repeat = evaluate(reader, part.repeat);
     const long copies = std::isfinite(repeat) ? std::lround(repeat) : 1L;
@@ -589,13 +583,11 @@ auto readout_of(const Reader& reader, const View& view, Clock::time_point now) -
     const Look look = readout_look_of(reader, now);
     const RasmRhinoStyle& row = look.row;
     ON_wString text = readout_text_of(reader, reader.row().readout, view.document);
-    return look.opacity <= 0.0 || text.IsEmpty()
-               ? std::nullopt
-               : std::optional{measure(std::move(text), reader.rows().fonts[row.font], look.font_size * look.dpi, static_cast<double>(row.tracking) * look.dpi, row.flags)};
+    return look.opacity <= 0.0 || text.IsEmpty() ? std::nullopt : std::optional{measure(std::move(text), reader.rows().fonts[row.font], look.font_size * look.dpi, row.tracking * look.dpi, row.flags)};
 }
 
 auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, bool settled) -> void {
-    for (const std::uint32_t part : every(list.rows.parts.size())) {
+    for (const std::uint32_t part : indices_of(list.rows.parts)) {
         const RasmRhinoStyleState state = state_of(list, part, list.interaction);
         if (settled) {
             record(list, part, evaluation.placements[part].state, state, now);
@@ -605,7 +597,7 @@ auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     for (const std::uint32_t part : list.rows.order) {
         place(Reader{list, evaluation, part}, view, now);
     }
-    for (const std::uint32_t part : every(list.rows.parts.size())) {
+    for (const std::uint32_t part : indices_of(list.rows.parts)) {
         evaluation.readouts[part] = readout_of(Reader{list, evaluation, part}, view, now);
     }
     for (const auto [primitive, part] : std::views::zip(std::views::iota(0U), list.rows.owners)) {
@@ -652,13 +644,14 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         const std::optional<double> time = progress(value.transition, value.changed, now);
         value.current = time ? std::lerp(value.from, value.requested, *time) : value.transition.seconds > 0.0 ? value.requested : value.current;
     }
-    evaluation.projection = view.projection;
+    evaluation.formatting = formatting_of(view.document);
     evaluation.dpi = view.dpi * list.rows.scale;
     evaluation.point_size = view.point_size;
     evaluation.dark = view.dark;
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.revision);
-    sha1.AccumulateSubHash(evaluation.projection);
+    sha1.AccumulateSubHash(view.projection);
+    sha1.AccumulateSubHash(evaluation.formatting);
     sha1.AccumulateDouble(evaluation.dpi);
     sha1.AccumulateDouble(evaluation.point_size);
     sha1.AccumulateBool(evaluation.dark);
@@ -701,7 +694,7 @@ auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingB
     return std::ranges::fold_left(indices_of(reader.row().primitives), ON_BoundingBox::EmptyBoundingBox, [&reader, &flat](ON_BoundingBox box, std::uint32_t primitive) {
         ON_BoundingBox drawn = bounds_of(reader, primitive);
         if (drawn.IsValid() && drawn.Transform(flat)) {
-            static_cast<void>(box.Union(drawn));
+            box.Union(drawn);
         }
         return box;
     });
@@ -749,7 +742,7 @@ auto label_of(const Reader& reader, std::uint32_t primitive, const Seat& seat, d
     const double dpi = reader.evaluation().dpi;
     for (const auto [run, lettered] : std::views::zip(std::views::iota(0U), reader.cache(primitive).runs)) {
         const ON_2dVector aligned = alignment_of(lettered, label);
-        const ON_2dPoint at{origin.x + (static_cast<double>(label.offset.width) * dpi) + aligned.x, origin.y - (static_cast<double>(label.offset.height) * dpi) - aligned.y};
+        const ON_2dPoint at{origin.x + (label.offset.width * dpi) + aligned.x, origin.y - (label.offset.height * dpi) - aligned.y};
         const Anchor anchor = anchor_of(lettered, at, 0.0, row, dpi);
         reader.evaluation().candidates.push_back(Candidate{
             .anchor = anchor,
@@ -815,34 +808,31 @@ auto readout_candidate(const Reader& reader, const Run& run, const ON_Xform& dev
     const RasmRhinoStyle& row = style_of(reader, reader.row().readout_style);
     const double dpi = reader.evaluation().dpi;
     const ON_BoundingBox reach = anchor_of(run, ON_2dPoint::Origin, 0.0, row, dpi).box;
-    const double clearance = static_cast<double>(row.gap) * dpi;
-    const double width = reach.m_max.x - reach.m_min.x;
-    const double height = reach.m_max.y - reach.m_min.y;
-    const ON_BoundingBox box = [&] {
-        const ON_BoundingBox drawn = screen_box_of(reader, device);
-        const ON_3dPoint origin = device * reader.placement().origin;
-        return drawn.IsValid() ? drawn : ON_BoundingBox{ON_3dPoint{origin.x, origin.y, 0.0}, ON_3dPoint{origin.x, origin.y, 0.0}};
-    }();
-    const ON_2dPoint middle{0.5 * (box.m_min.x + box.m_max.x), 0.5 * (box.m_min.y + box.m_max.y)};
-    const ON_2dPoint placed =
-        tick_direction_of(reader, device)
-            .transform([&](const ON_2dVector& outward) {
-                const auto half = [&outward](double across, double up) { return 0.5 * ((std::fabs(outward.x) * across) + (std::fabs(outward.y) * up)); };
-                return middle - (outward * (half(box.m_max.x - box.m_min.x, box.m_max.y - box.m_min.y) + clearance + half(width, height)));
-            })
-            .or_else([&] {
-                return bisector_of(reader, device).and_then([&](const ON_Line& ray) -> std::optional<ON_2dPoint> {
-                    ON_3dVector direction = ray.Direction();
-                    return direction.Unitize() ? std::optional{ON_2dPoint{ray.from.x + (direction.x * (clearance + (0.5 * width))), ray.from.y + (direction.y * (clearance + (0.5 * height)))}}
-                                               : std::nullopt;
-                });
-            })
-            .value_or([&] {
-                const double left = box.m_max.x + clearance + width <= static_cast<double>(std::max(port.left, port.right)) ? box.m_max.x + clearance : box.m_min.x - clearance - width;
-                return ON_2dPoint{left + (0.5 * width), middle.y};
-            }());
-    const double top = static_cast<double>(std::min(port.top, port.bottom)) + (0.5 * height);
-    const double bottom = static_cast<double>(std::max(port.top, port.bottom)) - (0.5 * height);
+    const double clearance = row.gap * dpi;
+    const ON_3dVector size = reach.Diagonal();
+    const ON_BoundingBox drawn = screen_box_of(reader, device);
+    const ON_2dPoint origin{device * reader.placement().origin};
+    const ON_BoundingBox box = drawn.IsValid() ? drawn : ON_BoundingBox{origin, origin};
+    const ON_2dPoint middle{box.Center()};
+    const ON_2dPoint placed = tick_direction_of(reader, device)
+                                  .transform([&](const ON_2dVector& outward) {
+                                      const auto half = [&outward](const ON_3dVector& extent) { return 0.5 * ((std::fabs(outward.x) * extent.x) + (std::fabs(outward.y) * extent.y)); };
+                                      return middle - (outward * (half(box.Diagonal()) + clearance + half(size)));
+                                  })
+                                  .or_else([&] {
+                                      return bisector_of(reader, device).and_then([&](const ON_Line& ray) {
+                                          const ON_3dVector direction = ray.Tangent();
+                                          return direction.IsUnitVector()
+                                                     ? std::optional{ON_2dPoint{ray.from.x + (direction.x * (clearance + (0.5 * size.x))), ray.from.y + (direction.y * (clearance + (0.5 * size.y)))}}
+                                                     : std::nullopt;
+                                      });
+                                  })
+                                  .value_or([&] {
+                                      const double left = box.m_max.x + clearance + size.x <= std::max(port.left, port.right) ? box.m_max.x + clearance : box.m_min.x - clearance - size.x;
+                                      return ON_2dPoint{left + (0.5 * size.x), middle.y};
+                                  }());
+    const double top = std::min(port.top, port.bottom) + (0.5 * size.y);
+    const double bottom = std::max(port.top, port.bottom) - (0.5 * size.y);
     const ON_2dPoint center{placed.x, top <= bottom ? std::clamp(placed.y, top, bottom) : placed.y};
     const Anchor anchor = anchor_of(run, center - ON_2dVector{reach.Center()}, 0.0, row, dpi);
     return {
@@ -874,7 +864,7 @@ auto order_of(const Candidate& candidate) noexcept -> Order {
 
 auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, Clock::time_point now) -> void {
     evaluation.candidates.clear();
-    for (const std::uint32_t index : every(list.rows.parts.size())) {
+    for (const std::uint32_t index : indices_of(list.rows.parts)) {
         const Reader reader{list, evaluation, index};
         const Placement& placement = reader.placement();
         if (!placement.visible || placement.opacity <= 0.0 || reader.row().frame_kind == RasmRhinoFrameKindScreen) {
@@ -972,7 +962,7 @@ auto in_front(CRhinoDisplayPipeline& pipeline, bool covers, std::invocable auto 
             pipeline.SetDepthMode(mode);
             pipeline.PopDepthWriting();
             pipeline.PopDepthTesting();
-            static_cast<void>(pipeline.EnableClippingPlanes(clipping));
+            pipeline.EnableClippingPlanes(clipping);
         },
     };
     std::invoke(drawn);
@@ -1078,7 +1068,7 @@ private:
                               std::bit_cast<std::uint32_t>(held.stroke),
                               std::bit_cast<std::uint32_t>(held.halo),
                               std::bit_cast<std::uint64_t>(held.width),
-                              std::bit_cast<std::uint32_t>(held.halo_width),
+                              std::bit_cast<std::uint64_t>(held.halo_width),
                               std::bit_cast<std::uint64_t>(held.opacity),
                               std::bit_cast<std::uint64_t>(held.extent),
                               std::bit_cast<std::uint64_t>(held.inner)};
@@ -1168,7 +1158,7 @@ auto hit_of(const Reader& reader, const CRhinoViewport& viewport, const ON_Xform
                                       })
             .transform([&](double distance) { return Hit{.distance = distance, .depth = -(camera * origin).z, .origin = origin, .part = reader.part()}; });
     }
-    const auto pickbox_radius = static_cast<double>(style_of(reader, part.style).pickbox_radius);
+    const double pickbox_radius = style_of(reader, part.style).pickbox_radius;
     return cell_device_of(reader, viewport, selection.port).and_then([&](const ON_Xform& transform) -> std::optional<Hit> {
         const ON_BoundingBox box = screen_box_of(reader, transform);
         const double distance = box.IsValid() ? box.MinimumDistanceTo(ON_3dPoint{pointer.x, pointer.y, 0.0}) / reader.evaluation().dpi : std::numeric_limits<double>::infinity();
@@ -1194,7 +1184,7 @@ auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> view
             if (placed.IsValid() && placed.Transform(transform)) {
                 const double across = height && viewport->VP().GetWorldToScreenScale(placed.Center(), &pixels) && pixels > 0.0 ? *height / pixels : 0.0;
                 const ON_3dVector reach{across, across, across};
-                static_cast<void>(box.Union(ON_BoundingBox{placed.m_min - reach, placed.m_max + reach}));
+                box.Union(ON_BoundingBox{placed.m_min - reach, placed.m_max + reach});
             }
             return box;
         });
@@ -1365,7 +1355,7 @@ auto mark(List& list, std::uint32_t part, MarkState marked) noexcept -> void {
 }
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
-    for (const std::uint32_t part : every(list.rows.parts.size())) {
+    for (const std::uint32_t part : indices_of(list.rows.parts)) {
         record(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now);
     }
     list.interaction = next;
@@ -1457,12 +1447,12 @@ auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& conte
 auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
     const auto found = viewport ? std::ranges::find(list.evaluations, viewport->RuntimeSerialNumber(), &Evaluation::viewport) : list.evaluations.end();
     Evaluation& evaluation = found != list.evaluations.end() ? *found : viewless(list, now);
-    return std::ranges::fold_left(every(list.rows.parts.size()) | std::views::filter([&](std::uint32_t index) {
+    return std::ranges::fold_left(indices_of(list.rows.parts) | std::views::filter([&](std::uint32_t index) {
                                       return evaluation.placements[index].shown > 0.0 && list.rows.parts[index].frame_kind != RasmRhinoFrameKindScreen;
                                   }),
                                   ON_BoundingBox::EmptyBoundingBox,
                                   [&](ON_BoundingBox box, std::uint32_t index) {
-                                      static_cast<void>(box.Union(part_bounds(Reader{list, evaluation, index}, viewport, now)));
+                                      box.Union(part_bounds(Reader{list, evaluation, index}, viewport, now));
                                       return box;
                                   });
 }

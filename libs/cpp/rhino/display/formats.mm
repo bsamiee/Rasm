@@ -12,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "rhino/display/lists.h"
@@ -242,7 +243,7 @@ auto turn_of(const List& list, const RasmRhinoMotion& motion) -> double {
     const std::array<ON_3dVector, 3> directions{from.xaxis, from.yaxis, from.zaxis};
     double angle = 0.0;
     ON_3dVector axis = ON_3dVector::ZeroVector;
-    static_cast<void>(ON_Quaternion::Rotation(from, to).GetRotation(angle, axis));
+    ON_Quaternion::Rotation(from, to).GetRotation(angle, axis);
     const double turned = std::remainder(angle, 2.0 * ON_PI);
     return equal(turned, 0.0) ? 0.0 : axis * directions[static_cast<std::size_t>(std::countr_zero(motion.axes))] < 0.0 ? -turned : turned;
 }
@@ -282,6 +283,16 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
 }
 
 // --- [FORMATS]
+
+auto formatting_of(std::optional<const CRhinoDoc&> document) -> ON_SHA1_Hash {
+    const ON_3dmUnitsAndTolerances units = units_of(document);
+    ON_SHA1 sha1;
+    sha1.AccumulateUnitSystem(units.m_unit_system);
+    sha1.AccumulateInteger32(std::to_underlying(units.DistanceDisplayMode()));
+    sha1.AccumulateInteger32(units.DistanceDisplayPrecision());
+    sha1.AccumulateSubHash(dimstyle_of(document).ContentHash());
+    return sha1.Hash();
+}
 
 auto format(const List& list, const RasmRhinoFormat& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
     if (!ON_IsValid(value)) {
@@ -350,7 +361,7 @@ auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, doub
     const RasmRhinoFormat& stated = list.rows.formats[graduation.format];
     RasmRhinoFormat shown = stated;
     shown.digits = stated.digits < 0 && regular ? digits_of(stated, graduation.step, document) : stated.digits;
-    const auto items = static_cast<double>(shown.items.count);
+    const double items = shown.items.count;
     const double item = regular && items > 0.0 ? std::fmod(std::fmod(index, items) + items, items) : index;
     return format(list, shown, shown.kind == RasmRhinoFormatKindItem ? item : value, document);
 }

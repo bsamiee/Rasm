@@ -49,7 +49,7 @@ struct Group {
 
 auto shares(const RasmRhinoPanel& left, const RasmRhinoPanel& right) -> bool {
     return left.tracked.count == 0U && right.tracked.count == 0U && left.horizontal == right.horizontal && left.vertical == right.vertical && left.flags == right.flags
-           && display::equal(static_cast<double>(left.inset_x), static_cast<double>(right.inset_x)) && display::equal(static_cast<double>(left.inset_y), static_cast<double>(right.inset_y));
+           && display::equal(left.inset_x, right.inset_x) && display::equal(left.inset_y, right.inset_y);
 }
 
 auto reuse(const std::vector<PanelCell>& prior, const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> PanelCell {
@@ -105,9 +105,8 @@ public:
             if (list == nullptr) {
                 continue;
             }
-            for (const auto run : std::views::indices(static_cast<std::uint32_t>(list->rows.cells.size())) | std::views::filter([&](std::uint32_t cell) {
-                                      return list->rows.cells[cell].panel == slot.panel;
-                                  }) | std::views::chunk_by([&](std::uint32_t left, std::uint32_t right) { return list->rows.cells[left].row == list->rows.cells[right].row; })) {
+            for (const auto run : display::indices_of(list->rows.cells) | std::views::filter([&](std::uint32_t cell) { return list->rows.cells[cell].panel == slot.panel; })
+                                      | std::views::chunk_by([&](std::uint32_t left, std::uint32_t right) { return list->rows.cells[left].row == list->rows.cells[right].row; })) {
                 const std::vector<PanelCell> built =
                     run | std::views::transform([&](std::uint32_t cell) { return reuse(prior, overlay, slot.list, cell, list->rows.cells[cell].kind); }) | std::ranges::to<std::vector>();
                 std::vector<std::shared_ptr<CRhinoUserInterfaceControl>> controls =
