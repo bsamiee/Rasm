@@ -23,7 +23,8 @@ const expandGroups = (glob: string): string => {
 
 const read = Effect.fnUntraced(function* ({ load, findPackages }: Workspace, file: string) {
     const { named, stories, statics, loaded } = yield* load(file, Config);
-    const [framework, config] = [findPackages(file, [storybook.name, ...named]), findPackages(file, [], loaded)];
+    const framework = findPackages(file, [storybook.name, ...named]);
+    const config = findPackages(file, [], loaded);
     return {
         packages: Array.dedupe([...framework.packages, ...config.packages]),
         projects: framework.projects,

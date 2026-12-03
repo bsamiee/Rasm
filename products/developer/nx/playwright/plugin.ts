@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { env } from 'node:process';
 import { hashObject } from '@nx/devkit/internal';
 import { globbed } from '@rasm/nx/files';
-import { infer } from '@rasm/nx/inference';
+import { infer, PLATFORM } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Effect, Order, Record, Schema, String, Struct } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
@@ -15,7 +15,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
         modules: ['#/config', '#/worker'],
         extra: ({ environment, scanned }) => globbed(workspace.workspaceRoot, scanned).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
     });
-    const configs = files.filter((file) => workspace.holds(posix.dirname(file)));
+    const configs = files.filter((file) => workspace.isProject(posix.dirname(file)));
     return yield* workspace.forEach(
         configs,
         Effect.fnUntraced(function* (file) {
@@ -60,7 +60,7 @@ const { createNodes } = infer(import.meta.url, '**/playwright.config.{js,mjs,ts,
                         command: test(packed, '--reporter=list'),
                         options: { cwd: home },
                         ...needs,
-                        inputs: [...needs.inputs, workspace.platform],
+                        inputs: [...needs.inputs, PLATFORM],
                         dependsOn: [...needs.dependsOn, ...(tested.length > 0 ? ['test--playwright'] : [])],
                         outputs: Array.dedupe(suites.filter(({ name }) => reached.has(name)).map(({ outputDir }) => posix.join('{workspaceRoot}', outputDir))),
                         metadata: {

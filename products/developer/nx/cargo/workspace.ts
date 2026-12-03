@@ -1,6 +1,6 @@
-import { basename, join, posix, relative, resolve } from 'node:path';
+import { basename, join, posix, resolve } from 'node:path';
 import { arch, platform } from 'node:process';
-import { normalizePath, type TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, hashObject } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
 import type { Workspace } from '@rasm/nx/inference';
@@ -88,10 +88,9 @@ const Environment = Config.all(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manifest: string, files: ReadonlySet<string>) {
+const readWorkspace = Effect.fnUntraced(function* ({ workspaceRoot, relativize }: Workspace, manifest: string, files: ReadonlySet<string>) {
     const fs = yield* FileSystem.FileSystem;
-    const local = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
-    const Local = Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transform(local), encode: SchemaGetter.forbiddenEncoding }));
+    const Local = Schema.String.pipe(Schema.decode({ decode: SchemaGetter.transform(relativize), encode: SchemaGetter.forbiddenEncoding }));
     const { packages, metadata, target_directory, workspace_root: root } = yield* Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(manifest)) }), Schema.decodeEffect(Metadata(Local)));
     const cwd = join(workspaceRoot, root);
     const nearest = (names: readonly string[], folder = root) => Array.cartesianWith(ancestorDirectories(posix.join(folder, MANIFEST)), names, posix.join).filter((file) => files.has(file));
@@ -118,7 +117,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     const lock = findSetting(environment.lock, ({ resolver }) => resolver?.['lockfile-path']).pipe(
         Option.map(({ value, from }) => resolve(from, value)),
         Option.getOrElse(() => join(cwd, 'Cargo.lock')),
-        local,
+        relativize,
     );
     const triples = Option.match(
         findSetting<string | readonly string[]>(environment.target, ({ build }) => build?.target),
@@ -131,7 +130,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     const isSet = (option: 'force' | 'relative') => Array.findFirst(rows, (row) => Option.fromUndefinedOr(row[option])).pipe(Option.contains(true));
     const layered = Array.findFirst(rows, ({ value, from }) => Option.map(Option.fromUndefinedOr(value), (at) => resolve(isSet('relative') ? from : cwd, at)));
     const inherited = Option.map(environment.clippy, (at) => resolve(cwd, at));
-    const clippy = Array.getSomes(isSet('force') ? [layered, inherited] : [inherited, layered]).map(local);
+    const clippy = Array.getSomes(isSet('force') ? [layered, inherited] : [inherited, layered]).map(relativize);
     const uplifts = ({ kind, crate_types }: (typeof packages)[number]['targets'][number]) => Equal.equals(kind, crate_types);
     const crates = packages.map((crate) => ({ ...crate, root: posix.dirname(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null, registry: crate.publish !== null && Predicate.isTupleOf(crate.publish, 1) && crate.publish[0] !== 'crates-io' ? { registry: crate.publish[0] } : {} }));
     const roots = crates.map(Struct.get('root'));
@@ -197,7 +196,8 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, manife
     };
 });
 
-const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[], { workspaceRoot, failures, ...workspace }: Workspace) {
+const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[], workspace: Workspace) {
+    const { workspaceRoot, failures } = workspace;
     const fs = yield* FileSystem.FileSystem;
     const configured = Record.values(CONFIGS).flatMap((names) => names.map((file) => `**/${file}`));
     const environment = yield* Environment;
@@ -224,7 +224,7 @@ const readWorkspaces = Effect.fnUntraced(function* (manifests: readonly string[]
                 (held, manifest) =>
                     held.flatMap(Struct.get('members')).map(Struct.get('manifest_path')).includes(manifest)
                         ? Effect.succeed(held)
-                        : Effect.match(readWorkspace(workspaceRoot, manifest, files), {
+                        : Effect.match(readWorkspace(workspace, manifest, files), {
                               onFailure: (error) => {
                                   failures.push([manifest, error]);
                                   return held;

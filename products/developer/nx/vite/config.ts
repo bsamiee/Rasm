@@ -21,26 +21,26 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, load, local, findPackages }: Workspace, file: string, outDir: string | undefined) {
+const read = Effect.fnUntraced(function* ({ workspaceRoot, load, relativize, findPackages }: Workspace, file: string, outDir: string | undefined) {
     const build = yield* load(file, Config, { outDir, command: 'build' });
     const { page, cache, library, buildable, signals, served, written, env } = build;
     const serve = yield* load(file, Config, { outDir, command: 'serve' }).pipe(Effect.when(Effect.succeed(buildable && !served)), Effect.orElseSucceed(Option.none));
     const loads = [build, ...Option.toArray(serve)];
     const loaded = Array.dedupe(loads.flatMap(Struct.get('loaded')));
     const { packages, installed } = findPackages(file, ['vite'], loaded);
-    const folders = Array.dedupe(written.map(local));
+    const folders = Array.dedupe(written.map(relativize));
     return {
         signals,
         loaded,
         packages,
-        cache: Option.getOrUndefined(Option.liftPredicate(local(cache), inside('.'))),
+        cache: Option.getOrUndefined(Option.liftPredicate(relativize(cache), inside('.'))),
         installed,
         env: {
-            directory: env.directory.pipe(Option.map(local), Option.filter(within), Option.getOrUndefined),
-            files: Array.dedupe(loads.map(Struct.get('env')).flatMap(Struct.get('files')).map(local)).filter(within),
+            directory: env.directory.pipe(Option.map(relativize), Option.filter(within), Option.getOrUndefined),
+            files: Array.dedupe(loads.map(Struct.get('env')).flatMap(Struct.get('files')).map(relativize)).filter(within),
             prefixes: env.prefixes,
         },
-        sources: [...loaded, local(page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(join(workspaceRoot, file)))).map(local)],
+        sources: [...loaded, relativize(page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(join(workspaceRoot, file)))).map(relativize)],
         ...(buildable && {
             built: {
                 type: library ? ('library' as const) : ('application' as const),

@@ -12,7 +12,7 @@ import { read } from '#/config';
 const { createNodes } = infer(import.meta.url, `**/.storybook/main{${supportedExtensions.join(',')}}`, Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }), function* (files, { outputPath }, workspace) {
     const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: ['#/config', '#/worker'] });
     return yield* workspace.forEach(
-        files.filter((file) => workspace.holds(dirname(dirname(file)))),
+        files.filter((file) => workspace.isProject(dirname(dirname(file)))),
         Effect.fnUntraced(function* (file) {
             const root = dirname(dirname(file));
             const { packages, projects, globs, loaded } = yield* pass.recall(file, read(workspace, file));

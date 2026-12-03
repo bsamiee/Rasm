@@ -1,6 +1,6 @@
-import { join, posix, relative, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import process from 'node:process';
-import { type CreateNodesResultArray, normalizePath, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { type CreateNodesResultArray, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog, type PackageJson } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
 import { aggregates, infer } from '@rasm/nx/inference';
@@ -25,12 +25,12 @@ const Options = Schema.Struct({ remoteCacheTimeout: Schema.DurationFromString.pi
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Options, function* (files, _, workspace) {
-    const { workspaceRoot, holds } = workspace;
+    const { workspaceRoot, isProject } = workspace;
     const manifestAt = yield* Config.String('PIXI_WORKSPACE_MANIFEST').pipe(
         Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')),
         Config.withDefault('{pixi,pyproject}.toml'),
     );
-    const manifest = normalizePath(relative(workspaceRoot, resolve(workspaceRoot, manifestAt)));
+    const manifest = workspace.relativize(resolve(workspaceRoot, manifestAt));
     const pixiLock = posix.join(posix.dirname(manifest), 'pixi.lock');
     const [found, miseLocks] = yield* Effect.all([globbed(workspaceRoot, [MISE, '.github/workflows/*', pixiLock]), globbed(workspaceRoot, ['.config/mise.*.lock'])]);
     const environments = miseLocks.map((file) => posix.basename(file, '.lock').slice('mise.'.length)).toSorted();
@@ -123,7 +123,7 @@ const { createNodes } = infer(import.meta.url, '**/{package,project}.json', Opti
             },
         }),
     };
-    const manifests = files.filter((file) => holds(posix.dirname(file)));
+    const manifests = files.filter((file) => isProject(posix.dirname(file)));
     const overrides = yield* workspace.forEach(manifests, (file) => Effect.sync(() => readJsonFile<PackageJson & Pick<ProjectConfiguration, 'targets'>>(join(workspaceRoot, file))));
     return [
         ...overrides.map(([file, { scripts = {}, nx, targets: rows = nx?.targets ?? {} }]): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { targets: aggregates({ ...rows, ...Record.map(scripts, (command, name) => ({ command, ...rows[name] })) }) } } }]),

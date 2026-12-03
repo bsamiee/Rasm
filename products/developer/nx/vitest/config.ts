@@ -21,26 +21,26 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, holds, load, local, findPackages }: Workspace, file: string, outputPath: string | undefined) {
+const read = Effect.fnUntraced(function* ({ workspaceRoot, isProject, load, relativize, findPackages }: Workspace, file: string, outputPath: string | undefined) {
     const { suite, loaded } = yield* load(file, Config);
     if (suite === undefined) {
         return { suites: [], installed: findPackages(file, ['vite']).installed, sources: loaded };
     }
-    const projects = yield* Effect.forEach(suite.listed || holds(dirname(file)) ? suite.projects : [], ({ base, ...project }) => {
-        const home = local(base);
+    const projects = yield* Effect.forEach(suite.listed || isProject(dirname(file)) ? suite.projects : [], ({ base, ...project }) => {
+        const home = relativize(base);
         const folders = suite.listed ? ancestorDirectories(posix.join(home, 'package.json')) : [dirname(file)];
-        const owner = Effect.fromOption(Array.findFirst(folders, holds), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root holds`));
-        return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(local).filter(within) }));
+        const owner = Effect.fromOption(Array.findFirst(folders, isProject), () => new Cause.UnknownError(base, `${file} declares a project under ${home}, which no project root isProject`));
+        return Effect.map(owner, (root) => ({ ...project, root, home, folders, setup: project.setup.map(relativize).filter(within) }));
     });
     const grouped = Array.groupBy(projects, Struct.get('root'));
     const shared = Record.size(grouped) === 1 ? [...(outputPath === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [];
-    const triggers = suite.triggers.map((glob) => (isAbsolute(glob) ? local(glob) : glob)).filter(inside('.'));
+    const triggers = suite.triggers.map((glob) => (isAbsolute(glob) ? relativize(glob) : glob)).filter(inside('.'));
     const roots = new Map(Array.filterMap(Record.keys(grouped), (root) => (inside(root)(file) ? Result.failVoid : Result.succeed([root, root] as const))));
     const suites = Record.collect(grouped, (root, group) => {
         const own = loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root);
         const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
         const homes = group.map(Struct.get('home')).filter((home) => home !== root && within(home));
-        const written = Array.dedupe([...Array.fromNullishOr(outputPath), ...[...group.flatMap(Struct.get('written')), ...shared].map(local)]).filter(inside('.'));
+        const written = Array.dedupe([...Array.fromNullishOr(outputPath), ...[...group.flatMap(Struct.get('written')), ...shared].map(relativize)]).filter(inside('.'));
         return {
             root,
             projects: Array.dedupe(group.map(Struct.get('project'))),

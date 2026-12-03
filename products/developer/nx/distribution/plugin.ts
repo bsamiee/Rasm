@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { type CreateNodesResultArray, DependencyType, normalizePath, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { globbed, inside } from '@rasm/nx/files';
-import { infer } from '@rasm/nx/inference';
+import { infer, PLATFORM } from '@rasm/nx/inference';
 import { Folder, line } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { UNREAL } from '#/engine';
@@ -23,9 +23,9 @@ const describe = (description: string, help?: string) => ({ description, ...(hel
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPatterns(Array.dedupe(HOSTS.map(({ manifest }) => `**/${manifest}`))), Options, function* (files, settings, { workspaceRoot, exec, platform, holds, input, link, forEach }) {
+const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPatterns(Array.dedupe(HOSTS.map(({ manifest }) => `**/${manifest}`))), Options, function* (files, settings, { workspaceRoot, exec, isProject, input, link, forEach }) {
     const fs = yield* FileSystem.FileSystem;
-    const workspaces = (yield* globbed(workspaceRoot, ['**/package.json'])).filter((file) => holds(posix.dirname(file)));
+    const workspaces = (yield* globbed(workspaceRoot, ['**/package.json'])).filter((file) => isProject(posix.dirname(file)));
     const patterns = HOSTS.flatMap(({ lock }) => (lock === undefined ? [] : [`**/${lock}`]));
     const locks = new Map((yield* globbed(workspaceRoot, patterns)).map((file) => [posix.dirname(file), file] as const));
     const members = yield* forEach(workspaces, (file) => Effect.sync(() => readJsonFile<Partial<PackageJson>>(join(workspaceRoot, file))));
@@ -65,7 +65,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             source,
             `^${source}`,
             ...(pack === undefined ? [] : [{ dependentTasksOutputFiles: '**/*' }]),
-            ...(packages === undefined ? [] : [platform, posix.join('{workspaceRoot}', root, '**/*')]),
+            ...(packages === undefined ? [] : [PLATFORM, posix.join('{workspaceRoot}', root, '**/*')]),
             ...Array.fromNullishOr(UndefinedOr.map(host.lock, (lock) => findProjectForPath(posix.join(root, lock), locks))).map((at) => `{workspaceRoot}/${at}`),
             ...Array.fromNullishOr(host.runtime).map((runtime) => ({ runtime })),
             ...nativeSdks.map(({ variable }) => ({ env: variable })),

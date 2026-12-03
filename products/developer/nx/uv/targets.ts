@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
+import { PLATFORM } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Glob, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
@@ -21,7 +22,7 @@ const option = (name: string, value: string | undefined): readonly string[] => (
 
 const input = (folder: string, ...globs: readonly string[]) => posix.join('{workspaceRoot}', escapeGlob(folder), ...globs);
 
-const inferTargets = (workspace: Workspace, member: Workspace['projects'][number], { outputPath, environmentPath }: Options, platform: NonNullable<TargetConfiguration['inputs']>[number]) => {
+const inferTargets = (workspace: Workspace, member: Workspace['projects'][number], { outputPath, environmentPath }: Options) => {
     const { name, root, base, owner, packaged, distribution, project: { scripts = {}, classifiers = [], dynamic = [], 'requires-python': range = '' } = {} } = member;
     const version = { runtime: 'uv self version --short' };
     const folder = outputPath ?? posix.join(workspace.root, 'dist');
@@ -117,7 +118,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                         ...resolution,
                         ...(resolves
                             ? [
-                                  platform,
+                                  PLATFORM,
                                   '^default',
                                   ...(projects.length === 0
                                       ? []

@@ -19,10 +19,10 @@ const Compiler = Schema.Struct({ options: Schema.Struct({ compiler: Schema.Strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/package.json', Schema.Struct({}), function* (files, _settings, { exec, forEach, holds, input, nxJsonConfiguration, workspaceRoot }) {
+const { createNodes } = infer(import.meta.url, '**/package.json', Schema.Struct({}), function* (files, _settings, { exec, forEach, isProject, input, nxJsonConfiguration, workspaceRoot }) {
     const [compilers = ['typescript']] = Array.filterMap(nxJsonConfiguration.plugins ?? [], (row) => Result.map(Schema.decodeUnknownResult(Compiler)(row), ({ options }) => [options.compiler, ...options.patches]));
     const rows = yield* forEach(
-        files.filter((file) => holds(posix.dirname(file))),
+        files.filter((file) => isProject(posix.dirname(file))),
         Effect.fnUntraced(function* (file) {
             const root = posix.dirname(file);
             const { name = root, bin, exports, main, dependencies, devDependencies, nx } = readJsonFile<Partial<PackageJson>>(posix.join(workspaceRoot, file));

@@ -25,7 +25,7 @@ const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ load, local, findPackages }: Workspace, file: string, outputPath: string | undefined) {
+const read = Effect.fnUntraced(function* ({ load, relativize, findPackages }: Workspace, file: string, outputPath: string | undefined) {
     const { environment, scripts, routes, reported, commands, suites, loaded } = yield* load(file, Config, { outputPath });
     const { packages, installed } = findPackages(file, ['@playwright/test'], loaded);
     const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(RUN.exec(command)?.groups), () => command));
@@ -35,11 +35,11 @@ const read = Effect.fnUntraced(function* ({ load, local, findPackages }: Workspa
         packages,
         installed,
         environment,
-        loaded: [...loaded, ...scripts.map(local).filter(within)],
-        scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(local(testDir), '**/*'))).filter(within),
+        loaded: [...loaded, ...scripts.map(relativize).filter(within)],
+        scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(relativize(testDir), '**/*'))).filter(within),
         servers: Array.dedupe(tasks),
-        reported: Array.dedupe(reported.map(local)),
-        suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: local(suite.outputDir) })),
+        reported: Array.dedupe(reported.map(relativize)),
+        suites: suites.map((suite) => ({ ...Struct.omit(suite, ['testDir']), outputDir: relativize(suite.outputDir) })),
         routes,
         sources: loaded,
     };

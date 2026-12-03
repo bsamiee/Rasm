@@ -17,7 +17,7 @@ const Docker = Schema.Struct({ images: Schema.Record(Schema.String, Schema.Strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/package.json', Options, function* (files, { clients, ...sizes }, { workspaceRoot, holds, caching }) {
+const { createNodes } = infer(import.meta.url, '**/package.json', Options, function* (files, { clients, ...sizes }, { workspaceRoot, isProject, caching }) {
     const flags = Object.entries(sizes)
         .map(([flag, size]) => `--${flag} ${size} `)
         .join('');
@@ -68,7 +68,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', Options, funct
     const [home, cache] = yield* Effect.all([Config.option(Config.String('COLIMA_HOME')), Config.option(Config.String('CACHE_DIR'))]);
     const engines = [...Option.toArray(home).map((at) => [at, colima] as const), ...Option.toArray(cache).map((at) => [join(at, 'docker'), service] as const)];
     const engine = engines.map(([at, targets]) => [normalizePath(relative(workspaceRoot, resolve(workspaceRoot, at))), targets] as const).find(([root]) => within(root));
-    const sources = files.filter((file) => holds(posix.dirname(file)));
+    const sources = files.filter((file) => isProject(posix.dirname(file)));
     const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: readonly { readonly file: string; readonly tagged: boolean; readonly images: Readonly<Record<string, string>> }[] }>({ modules: [import.meta.filename], extra: () => Effect.succeed(sources) });
     const reading = Effect.forEach(
         sources,

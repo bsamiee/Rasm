@@ -183,7 +183,7 @@ const { createNodes } = infer(import.meta.url, `**/${MANIFEST}`, Schema.Struct({
     const roots = workspaces.flatMap(({ members }) => members.map(Struct.get('root')));
     return workspaces.map((cargo): CreateNodesResultArray[number] => {
         const crates = Record.fromIterableWith(cargo.members, (crate) => [crate.root, crateProject(cargo, crate, roots, getNamedInputs(join(workspace.workspaceRoot, crate.root), workspace)['default'])]);
-        return [posix.join(cargo.root, MANIFEST), { projects: { ...(workspace.holds(cargo.root) && { [cargo.root]: { metadata: { technologies: ['rust'] }, targets: workspaceTargets(cargo) } }), ...crates } }];
+        return [posix.join(cargo.root, MANIFEST), { projects: { ...(workspace.isProject(cargo.root) && { [cargo.root]: { metadata: { technologies: ['rust'] }, targets: workspaceTargets(cargo) } }), ...crates } }];
     });
 });
 

@@ -19,7 +19,7 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', Options, function* 
         Effect.map(readWorkspace(workspace.workspaceRoot, lock), (uv) => ({
             sources: uv.sources,
             warnings: uv.warnings,
-            members: uv.projects.map((member) => ({ lock, name: member.name, root: member.root, dependencies: member.dependencies, ...inferTargets(uv, member, settings, workspace.platform) })),
+            members: uv.projects.map((member) => ({ lock, name: member.name, root: member.root, dependencies: member.dependencies, ...inferTargets(uv, member, settings) })),
         }));
     const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.filename, '#/workspace', '#/targets'], extra: () => Effect.succeed(binary) });
     const workspaces = yield* workspace.forEach(locks, (lock) => pass.recall(lock, read(lock)));
