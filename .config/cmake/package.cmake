@@ -38,7 +38,6 @@ function(set_member_options)
             endif()
         endforeach()
         set_property(TARGET ${targets} APPEND PROPERTY COMPILE_OPTIONS ${compile})
-        set_property(TARGET ${targets} APPEND PROPERTY INTERFACE_COMPILE_OPTIONS "$<BUILD_LOCAL_INTERFACE:${compile}>")
         set_property(
             TARGET ${targets}
             APPEND
