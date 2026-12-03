@@ -355,6 +355,9 @@
         },
         {
             "path": "./products/apps/chrome/varaq"
+        },
+        {
+            "path": "./tests/products/apps/chrome/varaq"
         }
     ]
 }

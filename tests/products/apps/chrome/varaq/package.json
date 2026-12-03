@@ -1,0 +1,15 @@
+{
+    "name": "@rasm/test-varaq",
+    "private": true,
+    "description": "Web Store screenshots of @rasm/varaq drawn in Chromium from its built extension",
+    "type": "module",
+    "devDependencies": {
+        "@fontsource-variable/inter": "catalog:",
+        "@playwright/test": "catalog:",
+        "@rasm/testing": "workspace:*",
+        "@rasm/varaq": "workspace:*",
+        "@types/chrome": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    }
+}
