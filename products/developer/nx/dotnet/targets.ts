@@ -17,6 +17,7 @@ const dumping = Effect.flatMap(Effect.all([FileSystem.FileSystem, Config.option(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Tracking = Schema.Struct({ shipped: Schema.String, unshipped: Schema.String });
 const Mode = Schema.Struct({ configuration: Schema.String, outputs: Schema.Array(Schema.String), published: Schema.Array(Schema.String), documents: Schema.Array(Schema.String), packed: Schema.String });
 class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
@@ -46,7 +47,7 @@ class Node extends Schema.Opaque<Node>()(
         environment: Schema.Array(Schema.String),
         runtime: Schema.Array(Schema.String),
         external: Schema.Array(Schema.String),
-        releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
+        releases: Schema.NullOr(Tracking),
     }),
 ) {}
 
@@ -184,4 +185,4 @@ const publishing = (node: Node): Readonly<Record<string, TargetConfiguration>> =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets };
+export { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets, Tracking };

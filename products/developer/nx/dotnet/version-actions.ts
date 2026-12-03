@@ -4,10 +4,11 @@ import { run, spawned } from '@rasm/nx/runtime';
 import ast from '@xml-tools/ast';
 import xml, { type DocumentCstNode } from '@xml-tools/parser';
 import { Array, Cause, Effect, flow, identity, Option, Result, Schema, SemVer, String, Struct } from 'effect';
+import { Tracking } from '#/targets';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ manifest: Schema.String, releases: Schema.Array(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })) })) {}
+const Options = Schema.Struct({ releases: Schema.Array(Tracking) });
 const Found = Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,7 +27,7 @@ const located = Effect.fnUntraced(function* (text: string, at: string) {
     return yield* Effect.fromOption(stated, () => new Cause.NoSuchElementError(`${at} states no Version property, which nx release reads and writes in the project file`));
 });
 
-const shipped = Effect.fnUntraced(function* (tree: Tree, version: string, files: Options['releases'][number]) {
+const shipped = Effect.fnUntraced(function* (tree: Tree, version: string, files: typeof Tracking.Type) {
     const [recorded, pending, release] = yield* Effect.all([texted(tree, files.shipped), texted(tree, files.unshipped), Effect.mapError(Effect.fromResult(SemVer.parse(version)), (cause) => new Cause.UnknownError(cause, `${version} is no semantic version`))]);
     const [rows, comments] = Array.partition(
         pending.split('\n'),
@@ -50,8 +51,6 @@ class DotnetVersionActions extends versionActions({
     read: (text, at) => Effect.map(located(text, at), Struct.get('version')),
     write: (text, version, at) => Effect.map(located(text, at), ({ position }) => `${text.slice(0, position.startOffset)}${version}${text.slice(position.endOffset + 1)}`),
 }) {
-    readonly #stated = Schema.decodeUnknownOption(Options)(this.finalConfigForProject.versionActionsOptions);
-
     override readCurrentVersionFromRegistry(tree: Tree) {
         const search = ['package', 'search', this.projectGraphNode.name, '--exact-match', '--format', 'json'];
         const listed = Effect.flatMap(spawned(['dotnet', ...search], { cwd: tree.root }), Schema.decodeEffect(Found));
@@ -64,8 +63,8 @@ class DotnetVersionActions extends versionActions({
     }
 
     override updateProjectVersion(tree: Tree, newVersion: string) {
-        const releases = Option.toArray(this.#stated).flatMap(Struct.get('releases'));
-        return Promise.all([super.updateProjectVersion(tree, newVersion), run(Effect.forEach(releases, (files) => shipped(tree, newVersion, files)))]).then(([logs, moved]) => [...logs, ...moved.flat()]);
+        const moved = Effect.flatMap(Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions), ({ releases }) => Effect.forEach(releases, (files) => shipped(tree, newVersion, files)));
+        return Promise.all([super.updateProjectVersion(tree, newVersion), run(moved)]).then(([logs, notes]) => [...logs, ...notes.flat()]);
     }
 }
 
