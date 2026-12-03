@@ -5,6 +5,7 @@ import { escapeGlob, normalizePath } from '@nx/devkit';
 import { inside, required, within } from '@rasm/nx/inference';
 import { NxError, request } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Schema } from 'effect';
+import storybook from 'storybook/package.json' with { type: 'json' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,11 +29,11 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     const { named, stories, staticPaths, staticFound, loaded } = yield* request(
         Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: [main, workspaceRoot] })),
         Loaded,
-        NxError.of({ _tag: 'Unloaded', tool: 'storybook' }, file),
+        NxError.of({ _tag: 'Unloaded', tool: storybook.name }, file),
     );
     const local = Option.liftThrowable((url: string) => normalizePath(relative(workspaceRoot, fileURLToPath(url))));
     const imported = Array.getSomes(loaded.map(([, specifier, parent]) => Option.as(Option.filter(local(parent), within), [specifier, parent] as const)));
-    const [{ packages: framed, linked, installed: tools }, { packages: reached, installed }] = yield* Effect.all([required([['storybook', main], ...named.map((name) => [name, main] as const)]), required(imported)]);
+    const [{ packages: framed, linked, installed: tools }, { packages: reached, installed }] = yield* Effect.all([required([[storybook.name, main], ...named.map((name) => [name, main] as const)]), required(imported)]);
     return {
         packages: [...framed, ...reached],
         linked,

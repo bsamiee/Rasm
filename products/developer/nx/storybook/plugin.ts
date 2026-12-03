@@ -5,6 +5,7 @@ import { type Anchor, child, extended, inferringFiles, line, manifested, namedIn
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Schema } from 'effect';
 import { supportedExtensions } from 'storybook/internal/common';
+import storybook from 'storybook/package.json' with { type: 'json' };
 import { read } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,18 +29,18 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
                   { input: 'default', projects: [...linked], dependencies: true as const },
               ]
             : []),
-        { externalDependencies: Array.dedupe(['storybook', ...packages]) },
+        { externalDependencies: Array.dedupe([storybook.name, ...packages]) },
     ];
     const written = Option.getOrElse(output, () => posix.join(root, 'storybook-static'));
     const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };
     return {
         build: {
             storybook: {
-                command: line(['storybook', 'build', ...Option.match(output, { onNone: () => [], onSome: (at) => ['--output-dir', posix.relative(root, at)] })]),
+                command: line([storybook.name, 'build', ...Option.match(output, { onNone: () => [], onSome: (at) => ['--output-dir', posix.relative(root, at)] })]),
                 ...needs,
                 cache: true,
                 outputs: [templated(root)(written), ...['output-dir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
-                metadata: { description: 'Builds the static Storybook of the project stories with storybook build', help: { command: `${exec} storybook build --help`, example: { args: ['--test'] } } },
+                metadata: { description: `Builds the static Storybook of the project stories with ${storybook.name} build`, help: { command: `${exec} ${storybook.name} build --help`, example: { args: ['--test'] } } },
             },
         },
         preview: {
@@ -55,11 +56,11 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
         },
         serve: {
             storybook: {
-                command: 'storybook dev',
+                command: line([storybook.name, 'dev']),
                 ...needs,
                 continuous: true,
                 readyWhen: { logMatches: 'Storybook ready!' },
-                metadata: { description: 'Serves the project stories with storybook dev', help: { command: `${exec} storybook dev --help`, example: { args: ['--port=<port>'] } } },
+                metadata: { description: `Serves the project stories with ${storybook.name} dev`, help: { command: `${exec} ${storybook.name} dev --help`, example: { args: ['--port=<port>'] } } },
             },
         },
     };
@@ -70,7 +71,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
     const stated = yield* manifested(context.workspaceRoot, root);
     const chain = (yield* extended(anchor, root)).filter(Predicate.not(child(root)));
-    return { projects: { [root]: projected(root, 'storybook', targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), stated, anchor) } };
+    return { projects: { [root]: projected(root, storybook.name, targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), stated, anchor) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
