@@ -3,10 +3,8 @@ import { isAbsolute, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getCallSites } from 'node:util';
-import { parentPort, workerData } from 'node:worker_threads';
-import { recorded } from '@rasm/nx/worker';
+import { answer } from '@rasm/nx/worker';
 import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
-import type { Loaded } from '#/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,8 +12,6 @@ const REPORTS: Readonly<Record<string, string>> = { html: 'playwright-report', b
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Task = Schema.Tuple([Schema.String, Schema.Boolean]);
-type Task = typeof Task.Encoded;
 const Server = Schema.Struct({
     command: Schema.optional(Schema.String),
     reuseExistingServer: Schema.optional(Schema.Boolean),
@@ -41,9 +37,9 @@ const Loader = Schema.Struct({
 });
 const Reported = Schema.Struct({ outputFile: Schema.optionalKey(Schema.String), outputDir: Schema.optionalKey(Schema.String), outputFolder: Schema.optionalKey(Schema.String) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
+await answer(Schema.Tuple([Schema.String, Schema.Boolean]), function* ([entry, routed]) {
     const playwright = createRequire(createRequire(entry).resolve('@playwright/test'));
     const modules = yield* Effect.forEach(['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'], (at) => Effect.promise((): Promise<unknown> => import(pathToFileURL(playwright.resolve(at)).href)));
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
@@ -65,12 +61,7 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
             set: (held, key, value) => Reflect.set(held, key, value),
         });
     });
-    const [edges, full] = yield* Effect.scoped(
-        Effect.zip(
-            recorded,
-            Effect.promise(() => configLoader.loadConfigFromFile(entry)),
-        ),
-    );
+    const full = yield* Effect.promise(() => configLoader.loadConfigFromFile(entry));
     const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* Schema.decodeUnknownEffect(Full)(full);
     const walked = new Map<string, unknown>();
     const found = yield* Effect.forEach(projects, (project) => Effect.promise(() => projectUtils.collectFilesForProject(project, walked)));
@@ -82,7 +73,6 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
         return { name, routes, written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])) };
     });
     return {
-        edges,
         environment: [...environment].filter(Predicate.isString),
         scripts: [...globalSetups, ...globalTeardowns],
         routes: reports.filter(({ routes }) => routes).map(({ name }) => name),
@@ -98,13 +88,5 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
                 .toArray(),
             found: Array.isReadonlyArrayNonEmpty(files),
         })),
-    } satisfies Loaded;
+    };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-parentPort?.postMessage(await Effect.runPromise(Effect.flatMap(Schema.decodeUnknownEffect(Task)(workerData), ([entry, routed]) => read(entry, routed))));
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-export { type Task };

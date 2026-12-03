@@ -1,18 +1,12 @@
 import { findPackageJSON } from 'node:module';
 import { join, relative } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { pathToFileURL } from 'node:url';
 import { normalizePath } from '@nx/devkit';
 import { inside, within } from '@rasm/nx/files';
-import { parsed, required } from '@rasm/nx/inference';
-import { request } from '@rasm/nx/runtime';
+import { parsed, required, type Workspace } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/worker';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import type { parseSync } from 'vite';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const WORKER = fileURLToPath(import.meta.resolve('#/worker'));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,21 +19,19 @@ const Loaded = Schema.Struct({
     served: Schema.Boolean,
     written: Schema.Array(Schema.String),
     env: Schema.Struct({ directory: Schema.OptionFromNullOr(Schema.String), files: Schema.Array(Schema.String), prefixes: Schema.Array(Schema.String) }),
-    dependencies: Schema.Array(Schema.String),
 });
-const Inspected = Schema.Struct({ stated: Schema.Boolean, ...Struct.pick(Loaded.fields, ['env', 'dependencies']) });
+const Inspected = Schema.Struct({ stated: Schema.Boolean, env: Loaded.fields.env });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, outDir: string | undefined) {
+const read = Effect.fnUntraced(function* ({ workspaceRoot, load }: Workspace, file: string, outDir: string | undefined) {
     const at = join(workspaceRoot, file);
     const local = (to: string) => normalizePath(relative(workspaceRoot, to));
-    const worker = (command: 'build' | 'serve') => Effect.sync(() => new Worker(WORKER, { workerData: { at, outDir, command } }));
-    const resolved = request(worker('build'), Loaded, file);
-    const [resolution, vite] = yield* Effect.all([resolved, imported<{ readonly parseSync: typeof parseSync }>('vite', at)], { concurrency: 'unbounded' });
-    const serve = yield* request(worker('serve'), Inspected, file).pipe(Effect.when(Effect.succeed(resolution.buildable && !resolution.served)), Effect.orElseSucceed(Option.none));
-    const resolutions = [resolution, ...Option.toArray(serve)];
-    const loaded = Array.dedupe([file, ...resolutions.flatMap(({ dependencies }) => dependencies).map(local)]).filter(within);
+    const [built, vite] = yield* Effect.all([load(file, { at, outDir, command: 'build' }, Loaded), imported<{ readonly parseSync: typeof parseSync }>('vite', at)], { concurrency: 'unbounded' });
+    const resolution = built.reply;
+    const serve = yield* load(file, { at, outDir, command: 'serve' }, Inspected).pipe(Effect.when(Effect.succeed(resolution.buildable && !resolution.served)), Effect.orElseSucceed(Option.none));
+    const loads = [built, ...Option.toArray(serve)];
+    const loaded = Array.dedupe(loads.flatMap(Struct.get('loaded')));
     const { packages, installed } = yield* required([['vite', at], ...(yield* parsed(vite.parseSync, workspaceRoot, loaded))]);
     const folders = Array.dedupe(resolution.written.map(local));
     return {
@@ -50,7 +42,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
         installed,
         env: {
             directory: resolution.env.directory.pipe(Option.map(local), Option.filter(within), Option.getOrUndefined),
-            files: Array.dedupe(resolutions.flatMap(({ env }) => env.files).map(local)).filter(within),
+            files: Array.dedupe(loads.flatMap(({ reply }) => reply.env.files).map(local)).filter(within),
             prefixes: resolution.env.prefixes,
         },
         sources: [...loaded, local(resolution.page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(at))).map(local)],
@@ -58,7 +50,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
             built: {
                 type: resolution.library ? ('library' as const) : ('application' as const),
                 folders: folders.filter((to) => !folders.some((other) => other !== to && inside(other)(to))),
-                served: resolution.served || Option.exists(serve, ({ stated }) => stated),
+                served: resolution.served || Option.exists(serve, ({ reply }) => reply.stated),
             },
         }),
     };

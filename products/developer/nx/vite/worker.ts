@@ -1,11 +1,9 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
-import { parentPort, workerData } from 'node:worker_threads';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
-import { imported, recorded } from '@rasm/nx/worker';
-import { Array, Cause, Effect, Filter, MutableRef, Predicate, Schema, Struct } from 'effect';
+import { answer, imported } from '@rasm/nx/worker';
+import { Array, Cause, Effect, MutableRef, Predicate, Schema, Struct } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -13,11 +11,10 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 const Task = Schema.Struct({ at: Schema.String, outDir: Schema.optional(Schema.String), command: Schema.Literals(['build', 'serve']) });
 const Emitted = Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.Type) {
+await answer(Task, function* ({ at, outDir, command }, edges) {
     const vite = yield* imported<{ readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix }>('vite', at);
-    const edges = yield* recorded;
     yield* Effect.sync(() => Object.assign(process, { cwd: () => dirname(at) }));
     const stated = MutableRef.make(false);
     const capture = {
@@ -39,7 +36,6 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
             }),
         catch: (cause) => new Cause.UnknownError(cause, `${at} does not load for vite ${command}`),
     });
-    const dependencies = [...config.configFileDependencies, ...Array.filterMap(Array.dedupe(edges.map(([url]) => url)), Filter.try(fileURLToPath))];
     const directory = config.envDir === false ? null : config.envDir;
     const env = {
         directory,
@@ -47,7 +43,7 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
         prefixes: vite.resolveEnvPrefix(Struct.pick(config, ['envPrefix'])),
     };
     if (command === 'serve') {
-        return { stated: MutableRef.get(stated), env, dependencies };
+        return { stated: MutableRef.get(stated), env, loaded: config.configFileDependencies };
     }
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Object.values(config.environments);
     const library = config.build.lib !== false;
@@ -73,10 +69,6 @@ const read = Effect.fnUntraced(function* ({ at, outDir, command }: typeof Task.T
         served: buildable && implied,
         written: [...built.map(({ build }) => build.outDir), ...emitted].map((to) => resolve(config.root, to)),
         env,
-        dependencies,
+        loaded: config.configFileDependencies,
     };
-}, Effect.scoped);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-parentPort?.postMessage(await Effect.runPromise(Effect.flatMap(Schema.decodeUnknownEffect(Task)(workerData), read)));
+});

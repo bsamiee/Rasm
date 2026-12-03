@@ -1,22 +1,13 @@
 import { dirname, relative } from 'node:path';
-import { parentPort, workerData } from 'node:worker_threads';
-import { recorded } from '@rasm/nx/worker';
+import { answer } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Option, Schema } from 'effect';
 import { Channel } from 'storybook/internal/channels';
 import { getStorybookInfo, loadAllPresets, normalizeStories } from 'storybook/internal/common';
 import { mapStaticDir } from 'storybook/internal/core-server';
-import type { Loaded } from '#/config';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Task = Schema.Tuple([Schema.String, Schema.String]);
-type Task = typeof Task.Encoded;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const read = Effect.gen(function* () {
-    const [main, workingDir] = yield* Schema.decodeUnknownEffect(Task)(workerData);
-    const loaded = yield* recorded;
+await answer(Schema.Tuple([Schema.String, Schema.String]), function* ([main, workingDir]) {
     const configDir = dirname(main);
     const { frameworkPackage, addons } = yield* Effect.tryPromise({ try: () => getStorybookInfo(configDir, workingDir), catch: (cause) => new Cause.UnknownError(cause, `getStorybookInfo refuses ${main}`) });
     const presets = yield* Effect.tryPromise({ try: () => loadAllPresets({ configDir, configType: 'PRODUCTION', corePresets: [], overridePresets: [], channel: new Channel({}) }), catch: (cause) => new Cause.UnknownError(cause, `loadAllPresets refuses ${main}`) });
@@ -27,14 +18,5 @@ const read = Effect.gen(function* () {
         stories: Array.match(stories, { onEmpty: Array.empty, onNonEmpty: (entries) => normalizeStories(entries, { configDir, workingDir }) }),
         staticPaths: Array.getSomes(mapped),
         staticFound: mapped.every(Option.isSome),
-        loaded,
-    } satisfies Loaded;
+    };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-parentPort?.postMessage(await read.pipe(Effect.scoped, Effect.runPromise));
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-export { type Task };

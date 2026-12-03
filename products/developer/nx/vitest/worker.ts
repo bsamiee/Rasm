@@ -1,8 +1,8 @@
 import { dirname, parse, resolve } from 'node:path';
-import { parentPort, workerData } from 'node:worker_threads';
+import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
-import { imported, recorded } from '@rasm/nx/worker';
+import { answer, imported } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
@@ -12,17 +12,16 @@ import plugin from '#/package.json' with { type: 'json' };
 
 const Reported = Schema.Struct({ outputFile: Schema.OptionFromOptionalKey(Schema.String), outputDir: Schema.OptionFromOptionalKey(Schema.String) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const read = Effect.gen(function* () {
-    const entry = yield* Schema.decodeUnknownEffect(Schema.String)(workerData);
+await answer(Schema.String, function* (entry) {
+    yield* Effect.sync(() => Object.assign(process.env, { NODE_ENV: 'test', ...process.env, TEST: 'true', VITEST: 'true' }));
     const folder = dirname(entry);
-    const loaded = yield* recorded;
     if (parse(entry).name === 'vite.config') {
         const vite = yield* imported<typeof Vite>('vite', entry);
         const plain = yield* Effect.tryPromise({ try: () => retryOnRequireEsmRace(() => vite.resolveConfig({ configFile: entry, root: folder, logLevel: 'silent' }, 'serve', 'test')), catch: (cause) => new Cause.UnknownError(cause, `${entry} does not load for vite serve`) });
         if (!Object.hasOwn(plain, 'test')) {
-            return { loaded, dependencies: plain.configFileDependencies };
+            return { loaded: plain.configFileDependencies };
         }
     }
     const [runner, defaults] = yield* Effect.all([imported<{ readonly resolveConfig: typeof resolveConfig }>('vitest/node', entry), imported<{ readonly configDefaults: typeof configDefaults }>('vitest/config', entry)]);
@@ -42,8 +41,7 @@ const read = Effect.gen(function* () {
     const keyed: Readonly<Record<string, string>> = Predicate.isObject(outputFile) ? outputFile : {};
     const entries = reporters.map((reporter) => (Array.isArray(reporter) ? reporter : [reporter, {}])).map(([named, options]) => [named, Schema.decodeUnknownOption(Reported)(options)] as const);
     return {
-        loaded,
-        dependencies: [entry, ...config.configFileDependencies, ...declared.flatMap(({ viteConfig }) => viteConfig.configFileDependencies)],
+        loaded: [...config.configFileDependencies, ...declared.flatMap(({ viteConfig }) => viteConfig.configFileDependencies)],
         suite: {
             attachmentsDir,
             reports: entries.flatMap(([named, decoded]) =>
@@ -65,7 +63,3 @@ const read = Effect.gen(function* () {
         },
     };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-parentPort?.postMessage(await read.pipe(Effect.scoped, Effect.runPromise));

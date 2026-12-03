@@ -18,7 +18,7 @@ const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mt
         Effect.fnUntraced(function* (file) {
             const root = posix.dirname(file);
             const outDir = UndefinedOr.map(outputPath, (folder) => posix.relative(root, folder));
-            const { built, signals, loaded, packages, env, cache } = yield* pass.recall(file, read(workspace.workspaceRoot, file, outDir));
+            const { built, signals, loaded, packages, env, cache } = yield* pass.recall(file, read(workspace, file, outDir));
             const needs = {
                 options: { cwd: root },
                 dependsOn: ['codegen--*', '^codegen--*'],

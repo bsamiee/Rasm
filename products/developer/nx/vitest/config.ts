@@ -1,12 +1,8 @@
 import { dirname, isAbsolute, join, posix, relative } from 'node:path';
-import { env } from 'node:process';
-import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
 import { normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { inside, within } from '@rasm/nx/files';
-import { parsed, required } from '@rasm/nx/inference';
-import { request } from '@rasm/nx/runtime';
+import { parsed, required, type Workspace } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Record, Result, Schema, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
@@ -15,8 +11,6 @@ import type { Vite } from 'vitest/node';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Loaded = Schema.Struct({
-    loaded: Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
-    dependencies: Schema.Array(Schema.String),
     suite: Schema.Struct({
         attachmentsDir: Schema.String,
         reports: Schema.Array(Schema.String),
@@ -28,13 +22,13 @@ const Loaded = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, holds }: { readonly workspaceRoot: string; readonly holds: (root: string) => boolean }, file: string, outputPath: string | undefined) {
+const read = Effect.fnUntraced(function* ({ workspaceRoot, holds, load }: Workspace, file: string, outputPath: string | undefined) {
     const entry = join(workspaceRoot, file);
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
-    const start = Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: entry, env: { NODE_ENV: 'test', ...env, TEST: 'true', VITEST: 'true' } }));
-    const { loaded, dependencies, suite } = yield* request(start, Loaded, file);
-    const modules = Array.filterMap(loaded, ([url]) => Result.try(() => fileURLToPath(url)));
-    const depended = Array.dedupe([...dependencies, ...modules].map(local)).filter(within);
+    const {
+        reply: { suite },
+        loaded: depended,
+    } = yield* load(file, entry, Loaded);
     if (suite === undefined) {
         const { installed } = yield* required([['vite', entry]]);
         return { suites: [], installed, sources: depended };
