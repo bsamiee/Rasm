@@ -8,7 +8,7 @@ import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Function, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import npa from 'npm-package-arg';
 import { compiled, CONFIG, Declared, programmed } from '#/programs';
-import { CLOUDFLARE, installed, MANIFEST, tarball, worker, workspace } from '#/workspace';
+import { installed, MANIFEST, tarball, worker, workspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,8 +43,6 @@ const Options = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const flattened = (read: Oxlintrc): readonly Oxlintrc[] => [read, ...(read.extends ?? []).flatMap((base) => (Predicate.isString(base) ? [] : flattened(base)))];
-
-const looked = <A, E>(table: ReadonlyMap<string, Result.Result<A, E>>, at: string) => Effect.flatMap(Effect.fromNullishOr(table.get(at)), Effect.fromResult);
 
 const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: readonly string[]) {
     const nested = roots.filter((root) => root !== '.');
@@ -107,7 +105,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const anchor = anchored(workspaceRoot);
     const base = join(workspaceRoot, MANIFEST);
     const held = new Set(Array.dedupe(files.map(dirname)).filter(Predicate.and((root: string) => root !== '.', anchor.holds)));
-    const workers = yield* globbed(workspaceRoot, [`**/${CLOUDFLARE}`]);
+    const workers = yield* globbed(workspaceRoot, ['**/cloudflare.config.ts']);
     const nested = [...files, ...workers].filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));
     const manager = detectPackageManager(workspaceRoot);
     const packaged = tarball(manager, settings.outputPath, tagged(context.nxJsonConfiguration), anchor);
@@ -115,15 +113,15 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const configured = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>({ name: 'typescript-cloudflare.hash', modules: [import.meta.resolve('#/workspace')], options: settings });
     const programs = yield* programmed(workspaceRoot, settings.compiler, settings, held, nested);
     const linters = Array.filterMap([...programs], ([config, program]) => (Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.commands) ? Result.succeed(dirname(config)) : Result.failVoid));
-    const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), installed('oxlint', base).pipe(Option.isSome, Effect.succeed));
+    const oxlint = yield* Effect.transposeOption(Option.as(installed('oxlint', base), oxlinted(workspaceRoot, linters)));
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
         const lint = Option.map(oxlint, Function.apply(root));
         const branch = yield* Match.value({ file, name: basename(file) }).pipe(
             Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
-            Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, [settings.compiler, ...settings.patches], synced, anchor, lint))),
-            Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, file, configured.recall), installed('cf', join(workspaceRoot, file)).pipe(Option.isSome, Effect.succeed))),
+            Match.when({ name: CONFIG }, () => Effect.fromNullishOr(programs.get(file)).pipe(Effect.flatMap(Effect.fromResult), Effect.map(compiled(root, [settings.compiler, ...settings.patches], synced, anchor, lint)))),
+            Match.when({ file: (at) => workers.includes(at) }, () => Effect.transposeOption(Option.as(installed('cf', join(workspaceRoot, file)), worker(anchor, file, configured.recall)))),
             Match.orElse(() => packaged(root)),
         );
         return { projects: Record.getSomes({ [root]: branch }) };

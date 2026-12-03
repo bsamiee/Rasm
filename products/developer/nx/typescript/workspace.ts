@@ -15,7 +15,6 @@ import plugin from '#/package.json' with { type: 'json' };
 
 const EXECUTORS = executors(plugin.name, collection.executors);
 const MANIFEST = 'package.json';
-const CLOUDFLARE = 'cloudflare.config.ts';
 const MANAGERS = {
     npm: { argv: ['npm', 'pack'], to: (at: string) => ['--pack-destination', at], lock: ['install', 'dedupe'], prune: ['cache', 'verify'] },
     pnpm: { argv: ['pnpm', 'pack'], to: (at: string) => ['--out', posix.join(at, '%s.tgz')], lock: ['dedupe'], prune: ['store', 'prune'] },
@@ -185,7 +184,7 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, file: string, recall
                     inputs: [...Array.cartesianWith(['{workspaceRoot}'], sources, posix.join), { externalDependencies: ['cf'] }],
                     outputs: ['{projectRoot}/.cloudflare/types'],
                     metadata: {
-                        description: typed ? `Generates the Worker binding types from ${CLOUDFLARE} with cf workers types, runtime types coming from @cloudflare/workers-types` : `Generates the Worker binding and runtime types from ${CLOUDFLARE} with cf workers types`,
+                        description: typed ? `Generates the Worker binding types from ${posix.basename(file)} with cf workers types, runtime types coming from @cloudflare/workers-types` : `Generates the Worker binding and runtime types from ${posix.basename(file)} with cf workers types`,
                         help: { command: `${anchor.exec} cf workers types --help`, example: { args: ['--mode', 'production'] } },
                     },
                 },
@@ -197,4 +196,4 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, file: string, recall
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CLOUDFLARE, installed, MANIFEST, tarball, worker, workspace };
+export { installed, MANIFEST, tarball, worker, workspace };
