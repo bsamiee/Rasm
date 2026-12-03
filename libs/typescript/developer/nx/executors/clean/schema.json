@@ -45,18 +45,8 @@
                         "description": "Environment variable naming the folder"
                     },
                     "home": {
-                        "type": "array",
-                        "description": "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder",
-                        "items": {
-                            "type": "string"
-                        }
-                    },
-                    "segments": {
-                        "type": "array",
-                        "description": "Path segments under the folder",
-                        "items": {
-                            "type": "string"
-                        }
+                        "type": "string",
+                        "description": "Path under the user's home folder the tool reads where the variable is unset, an unset variable without it naming no folder"
                     }
                 },
                 "required": ["variable"],

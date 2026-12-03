@@ -52,7 +52,7 @@ describe('task hashes', () => {
 
     it('hashes the version header of a native SDK and never the folder holding it', async ({ workspace }) => {
         const sdks = { 'older/Version.h': '9.1\n', 'copied/Version.h': '9.1\n', 'newer/Version.h': '9.2\n' };
-        const graph = await workspace.write({ ...files, ...sdks, 'rhino/manifest.yml': 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n' }).graph({ createNodes }, { nativeSdks: { yak: [{ variable: 'FIXTURE_RHINO_SDK', segments: ['Version.h'] }] } });
+        const graph = await workspace.write({ ...files, ...sdks, 'rhino/manifest.yml': 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n' }).graph({ createNodes }, { nativeSdks: { yak: { FIXTURE_RHINO_SDK: 'Version.h' } } });
         const hashUnder = (sdk: string) => {
             vi.stubEnv('FIXTURE_RHINO_SDK', join(workspace.root, sdk));
             return workspace.hashed(graph, 'marker', 'build--yak');

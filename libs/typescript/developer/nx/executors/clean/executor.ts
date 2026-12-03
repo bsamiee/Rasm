@@ -1,12 +1,13 @@
+import { homedir } from 'node:os';
 import { posix } from 'node:path';
 import { escapeGlob, getOutputsForTargetAndConfiguration } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { Array, Console, Effect, FileSystem, Order, Path, PathFilter, Schema } from 'effect';
+import { Array, Config, Console, Effect, FileSystem, Order, Path, PathFilter, Schema } from 'effect';
 import { expandOutputs } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-import { executor, Folder, spawn } from '#/runtime';
+import { executor, spawn } from '#/runtime';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -15,7 +16,12 @@ const execute = executor(
         targets: Schema.Array(Schema.String).annotate({ description: 'Targets of the project, each declared output of every configuration is removed', default: [] }),
         commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: "The tool's own clean commands, each an argument list", default: [] }),
         cwd: Schema.String.annotate({ description: 'Folder the commands run in, relative to the workspace root', default: '.' }),
-        folders: Schema.Array(Folder).annotate({ description: "Folders whose entries are removed, the entry holding Nx's workspace data emptied by nx reset once the run's tasks end", default: [] }),
+        folders: Schema.Struct({
+            variable: Schema.String.annotate({ description: 'Environment variable naming the folder' }),
+            home: Schema.optionalKey(Schema.String).annotate({ description: "Path under the user's home folder the tool reads where the variable is unset, an unset variable without it naming no folder" }),
+        })
+            .pipe(Schema.Array)
+            .annotate({ description: "Folders whose entries are removed, the entry holding Nx's workspace data emptied by nx reset once the run's tasks end", default: [] }),
         patterns: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Glob patterns relative to the workspace root, each match is removed as a declared output is', default: [] }),
     }).annotate({
         title: 'Clean',
@@ -33,7 +39,11 @@ const execute = executor(
         const held = new Set(tracked.flatMap((at) => [at, ...ancestorDirectories(at)]));
         const matched = [...outputs.flatMap((output) => expandOutputs(root, [output, ...Array.difference(declared, outputs)])), ...patterns.flatMap((pattern) => expandOutputs(root, [pattern]))];
         const removed = matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at));
-        const [emptied, unread] = yield* Effect.partition(Array.getSomes(folders), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))));
+        const named = yield* Effect.forEach(folders, ({ variable, home }) => {
+            const stated = Config.String(variable);
+            return Config.option(home === undefined ? stated : Config.withDefault(stated, path.join(homedir(), home)));
+        });
+        const [emptied, unread] = yield* Effect.partition(Array.getSomes(named), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))));
         const cached = emptied.flat().filter((entry) => !isContainedRelativePath(path.relative(entry, workspaceDataDirectoryForWorkspace(root))));
         const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`Removed ${at}`)));
         const parents = Array.dedupe(removed.flatMap(ancestorDirectories)).filter((at) => ancestorDirectories(at).includes(project.data.root));

@@ -8,7 +8,7 @@ import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { install } from '@rasm/nx/install';
-import { type executor, type Folder, spawn } from '@rasm/nx/runtime';
+import { type executor, spawn } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Order, pipe, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, Struct } from 'effect';
@@ -57,7 +57,7 @@ interface Host {
     readonly write?: (text: string, version: string, file: string) => Effect.Effect<string, Error>;
     readonly build?: Operation & { readonly executor: 'extension-build' | 'package'; readonly options?: (file: string) => object };
     readonly check?: Operation & { readonly argv: readonly string[] };
-    readonly pack?: (found: Package, file: string, options: { readonly nativeSdks?: readonly (typeof Folder.Type)[]; readonly __unparsed__: readonly string[] }) => Effect.Effect<void, Error, NodeServices | Scope.Scope>;
+    readonly pack?: (found: Package, file: string, options: { readonly nativeSdks?: Readonly<Record<string, string>>; readonly __unparsed__: readonly string[] }) => Effect.Effect<void, Error, NodeServices | Scope.Scope>;
     readonly install?: Operation & { readonly platforms?: readonly string[]; readonly unpacked?: true; readonly run: (found: Package, words: readonly string[]) => Effect.Effect<void, Error, NodeServices | Scope.Scope> };
     readonly serve?: string;
     readonly publish?: Operation & {
@@ -222,12 +222,18 @@ const HOSTS: readonly Host[] = [
                 Effect.mapBoth({ onFailure: (cause) => new Cause.UnknownError(cause, `${file} states no version`), onSuccess: ([start, end]) => `${text.slice(0, start)}${version}${text.slice(end)}` }),
             ),
         build: { executor: 'package', command: 'yak build', help: 'yak build --help' },
-        pack: Effect.fnUntraced(function* (found, file, { nativeSdks = [], __unparsed__: words }) {
+        pack: Effect.fnUntraced(function* (found, file, { nativeSdks = {}, __unparsed__: words }) {
             const fs = yield* FileSystem.FileSystem;
             const stage = yield* fs.makeTempDirectoryScoped();
             yield* copy(found, stage);
+            const headers = yield* Effect.forEach(Record.toEntries(nativeSdks), ([variable, header]) =>
+                Effect.map(
+                    Config.option(Config.String(variable)),
+                    Option.map((folder) => join(folder, header)),
+                ),
+            );
             const sdks = yield* Effect.forEach(
-                Array.getSomes(nativeSdks),
+                Array.getSomes(headers),
                 Effect.fnUntraced(function* (header) {
                     const stubs = yield* fs.glob('lib/*.tbd', { root: dirname(header) });
                     const libraries = yield* Effect.forEach(stubs, (stub) => Effect.flatMap(fs.readFileString(join(dirname(header), stub)), Schema.decodeEffect(Stub)));

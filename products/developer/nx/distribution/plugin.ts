@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import { type CreateNodesResultArray, DependencyType, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, findProjectForPath, globWithWorkspaceContext, type PackageJson, quoteShellArg } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { Folder } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { UNREAL } from '#/engine';
@@ -13,7 +12,7 @@ import { HOSTS, route } from '#/host-packages';
 
 const Options = Schema.Struct({
     storeCredentials: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    nativeSdks: Schema.Record(Schema.String, Folder.pipe(Schema.toEncoded, Schema.Array)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    nativeSdks: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +57,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         const builds = hosts.length > 0 ? [{ projects: hosts.map((other) => other.name), target: 'build' }] : [];
         const packageName = requirements.find((member) => member.root === root)?.name;
         const dependents = requirements.filter((member) => packageName !== undefined && member.names.includes(packageName)).map(Struct.get('name'));
-        const { [technology]: nativeSdks = [] } = sdks;
+        const { [technology]: nativeSdks = {} } = sdks;
         const { outputPath = build === undefined ? '{projectRoot}/Saved' : '{projectRoot}' } = settings;
         const inputs: NonNullable<TargetConfiguration['inputs']> = [
             source,
@@ -67,7 +66,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             ...(packages === undefined ? [] : ['platform', posix.join('{workspaceRoot}', root, '**/*')]),
             ...Array.fromNullishOr(UndefinedOr.map(host.lock, (lock) => findProjectForPath(posix.join(root, lock), locks))).map((at) => `{workspaceRoot}/${at}`),
             ...Array.fromNullishOr(host.runtime).map((runtime) => ({ runtime })),
-            ...nativeSdks.map(({ variable, segments = [] }) => ({ runtime: `node --print ${quoteShellArg("process.env[process.argv[1]] && fs.readFileSync(path.join(process.env[process.argv[1]], process.argv[2]), 'utf-8')")} ${variable} ${quoteShellArg(posix.join(...segments))}` })),
+            ...Record.collect(nativeSdks, (variable, header) => ({ runtime: `node --print ${quoteShellArg("process.env[process.argv[1]] && fs.readFileSync(path.join(process.env[process.argv[1]], process.argv[2]), 'utf-8')")} ${variable} ${quoteShellArg(header)}` })),
             ...loaders.map((other) => ({ runtime: `node ${engine} ${quoteShellArg(other.file)}` })),
         ];
         const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: 'install' }] }) };
@@ -80,7 +79,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
                 ...(pack !== undefined && { dependsOn: ['build--*'] }),
                 outputs: [`{options.outputPath}/*${archive}`],
                 ...variants,
-                options: { outputPath, ...options?.(file), ...(nativeSdks.length > 0 && { nativeSdks }) },
+                options: { outputPath, ...options?.(file), ...(Record.keys(nativeSdks).length > 0 && { nativeSdks }) },
             })),
             check: UndefinedOr.map(host.check, ({ argv, ...operation }) => ({ ...cached, executor: 'nx:run-commands', ...operation, outputs: [], options: { command: [...argv, root] } })),
             ...(folders !== undefined && {

@@ -1,10 +1,8 @@
 import { ChildProcess as NodeChildProcess } from 'node:child_process';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId, emitPluginWorkerLog, killChildOnHostExit } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Console, Effect, Formatter, Function, Inspectable, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Pull, Record, Schema, SchemaGetter, Scope, type Sink, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Effect, Formatter, Function, Inspectable, Layer, Logger, ManagedRuntime, Option, type PlatformError, Predicate, Pull, Record, Schema, Scope, type Sink, Stream, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import type { GitTagAndVersion } from 'nx/src/command-line/release/utils/git';
 
@@ -14,16 +12,6 @@ const Run = Schema.Struct({
     dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
     __unparsed__: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
-const Folder = Schema.Struct({
-    variable: Schema.String.annotate({ description: 'Environment variable naming the folder' }),
-    home: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder" }),
-    segments: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Path segments under the folder' }),
-}).pipe(
-    Schema.decodeTo(Schema.Option(Schema.String), {
-        decode: SchemaGetter.transformEffect(({ variable, home, segments = [] }) => Config.String(variable).pipe(Config.option, Effect.orDie, Effect.map(Option.orElse(() => Option.map(Option.fromUndefinedOr(home), (under) => join(homedir(), ...under)))), Effect.map(Option.map((folder) => join(folder, ...segments))))),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -141,4 +129,4 @@ const spawn = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batchExecutor, executor, Folder, run, spawn };
+export { batchExecutor, executor, run, spawn };

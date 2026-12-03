@@ -161,7 +161,7 @@ describe('build--yak', () => {
                 'sdk/lib/Rhino.tbd': '{"main_library":{"install_names":[{"name":"@rpath/libRhino.dylib"}]}}',
                 ...files,
             })
-            .graph({ createNodes }, { ...settings, nativeSdks: { yak: [{ variable, segments: ['Version.h'] }] } });
+            .graph({ createNodes }, { ...settings, nativeSdks: { yak: { [variable]: 'Version.h' } } });
 
         await workspace.execute(execute, graph, 'marker', 'build--yak');
 

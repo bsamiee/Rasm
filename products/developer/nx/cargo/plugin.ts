@@ -51,7 +51,7 @@ const workspaceTargets = ({ root: cwd, members, lock, configs, deny, sheared, co
         },
         'clean--cargo': {
             options: { commands: [['cargo', 'clean']], cwd },
-            configurations: { cache: { commands: [['cargo', 'clean'], ...(collected ? [['cargo', 'clean', 'gc', '--max-download-age=0 seconds']] : [])], folders: linted ? [{ variable: 'DYLINT_DRIVER_PATH', home: ['.dylint_drivers'] }] : [] } },
+            configurations: { cache: { commands: [['cargo', 'clean'], ...(collected ? [['cargo', 'clean', 'gc', '--max-download-age=0 seconds']] : [])], folders: linted ? [{ variable: 'DYLINT_DRIVER_PATH', home: '.dylint_drivers' }] : [] } },
             parallelism: false,
             metadata: {
                 description: [

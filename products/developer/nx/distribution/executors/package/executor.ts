@@ -1,4 +1,4 @@
-import { executor, Folder } from '@rasm/nx/runtime';
+import { executor } from '@rasm/nx/runtime';
 import { Effect, FileSystem, Path, Schema } from 'effect';
 import { find } from '#/host-packages';
 
@@ -7,7 +7,10 @@ import { find } from '#/host-packages';
 const execute = executor(
     Schema.Struct({
         outputPath: Schema.String.annotate({ description: 'Folder, relative to the workspace root, receiving the package, each earlier package of the project in it removed first' }),
-        nativeSdks: Schema.Array(Folder).pipe(Schema.optionalKey).annotate({ description: "Version header of each native SDK the package's native libraries can link, a .yak linking one taking that SDK's Rhino release as its distribution tag", default: [] }),
+        nativeSdks: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
+            description: "Version header of each native SDK the package's native libraries can link, relative to the folder the environment variable keying it names, a .yak linking one taking that SDK's Rhino release as its distribution tag",
+            default: {},
+        }),
     }).annotate({
         title: 'Package',
         description: "Packs each host package the project's other builds wrote, else its tracked source folder: a .ccx zip for an Adobe UXP manifest.json, a .zip for a Chrome Manifest V3 manifest.json, a .zip for a Claude Code .claude-plugin/plugin.json, a .yak through yak build for a manifest.yml",
