@@ -1,5 +1,5 @@
 import { basename, join, posix, relative } from 'node:path';
-import { normalizePath } from '@nx/devkit';
+import { escapeGlob, normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { above, below } from '@rasm/nx/inference';
 import { toml } from '@rasm/nx/runtime';
@@ -83,7 +83,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const listed = metadata.members.map(({ name, id, path }) => ({ name, id, root: rooted(path), listed: true }));
     const members = listed.some(({ root }) => root === workspace) ? listed : [...listed, { name: basename(join(workspaceRoot, workspace)), id: metadata.workspace.id, root: workspace, listed: false }];
     const candidates = Array.cartesianWith(Array.dedupe([workspace, ...members.map(({ root }) => root), ...Record.values(sited)].flatMap(above)), CONFIGS, posix.join);
-    const files = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, candidates)));
+    const files = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, candidates.map(escapeGlob))));
     const present = candidates.filter((at) => files.has(at));
     const read = yield* Effect.forEach(present, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [at, text] as const), { concurrency: 'unbounded' });
     const documented = new Map(
@@ -99,12 +99,8 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const resolved = (id: string) => Option.all({ root: Record.get(sited, id), name: Option.fromUndefinedOr(resolution[id]?.name) });
     const named = (ids: readonly string[]) => Array.dedupe(Array.getSomes(ids.map(resolved)).map(({ name }) => name)).toSorted();
     const distributed = (name: string) => (id: string) => resolution[id]?.name === name && !Record.has(sited, id);
-    const groupPackages = new Map<string, ReadonlySet<string>>();
-    const groupHas = (id: string, tool: (id: string) => boolean) =>
-        groupPackages
-            .getOrInsertComputed(id, (group) => reach([group]))
-            .values()
-            .some(tool);
+    const closures = new Map<string, ReadonlySet<string>>();
+    const closure = (group: string) => closures.getOrInsertComputed(group, (id) => reach([id]));
     const declaring = (id: string) => Option.flatMap(Record.get(sited, id), (root) => Option.map(Schema.decodeUnknownOption(Declared)(stated(root)), ({ project }) => project));
     const loaded = (group: string | undefined) => (id: string) => Option.match(declaring(id), { onNone: () => true, onSome: (project) => Record.isEmptyRecord(project['entry-points']) || Record.keys(project['entry-points']).some((kind) => kind === group || !LOADERS.has(kind)) });
     const packages = new Set(
@@ -116,7 +112,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     );
     const shared = members.flatMap(({ root, id }) => (root === workspace ? (resolution[id]?.dependency_groups ?? []) : []));
     const index = Option.getOrUndefined(Option.flatMap(Schema.decodeUnknownOption(Indexed)(stated(workspace)), ({ tool }) => Array.findFirst(tool.uv.index, (row) => row['publish-url'] !== undefined)))?.name;
-    const manifests = Array.filterMap(documented.keys(), (file) => (posix.basename(file) === MANIFEST ? Result.succeed(posix.join('{workspaceRoot}', file)) : Result.failVoid));
+    const manifests = Array.filterMap(documented.keys(), (file) => (posix.basename(file) === MANIFEST ? Result.succeed(posix.join('{workspaceRoot}', escapeGlob(file))) : Result.failVoid));
     const holding = (root: string) => members.some((other) => below(root)(other.root));
     const leaves = listed.filter(({ root }) => !holding(root));
     const placed = members.map((member) => {
@@ -138,7 +134,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             const tool = distributed(key);
             const installed = member.installed.values().some(tool);
             const direct = Array.findFirst(member.groups, ({ id }) => (resolution[id]?.dependencies ?? []).some(tool));
-            const group = installed || Option.isSome(direct) ? direct : Array.findFirst(member.groups, ({ id }) => groupHas(id, tool));
+            const group = installed || Option.isSome(direct) ? direct : Array.findFirst(member.groups, ({ id }) => closure(id).values().some(tool));
             const shadowed = Option.exists(group, ({ id, name }) => member.own.has(name) && member.own.get(name) !== id);
             const from = Option.match(group, { onNone: () => [], onSome: ({ id }) => resolution[id]?.dependencies ?? [] });
             const [cwd, checked] = [row.folder(workspace, member.base), row.once ? member.every : member.alone];
@@ -156,7 +152,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
                       config: Option.getOrUndefined(Option.map(config, ([, folder]) => posix.join(folder, MANIFEST))),
                       paths: checked.map(({ root }) => root),
                       selection: member.owning || shadowed ? ['--all-packages'] : ['--package', member.name],
-                      patterns: Array.cartesianWith(checked, matches, ({ root }, file) => posix.join(root, '**', file)),
+                      patterns: Array.cartesianWith(checked, matches, ({ root }, file) => posix.join(escapeGlob(root), '**', file)),
                       group: Option.getOrUndefined(group)?.name,
                       projects: Array.dedupe([...checked.map(({ name }) => name), ...named(from.filter(loaded(row.plugins)))]),
                   })
@@ -191,7 +187,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             checks: Option.toArray(Record.get(checks, member.root)).flat(),
         };
     });
-    return { lock, sources: [lock, ...candidates, ...members.map(({ root }) => posix.join(root, '__init__.py'))], members: shaped };
+    return { lock, sources: [lock, ...candidates, ...members.map(({ root }) => posix.join(root, '__init__.py'))].map(escapeGlob), members: shaped };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

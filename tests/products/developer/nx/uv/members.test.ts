@@ -127,7 +127,7 @@ describe('uv workspace members', () => {
         expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['renamed']);
     });
 
-    it('links the literal dependency folder when its name is also a glob', async ({ workspace }) => {
+    it('reads and links the literal member folder when its name is also a glob', async ({ workspace }) => {
         locked(
             workspace.write({
                 ...Record.mapKeys(MEMBERS, (file) => file.replace('proj/library/', 'proj/[infra]/')),
@@ -137,7 +137,7 @@ describe('uv workspace members', () => {
 
         const graph = await workspace.graph({ createNodes });
 
-        expect(graph.dependencies['application']?.map(({ target }) => target)).toStrictEqual(['library']);
+        expect([graph.dependencies['application']?.map(({ target }) => target), 'nx-release-publish' in (graph.nodes['library']?.data.targets ?? {})]).toStrictEqual([['library'], true]);
     });
 
     it.for([

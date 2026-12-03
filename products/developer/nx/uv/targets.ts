@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import type { TargetConfiguration } from '@nx/devkit';
+import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { above, aggregated, type Anchor, EXECUTORS, inside, joined, line, PLATFORM, type Stated, type Verbs } from '@rasm/nx/inference';
 import { Array, Glob, identity, Option, pipe, Record, Schema, UndefinedOr } from 'effect';
 import type { Member } from '#/workspace';
@@ -123,8 +123,8 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
     const folder = Option.getOrElse(distributions, () => posix.join(member.workspace, 'dist'));
     const environed = Option.fromUndefinedOr(environmentPath);
     const built = [folder].filter(inside(member.root)).map((held) => `!${posix.join('{projectRoot}', posix.relative(member.root, held), '**', '*')}`);
-    const settings = [...UV.pins, UV.settings].map((file) => posix.join('{workspaceRoot}', member.workspace, file));
-    const project = [...settings, posix.join('{workspaceRoot}', member.lock)];
+    const settings = [...UV.pins, UV.settings].map((file) => posix.join('{workspaceRoot}', escapeGlob(member.workspace), file));
+    const project = [...settings, posix.join('{workspaceRoot}', escapeGlob(member.lock))];
     const checked = member.checks.map((stated) => {
         const row = CHECKERS[stated.key];
         const { cwd } = stated;
@@ -173,7 +173,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
             inputs: [
                 ...row.sources.map((glob) => posix.join('{projectRoot}', '**', glob)),
                 ...built,
-                ...Array.cartesianWith(Array.dedupe([cwd, ...stated.paths, ...Array.fromNullishOr(stated.config).map(posix.dirname)].flatMap(above)), row.configs, (at, file) => posix.join('{workspaceRoot}', at, file)),
+                ...Array.cartesianWith(Array.dedupe([cwd, ...stated.paths, ...Array.fromNullishOr(stated.config).map(posix.dirname)].flatMap(above)), row.configs, (at, file) => posix.join('{workspaceRoot}', escapeGlob(at), file)),
                 ...row.variables.map((env) => ({ env })),
                 { runtime: line(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', member.workspace]) },
                 ...project,
@@ -221,9 +221,9 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
                         command: line(['uv', 'build', '--package', member.name, '--no-sources', ...Option.match(distributions, { onNone: () => [], onSome: (at) => ['--out-dir', posix.relative(member.workspace, at), '--clear', '--no-create-gitignore'] })]),
                         options: { cwd: member.workspace },
                         cache: true,
-                        inputs: ['default', ...built, posix.join('{workspaceRoot}', member.workspace, 'pyproject.toml'), ...settings, UV.version, { externalDependencies: [] }],
+                        inputs: ['default', ...built, posix.join('{workspaceRoot}', escapeGlob(member.workspace), 'pyproject.toml'), ...settings, UV.version, { externalDependencies: [] }],
                         outputs: Option.match(distributions, {
-                            onNone: () => [...['.tar.gz', '-*.whl'].map((suffix) => posix.join('{workspaceRoot}', folder, `${member.distribution}${suffix}`)), posix.join('{workspaceRoot}', folder, '.gitignore')],
+                            onNone: () => [...['.tar.gz', '-*.whl'].map((suffix) => posix.join('{workspaceRoot}', escapeGlob(folder), `${member.distribution}${suffix}`)), posix.join('{workspaceRoot}', escapeGlob(folder), '.gitignore')],
                             onSome: (at) => [posix.join('{workspaceRoot}', at)],
                         }),
                         metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
@@ -246,7 +246,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
         }),
     );
     const emptied = Option.toArray(Option.filter(environed, () => Array.isReadonlyArrayNonEmpty(member.checks))).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
-    const scattered = member.leaf ? [posix.join('{projectRoot}', '**', '__pycache__')] : [];
+    const scattered = member.leaf ? [posix.join(Glob.escape(member.root), '**', '__pycache__')] : [];
     const pruned = pruning ? [['uv', 'cache', 'prune']] : [];
     const environment = member.root === member.workspace ? [Glob.escape(posix.join(member.root, '.venv'))] : [];
     const verbs: Verbs = {
