@@ -10,10 +10,6 @@ import { Effect, Option, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => {
-    const { cwd } = await import('node:process');
-    return Object.defineProperty({ ...(await actual()) }, 'workspaceDataDirectory', { enumerable: true, get: () => `${cwd()}/tmp/project-graph-cache` });
-});
 vi.mock(import('node:url'), async (actual) => {
     const real = await actual();
     const { dirname: parent, isAbsolute, join: joined, relative } = await import('node:path');

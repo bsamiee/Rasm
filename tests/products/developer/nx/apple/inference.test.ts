@@ -12,11 +12,6 @@ import { readNxJson } from 'nx/src/config/nx-json';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('@nx/devkit/internal'), async (actual) => {
-    const { cwd } = await import('node:process');
-    return Object.defineProperty({ ...(await actual()) }, 'workspaceDataDirectory', { enumerable: true, get: () => `${cwd()}/tmp/project-graph-cache` });
-});
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TOOLS = '// swift-tools-version: 6.4\nimport PackageDescription\n\n';
