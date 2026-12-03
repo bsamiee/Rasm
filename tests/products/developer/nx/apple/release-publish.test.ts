@@ -24,18 +24,20 @@ const relay = {
 
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
+    .extend('sparkle', { auto: true }, ({}, { onCleanup }) => {
+        vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'fixture-key');
+        vi.stubEnv('SPARKLE_FEED_BUCKET', 'feeds');
+        onCleanup(() => {
+            vi.unstubAllEnvs();
+        });
+    })
     .extend('tagged', ({ workspace }) => (files: Readonly<Record<string, string>>, tags: readonly string[]) => {
         workspace.write(files).committed(...tags);
         return workspace.graph({});
     });
 
 describe('release-publish', () => {
-    it('previews the feed under the tag the release group pattern makes for the project at HEAD', async ({ workspace, tagged, log, onTestFinished }) => {
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
-        vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'key');
-        vi.stubEnv('SPARKLE_FEED_BUCKET', 'feeds');
+    it('previews the feed under the tag the release group pattern makes for the project at HEAD', async ({ workspace, tagged, log }) => {
         const graph = await tagged({ ...relay, 'Relay/build/Relay/Relay.dmg': 'image' }, TAGS);
 
         await execute({ exports: [{ archive: 'Relay/build/Relay/Relay.xcarchive' }], dryRun: true }, workspace.context(graph, 'Relay', 'nx-release-publish'));
@@ -64,8 +66,6 @@ printf '%s\n' '<rss />' > "$6"`,
             node: String.raw`printf '%s\n' "$@" > r2-args
 /bin/cat "$9" > r2-body`,
         });
-        vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'fixture-key');
-        vi.stubEnv('SPARKLE_FEED_BUCKET', 'feeds');
 
         const { success } = await execute({ exports: [{ archive }] }, workspace.context(graph, 'Relay', 'nx-release-publish'));
 
@@ -79,12 +79,7 @@ printf '%s\n' '<rss />' > "$6"`,
         });
     });
 
-    it('skips the feed of an archive with a zip and no disk image beside it, as pack--ditto writes without notary credentials', async ({ workspace, tagged, log, onTestFinished }) => {
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
-        vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'key');
-        vi.stubEnv('SPARKLE_FEED_BUCKET', 'feeds');
+    it('skips the feed of an archive with a zip and no disk image beside it, as pack--ditto writes without notary credentials', async ({ workspace, tagged, log }) => {
         const graph = await tagged({ ...relay, 'Relay/build/Relay/Relay.zip': 'archive' }, TAGS);
 
         const { success } = await execute({ exports: [{ archive: 'Relay/build/Relay/Relay.xcarchive' }] }, workspace.context(graph, 'Relay', 'nx-release-publish'));
