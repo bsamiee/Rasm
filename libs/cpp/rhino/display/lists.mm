@@ -653,7 +653,6 @@ auto scalars_of(const RasmRhinoStateStyle& surface) {
         surface.ink.at,
         surface.halo.at,
         surface.width,
-        surface.scale,
         surface.opacity,
         surface.extent,
         surface.inner,
@@ -959,6 +958,7 @@ auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
                                            .projection = std::move(projection),
                                            .in_cell = celled.contains(index),
                                            .locked = is_locked(rows, part.input),
+                                           .responsive = part.input.kind != RasmRhinoInputKindPassive || part.step.count != 0U || part.tooltip.count != 0U || part.secondary.count != 0U,
                                        };
                                    });
                            })
@@ -972,75 +972,47 @@ auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
 // --- [VALUES]
 
 auto keeps(const Rows& live, const Rows& next, std::uint32_t held) -> bool {
-    if (held >= next.parts.size() || live.components.size() != next.components.size()) {
+    if (held >= next.parts.size()) {
         return false;
     }
-    const auto scalar = [&live, &next](const RasmRhinoScalar& left, const RasmRhinoScalar& right) { return same(live, left, next, right); };
-    const auto geometry = [&live, &next](std::uint32_t left, std::uint32_t right) { return live.geometries[left] == next.geometries[right]; };
-    const auto motions = [&live, &next](RasmRhinoRange left, RasmRhinoRange right) {
-        return std::ranges::equal(slice(live.motions, left), slice(next.motions, right), [&live, &next](const RasmRhinoMotion& from, const RasmRhinoMotion& to) { return same(live, from, next, to); });
-    };
-    const auto constraint = [&geometry](const RasmRhinoConstraint& left, const RasmRhinoConstraint& right) -> bool {
-        const RasmRhinoConstraintData& from = left.data;
-        const RasmRhinoConstraintData& to = right.data;
-        if (left.kind != right.kind || !identical(left.offset, right.offset) || left.wire_density != right.wire_density || left.face != right.face) {
-            return false;
-        }
-        switch (left.kind) {
-        case RasmRhinoConstraintKindNone:
-        case RasmRhinoConstraintKindConstructionPlane:
-        case RasmRhinoConstraintKindTargetPlane:
-            return true;
-        case RasmRhinoConstraintKindLine:
-            return identical(from.line, to.line);
-        case RasmRhinoConstraintKindArc:
-            return identical(from.arc, to.arc);
-        case RasmRhinoConstraintKindCircle:
-            return identical(from.circle, to.circle);
-        case RasmRhinoConstraintKindPlane:
-        case RasmRhinoConstraintKindVirtualPlane:
-            return identical(from.plane, to.plane);
-        case RasmRhinoConstraintKindSphere:
-            return identical(from.sphere, to.sphere);
-        case RasmRhinoConstraintKindCylinder:
-            return identical(from.cylinder, to.cylinder);
-        case RasmRhinoConstraintKindGeometry:
-            return geometry(from.geometry, to.geometry);
-        }
-        unreachable_enumerator();
-    };
-    const auto drag = [&motions, &constraint](const RasmRhinoDrag& left, const RasmRhinoDrag& right) { return motions(left.motions, right.motions) && constraint(left.constraint, right.constraint); };
     const RasmRhinoPart& prior = live.parts[held];
     const RasmRhinoPart& part = next.parts[held];
-    return prior.input.kind == part.input.kind && prior.frame_kind == part.frame_kind && identical(prior.frame, part.frame)
-           && std::ranges::equal(scalars_of(prior.origin), scalars_of(part.origin), scalar) && motions(prior.motions, part.motions)
-           && (prior.input.kind != RasmRhinoInputKindHold || drag(live.drags[prior.input.drag], next.drags[part.input.drag])) && live.facts[held].writes == next.facts[held].writes;
+    const auto motions = [](const Rows& rows, const RasmRhinoInput& input) { return slice(rows.motions, rows.drags[input.drag].motions); };
+    const auto motion = [](const RasmRhinoMotion& from, const RasmRhinoMotion& to) { return from.kind == to.kind && from.axes == to.axes && identical(from.components, to.components); };
+    return prior.input.kind == part.input.kind && identical(prior.step, part.step) && live.facts[held].writes == next.facts[held].writes
+           && (prior.input.kind != RasmRhinoInputKindHold || std::ranges::equal(motions(live, prior.input), motions(next, part.input), motion));
 }
 
 auto values_of(std::span<const Value> live, std::span<const double> values, std::optional<std::span<const std::uint32_t>> writes) -> std::vector<Value> {
-    const auto rest = [](double value) { return Value{.current = value, .initial = value, .requested = value, .from = value}; };
-    const auto defined = [writes](const auto& row) {
-        const auto& [index, shown, value] = row;
+    const auto defined = [live, shaped = live.size() == values.size(), writes](const auto& row) -> Value {
+        const auto& [index, value] = row;
+        if (writes && std::ranges::binary_search(*writes, index)) {
+            return live[index];
+        }
+        if (!shaped) {
+            return {.current = value, .initial = value, .requested = value, .from = value};
+        }
+        const Value& shown = live[index];
         const bool targeted = identical(shown.requested, value);
-        return writes && std::ranges::binary_search(*writes, index) ? shown
-                                                                    : Value{
-                                                                          .current = targeted ? shown.current : value,
-                                                                          .initial = writes ? shown.initial : value,
-                                                                          .requested = value,
-                                                                          .from = targeted ? shown.from : value,
-                                                                          .changed = targeted ? shown.changed : Clock::time_point{},
-                                                                          .transition = targeted ? shown.transition : RasmRhinoTransition{},
-                                                                      };
+        return {
+            .current = targeted ? shown.current : value,
+            .initial = writes ? shown.initial : value,
+            .requested = value,
+            .from = targeted ? shown.from : value,
+            .changed = targeted ? shown.changed : Clock::time_point{},
+            .transition = targeted ? shown.transition : RasmRhinoTransition{},
+        };
     };
-    return live.size() != values.size()
-               ? values | std::views::transform(rest) | std::ranges::to<std::vector>()
-               : std::views::zip(std::views::indices(static_cast<std::uint32_t>(values.size())), live, values) | std::views::transform(defined) | std::ranges::to<std::vector>();
+    return std::views::zip(std::views::iota(0U), values) | std::views::transform(defined) | std::ranges::to<std::vector>();
 }
 
 // --- [ENDINGS]
 
 auto take_host(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
-    return state.hosts.take(handle).transform([](std::unique_ptr<Host> taken) { return std::shared_ptr<void>{std::move(taken)}; });
+    return state.hosts.take(handle).transform([](std::unique_ptr<Host> taken) {
+        redraw(*taken);
+        return std::shared_ptr<void>{std::move(taken)};
+    });
 }
 
 auto take_list(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
@@ -1066,23 +1038,21 @@ auto transition_of(const RasmRhinoTransition& transition) -> std::expected<RasmR
         .transform([&transition] { return transition; });
 }
 
-auto same(const Rows& left_rows, const RasmRhinoScalar& left, const Rows& right_rows, const RasmRhinoScalar& right) -> bool {
+auto same(const Rows& rows, const RasmRhinoMotion& left, const RasmRhinoMotion& right) -> bool {
     const auto operation = [](const RasmRhinoOperation& from, const RasmRhinoOperation& to) {
         return from.kind == to.kind && from.component == to.component && from.axis == to.axis && identical(from.constant, to.constant);
     };
-    return identical(left.constant, right.constant) && std::ranges::equal(slice(left_rows.operations, left.program), slice(right_rows.operations, right.program), operation);
-}
-
-auto same(const Rows& left_rows, const RasmRhinoMotion& left, const Rows& right_rows, const RasmRhinoMotion& right) -> bool {
-    const auto scalar = [&](const RasmRhinoScalar& held, const RasmRhinoScalar& other) { return same(left_rows, held, right_rows, other); };
-    const auto scalars = [&](RasmRhinoRange from, RasmRhinoRange to) { return std::ranges::equal(slice(left_rows.scalars, from), slice(right_rows.scalars, to), scalar); };
+    const auto scalar = [&rows, operation](const RasmRhinoScalar& from, const RasmRhinoScalar& to) {
+        return identical(from.constant, to.constant) && std::ranges::equal(slice(rows.operations, from.program), slice(rows.operations, to.program), operation);
+    };
+    const auto scalars = [&rows, scalar](RasmRhinoRange from, RasmRhinoRange to) { return std::ranges::equal(slice(rows.scalars, from), slice(rows.scalars, to), scalar); };
     const auto rail = [&](const RasmRhinoRail& from, const RasmRhinoRail& to) {
-        return from.degree == to.degree && from.flags == to.flags && same(left_rows, from.from, right_rows, to.from) && same(left_rows, from.to, right_rows, to.to) && scalars(from.places, to.places)
-               && (from.places.count != 0U || left_rows.geometries[from.geometry] == right_rows.geometries[to.geometry]);
+        return from.degree == to.degree && from.flags == to.flags && scalar(from.from, to.from) && scalar(from.to, to.to) && scalars(from.places, to.places)
+               && (from.places.count != 0U || rows.geometries[from.geometry] == rows.geometries[to.geometry]);
     };
     return left.kind == right.kind && left.axes == right.axes && left.flags == right.flags && identical(left.components, right.components) && identical(left.plane, right.plane)
            && std::ranges::equal(scalars_of(left), scalars_of(right), scalar) && scalars(left.spans, right.spans)
-           && (left.kind != RasmRhinoMotionKindAlong || rail(left_rows.rails[left.rail], right_rows.rails[right.rail]));
+           && (left.kind != RasmRhinoMotionKindAlong || rail(rows.rails[left.rail], rows.rails[right.rail]));
 }
 
 auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {

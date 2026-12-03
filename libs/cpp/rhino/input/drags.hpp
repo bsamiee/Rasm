@@ -109,6 +109,7 @@ private:
 
 struct Hold {
     Settings settings{};
+    std::optional<display::List> base{};
     Lowering lowering;
     std::flat_map<std::uint32_t, double> increments;
     std::vector<std::uint32_t> order{};

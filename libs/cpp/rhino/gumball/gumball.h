@@ -35,7 +35,6 @@ typedef enum RasmRhinoGumballControlFlagBits {
     RasmRhinoGumballControlFlagBitsExtrudeX = 1U << 14U,
     RasmRhinoGumballControlFlagBitsExtrudeY = 1U << 15U,
     RasmRhinoGumballControlFlagBitsExtrudeZ = 1U << 16U,
-    RasmRhinoGumballControlFlagBitsUvn = 1U << 17U,
 } RasmRhinoGumballControlFlagBits;
 
 typedef uint32_t RasmRhinoGumballControlFlags;
@@ -94,8 +93,6 @@ typedef struct RasmRhinoGumballAppearance {
 typedef struct RasmRhinoGumballFrame {
     RasmRhinoPlane plane;
     RasmRhinoVector scale_grip_distance;
-    RasmRhinoVector uvn[5];
-    int32_t active_extraordinary;
     RasmRhinoGumballScaleMode scale_mode;
 } RasmRhinoGumballFrame;
 
@@ -114,8 +111,6 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_gumball_drag(uint32_t docume
                                                                  const RasmRhinoGumballAppearance* appearance,
                                                                  const RasmRhinoUuid* _Nullable objects,
                                                                  size_t object_count,
-                                                                 const RasmRhinoVector* _Nullable extraordinary,
-                                                                 size_t extraordinary_count,
                                                                  RasmRhinoGumballDrag* drag);
 
 RASM_RHINO_END

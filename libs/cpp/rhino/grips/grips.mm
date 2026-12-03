@@ -400,7 +400,7 @@ extern "C" RasmRhinoStatus rasm_rhino_grips_enable(RasmRhinoSession* session, Ra
     return status_of(build_from(
                          [&](const std::shared_ptr<display::List>&, const CRhinoObject& found) {
                              const GripOwner owner{.display = display, .list = list, .document = found.DocumentRuntimeSerialNumber(), .object = found.ModelObjectId()};
-                             return display->hosts.add([&](RasmRhinoHandle) {
+                             return add_host(*display, [&](RasmRhinoHandle) {
                                  return enable(found, owner, grips->id(), now).transform([&](CRhinoObjectGrips&) -> std::unique_ptr<display::Host> {
                                      grips->add(owner);
                                      return std::make_unique<GripsHost>(owner, grips);

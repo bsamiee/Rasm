@@ -23,7 +23,6 @@ public sealed record GumballAppearance {
     public Option<bool> ExtrudeX { get; init; }
     public Option<bool> ExtrudeY { get; init; }
     public Option<bool> ExtrudeZ { get; init; }
-    public Option<bool> Uvn { get; init; }
 
     // --- [AXES]
 
@@ -55,7 +54,6 @@ public sealed record GumballAppearance {
         (RasmRhinoGumballControlFlagBits.ExtrudeX, static appearance => appearance.ExtrudeX),
         (RasmRhinoGumballControlFlagBits.ExtrudeY, static appearance => appearance.ExtrudeY),
         (RasmRhinoGumballControlFlagBits.ExtrudeZ, static appearance => appearance.ExtrudeZ),
-        (RasmRhinoGumballControlFlagBits.Uvn, static appearance => appearance.Uvn),
     ];
 
     private static readonly Seq<(RasmRhinoGumballFieldFlagBits Bit, Func<GumballAppearance, RasmRhinoGumballAppearance, Option<RasmRhinoGumballAppearance>> Write)> Fields = [
@@ -280,7 +278,7 @@ public static class Gizmos {
             RasmRhinoGumballAppearance lowered = appearance.Lowered;
             *drag = new RasmRhinoGumballDrag { frame = new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode } };
             fixed (Guid* ids = objects.AsSpan())
-                return NativeMethods.rasm_rhino_gumball_drag(doc.RuntimeSerialNumber, &lowered, ids, (nuint)objects.Count, extraordinary: null, extraordinary_count: 0, drag);
+                return NativeMethods.rasm_rhino_gumball_drag(doc.RuntimeSerialNumber, &lowered, ids, (nuint)objects.Count, drag);
         }).Map(static dragged => (dragged.xform, Raised(dragged.frame), dragged.mode));
 
     [SupportedOSPlatform("macos27.0")]

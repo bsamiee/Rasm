@@ -261,7 +261,6 @@ auto resolve_look(const List& list, Evaluation& evaluation, std::uint32_t part, 
         .ink = paint(surface.ink),
         .halo = paint(surface.halo),
         .width = scalar(surface.width),
-        .scale = scalar(surface.scale),
         .opacity = scalar(surface.opacity),
         .extent = scalar(surface.extent),
         .inner = scalar(surface.inner),
@@ -284,7 +283,6 @@ auto blend(const Look& from, const Look& to, double time) -> Look {
         .ink = mix(from.ink, to.ink, time),
         .halo = mix(from.halo, to.halo, time),
         .width = number(from.width, to.width),
-        .scale = number(from.scale, to.scale),
         .opacity = number(from.opacity, to.opacity),
         .extent = number(from.extent, to.extent),
         .inner = number(from.inner, to.inner),
@@ -406,6 +404,8 @@ auto projection_of(const List& list, std::uint32_t part, const ON_4iRect& view, 
     return projected;
 }
 
+auto is_flat(const RasmRhinoPart& part) noexcept -> bool { return part.frame_kind == RasmRhinoFrameKindScreen && part.projection.count == 0U; }
+
 auto prefix_of(const RasmRhinoPart& part, const ON_4iRect& cell, double dpi) -> ON_Xform {
     return part.projection.count == 0U ? ON_Xform::TranslationTransformation(static_cast<double>(cell.left), static_cast<double>(cell.top), 0.0) * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0)
                                        : ON_Xform::IdentityTransformation;
@@ -475,9 +475,8 @@ auto along(const List& list, Evaluation& evaluation, std::uint32_t part, const R
 template <std::invocable<std::size_t> Values>
 auto motion_at(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, Values value_at, Source source) -> ON_Xform {
     const ON_Plane plane = frame_at(list, evaluation, part, motion.plane, motion.origin, source);
-    if (motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= plane_components) {
-        return ON_Xform::RotationTransformation(
-            plane, ON_Plane{ON_3dPoint{value_at(0U), value_at(1U), value_at(2U)}, ON_3dVector{value_at(3U), value_at(4U), value_at(5U)}, ON_3dVector{value_at(6U), value_at(7U), value_at(8U)}});
+    if (moves_plane(motion)) {
+        return ON_Xform::RotationTransformation(plane, plane_at(value_at));
     }
     const std::array<ON_3dVector, 3> directions{plane.xaxis, plane.yaxis, plane.zaxis};
     const auto mapped = [&](std::size_t index) { return motion_value_of(list, evaluation, part, motion, index, value_at(index), source); };
@@ -572,10 +571,7 @@ auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t i
         .visible = framed.ahead && shown > 0.0 && !has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsHidden),
     };
     if (placement.visible) {
-        const Look look = look_of(list, evaluation, index, now);
-        placement.sized = framed.sized * ON_Xform::DiagonalTransformation(look.scale);
-        placement.inverse = placement.sized.Inverse();
-        placement.opacity = look.opacity;
+        placement.opacity = look_of(list, evaluation, index, now).opacity;
     }
 }
 
@@ -587,12 +583,10 @@ auto readout_of(const List& list, Evaluation& evaluation, const View& view, std:
     }
     const Look look = readout_look_of(list, evaluation, index, now);
     const RasmRhinoStyle& row = look.row.get();
-    return look.opacity <= 0.0 ? std::nullopt
-                               : std::optional{measure(readout_text_of(list, evaluation, index, part.readout, view.document),
-                                                       list.rows.fonts[row.font],
-                                                       look.font_size * evaluation.dpi,
-                                                       static_cast<double>(row.tracking) * evaluation.dpi,
-                                                       row.flags)};
+    ON_wString text = readout_text_of(list, evaluation, index, part.readout, view.document);
+    return look.opacity <= 0.0 || text.IsEmpty()
+               ? std::nullopt
+               : std::optional{measure(std::move(text), list.rows.fonts[row.font], look.font_size * evaluation.dpi, static_cast<double>(row.tracking) * evaluation.dpi, row.flags)};
 }
 
 auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, bool settled) -> void {
@@ -679,8 +673,7 @@ auto fit_to_port(List& list, Evaluation& evaluation, const Selection& selection,
     if (!selection.port) {
         return;
     }
-    const auto seated = [&list](std::uint32_t index) { return list.rows.parts[index].frame_kind == RasmRhinoFrameKindScreen && list.rows.parts[index].projection.count == 0U; };
-    for (const std::uint32_t index : indices_of(parts_of(list, selection)) | std::views::filter(seated)) {
+    for (const std::uint32_t index : indices_of(parts_of(list, selection)) | std::views::filter([&list](std::uint32_t index) { return is_flat(list.rows.parts[index]); })) {
         const ON_Xform inverse = prefix_of(list.rows.parts[index], *selection.port, dpi).Inverse() * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0);
         if (evaluation.cell_inverses[index] != inverse) {
             evaluation.cell_inverses[index] = inverse;
@@ -986,14 +979,14 @@ auto labels(const State& state, List& drawing, Evaluation& drawn, CRhinoDisplayP
 
 // --- [DRAWING]
 
-auto takes(Pass pass, float occluded_opacity) noexcept -> bool {
+auto takes(Pass pass, bool front, float occluded_opacity) noexcept -> bool {
     switch (pass) {
     case Pass::Occluded:
-        return occluded_opacity > 0.0F && occluded_opacity < 1.0F;
+        return !front && occluded_opacity > 0.0F && occluded_opacity < 1.0F;
     case Pass::Tested:
-        return occluded_opacity < 1.0F;
+        return !front && occluded_opacity < 1.0F;
     case Pass::Front:
-        return occluded_opacity >= 1.0F;
+        return front || occluded_opacity >= 1.0F;
     }
     unreachable_enumerator();
 }
@@ -1015,7 +1008,8 @@ auto is_selected(const List& list, const Evaluation& evaluation, const Selection
     const Placement& placement = evaluation.placements[index];
     const bool hosted = selection.port.has_value() || (part.frame_kind != RasmRhinoFrameKindScreen && !list.rows.facts[index].in_cell);
     const bool taken = !selection.inputs || ((*selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
-    return hosted && taken && placement.visible && placement.opacity > 0.0 && selects(selection.depth, style_of(list, evaluation, part.style).occluded_opacity);
+    const bool answered = !selection.responsive || list.rows.facts[index].responsive;
+    return hosted && taken && answered && placement.visible && placement.opacity > 0.0 && selects(selection.depth, style_of(list, evaluation, part.style).occluded_opacity);
 }
 
 auto flush(CRhinoDisplayPipeline& pipeline, Evaluation& evaluation, std::optional<Look>& batch) -> void {
@@ -1103,7 +1097,7 @@ auto draw_part(List& list,
                             pipeline,
                             seen,
                             index,
-                            prefix * part_frame_of(list, evaluation, view, index, Source::Initial).sized * ON_Xform::DiagonalTransformation(look.scale),
+                            prefix * part_frame_of(list, evaluation, view, index, Source::Initial).sized,
                             fade(look, row.ghosted_opacity),
                             Source::Initial,
                             batch);
@@ -1132,34 +1126,45 @@ auto draw_part(List& list,
     flush(pipeline, evaluation, batch);
 }
 
+auto in_front(CRhinoDisplayPipeline& pipeline, bool covers, std::invocable auto drawn) -> void {
+    const EDepthMode mode = pipeline.DepthMode();
+    const bool clipping = pipeline.EnableClippingPlanes(false);
+    pipeline.PushDepthTesting(false);
+    pipeline.PushDepthWriting(covers);
+    pipeline.SetDepthMode(DM_ALWAYS_IN_FRONT);
+    const boost::scope::scope_exit restored{[&pipeline, mode, clipping] noexcept {
+        pipeline.SetDepthMode(mode);
+        pipeline.PopDepthWriting();
+        pipeline.PopDepthTesting();
+        static_cast<void>(pipeline.EnableClippingPlanes(clipping));
+    }};
+    std::invoke(drawn);
+}
+
 auto draw_pass(List& list, State& state, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, const Selection& selection, Pass pass, Clock::time_point now) -> void {
-    auto members = indices_of(parts_of(list, selection)) | std::views::filter([&](std::uint32_t index) {
-                       return is_selected(list, evaluation, selection, index) && takes(pass, style_of(list, evaluation, list.rows.parts[index].style).occluded_opacity);
+    const bool front = pipeline.DepthMode() == DM_ALWAYS_IN_FRONT;
+    auto members = indices_of(parts_of(list, selection)) | std::views::filter([&list, &evaluation, &selection, pass, front](std::uint32_t index) {
+                       const RasmRhinoPart& part = list.rows.parts[index];
+                       return is_selected(list, evaluation, selection, index) && takes(pass, front || is_flat(part), style_of(list, evaluation, part.style).occluded_opacity);
                    });
     if (std::ranges::empty(members)) {
         return;
     }
-    const bool front = pass != Pass::Tested;
-    const EDepthMode mode = pipeline.DepthMode();
-    const bool clipping = front && pipeline.EnableClippingPlanes(false);
-    pipeline.PushDepthTesting(!front);
-    const boost::scope::scope_exit tested{[&pipeline] noexcept { pipeline.PopDepthTesting(); }};
-    if (front) {
-        pipeline.PushDepthWriting(false);
-        pipeline.SetDepthMode(DM_ALWAYS_IN_FRONT);
+    const auto drawn = [&] {
+        std::optional<Look> batch;
+        evaluation.points.clear();
+        for (const std::uint32_t index : members) {
+            draw_part(list, state, evaluation, pipeline, view, selection, pass, index, now, batch);
+        }
+        flush(pipeline, evaluation, batch);
+    };
+    if (pass == Pass::Tested) {
+        pipeline.PushDepthTesting(true);
+        const boost::scope::scope_exit tested{[&pipeline] noexcept { pipeline.PopDepthTesting(); }};
+        drawn();
+    } else {
+        in_front(pipeline, pass == Pass::Front, drawn);
     }
-    const boost::scope::scope_exit fronted{[&pipeline, mode, clipping] noexcept {
-                                               static_cast<void>(pipeline.EnableClippingPlanes(clipping));
-                                               pipeline.SetDepthMode(mode);
-                                               pipeline.PopDepthWriting();
-                                           },
-                                           front};
-    std::optional<Look> batch;
-    evaluation.points.clear();
-    for (const std::uint32_t index : members) {
-        draw_part(list, state, evaluation, pipeline, view, selection, pass, index, now, batch);
-    }
-    flush(pipeline, evaluation, batch);
 }
 
 auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, const Selection& selection, Clock::time_point now) -> void {
@@ -1266,6 +1271,15 @@ auto redraw(const List& list) -> void {
     for (const Evaluation& evaluation : list.evaluations) {
         const CRhinoViewport* const viewport = CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport);
         if (CRhinoView* const view = viewport == nullptr ? nullptr : viewport->ParentView(); view != nullptr) {
+            view->Redraw();
+        }
+    }
+}
+
+auto redraw(const Host& host) -> void {
+    CRhinoViewIterator views{CRhinoDoc::NullRuntimeSerialNumber};
+    for (CRhinoView* view = views.First(); view != nullptr; view = views.Next()) {
+        if (host.shows(view->ActiveViewport())) {
             view->Redraw();
         }
     }
@@ -1380,6 +1394,35 @@ auto hold(List& list) noexcept -> void {
     list.revision += 1U;
 }
 
+auto base_of(const List& list, const Evaluation& evaluation) -> List {
+    List base{
+        .rows = list.rows,
+        .registration = list.registration,
+        .values = list.values | std::views::transform([](const Value& value) { return Value{.current = value.current, .initial = value.current, .requested = value.current, .from = value.current}; })
+                  | std::ranges::to<std::vector>(),
+        .interaction = list.interaction,
+    };
+    base.evaluations.push_back(Evaluation{
+        .results = std::vector<double>(evaluation.results.size()),
+        .stamps = std::vector<std::optional<std::uint64_t>>(evaluation.stamps.size()),
+        .stack = std::vector<double>(evaluation.stack.size()),
+        .placements = evaluation.placements,
+        .cell_inverses = evaluation.cell_inverses,
+        .built = {},
+        .ghosted = {},
+        .marks = {},
+        .readouts = {},
+        .candidates = {},
+        .points = {},
+        .screen = evaluation.screen,
+        .revision = evaluation.revision,
+        .dpi = evaluation.dpi,
+        .point_size = evaluation.point_size,
+        .viewport = evaluation.viewport,
+    });
+    return base;
+}
+
 auto restore(List& list) noexcept -> void {
     for (Value& value : list.values) {
         value.current = value.initial;
@@ -1424,7 +1467,7 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
     for (const Pass pass : magic_enum::enum_values<Pass>()) {
         draw_pass(list, state, evaluation, pipeline, *view, selection, pass, now);
     }
-    draw_labels(list, evaluation, pipeline, *view, selection, now);
+    in_front(pipeline, true, [&] { draw_labels(list, evaluation, pipeline, *view, selection, now); });
     if (CRhinoView* const window = pipeline.GetRhinoView(); window != nullptr && is_animating(list, evaluation, now)) {
         window->Redraw();
     }

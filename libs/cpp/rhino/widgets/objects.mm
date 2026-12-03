@@ -401,8 +401,7 @@ public:
             return false;
         }
         const std::span<const display::Value> values = display::slice(shown->list->values, frame);
-        const auto at = [values](std::size_t first) { return ON_3dVector{values[first].current, values[first + 1U].current, values[first + 2U].current}; };
-        const ON_Plane plane{ON_3dPoint{at(0U)}, at(3U), at(6U)};
+        const ON_Plane plane = display::plane_at([values](std::size_t index) { return values[index].current; });
         ON_BoundingBox local = display::bounds_of(*shown->list, std::nullopt, display::Clock::now());
         ON_Xform to_plane;
         return plane.IsValid() && to_plane.ChangeBasis(ON_Plane::World_xy, plane) && local.Transform(to_plane) && gumball.SetFromBoundingBox(plane, local);
@@ -546,7 +545,7 @@ template <std::invocable<CRhinoDoc&, const std::shared_ptr<ObjectBinding>&, cons
 auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoObjectHost& object_host, Insert insert) -> std::expected<RasmRhinoHandle, Refusal> {
     return build_from(
         [&](const std::shared_ptr<display::List>&, CRhinoDoc& document, std::span<const RasmRhinoUuid> associated) {
-            return session.display->hosts.add([&](RasmRhinoHandle) {
+            return display::add_host(*session.display, [&](RasmRhinoHandle) {
                 const auto binding = std::make_shared<ObjectBinding>(ObjectBinding{
                     .display = session.display,
                     .widgets = session.widgets,

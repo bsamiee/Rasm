@@ -13,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 
 #include "rhino/display/lists.h"
 #include "rhino/display/state.hpp"
@@ -81,7 +82,6 @@ struct Look {
     ON_Color ink;
     ON_Color halo;
     double width;
-    double scale;
     double opacity;
     double extent;
     double inner;
@@ -112,6 +112,7 @@ struct Selection {
     std::optional<std::uint32_t> inputs{};
     std::optional<RasmRhinoRange> parts{};
     Depth depth{};
+    bool responsive{};
 };
 
 struct Hit {
@@ -170,6 +171,13 @@ inline auto frame_of(const RasmRhinoPlane& plane) -> ON_Plane {
     return ON_Plane{std::bit_cast<ON_3dPoint>(plane.origin), std::bit_cast<ON_3dVector>(plane.xaxis), std::bit_cast<ON_3dVector>(plane.yaxis)};
 }
 
+constexpr auto moves_plane(const RasmRhinoMotion& motion) noexcept -> bool { return motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= plane_components; }
+
+auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
+    const auto at = [&component](std::size_t first) { return ON_3dVector{component(first), component(first + 1U), component(first + 2U)}; };
+    return ON_Plane{ON_3dPoint{at(0U)}, at(3U), at(6U)};
+}
+
 template <std::derived_from<ON_Geometry> Derived>
 auto cast(const Geometry& geometry [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
     return geometry.visit(Overloaded{
@@ -213,6 +221,18 @@ inline auto hosted(const State& state, RasmRhinoHandle list, const CRhinoViewpor
     return std::ranges::any_of(hosts_of(state, list), [&viewport, query](const auto host) { return std::invoke(query, *host.value.get(), viewport); });
 }
 
+auto redraw(const Host& host) -> void;
+
+template <std::invocable<RasmRhinoHandle> Make>
+auto add_host(State& state, Make make) -> std::expected<RasmRhinoHandle, Refusal> {
+    return state.hosts.add([&make](RasmRhinoHandle handle) {
+        return std::expected<std::unique_ptr<Host>, Refusal>{std::invoke(std::move(make), handle)}.transform([](std::unique_ptr<Host>&& host) {
+            redraw(*host);
+            return std::move(host);
+        });
+    });
+}
+
 // --- [LISTS]
 
 auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
@@ -221,9 +241,7 @@ auto define(List& list, Rows rows) -> void;
 
 auto transition_of(const RasmRhinoTransition& transition) -> std::expected<RasmRhinoTransition, Refusal>;
 
-auto same(const Rows& left_rows, const RasmRhinoScalar& left, const Rows& right_rows, const RasmRhinoScalar& right) -> bool;
-
-auto same(const Rows& left_rows, const RasmRhinoMotion& left, const Rows& right_rows, const RasmRhinoMotion& right) -> bool;
+auto same(const Rows& rows, const RasmRhinoMotion& left, const RasmRhinoMotion& right) -> bool;
 
 auto access_of(const std::weak_ptr<State>& display, RasmRhinoHandle list) -> std::optional<ListAccess>;
 
@@ -258,6 +276,8 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
 
 auto hold(List& list) noexcept -> void;
+
+auto base_of(const List& list, const Evaluation& evaluation) -> List;
 
 auto restore(List& list) noexcept -> void;
 

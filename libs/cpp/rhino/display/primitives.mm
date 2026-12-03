@@ -1,7 +1,10 @@
+#include <boost/scope/scope_exit.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -50,6 +53,11 @@ struct ShapeRow {
 struct Head {
     ON_Xform xform;
     double trim;
+};
+
+struct Shaft {
+    std::array<std::optional<Head>, 2> heads;
+    std::optional<ON_Interval> span;
 };
 
 struct Pen {
@@ -272,13 +280,17 @@ auto heads_of(RasmRhinoArrowType start, RasmRhinoArrowType end) -> std::array<ON
 // --- [FILLS]
 
 auto fill_of(const ON_Plane& plane, std::span<const Stroke> loops) -> std::optional<ON_Hatch> {
-    ON_SimpleArray<const ON_Curve*> curves{loops.size()};
-    for (const Stroke& stroke : loops) {
-        curves.Append(stroke.curve.get());
-    }
+    const ON_Xform local = ON_Xform::RotationTransformation(plane, ON_xy_plane);
     ON_Hatch hatch;
     hatch.SetPlane(plane);
-    return hatch.ReplaceLoops(curves) ? std::optional{hatch} : std::nullopt;
+    for (const Stroke& stroke : loops) {
+        std::unique_ptr<ON_Curve> flat{stroke.curve->DuplicateCurve()};
+        if (!flat->Transform(local) || !flat->ChangeDimension(2)) {
+            return std::nullopt;
+        }
+        hatch.AddLoop(std::make_unique<ON_HatchLoop>(flat.release(), hatch.LoopCount() == 0 ? ON_HatchLoop::ltOuter : ON_HatchLoop::ltInner).release());
+    }
+    return hatch.LoopCount() > 0 ? std::optional{hatch} : std::nullopt;
 }
 
 auto boundary_fill_of(std::span<const Stroke> strokes) -> std::optional<ON_Hatch> {
@@ -680,12 +692,11 @@ auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, c
 auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> PrimitiveCache {
     const RasmRhinoStyle& style = style_of(list, evaluation, list.rows.parts[part].style);
     const double height = evaluate(list, evaluation, part, std::span{style.states}[evaluation.placements[part].state].font_size) * evaluation.dpi;
+    ON_wString text = readout_text_of(list, evaluation, part, row.data.label.readout, document_of(evaluation));
     std::vector<Run> runs;
-    runs.push_back(measure(readout_text_of(list, evaluation, part, row.data.label.readout, document_of(evaluation)),
-                           list.rows.fonts[style.font].get(),
-                           height,
-                           static_cast<double>(style.tracking) * evaluation.dpi,
-                           style.flags));
+    if (text.IsNotEmpty()) {
+        runs.push_back(measure(std::move(text), list.rows.fonts[style.font].get(), height, static_cast<double>(style.tracking) * evaluation.dpi, style.flags));
+    }
     return PrimitiveCache{.runs = std::move(runs)};
 }
 
@@ -733,13 +744,16 @@ auto base_of(ON_Arrowhead::arrow_type type) -> double {
 }
 
 auto head_at(const CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, ON_Arrowhead::arrow_type type, std::size_t end, double extent, double dpi) -> std::optional<Head> {
+    if (type == ON_Arrowhead::arrow_type::None || type == ON_Arrowhead::arrow_type::UserBlock) {
+        return std::nullopt;
+    }
     const double parameter = curve.Domain()[static_cast<int>(end)];
     const ON_Xform& placed = pipeline.ModelTransform();
     const ON_3dPoint point = placed * curve.PointAt(parameter);
     ON_3dVector along = placed * (end == 0U ? -curve.TangentAt(parameter) : curve.TangentAt(parameter));
     const double stretch = along.Length();
     double pixels = 0.0;
-    if (type == ON_Arrowhead::arrow_type::None || type == ON_Arrowhead::arrow_type::UserBlock || !along.Unitize() || !pipeline.VP().GetWorldToScreenScale(point, &pixels) || pixels <= 0.0) {
+    if (!along.Unitize() || !pipeline.VP().GetWorldToScreenScale(point, &pixels) || pixels <= 0.0) {
         return std::nullopt;
     }
     const double size = extent * dpi / pixels;
@@ -755,7 +769,7 @@ auto shaft_of(const ON_Curve& curve, const std::array<std::optional<Head>, 2>& h
     const double start = heads[0] ? heads[0]->trim : 0.0;
     const double end = heads[1] ? heads[1]->trim : 0.0;
     double length = 0.0;
-    if (!curve.GetLength(&length) || length <= start + end) {
+    if ((!heads[0] && !heads[1]) || !curve.GetLength(&length) || length <= start + end) {
         return std::nullopt;
     }
     const std::array<double, 2> fractions{start / length, 1.0 - (end / length)};
@@ -781,6 +795,18 @@ auto pen_of(const Look& look) -> Pen {
     };
 }
 
+auto draw_halo(CRhinoDisplayPipeline& pipeline, const Pen& pen, std::invocable auto drawn) -> void {
+    if (pen.spread <= 0.0F || !visible(pen.halo)) {
+        return;
+    }
+    const bool tested = pipeline.DepthMode() != DM_ALWAYS_IN_FRONT;
+    if (tested) {
+        pipeline.PushDepthWriting(false);
+    }
+    const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopDepthWriting(); }, tested};
+    std::invoke(drawn);
+}
+
 auto draw_fill(CRhinoDisplayPipeline& pipeline, const ON_Hatch& hatch, ON_Color fill, double opacity, CRhinoCacheHandle& cache) -> void {
     switch (hatch.GetGradientType()) {
     case ON_GradientType::Linear:
@@ -804,28 +830,19 @@ auto draw_fill(CRhinoDisplayPipeline& pipeline, const ON_Hatch& hatch, ON_Color 
     }
 }
 
-auto draw_stroke(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Look& look, const Pen& pen) -> void {
-    const ON_Color color = with_opacity(stroke.inked ? look.ink : look.stroke, look.opacity);
-    const std::array<std::optional<Head>, 2> heads{
-        head_at(pipeline, *stroke.curve, stroke.heads[0], 0U, look.extent, look.dpi),
-        head_at(pipeline, *stroke.curve, stroke.heads[1], 1U, look.extent, look.dpi),
-    };
-    const bool headed = heads[0] || heads[1];
-    const std::optional<ON_Interval> shaft = headed && !pen.dashed ? shaft_of(*stroke.curve, heads) : std::nullopt;
-    const auto line = [&](ON_Color paint, float thickness) {
-        if (!headed) {
-            pipeline.DrawCurve(*stroke.curve, paint, thickness, &stroke.cache);
-        } else if (shaft) {
-            pipeline.DrawCurve(ON_CurveProxy{stroke.curve.get(), *shaft}, paint, thickness, nullptr);
-        }
-    };
-    if (!pen.dashed && pen.spread > 0.0F && visible(pen.halo)) {
-        line(pen.halo, pen.width + pen.spread);
+auto draw_shaft(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft& shaft, ON_Color color, float width) -> void {
+    if (!visible(color)) {
+        return;
     }
-    if (!pen.dashed && visible(color)) {
-        line(color, pen.width);
+    if (!shaft.heads[0] && !shaft.heads[1]) {
+        pipeline.DrawCurve(*stroke.curve, color, width, &stroke.cache);
+    } else if (shaft.span) {
+        pipeline.DrawCurve(ON_CurveProxy{stroke.curve.get(), *shaft.span}, color, width, nullptr);
     }
-    for (const auto [head, type] : std::views::zip(heads, stroke.heads)) {
+}
+
+auto draw_heads(CRhinoDisplayPipeline& pipeline, const Stroke& stroke, const Shaft& shaft, ON_Color color) -> void {
+    for (const auto [head, type] : std::views::zip(shaft.heads, stroke.heads)) {
         if (head && visible(color)) {
             ON_Arrowhead arrowhead;
             arrowhead.SetArrowheadType(type);
@@ -839,17 +856,32 @@ auto draw_cache(const List& list, Evaluation& evaluation, std::uint32_t primitiv
     if (const ON_Color fill = with_opacity(look.fill, look.opacity); built.fill && visible(fill)) {
         draw_fill(pipeline, *built.fill, fill, look.opacity, built.filled);
     }
+    const std::vector<Shaft> shafts = built.strokes | std::views::transform([&](const Stroke& stroke) {
+                                          const std::array<std::optional<Head>, 2> heads{
+                                              head_at(pipeline, *stroke.curve, stroke.heads[0], 0U, look.extent, look.dpi),
+                                              head_at(pipeline, *stroke.curve, stroke.heads[1], 1U, look.extent, look.dpi),
+                                          };
+                                          return Shaft{.heads = heads, .span = pen.dashed ? std::nullopt : shaft_of(*stroke.curve, heads)};
+                                      })
+                                      | std::ranges::to<std::vector>();
+    std::array<std::span<const ON_Line>, 2> marked{};
     if (pen.dashed || list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
         const Marks& marks = marks_of(list, evaluation, primitive, look, view, pipeline);
-        for (const std::span<const ON_Line> lines : std::array<std::span<const ON_Line>, 2>{marks.lines, pen.dashed ? std::span<const ON_Line>{marks.dashes} : std::span<const ON_Line>{}}) {
-            if (pen.spread > 0.0F) {
-                draw_lines(pipeline, lines, pen.halo, pen.width + pen.spread);
-            }
-            draw_lines(pipeline, lines, with_opacity(look.stroke, look.opacity), pen.width);
-        }
+        marked = {marks.lines, pen.dashed ? std::span<const ON_Line>{marks.dashes} : std::span<const ON_Line>{}};
     }
-    for (Stroke& stroke : built.strokes) {
-        draw_stroke(pipeline, stroke, look, pen);
+    const auto ink = [&look](bool inked) { return with_opacity(inked ? look.ink : look.stroke, look.opacity); };
+    const auto trace = [&](float width, std::invocable<bool> auto paint) {
+        for (const std::span<const ON_Line> lines : marked) {
+            draw_lines(pipeline, lines, paint(false), width);
+        }
+        for (const auto [stroke, shaft] : std::views::zip(pen.dashed ? std::span<Stroke>{} : std::span{built.strokes}, shafts)) {
+            draw_shaft(pipeline, stroke, shaft, paint(stroke.inked), width);
+        }
+    };
+    draw_halo(pipeline, pen, [&] { trace(pen.width + pen.spread, [&pen](bool) { return pen.halo; }); });
+    trace(pen.width, ink);
+    for (const auto [stroke, shaft] : std::views::zip(built.strokes, shafts)) {
+        draw_heads(pipeline, stroke, shaft, ink(stroke.inked));
     }
 }
 
@@ -934,8 +966,13 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
         return;
     case RasmRhinoPrimitiveKindLabel: {
         const auto accepted = [primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; };
+        const bool grounded = std::ranges::any_of(slice(evaluation.built, list.rows.parts[part].primitives), [](const PrimitiveCache& held) { return held.fill.has_value(); });
         for (const Candidate& candidate : evaluation.candidates | std::views::filter(accepted)) {
-            label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == part);
+            if (grounded) {
+                write(pipeline, built.runs[candidate.run], candidate.at, candidate.angle, look);
+            } else {
+                label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == part);
+            }
         }
         return;
     }
@@ -977,9 +1014,9 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
     if (!style || points.empty()) {
         return;
     }
-    if (pen.spread > 0.0F && visible(pen.halo)) {
+    draw_halo(pipeline, pen, [&] {
         pipeline.DrawPoints(count, points.data(), *style, pen.halo, pen.halo, diameter + pen.spread, pen.width + pen.spread, std::max(inner - pen.spread, 0.0F), 0.0F, true, false);
-    }
+    });
     if (visible(stroke) || visible(fill)) {
         pipeline.DrawPoints(count, points.data(), *style, stroke, fill, diameter, pen.width, inner, 0.0F, true, false);
     }

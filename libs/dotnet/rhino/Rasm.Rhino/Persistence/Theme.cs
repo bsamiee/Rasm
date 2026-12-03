@@ -338,6 +338,14 @@ public sealed record RhinoTheme(string Name) {
     internal static Fin<Unicolour> Resolved(ColorBinding binding, HashMap<ThemeKey, Unicolour> palette, Unicolour ground, double floor) =>
         binding.Resolved(key => key is ThemeKey.Ground ? ground : palette.Find(key with { Dark = None }).ToFin(Fault.Of(RhinoReason.Missing, key)), ColorModifier.IsDark(ground), floor);
 
+    internal static ThemeKey ViewportBackground { get; } = new ThemeKey.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.ViewportBackgroundColor));
+
+    internal static IO<Color> InViewport(ColorBinding binding) =>
+        from palette in HostPalette
+        from ground in IO.lift(palette.Find(ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, ViewportBackground)))
+        from color in IO.lift(Resolved(binding, palette, ground, 0d))
+        select ToColor(color);
+
     internal static Unicolour ToUnicolour(Color color) => new(ColourSpace.Rgb255, color.R, color.G, color.B, color.A / (double)byte.MaxValue);
 
     internal static Color ToColor(Unicolour color) =>

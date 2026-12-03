@@ -106,7 +106,7 @@ struct Lowering::Loop final : std::enable_shared_from_this<Lowering::Loop> {
         timer.disarm();
         waiting = false;
         started = now;
-        if (follows(lowered)) {
+        if (follows(lowered) && !lowered.pending) {
             currents.assign_range(lowered.values | std::views::transform(&display::Value::current));
             const RasmRhinoStatus status =
                 lowered.registration.ask(with_values(event_of(RasmRhinoDisplayEventKindMoved, nameless(CRhinoDoc::NullRuntimeSerialNumber), ON_3dPoint::Origin, 0U), currents));
@@ -656,17 +656,17 @@ auto drop(display::List& list, std::span<Hold> held, std::optional<void*&> repla
     }
     RasmRhinoDisplayEvent event = event_of(RasmRhinoDisplayEventKindDropped, nameless(held.front().document), ON_3dPoint::Origin, 0U);
     event.replacement = replacement ? &*replacement : nullptr;
+    finish(list, held.front().part, now);
     const RasmRhinoStatus status = raise(list, event);
     display::hold(list);
-    finish(list, held.front().part, now);
     return status;
 }
 
 auto cancel(display::List& list, Hold held, display::Clock::time_point now) -> void {
     held.lowering.stop();
     display::restore(list);
-    raise(list, event_of(RasmRhinoDisplayEventKindCanceled, nameless(held.document), ON_3dPoint::Origin, 0U));
     finish(list, held.part, now);
+    raise(list, event_of(RasmRhinoDisplayEventKindCanceled, nameless(held.document), ON_3dPoint::Origin, 0U));
 }
 
 // --- [ROUTES]

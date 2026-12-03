@@ -371,11 +371,15 @@ auto DefinedUserInterfaceObject<Base>::locate(const CRhinoMouseEventArgs& mouse)
     }
     const ON_2dPoint pixel{mouse.MousePositionDP()};
     const std::optional<ON_4iRect> port = port_of(*pipeline);
+    const auto pick = [&](display::List& list, display::Selection selection) {
+        selection.responsive = true;
+        return display::pick(list, *viewport, pixel, selection);
+    };
     return std::ranges::fold_left(targets(),
                                   std::optional<Location>{},
                                   [&](std::optional<Location> best, const Target& target) {
                                       const auto found = state->lists.find(target.list);
-                                      const std::optional<display::Hit> hit = found ? display::pick(*found->get(), *viewport, pixel, selection_of(target, port)) : std::nullopt;
+                                      const std::optional<display::Hit> hit = found ? pick(*found->get(), selection_of(target, port)) : std::nullopt;
                                       return hit && (!best || std::tie(hit->distance, hit->depth) < std::tie(best->hit.distance, best->hit.depth))
                                                  ? std::optional{Location{.part = {.list = target.list, .part = hit->part}, .hit = *hit}}
                                                  : best;
@@ -1048,7 +1052,7 @@ extern "C" RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* session, R
         });
         const std::shared_ptr<Overlay> shared = found != overlays.end() ? found->lock() : overlays.emplace_back(std::make_shared<Overlay>(state, binding)).lock();
         return shared->attach(list).and_then([&] {
-            return state->hosts.add([&](RasmRhinoHandle) { return std::expected<std::unique_ptr<display::Host>, Refusal>{std::make_unique<Attachment>(list, shared, display::Clock::now)}; })
+            return display::add_host(*state, [&](RasmRhinoHandle) { return std::expected<std::unique_ptr<display::Host>, Refusal>{std::make_unique<Attachment>(list, shared, display::Clock::now)}; })
                 .or_else([&](Refusal refusal) {
                     shared->detach(list, now);
                     return std::expected<RasmRhinoHandle, Refusal>{std::unexpected{refusal}};

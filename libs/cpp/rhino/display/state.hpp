@@ -93,6 +93,7 @@ struct PartFacts {
     std::optional<ON_Viewport> projection;
     bool in_cell;
     bool locked;
+    bool responsive;
 };
 
 struct Rows {

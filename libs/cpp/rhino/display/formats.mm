@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -22,6 +24,14 @@ namespace rasm::rhino::display {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto units_of(std::optional<const CRhinoDoc&> document) -> ON_3dmUnitsAndTolerances {
+    return document ? document->Properties().ModelUnitsAndTolerances() : ON_3dmUnitsAndTolerances::Millimeters;
+}
+
+auto dimstyle_of(std::optional<const CRhinoDoc&> document) -> const ON_DimStyle& {
+    return document ? static_cast<const ON_DimStyle&>(document->m_dimstyle_table.CurrentDimStyle()) : ON_DimStyle::Default;
+}
 
 // --- [DIGITS]
 
@@ -57,7 +67,7 @@ auto arc_digits_of(ON_DimStyle::angle_format display, double step) -> int {
 auto digits_of(const RasmRhinoFormat& shown, double step, std::optional<const CRhinoDoc&> document) -> int {
     switch (shown.kind) {
     case RasmRhinoFormatKindLength: {
-        const ON::OBSOLETE_DistanceDisplayMode display = (document ? document->Properties().ModelUnitsAndTolerances() : ON_3dmUnitsAndTolerances::Millimeters).DistanceDisplayMode();
+        const ON::OBSOLETE_DistanceDisplayMode display = units_of(document).DistanceDisplayMode();
         return places_of(step, 7, decimal(shown.dimension <= 1 && display != ON::OBSOLETE_DistanceDisplayMode::Decimal ? 2.0 : 10.0));
     }
     case RasmRhinoFormatKindAngle:
@@ -75,13 +85,16 @@ auto digits_of(const RasmRhinoFormat& shown, double step, std::optional<const CR
 // --- [NUMBERS]
 
 auto number_text(double value, int digits, std::optional<const CRhinoDoc&> document) -> ON_wString {
+    const bool stated = digits >= 0;
     ON_wString text;
-    if (digits < 0) {
-        RhinoFormatNumber(value, text);
-        return text;
-    }
-    const wchar_t separator = document ? document->m_dimstyle_table.CurrentDimStyle().DecimalSeparator() : ON_DimStyle::Default.DecimalSeparator();
-    ON_TextContent::FormatLength(value, ON_DimStyle::LengthDisplay::ModelUnits, 0.0, digits, ON_DimStyle::suppress_zero::None, false, separator, text);
+    ON_TextContent::FormatLength(value,
+                                 ON_DimStyle::LengthDisplay::ModelUnits,
+                                 0.0,
+                                 stated ? digits : units_of(document).DistanceDisplayPrecision(),
+                                 stated ? ON_DimStyle::suppress_zero::None : ON_DimStyle::suppress_zero::SuppressTrailing,
+                                 false,
+                                 dimstyle_of(document).DecimalSeparator(),
+                                 text);
     return text;
 }
 
@@ -124,7 +137,7 @@ auto length_text(const RasmRhinoFormat& shown, double value, std::optional<const
     if (!document) {
         return number_text(value, shown.digits, std::nullopt);
     }
-    ON_3dmUnitsAndTolerances units = document->Properties().ModelUnitsAndTolerances();
+    ON_3dmUnitsAndTolerances units = units_of(document);
     if (shown.digits >= 0) {
         units.SetDistanceDisplayPrecision(shown.digits);
     }
@@ -140,10 +153,9 @@ auto length_text(const RasmRhinoFormat& shown, double value, std::optional<const
 
 // --- [ANGLES]
 
-auto angle_text(const RasmRhinoFormat& shown, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    ON_DimStyle style{document ? static_cast<const ON_DimStyle&>(document->m_dimstyle_table.CurrentDimStyle()) : ON_DimStyle::Default};
-    const ON_DimStyle::angle_format display = ON_DimStyle::AngleFormatFromUnsigned(shown.angle);
-    const int resolution = shown.digits >= 0 ? shown.digits : style.AngleResolution();
+auto angle_text(ON_DimStyle::angle_format display, int digits, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
+    ON_DimStyle style{dimstyle_of(document)};
+    const int resolution = digits >= 0 ? digits : style.AngleResolution();
     style.SetAngleFormat(display);
     style.SetAngleResolution(display == ON_DimStyle::angle_format::DegMinSec ? places_of(value * ON_RADIANS_TO_DEGREES, resolution, sexagesimal) : resolution);
     ON_wString text;
@@ -238,14 +250,28 @@ auto item_value(const List& list, const RasmRhinoFormat& format, const ON_wStrin
 
 // --- [READOUTS]
 
-auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document) -> ON_wString {
+auto turns(const RasmRhinoMotion& motion) -> bool { return motion.kind == RasmRhinoMotionKindRotate && moves_plane(motion) && std::has_single_bit(motion.axes); }
+
+auto turn_of(const List& list, const RasmRhinoMotion& motion) -> double {
+    const std::span<const Value> values = slice(list.values, motion.components);
+    const ON_Plane from = plane_at([values](std::size_t index) { return values[index].initial; });
+    const ON_Plane to = plane_at([values](std::size_t index) { return values[index].current; });
+    const std::array<ON_3dVector, 3> directions{from.xaxis, from.yaxis, from.zaxis};
+    double angle = 0.0;
+    ON_3dVector axis = ON_3dVector::ZeroVector;
+    static_cast<void>(ON_Quaternion::Rotation(from, to).GetRotation(angle, axis));
+    const double turned = std::remainder(angle, 2.0 * ON_PI);
+    return equal(turned, 0.0) ? 0.0 : axis * directions[static_cast<std::size_t>(std::countr_zero(motion.axes))] < 0.0 ? -turned : turned;
+}
+
+auto displacement_of(const List& list, std::uint32_t part, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const std::optional<std::uint32_t> pressed = list.interaction.pressed.transform([](const Press& press) { return press.part; });
-    if (!pressed || list.rows.parts[*pressed].input.kind != RasmRhinoInputKindHold) {
+    if (!pressed || list.rows.parts[*pressed].group != list.rows.parts[part].group || list.rows.parts[*pressed].input.kind != RasmRhinoInputKindHold) {
         return ON_wString{};
     }
-    const RasmRhinoDrag& drag = list.rows.drags[list.rows.parts[*pressed].input.drag];
-    std::vector<std::uint32_t> held =
-        slice(list.rows.motions, drag.motions) | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
+    const std::span<const RasmRhinoMotion> motions = slice(list.rows.motions, list.rows.drags[list.rows.parts[*pressed].input.drag].motions);
+    std::vector<std::uint32_t> held = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const RasmRhinoMotion& motion) { return indices_of(motion.components); })
+                                      | std::views::join | std::ranges::to<std::vector>();
     std::ranges::sort(held);
     held.erase(std::ranges::unique(held).begin(), held.end());
     const auto moved = [&list](std::uint32_t component) { return list.values[component].current - list.values[component].initial; };
@@ -253,10 +279,18 @@ auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document)
         held | std::views::filter([&list](std::uint32_t component) { return !equal(list.values[component].current, list.values[component].initial); }) | std::ranges::to<std::vector>();
     const std::span<const std::uint32_t> listed = changed.empty() ? std::span<const std::uint32_t>{held}.first(std::min<std::size_t>(held.size(), 1U)) : std::span<const std::uint32_t>{changed};
     ON_wString text;
-    for (const auto [index, component] : std::views::zip(std::views::indices(listed.size()), listed)) {
-        text += index == 0U ? L"Δ " : L", ";
-        text += moved(component) > 0.0 ? L"+" : L"";
-        text += format(list, list.rows.formats[list.rows.components[component].format], moved(component), document);
+    const auto add = [&text](double by, const ON_wString& shown) {
+        text += text.IsEmpty() ? L"Δ " : L", ";
+        text += by > 0.0 ? L"+" : L"";
+        text += shown;
+    };
+    for (const std::uint32_t component : listed) {
+        add(moved(component), format(list, list.rows.formats[list.rows.components[component].format], moved(component), document));
+    }
+    const ON_DimStyle& style = dimstyle_of(document);
+    for (const RasmRhinoMotion& motion : motions | std::views::filter(turns)) {
+        const double turned = turn_of(list, motion);
+        add(turned, angle_text(style.AngleFormat(), style.AngleResolution(), turned, document));
     }
     return text;
 }
@@ -274,7 +308,7 @@ auto format(const List& list, const RasmRhinoFormat& format, double value, std::
         case RasmRhinoFormatKindLength:
             return length_text(format, value, document);
         case RasmRhinoFormatKindAngle:
-            return angle_text(format, value, document);
+            return angle_text(ON_DimStyle::AngleFormatFromUnsigned(format.angle), format.digits, value, document);
         case RasmRhinoFormatKindNumber:
             return number_text(value * format.factor, format.digits, document);
         case RasmRhinoFormatKindSplit:
@@ -347,7 +381,7 @@ auto readout_text_of(const List& list, Evaluation& evaluation, std::uint32_t par
             case RasmRhinoReadoutKindValue:
                 return format(list, list.rows.formats[run.format], evaluate(list, evaluation, part, run.value), document);
             case RasmRhinoReadoutKindDisplacement:
-                return displacement_of(list, document);
+                return displacement_of(list, part, document);
             }
             unreachable_enumerator();
         }();

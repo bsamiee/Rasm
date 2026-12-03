@@ -49,7 +49,7 @@ public static class Fields {
         new PanelField.Drawn(cell => (Low: span.Slice(0, 1), High: span.Slice(1, 1)) switch {
             var (low, high) =>
                 new Part(cell.Outline(0d, cell.Width)) { Role = WidgetRole.Track }
-                + new Part(cell.Outline(cell.Width * Fraction(low), cell.Width * Fraction(high))) { Role = WidgetRole.Span }
+                + new Part(cell.Outline(cell.Width * Fraction(low), cell.Width * Fraction(high))) { Role = WidgetRole.Indicator }
                 + Grip(cell, new Drag(Slide(low, (0d, cell.Width))) { Limits = [(low.Measure.Components[0].Range.Low, span[1])] })
                 + Grip(cell, new Drag(Slide(high, (0d, cell.Width))) { Limits = [(span[0], high.Measure.Components[0].Range.High)] }),
         });
@@ -64,8 +64,8 @@ public static class Fields {
 
     private static Widget Gauge(Property value, CellSize cell, Scalar from, Scalar to, bool held) =>
         new Part(cell.Outline(from, to)) { Role = WidgetRole.Track, Input = held ? new PartInput.Hold(Slide(value, (from, to))) : new PartInput.Passive() }
-        + new Part(cell.Outline(from, from + ((to - from) * Fraction(value)))) { Role = WidgetRole.Span }
-        + new Part(new Primitive.Label(value, Middle(cell, from, to))) { Role = WidgetRole.Caption };
+        + new Part(cell.Outline(from, from + ((to - from) * Fraction(value)))) { Role = WidgetRole.Indicator }
+        + new Part(new Primitive.Label(value, Middle(cell, from, to))) { Role = WidgetRole.Caption, Style = new WidgetStyle { Ink = Some<WidgetPaint>(WidgetStyleSheet.Ink) } };
 
     private static Part Step(CellSize cell, Scalar at, Readout caption, StateEdit run) =>
         new(cell.Outline(at, at + cell.Height), new Primitive.Label(caption, Middle(cell, at, at + cell.Height))) { Role = WidgetRole.Button, Input = new PartInput.Press(run) };
@@ -77,7 +77,7 @@ public static class Fields {
             var (center, outer, sweep) => new Motion.Rotate(angle, Screen) { Origin = Some(center) } switch {
                 var rotation =>
                     new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, sweep.T1) { Origin = Some(center) }) { Role = WidgetRole.Track, Input = new PartInput.Hold(rotation) }
-                    + new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, angle[0]) { Origin = Some(center) }) { Role = WidgetRole.Span }
+                    + new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, angle[0]) { Origin = Some(center) }) { Role = WidgetRole.Indicator }
                     + new Part(new Primitive.Path(new Place(center.X + (outer * 0.85d), center.Y, 0d))) { Role = WidgetRole.Handle, Motions = [rotation], Input = new PartInput.Hold(rotation) }
                     + new Part(new Primitive.Label(angle, center)) { Role = WidgetRole.Caption },
             },
@@ -88,7 +88,7 @@ public static class Fields {
     public static PanelField Segments(Property choice) =>
         new PanelField.Drawn(cell => Choices(choice) switch {
             var items => (cell.Width / items.Count) switch {
-                var width => Grouped(items.Map((item, index) =>
+                var width => new Widget(items.Map((item, index) =>
                     new Part(cell.Outline(width * index, width * (index + 1)), new Primitive.Label(item.Label, Middle(cell, width * index, width * (index + 1)))) {
                         Role = WidgetRole.Segment, Input = new PartInput.Choose(choice, item.Value),
                     })),
@@ -108,20 +108,21 @@ public static class Fields {
     public static PanelField Radio(Property choice) =>
         new PanelField.Drawn(cell => Choices(choice) switch {
             var items => (cell.Width / items.Count) switch {
-                var width => Grouped(items.Map((item, index) => Seq(
+                var width => new Widget(items.Map((item, index) =>
                     new Part(new Primitive.Path(new Place((width * index) + (cell.Height * 0.5d), cell.Height * 0.5d, 0d))) {
                         Role = WidgetRole.Handle, Style = Handles.Dot, Input = new PartInput.Choose(choice, item.Value),
-                    },
-                    new Part(new Primitive.Label(item.Label, new Place((width * index) + cell.Height, cell.Height * 0.5d, 0d)) { Horizontal = TextHorizontalAlignment.Left }) {
-                        Role = WidgetRole.Caption, Input = new PartInput.Choose(choice, item.Value),
-                    })).Bind(static parts => parts)),
+                    } switch {
+                        var dot => Seq(dot, new Part(new Primitive.Label(item.Label, new Place((width * index) + cell.Height, cell.Height * 0.5d, 0d)) { Horizontal = TextHorizontalAlignment.Left }) {
+                            Role = WidgetRole.Caption, Input = new PartInput.Choose(choice, item.Value), Group = Some(dot),
+                        }),
+                    }).Bind(static parts => parts)),
             },
         });
 
     public static Widget Radial(Property choice, Place at, Scalar radius, Scalar shown) =>
         (Items: Choices(choice), Inner: radius * 0.37d) switch {
             var (items, inner) => (Math.Tau / items.Count) switch {
-                var sweep => Grouped(items.Map((item, index) =>
+                var sweep => new Widget(items.Map((item, index) =>
                     new Part(
                         new Primitive.Sector(Screen, inner, radius, (index - 0.5d) * sweep, (index + 0.5d) * sweep),
                         new Primitive.Label(item.Label, Place.Polar(Screen, (inner + radius) * 0.5d, index * sweep))) {
@@ -273,7 +274,7 @@ public static class Fields {
                     + new Part(cell.Outline(left, cell.Width) with {
                         Fill = new Gradient(new Place(left, cell.Height, 0d), new Place(left, 0d, 0d), GradientType.Linear,
                             Seq(new GradientStop(0d, new WidgetPaint.Hsv(0d, 0d, 0d, 1d)), new GradientStop(1d, new WidgetPaint.Hsv(0d, 0d, 0d, 0d)))),
-                    }) { Role = WidgetRole.Span }
+                    }) { Role = WidgetRole.Track }
                     + Handles.Grip(field),
             },
         });
@@ -305,7 +306,7 @@ public static class Fields {
             var (width, peak) => counts.Map((count, index) => (cell.Height * (1d - (count / peak))) switch {
                 var top => (Widget)new Part(new Primitive.Path(
                     new Place(width * index, cell.Height, 0d), new Place(width * (index + 1), cell.Height, 0d), new Place(width * (index + 1), top, 0d), new Place(width * index, top, 0d)) { Closed = true }) {
-                    Role = WidgetRole.Span,
+                    Role = WidgetRole.Indicator,
                 },
             }).Fold(Widget.Empty, static (held, next) => held + next),
         });

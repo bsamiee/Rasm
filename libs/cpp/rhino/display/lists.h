@@ -440,7 +440,6 @@ typedef struct RasmRhinoStateStyle {
     RasmRhinoPaint ink;
     RasmRhinoPaint halo;
     RasmRhinoScalar width;
-    RasmRhinoScalar scale;
     RasmRhinoScalar opacity;
     RasmRhinoScalar extent;
     RasmRhinoScalar inner;

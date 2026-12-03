@@ -2,7 +2,9 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Rasm.Rhino.Document.Units;
+using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Viewport;
+using Rasm.Rhino.Widgets;
 using Rasm.Telemetry;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -402,12 +404,13 @@ public static class Getters {
          from slider in Products.Acquired(EdgeSlider.Of(request.Geometry, request.Components, tolerances.Absolute))
          from scope in IO.env
          from preview in IO.lift(static () => Ref(Option<Owned<(Point3d At, TGeometry Geometry)>>.None))
-         from value in Sliding(doc, request, slider, preview, scope, slid)
+         from color in RhinoTheme.InViewport(WidgetStyleSheet.Feedback)
+         from value in Sliding(doc, request, slider, preview, color, scope, slid)
          select value).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<T> Sliding<TGeometry, T>(
-        RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, EdgeSlider slider, Ref<Option<Owned<(Point3d At, TGeometry Geometry)>>> preview, EnvIO scope, Func<TGeometry, EdgeSlide, IO<T>> slid)
+        RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, EdgeSlider slider, Ref<Option<Owned<(Point3d At, TGeometry Geometry)>>> preview, Color color, EnvIO scope, Func<TGeometry, EdgeSlide, IO<T>> slid)
         where TGeometry : GeometryBase =>
         Products.Clear(preview) >> Point(
             doc,
@@ -418,11 +421,11 @@ public static class Getters {
                 },
                 Options = request.Options + Seq(
                     OptionSpecs.Of("Direction", OptionType.Toggle(new LabelPair("Along", "Across")), request.Slide.Across,
-                        across => Sliding(doc, request with { Slide = request.Slide with { Across = across } }, slider, preview, scope, slid)),
+                        across => Sliding(doc, request with { Slide = request.Slide with { Across = across } }, slider, preview, color, scope, slid)),
                     OptionSpecs.Of("OffsetMode", OptionType.Toggle(new LabelPair("Proportional", "Absolute")), request.Slide.Absolute,
-                        absolute => Sliding(doc, request with { Slide = request.Slide with { Absolute = absolute } }, slider, preview, scope, slid)),
+                        absolute => Sliding(doc, request with { Slide = request.Slide with { Absolute = absolute } }, slider, preview, color, scope, slid)),
                     OptionSpecs.Of(nameof(EdgeSlide.Smoothness), OptionType.Number(Some(0d), Some(1d)), request.Slide.Smoothness,
-                        smoothness => Sliding(doc, request with { Slide = request.Slide with { Smoothness = smoothness } }, slider, preview, scope, slid))),
+                        smoothness => Sliding(doc, request with { Slide = request.Slide with { Smoothness = smoothness } }, slider, preview, color, scope, slid))),
                 Configure = request.Configure.Add(getter => request.Geometry switch {
                     Mesh mesh => Products.Accepted(() => getter.Constrain(mesh, allowPickingPointOffObject: true)),
                     SubD subd => Products.Acquired(Products.Of(() => Mesh.CreateFromSubD(subd))).Bind(limit => Products.Accepted(() => getter.Constrain(limit, allowPickingPointOffObject: true))),
@@ -438,11 +441,11 @@ public static class Getters {
                          | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Declined, _ => Products.Clear(preview)))
                         .Scoped(scope)),
                     PointHandler.DynamicDraw(args => IO.lift(() => preview.Value.Map(static owned => owned.Value).Iter(shown => {
-                        args.Display.DrawPoint(shown.At, AppearanceSettings.FeedbackColor);
+                        args.Display.DrawPoint(shown.At, color);
                         if (shown.Geometry is Mesh mesh)
-                            args.Display.DrawMeshWires(mesh, AppearanceSettings.FeedbackColor);
+                            args.Display.DrawMeshWires(mesh, color);
                         else if (shown.Geometry is SubD subd)
-                            args.Display.DrawSubDWires(subd, AppearanceSettings.FeedbackColor, thickness: 1f);
+                            args.Display.DrawSubDWires(subd, color, thickness: 1f);
                     }))),
                 ],
             },

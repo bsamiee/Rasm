@@ -170,7 +170,7 @@ public:
             display::write(pipeline,
                            run,
                            ON_2dPoint{static_cast<double>(port.left) + (static_cast<double>(style.inset_x) * dpi),
-                                      std::midpoint(static_cast<double>(port.top), static_cast<double>(port.bottom)) - (0.5 * (run.max.y - run.min.y))},
+                                      std::midpoint(static_cast<double>(port.top), static_cast<double>(port.bottom)) + std::midpoint(run.min.y, run.max.y)},
                            0.0,
                            look);
         }

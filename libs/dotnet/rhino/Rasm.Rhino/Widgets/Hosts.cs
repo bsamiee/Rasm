@@ -455,11 +455,6 @@ public static unsafe class Hosts {
             phantom: static (list, held) => Native.Acquire(held.Document.RuntimeSerialNumber, (session, attached) =>
                 NativeMethods.rasm_rhino_widgets_phantom_object_add(session, list.Handle, held.Document.RuntimeSerialNumber, attached)));
 
-    [SupportedOSPlatform("macos27.0")]
-    private static IO<RasmRhinoHandle> Grips(ShownWidget shown, RhinoObject owner) =>
-        Native.Acquire(owner.Id, (session, attached) =>
-            NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new RasmRhinoObject { document = owner.Document.RuntimeSerialNumber, id = owner.Id }, attached));
-
     // --- [FOLLOWING]
 
     [SupportedOSPlatform("macos27.0")]
@@ -470,7 +465,7 @@ public static unsafe class Hosts {
             from panel in IO.lift(static () => Ref(Option<Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>.None))
             let synced = Synced(doc, objects, definition, handles, panel).Scoped(scope)
             from post in Mailboxes.Idle<Unit, Unit>(_ => synced)
-            from watched in Selections(doc).Attach(_ => post(unit, unit))
+            from watched in Subscriptions.Merged(Selections(doc), Replaced(doc).Choose(static _ => Some(unit))).Attach(_ => post(unit, unit))
             from first in synced
             select unit);
 
@@ -483,36 +478,33 @@ public static unsafe class Hosts {
         Ref<Option<Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>> panel) where T : notnull =>
         from selected in IO.lift(() => Selected(doc, objects))
         let shown = handles.Value
-        from removed in Products.Each(toSeq(shown.Keys).Filter(id => !selected.Exists(held => held.Owner.Id == id)).Map(id => Products.Clear(handles, id)))
-        from added in Products.Each(selected.Filter(held => !shown.ContainsKey(held.Owner.Id)).Map(held => Products.Replace(handles, held.Owner.Id, Handled(doc, objects, definition, held.Owner))))
+        from removed in Products.Each(toSeq(shown.Keys).Filter(id => !selected.Exists(held => held.Id == id)).Map(id => Products.Clear(handles, id)))
+        from added in Products.Each(selected.Filter(held => !shown.ContainsKey(held.Id)).Map(held => Products.Replace(handles, held.Id, Handled(doc, objects, definition, held.Id))))
         from paneled in selected.IsEmpty
             ? Products.Clear(panel)
             : panel.Value.Match(Some: static held => held.Value.Refreshed, None: () => Products.Replace(panel, Paneled(doc, objects, definition)).Map(static _ => unit))
         select unit;
 
     [SupportedOSPlatform("macos27.0")]
-    private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Handled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition, RhinoObject owner)
+    private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Handled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition, Guid owner)
         where T : notnull =>
         Hosted(
             WidgetBinding<T>.Of(
-                IO.lift(() => Conversions.Required(doc.Objects.FindId(owner.Id)).Bind(objects.State)),
-                state => Written(doc, objects, Seq((owner.Id, state)))) with {
-                Changed = Some(Replaced(doc).Choose(id => Conversions.Present(id == owner.Id, unit))),
+                IO.lift(() => Conversions.Required(doc.Objects.FindId(owner)).Bind(objects.State)),
+                state => Written(doc, objects, Seq((owner, state)))) with {
+                Changed = Some(Replaced(doc).Choose(id => Conversions.Present(id == owner, unit))),
             },
             fresh => definition(fresh.State) with { Panels = [] },
             new WidgetHost.Overlay { Document = Some(doc) },
-            shown => Grips(shown, owner),
+            shown => Native.Acquire(owner, (session, attached) =>
+                NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = owner }, attached)),
             Some<Func<T, IO<RhinoObject>>>(state => objects.Construct(doc, state)));
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Paneled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         new WidgetHost.Overlay { Document = Some(doc) } switch {
             var host => Hosted(
-                WidgetBinding<Seq<(Guid Id, T State)>>.Of(
-                    IO.lift(() => Some(Selected(doc, objects).Map(static held => (held.Owner.Id, held.State))).Filter(static held => !held.IsEmpty).ToFin(Fault.Of(RhinoReason.Missing, objects.Codec.Name))),
-                    selection => Written(doc, objects, selection)) with {
-                    Changed = Some(Replaced(doc).Choose(static _ => Some(unit))),
-                },
+                WidgetBinding<Seq<(Guid Id, T State)>>.Of(IO.lift(() => Selected(doc, objects)), selection => Written(doc, objects, selection)),
                 fresh => fresh.Each(
                         static selection => selection.Map(static held => held.State),
                         static (selection, states) => selection.Zip(states).Map(static pair => (pair.First.Id, pair.Second)))
@@ -523,9 +515,11 @@ public static unsafe class Hosts {
                 None),
         };
 
-    private static Seq<(RhinoObject Owner, T State)> Selected<T>(RhinoDoc doc, ObjectDefinition<T> objects) where T : notnull =>
-        toSeq(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false))
-            .Choose(owner => objects.State(owner).ToOption().Map(state => (owner, state)))
+    private static Seq<(Guid Id, T State)> Selected<T>(RhinoDoc doc, ObjectDefinition<T> objects) where T : notnull =>
+        toSeq(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: true))
+            .Map(static held => held is GripObject grip ? grip.OwnerId : held.Id)
+            .Distinct()
+            .Choose(id => Optional(doc.Objects.FindId(id)).Bind(owner => objects.State(owner).ToOption()).Map(state => (id, state)))
             .Strict();
 
     private static IO<Unit> Written<T>(RhinoDoc doc, ObjectDefinition<T> objects, Seq<(Guid Id, T State)> states) where T : notnull =>
@@ -545,9 +539,9 @@ public static unsafe class Hosts {
             Subscriptions.On<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
                 .Documents(static args => args.Document).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit)));
 
+    [SupportedOSPlatform("macos27.0")]
     private static HostEvent<Guid> Replaced(RhinoDoc doc) =>
-        Subscriptions.Watched<RhinoReplaceObjectEventArgs>(static (watcher, h) => watcher.ReplaceRhinoObject += h)
-            .Documents(static args => args.DocumentSerialNumber).In(doc.RuntimeSerialNumber).Choose(static args => Some(args.ObjectId));
+        Subscriptions.Objects.Of<ObjectEvent.Replaced>().Documents(static replaced => replaced.Added.Document).In(doc.RuntimeSerialNumber).Choose(static replaced => Some(replaced.Added.Id));
 
     // --- [ROWS]
 

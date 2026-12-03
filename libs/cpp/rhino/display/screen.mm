@@ -71,8 +71,8 @@ auto measure_line(ON_wString text, const ON_Font& font, std::optional<int> tabul
                              | std::ranges::to<std::vector>(),
                 .origin = ON_2dVector{0.0, -baseline},
             },
-        .min = ON_2dPoint{std::min(left, 0.0), (laid ? scale * box.m_bbmin.j : 0.0) - baseline},
-        .max = ON_2dPoint{right, (laid ? scale * box.m_bbmax.j : 0.0) - baseline},
+        .min = ON_2dPoint{std::min(left, 0.0), (scale * static_cast<double>(font.FontMetrics().Descent())) - baseline},
+        .max = ON_2dPoint{right, (scale * static_cast<double>(font.FontMetrics().Ascent())) - baseline},
     };
 }
 
