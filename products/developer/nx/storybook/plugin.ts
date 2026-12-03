@@ -38,7 +38,7 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
                 command: line(['storybook', 'build', ...Option.match(output, { onNone: () => [], onSome: (at) => ['--output-dir', posix.relative(root, at)] })]),
                 ...needs,
                 cache: true,
-                outputs: [templated(root)(written), ...['output-dir', 'outputDir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
+                outputs: [templated(root)(written), ...['output-dir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
                 metadata: { description: 'Builds the static Storybook of the project stories with storybook build', help: { command: `${exec} storybook build --help`, example: { args: ['--test'] } } },
             },
         },
