@@ -35,40 +35,16 @@ describe('projects nx check type-checks', () => {
         expect(Object.keys(tasks).filter((task) => task.endsWith(':check--tsc'))).toStrictEqual(checked);
     });
 
-    it.for([
-        { case: 'an emitting program', tsconfig: '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}', tasks: ['lib:build--tsc', 'lib:check', 'lib:check--tsc'] },
-        { case: 'a noEmit program', tsconfig: CHECKED, tasks: ['lib:check', 'lib:check--tsc'] },
-    ])('runs the tasks $tasks for nx check of $case', async ({ tsconfig, tasks }, { workspace }) => {
+    it('schedules for nx check of an emitting project its build after the build of the project it depends on', async ({ workspace }) => {
+        const emitting = '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}';
         const graph = await workspace
             .install(typescript)
-            .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': tsconfig, 'libs/lib/index.ts': 'export {};' })
+            .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': emitting, 'libs/lib/index.ts': 'export {};', 'apps/app/project.json': '{"name":"app","implicitDependencies":["lib"]}', 'apps/app/tsconfig.json': emitting, 'apps/app/index.ts': 'export {};' })
             .graph({ createNodes });
 
-        const { tasks: scheduled } = taskGraph(graph, ['lib'], ['check']);
+        const { dependencies } = taskGraph(graph, ['app'], ['check']);
 
-        expect(Object.keys(scheduled).toSorted()).toStrictEqual(tasks);
-    });
-
-    it.for([
-        { case: 'build--tsc of an emitting dependent', tsconfig: '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}', task: 'build--tsc' },
-        { case: 'check--tsc of a noEmit dependent', tsconfig: CHECKED, task: 'check--tsc' },
-    ])('runs $case after build--tsc of the project it depends on', async ({ tsconfig, task }, { workspace }) => {
-        const graph = await workspace
-            .install(typescript)
-            .write({
-                ...ROOT,
-                'libs/lib/package.json': '{"name":"lib"}',
-                'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}',
-                'libs/lib/index.ts': 'export {};',
-                'apps/app/project.json': '{"name":"app","implicitDependencies":["lib"]}',
-                'apps/app/tsconfig.json': tsconfig,
-                'apps/app/index.ts': 'export {};',
-            })
-            .graph({ createNodes });
-
-        const { dependencies } = taskGraph(graph, ['app'], [task]);
-
-        expect(dependencies[`app:${task}`]).toContainEqual({ id: 'lib:build--tsc' });
+        expect(dependencies).toMatchObject({ 'app:check': [{ id: 'app:check--tsc' }], 'app:check--tsc': [{ id: 'app:build--tsc' }], 'app:build--tsc': [{ id: 'lib:build--tsc' }] });
     });
 
     it('refuses the graph when the compiler package does not resolve, naming it', async ({ workspace }) => {

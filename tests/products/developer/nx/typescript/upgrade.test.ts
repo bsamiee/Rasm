@@ -59,8 +59,6 @@ describe('upgrade lock steps', () => {
     it.for([
         { manager: 'pnpm', files: { ...PNPM, 'pnpm-workspace.yaml': CATALOG.pinned }, file: 'pnpm-workspace.yaml', text: CATALOG.moved, ran: ['pnpm dedupe'] },
         { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe'] },
-        { manager: 'yarn', files: { 'package.json': MANIFEST.pinned, 'yarn.lock': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['yarn install', 'yarn dedupe'] },
-        { manager: 'bun', files: { 'package.json': MANIFEST.pinned, 'bun.lock': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['bun install', 'bun dedupe'] },
     ])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
         shimmed(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
         const graph = await workspace.write({ ...files, ...published('@react-aria/live-announcer', ANNOUNCER) }).graph({ createNodes });

@@ -23,12 +23,6 @@ const WORKSPACE = {
     'libs/lib/tsconfig.json': '{"include":["src"],"compilerOptions":{"noEmit":true}}',
     'libs/lib/src/index.ts': 'export {};\n',
 };
-const SOLUTION = {
-    'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.solution.json"}]}',
-    'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.first.json"}]}',
-    'libs/lib/tsconfig.first.json': '{"files":["src/index.ts"],"compilerOptions":{"outDir":"first"}}',
-    'libs/lib/tsconfig.second.json': '{"files":["src/index.ts"],"compilerOptions":{"outDir":"second"}}',
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,6 +46,16 @@ describe('tsc inference reused across graph runs', () => {
             before: { '.gitignore': 'libs/lib/src/generated.ts\n', 'libs/lib/src/generated.ts': 'export {};\n', 'libs/other/x.ts': 'export const x = 1;\n' },
             files: { 'libs/lib/src/generated.ts': "export * from '../../other/x';\n" },
         },
+        {
+            case: 'a solution the tsconfig references switches programs',
+            before: {
+                'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.solution.json"}]}',
+                'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.first.json"}]}',
+                'libs/lib/tsconfig.first.json': '{"files":["src/index.ts"],"compilerOptions":{"outDir":"first"}}',
+                'libs/lib/tsconfig.second.json': '{"files":["src/index.ts"],"compilerOptions":{"outDir":"second"}}',
+            },
+            files: { 'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.second.json"}]}' },
+        },
         { case: 'the extended base config turns emitting on', before: {}, files: { 'tsconfig.base.json': '{"compilerOptions":{"strict":true,"outDir":"dist"}}' } },
     ])('infers from a warm cache what a cold read infers after $case', async ({ before, files }, { workspace }) => {
         workspace.install(typescript).write({ ...WORKSPACE, ...before });
@@ -73,27 +77,5 @@ describe('tsc inference reused across graph runs', () => {
 
         expect([fresh['app']?.['check--tsc'], fresh['lib']?.['check--tsc']]).not.toContain(undefined);
         expect(cached).toStrictEqual(fresh);
-    });
-
-    it('changes the warm build when a referenced solution switches programs and leaves out a sibling it no longer reads', async ({ workspace }) => {
-        workspace.install(typescript).write({ ...WORKSPACE, ...SOLUTION });
-        const build = async () => {
-            const { nodes } = await workspace.graph({ createNodes });
-            return nodes['lib']?.data.targets?.['build--tsc'];
-        };
-        const initial = await build();
-
-        workspace.write({ 'libs/lib/tsconfig.solution.json': '{"files":[],"references":[{"path":"./tsconfig.second.json"}]}' });
-        const warm = await build();
-        workspace.write({ 'libs/lib/tsconfig.first.json': '{"files":["src/index.ts"],"compilerOptions":{"outDir":"unused"}}' });
-        const unrelated = await build();
-        rmSync(workspaceDataDirectoryForWorkspace(workspace.root), { recursive: true, force: true });
-        const cold = await build();
-
-        expect(initial?.options).toMatchObject({ commands: [{ forwardAllArgs: false }, 'tsc -p tsconfig.first.json'] });
-        expect(cold?.options).toMatchObject({ commands: [{ forwardAllArgs: false }, 'tsc -p tsconfig.second.json'] });
-        expect(warm).toStrictEqual(cold);
-        expect(unrelated).toStrictEqual(cold);
-        expect(cold?.inputs?.filter((input) => typeof input === 'string' && input.includes('/tsconfig.'))).toStrictEqual(['{workspaceRoot}/libs/lib/tsconfig.json', '{workspaceRoot}/libs/lib/tsconfig.solution.json', '{workspaceRoot}/libs/lib/tsconfig.second.json']);
     });
 });

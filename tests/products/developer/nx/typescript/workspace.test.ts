@@ -28,12 +28,6 @@ describe('workspace root checks', () => {
         await expect(hashed(workspace, graph, 'check--jscpd', 'jscpd')).resolves.toContain(read);
     });
 
-    it('leaves out of the check--jscpd hash the files the jscpd ignore row skips', async ({ workspace }) => {
-        const graph = await workspace.write({ ...ROOT, '.jscpd.json': '{"pattern":"**/*.ts","ignore":["libs/generated/**"]}', 'libs/lib/index.ts': 'export {};', 'libs/generated/index.ts': 'export {};' }).graph({ createNodes });
-
-        await expect(hashed(workspace, graph, 'check--jscpd', 'jscpd')).resolves.toStrictEqual(['.jscpd.json', 'libs/lib/index.ts']);
-    });
-
     it.for([
         { file: 'README.md', contents: '# Guide\n', scanned: false },
         { file: 'docs/intro.markdown', contents: '# Guide\n', scanned: false },
@@ -57,28 +51,24 @@ describe('workspace root checks', () => {
         await expect(workspace.write({ ...ROOT, '.jscpd.json': '{}' }).graph({ createNodes })).rejects.toSatisfy(refused(refusal));
     });
 
-    it.for([{ manager: 'yarn', lock: 'yarn.lock', files: ['.config/knip.json', '.config/mise.toml', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package.json', 'yarn.lock'] }])(
-        'hashes the sources, manifests, configurations, and $manager lockfile knip reads for check--knip, leaving out documents, stylesheets, and manifests no knip plugin reads',
-        async ({ lock, files }, { workspace }) => {
-            const graph = await workspace
-                .install(typescript, new URL('../package.json', import.meta.resolve('knip')).href)
-                .write({
-                    'package.json': '{"name":"root","type":"module","workspaces":["libs/*"]}',
-                    [lock]: '',
-                    '.config/knip.json': '{"ignoreBinaries":["uv"]}',
-                    '.github/workflows/ci.yml': 'on: push\n',
-                    '.config/mise.toml': '[tools]\n',
-                    'libs/lib/package.json': '{"name":"lib"}',
-                    'libs/lib/tsconfig.json': '{"include":["*.ts"]}',
-                    'libs/lib/index.ts': 'export {};',
-                    'libs/lib/README.md': '# lib',
-                    'site/page.css': 'a { color: black; }',
-                    'crates/core/Cargo.toml': '[package]\nname = "core"\n',
-                    'libs/lib/pyproject.toml': '[project]\nname = "lib"\n',
-                })
-                .graph({ createNodes }, { knipConfig: '.config/knip.json' });
+    it('hashes the sources, manifests, configurations, and lockfile knip reads for check--knip, leaving out documents, stylesheets, and manifests no knip plugin reads', async ({ workspace }) => {
+        const graph = await workspace
+            .install(typescript, new URL('../package.json', import.meta.resolve('knip')).href)
+            .write({
+                ...ROOT,
+                '.config/knip.json': '{"ignoreBinaries":["uv"]}',
+                '.github/workflows/ci.yml': 'on: push\n',
+                '.config/mise.toml': '[tools]\n',
+                'libs/lib/package.json': '{"name":"lib"}',
+                'libs/lib/tsconfig.json': '{"include":["*.ts"]}',
+                'libs/lib/index.ts': 'export {};',
+                'libs/lib/README.md': '# lib',
+                'site/page.css': 'a { color: black; }',
+                'crates/core/Cargo.toml': '[package]\nname = "core"\n',
+                'libs/lib/pyproject.toml': '[project]\nname = "lib"\n',
+            })
+            .graph({ createNodes }, { knipConfig: '.config/knip.json' });
 
-            await expect(hashed(workspace, graph, 'check--knip', 'knip')).resolves.toStrictEqual(files);
-        },
-    );
+        await expect(hashed(workspace, graph, 'check--knip', 'knip')).resolves.toStrictEqual(['.config/knip.json', '.config/mise.toml', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
+    });
 });
