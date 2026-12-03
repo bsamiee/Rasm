@@ -10,6 +10,7 @@ import { BUILT, it } from '#/fixtures';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MEMBER = {
+    'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"] } }',
     'pyproject.toml': '[tool.uv.workspace]\nmembers = ["proj/*"]\n',
     'proj/my-lib/pyproject.toml': `[project]\nname = "my-lib"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nreadme = "README.md"\n${BUILT}`,
     'proj/my-lib/README.md': '# my-lib\n',

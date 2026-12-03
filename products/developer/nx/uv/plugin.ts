@@ -1,74 +1,70 @@
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
-import { spawned } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Option, Order, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Record, Struct } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
-import { Options, targets } from '#/targets';
-import { LOCK, located, Metadata, SCHEMA } from '#/workspace';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const METADATA = ['uv', '--color', 'never', 'workspace', 'metadata', '--frozen', '--preview-features', 'workspace-metadata', '--output-version', SCHEMA, '--quiet'] as const;
-const LISTED = ['uv', '--color', 'never', 'workspace', 'list'] as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const asked = (cwd: string) =>
-    Effect.matchEffect(spawned(METADATA, { cwd, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } }), {
-        onSuccess: (reply) => Effect.map(Schema.decodeEffect(Metadata)(reply), (metadata) => ({ metadata, refused: Array.empty<string>() })),
-        onFailure: (refusal) =>
-            Effect.mapBoth(Effect.all([spawned(LISTED, { cwd }), spawned([...LISTED, '--paths'], { cwd })], { concurrency: 'unbounded' }), {
-                onFailure: () => refusal,
-                onSuccess: ([names, paths]) => ({
-                    metadata: { workspace: { path: cwd, id: cwd }, members: Array.zipWith(names.split('\n').filter(String.isNonEmpty), paths.split('\n').filter(String.isNonEmpty), (name, path) => ({ name, path, id: name })), resolution: {} },
-                    refused: [refusal.message],
-                }),
-            }),
-    });
-
-const read = Effect.fnUntraced(function* (workspaceRoot: string, lock: string) {
-    const { metadata, refused } = yield* asked(join(workspaceRoot, posix.dirname(lock)));
-    return { ...(yield* located(workspaceRoot, lock, metadata)), refused: refused.map((refusal) => `${lock} gives uv no workspace metadata, so its members hold no checker, test, or build target until \`uv lock\` rewrites it: ${refusal}`) };
-});
+import { inferTargets, Options } from '#/targets';
+import { readWorkspace } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, `**/${LOCK}`, Options, function* (locks, settings, workspace) {
+const { createNodes } = infer(import.meta.url, '**/uv.lock', Options, function* (locks, settings, workspace) {
     const fs = yield* FileSystem.FileSystem;
     const found = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
-    const stats = yield* Effect.forEach(found, (at) => fs.stat(at));
-    const binary = [...found, ...stats.flatMap(({ size, mtime }) => [`${size}`, ...Option.toArray(mtime).map(globalThis.String)])];
+    const binary = yield* Effect.forEach(found, (at) => Effect.map(fs.stat(at), ({ size, mtime }) => `${at} ${size} ${Option.getOrUndefined(mtime)?.valueOf()}`));
+    const read = (lock: string) =>
+        Effect.map(readWorkspace(workspace.workspaceRoot, lock), (uv) => ({
+            sources: uv.sources,
+            warnings: uv.warnings,
+            members: uv.members.map((member) => ({ lock, name: member.name, root: member.root, linked: member.linked, ...inferTargets(uv, member, settings, workspace.platform) })),
+        }));
     const pass = yield* workspace.caching<Effect.Success<ReturnType<typeof read>>>({ modules: [import.meta.filename, '#/workspace', '#/targets'], extra: () => Effect.succeed(binary) });
-    const models = yield* workspace.forEach(locks, (lock) => pass.recall(lock, read(workspace.workspaceRoot, lock)));
-    const members = models.flatMap(([, model]) => model.members);
-    const patterns = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap((check) => check.patterns)));
-    const listed = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspace.workspaceRoot, patterns));
-    const held = patterns.filter((_, index) => Array.isReadonlyArrayNonEmpty(listed[index] ?? []));
-    const roots = new Set(members.map(({ root }) => root));
-    const owners = members.filter(({ root, workspace: owner }) => root === owner).map(Struct.get('root'));
-    const pruning = Option.map(Option.liftPredicate(owners, Array.isArrayNonEmpty), Array.min(Order.mapInput(Order.Number, (root: string) => ancestorDirectories(posix.join(root, LOCK)).length)));
-    yield* Effect.forEach(
-        models.flatMap(([, { refused }]) => refused),
-        (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)),
-    );
-    return members.map((member) => [
-        member.lock,
-        {
-            projects: {
-                [member.root]: {
-                    name: member.name,
-                    metadata: { technologies: ['python'] },
-                    ...(member.packaged && { release: { version: { versionActionsOptions: { lock: member.lock } } } }),
-                    implicitDependencies: member.linked.filter((root) => root !== member.root && roots.has(root)).map((root) => `directory:${escapeGlob(root)}`),
-                    targets: targets({ ...member, checks: member.checks.filter(({ patterns: globs }) => Array.isReadonlyArrayNonEmpty(Array.intersection(globs, held))) }, settings, workspace.platform, Option.contains(pruning, member.root)),
+    const workspaces = yield* workspace.forEach(locks, (lock) => pass.recall(lock, read(lock)));
+    const members = workspaces.flatMap(([, uv]) => uv.members);
+    const roots = new Set(members.map(Struct.get('root')));
+    const globs = Array.dedupe(members.flatMap(({ checks }) => Record.values(checks).flatMap(Struct.get('patterns'))));
+    const files = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspace.workspaceRoot, globs));
+    const populated = new Set(globs.filter((_, index) => Array.isReadonlyArrayNonEmpty(files[index] ?? [])));
+    const shallowest = Array.isReadonlyArrayNonEmpty(locks)
+        ? Array.min(
+              locks,
+              Order.mapInput(Order.Number, (lock: string) => ancestorDirectories(lock).length),
+          )
+        : '';
+    yield* Effect.sync(() => workspaces.flatMap(([, { warnings }]) => warnings).forEach((warning) => emitPluginWorkerLog('warn', warning)));
+    return members.map(({ lock, name, root, linked, checks, patterns, targets }) => {
+        const applicable = Record.filter(checks, (check) => !populated.isDisjointFrom(new Set(check.patterns)));
+        const folders = Record.isEmptyRecord(applicable) ? [] : Array.fromNullishOr(settings.environmentPath).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
+        const commands = root === posix.dirname(shallowest) ? [['uv', 'cache', 'prune']] : [];
+        const prunes = commands.length > 0 ? 'Removes the unused entries and cached environments of the uv cache every uv root of the workspace shares with uv cache prune, on the uv root nearest the workspace root alone, and ' : '';
+        return [
+            lock,
+            {
+                projects: {
+                    [root]: {
+                        name,
+                        metadata: { technologies: ['python'] },
+                        ...('build--uv' in targets && { release: { version: { versionActionsOptions: { lock } } } }),
+                        implicitDependencies: linked.filter((at) => roots.has(at)).map((at) => `directory:${escapeGlob(at)}`),
+                        targets: {
+                            ...targets,
+                            ...Record.map(applicable, Struct.get('target')),
+                            ...(folders.length + commands.length + patterns.length > 0 && {
+                                'clean--uv': {
+                                    options: { commands, cwd: root },
+                                    configurations: { cache: { folders, patterns } },
+                                    metadata: { description: `${prunes}under configuration cache empties the folder environmentPath names for the project (its environments and the caches of its checkers and tests) and removes each __pycache__ folder under a project holding no other and the .venv a uv root syncs` },
+                                },
+                            }),
+                        },
+                    },
                 },
             },
-        },
-    ]);
+        ];
+    });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

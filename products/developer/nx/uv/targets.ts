@@ -2,253 +2,187 @@ import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { inside } from '@rasm/nx/files';
 import { line } from '@rasm/nx/runtime';
-import { Array, Glob, identity, Option, Record, Schema, UndefinedOr } from 'effect';
+import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
+import { Array, Glob, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-import type { Member } from '#/workspace';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Flags = Readonly<Record<'config' | 'floor' | 'cache' | 'store', string | undefined>>;
+import { MANIFEST, PYTEST, type Workspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MYPY = ['mypy.ini', '.mypy.ini', 'pyproject.toml', 'setup.cfg'] as const;
-const PYTEST = { 'pytest.toml': [], '.pytest.toml': [], 'pytest.ini': [], '.pytest.ini': [], 'pyproject.toml': ['tool', 'pytest'], 'tox.ini': ['pytest'], 'setup.cfg': ['tool:pytest'] } as const;
-const FIXED: Readonly<Record<string, readonly string[]>> = {};
-const CHECKERS = {
-    ty: {
-        verb: 'check',
-        once: true,
-        resolves: true,
-        variables: ['TY_UV', 'TY_CONFIG_FILE'],
-        plugins: undefined,
-        configs: ['ty.toml', 'pyproject.toml'],
-        settings: FIXED,
-        table: undefined,
-        matches: ['*.py', '*.pyi'],
-        sources: ['*.py', '*.pyi'],
-        folder: identity<string>,
-        command: (paths: readonly string[]) => ['ty', 'check', ...paths],
-        description: 'Type-checks every member of the uv workspace in one ty check run',
-        help: 'ty check --help',
-    },
-    mypy: {
-        verb: 'check',
-        once: false,
-        resolves: true,
-        variables: ['MYPYPATH'],
-        plugins: undefined,
-        configs: MYPY,
-        settings: FIXED,
-        table: undefined,
-        matches: ['*.py', '*.pyi'],
-        sources: ['*.py', '*.pyi'],
-        folder: (_: string, base: string) => base,
-        command: (paths: readonly string[], { floor, cache }: Flags) => ['mypy', ...paths, ...flagged('--python-version', floor), ...flagged('--cache-dir', cache)],
-        description: 'Type-checks the member with mypy and the plugins its configuration loads',
-        help: 'mypy --help',
-    },
-    refurb: {
-        verb: 'check',
-        once: false,
-        resolves: true,
-        variables: ['MYPYPATH'],
-        plugins: 'refurb.plugins',
-        configs: MYPY,
-        settings: FIXED,
-        table: 'refurb',
-        matches: ['*.py', '*.pyi'],
-        sources: ['*.py', '*.pyi'],
-        folder: (_: string, base: string) => base,
-        command: (paths: readonly string[], { config, floor, cache }: Flags) => ['refurb', ...flagged('--config-file', config), ...flagged('--python-version', floor), ...paths, ...(cache === undefined ? [] : ['--', '--cache-dir', cache])],
-        description: 'Reports the findings of the member with refurb over a mypy build',
-        help: 'refurb --help',
-    },
-    vulture: {
-        verb: 'check',
-        once: false,
-        resolves: false,
-        variables: [],
-        plugins: undefined,
-        configs: ['pyproject.toml'],
-        settings: FIXED,
-        table: 'vulture',
-        matches: ['*.py'],
-        sources: ['*.py'],
-        folder: (_: string, base: string) => base,
-        command: (paths: readonly string[], { config }: Flags) => ['vulture', ...flagged('--config', config), ...paths],
-        description: 'Reports the code of the member nothing reads with vulture, under the nearest [tool.vulture] table',
-        help: 'vulture --help',
-    },
-    pytest: {
-        verb: 'test',
-        once: false,
-        resolves: true,
-        variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
-        plugins: undefined,
-        configs: [...Record.keys(PYTEST), 'conftest.py'],
-        settings: PYTEST,
-        table: undefined,
-        matches: ['test_*.py', '*_test.py'],
-        sources: ['*'],
-        folder: identity<string>,
-        command: (paths: readonly string[], { store }: Flags) => [
-            'pytest',
-            ...paths,
-            ...flagged(
-                '-o',
-                UndefinedOr.map(store, (folder) => `cache_dir=${folder}`),
-            ),
-        ],
-        description: 'Runs the member tests with pytest',
-        help: 'pytest --help',
-    },
-} as const;
-const UV = { version: { runtime: 'uv self version --short' }, settings: 'uv.toml', pins: ['.python-version', '.python-versions'] } as const;
-const CONFIGS = Record.keys(PYTEST);
+const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schema.optionalKey(Schema.String), environmentPath: Schema.optionalKey(Schema.String) })) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schema.String, environmentPath: Schema.String }).mapFields(Struct.map(Schema.optionalKey))) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flagged = (flag: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [flag, value]);
+const option = (name: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [name, value]);
 
-const targets = (member: Member, { outputPath, environmentPath }: Options, platform: NonNullable<TargetConfiguration['inputs']>[number], pruning: boolean): Record<string, TargetConfiguration> => {
-    const distributions = Option.fromUndefinedOr(outputPath);
-    const folder = Option.getOrElse(distributions, () => posix.join(member.workspace, 'dist'));
-    const environed = Option.fromUndefinedOr(environmentPath);
-    const built = [folder].filter(inside(member.root)).map((held) => `!${posix.join('{workspaceRoot}', escapeGlob(held), '**', '*')}`);
-    const settings = [...UV.pins, UV.settings].map((file) => posix.join('{workspaceRoot}', escapeGlob(member.workspace), file));
-    const project = [...settings, posix.join('{workspaceRoot}', escapeGlob(member.lock))];
-    const checked = member.checks.map((stated) => {
-        const row = CHECKERS[stated.key];
-        const { cwd } = stated;
-        const outside = !inside(member.workspace)(cwd);
-        const config = UndefinedOr.map(stated.config, (file) => posix.relative(cwd, file));
-        const [environment, kept] = [Option.map(environed, (at) => posix.join(at, stated.group ?? '.venv')), Option.map(environed, (at) => posix.join(at, `.${stated.key}_cache`))];
-        const argv = [
-            'uv',
-            'run',
-            '--frozen',
-            '--no-active',
-            Option.isSome(environment) ? '--exact' : '--isolated',
-            ...(outside ? ['--project', posix.relative(cwd, member.workspace)] : []),
-            ...stated.selection,
-            '--all-extras',
-            '--no-default-groups',
-            ...flagged('--group', stated.group),
-            ...row.command(
-                stated.paths.map((root) => posix.relative(cwd, root) || '.'),
-                {
-                    config,
-                    floor: member.floor,
-                    cache: Option.getOrUndefined(Option.map(kept, (at) => posix.relative(cwd, at))),
-                    store: Option.getOrUndefined(Option.map(kept, (at) => posix.join('$NX_WORKSPACE_ROOT', at))),
-                },
+const input = (folder: string, ...globs: readonly string[]) => posix.join('{workspaceRoot}', escapeGlob(folder), ...globs);
+
+const inferTargets = (workspace: Workspace, member: Workspace['members'][number], { outputPath, environmentPath }: Options, platform: NonNullable<TargetConfiguration['inputs']>[number]) => {
+    const { name, root, base, owner, packaged, distribution, project: { scripts = {}, classifiers = [], dynamic = [], 'requires-python': range = '' } = {} } = member;
+    const version = { runtime: 'uv self version --short' };
+    const folder = outputPath ?? posix.join(workspace.root, 'dist');
+    const unbuilt = [folder].filter(inside(root)).map((at) => `!${input(at, '**', '*')}`);
+    const packed = [posix.join('{projectRoot}', '**', '*'), ...unbuilt];
+    const settings = ['.python-version', '.python-versions', 'uv.toml'].map((file) => input(workspace.root, file));
+    const resolution = [...settings, input(workspace.lock)];
+    const locking = [...workspace.manifests.map((file) => input(file)), ...resolution];
+    const bounds = [...range.matchAll(CLAUSES)].flatMap(({ groups }) => Array.fromNullishOr(groups?.['version']));
+    const nearest = bounds.flatMap((bound) => [bound, ...Array.fromNullishOr(inc(bound, 'patch')), ...Array.fromNullishOr(inc(bound, 'minor'))]);
+    const python = Array.fromNullishOr(minSatisfying(nearest, range)).flatMap((lowest) => ['--python-version', `${major(lowest)}.${minor(lowest)}`]);
+    const cache = (tool: string) => UndefinedOr.map(environmentPath, (at) => posix.relative(base, posix.join(at, `.${tool}_cache`)));
+    const configuration = (tool: string) => UndefinedOr.map(member.configuration(tool), (file) => posix.relative(base, file));
+    const mypy = {
+        cwd: base,
+        paths: workspace.leaves.filter((leaf) => leaf === root),
+        sources: ['*.py', '*.pyi'],
+        matches: ['*.py', '*.pyi'],
+        configs: ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'],
+        variables: ['MYPYPATH'],
+        leading: Array.empty<string>(),
+        trailing: Array.empty<string>(),
+        loads: (kind: string) => kind !== 'refurb.plugins',
+        resolves: true,
+    };
+    const checkers = {
+        'check--ty': {
+            ...mypy,
+            command: Array.make('ty', 'check'),
+            cwd: workspace.root,
+            paths: owner ? workspace.leaves : [],
+            configs: ['ty.toml', MANIFEST],
+            variables: ['TY_UV', 'TY_CONFIG_FILE'],
+            description: 'Type-checks every member of the uv workspace in one ty check run',
+        },
+        'check--mypy': {
+            ...mypy,
+            command: Array.make('mypy'),
+            trailing: [...python, ...option('--cache-dir', cache('mypy'))],
+            description: 'Type-checks the member with mypy and the plugins its configuration loads',
+        },
+        'check--refurb': {
+            ...mypy,
+            command: Array.make('refurb'),
+            leading: [...option('--config-file', configuration('refurb')), ...python],
+            trailing: [...(environmentPath === undefined ? [] : ['--']), ...option('--cache-dir', cache('refurb'))],
+            loads: () => true,
+            description: 'Reports the findings of the member with refurb over a mypy build',
+        },
+        'check--vulture': {
+            ...mypy,
+            command: Array.make('vulture'),
+            leading: option('--config', configuration('vulture')),
+            sources: ['*.py'],
+            matches: ['*.py'],
+            configs: [MANIFEST],
+            variables: [],
+            resolves: false,
+            description: 'Reports the code of the member nothing reads with vulture, under the nearest [tool.vulture] table',
+        },
+        'test--pytest': {
+            ...mypy,
+            command: Array.make('pytest'),
+            trailing: option(
+                '-o',
+                UndefinedOr.map(environmentPath, (at) => `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', at, '.pytest_cache')}`),
             ),
-        ];
-        const resolving = [
-            platform,
-            '^default',
-            ...Array.match(
-                stated.projects.filter((name) => name !== member.name),
-                {
-                    onEmpty: () => [],
-                    onNonEmpty: (projects) => [
-                        { input: 'default', projects },
-                        { input: 'default', projects, dependencies: true },
+            cwd: workspace.root,
+            sources: ['*'],
+            matches: member.tests,
+            configs: [...Record.keys(PYTEST), 'conftest.py'],
+            variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
+            description: 'Runs the member tests with pytest',
+        },
+    };
+    const checks = Record.filterMap(
+        Record.filter(checkers, ({ paths }) => paths.length > 0),
+        ({ command, cwd, paths, sources, matches, configs, variables, leading, trailing, loads, resolves, description }) =>
+            Result.map(member.environment(Array.headNonEmpty(command), loads), ({ group, selection, projects }) => {
+                const environment = UndefinedOr.map(environmentPath, (at) => posix.join(at, group ?? '.venv'));
+                const outside = inside(workspace.root)(cwd) ? [] : ['--project', posix.relative(cwd, workspace.root)];
+                const run = ['uv', 'run', '--frozen', '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
+                const target: TargetConfiguration = {
+                    command: line([...run, ...command, ...leading, ...paths.map((at) => posix.relative(cwd, at) || '.'), ...trailing]),
+                    options: { cwd, ...(environment !== undefined && { env: { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) } }) },
+                    cache: true,
+                    inputs: [
+                        ...Array.cartesianWith(paths, sources, (at, glob) => input(at, '**', glob)),
+                        ...unbuilt,
+                        ...Array.cartesianWith(Array.dedupe([cwd, ...paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), configs, (at, file) => input(at, file)),
+                        ...variables.map((env) => ({ env })),
+                        { runtime: line(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', workspace.root]) },
+                        ...resolution,
+                        ...(resolves
+                            ? [
+                                  platform,
+                                  '^default',
+                                  ...(projects.length === 0
+                                      ? []
+                                      : [
+                                            { input: 'default', projects },
+                                            { input: 'default', projects, dependencies: true },
+                                        ]),
+                              ]
+                            : []),
                     ],
-                },
-            ),
-        ];
-        const target: TargetConfiguration = {
-            command: line(argv),
-            options: { cwd, ...Option.match(environment, { onNone: () => ({}), onSome: (at) => ({ env: { UV_PROJECT_ENVIRONMENT: posix.relative(member.workspace, at) } }) }) },
-            cache: true,
-            inputs: [
-                ...Array.cartesianWith(stated.paths, row.sources, (root, glob) => posix.join('{workspaceRoot}', escapeGlob(root), '**', glob)),
-                ...built,
-                ...Array.cartesianWith(Array.dedupe([cwd, ...stated.paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), row.configs, (at, file) => posix.join('{workspaceRoot}', escapeGlob(at), file)),
-                ...row.variables.map((env) => ({ env })),
-                { runtime: line(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', member.workspace]) },
-                ...project,
-                ...(row.resolves ? resolving : []),
-            ],
-            metadata: { description: row.description, help: { command: `uv run ${row.help}`, example: {} } },
-        };
-        return [`${row.verb}--${stated.key}`, target] as const;
-    });
-    const locking: NonNullable<TargetConfiguration['inputs']> = [...member.manifests, ...project];
-    const emptied = Option.toArray(Option.filter(environed, () => Array.isReadonlyArrayNonEmpty(member.checks))).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
-    const scattered = member.leaf ? [posix.join(Glob.escape(member.root), '**', '__pycache__')] : [];
-    const pruned = pruning ? [['uv', 'cache', 'prune']] : [];
-    const rooted = member.root === member.workspace;
-    const environment = rooted ? [Glob.escape(posix.join(member.root, '.venv'))] : [];
-    return {
-        ...Record.fromEntries(checked),
-        ...(rooted && {
+                    metadata: { description, help: { command: `uv run ${line(command)} --help`, example: {} } },
+                };
+                return { target, patterns: Array.cartesianWith(paths, matches, (at, file) => posix.join(escapeGlob(at), '**', file)) };
+            }),
+    );
+    const targets: Record<string, TargetConfiguration> = {
+        ...(owner && {
             'check--uv': {
                 command: 'uv lock --check',
-                options: { cwd: member.root },
+                options: { cwd: root },
                 cache: true,
-                inputs: [...locking, UV.version, { env: 'UV_PREVIEW_FEATURES' }],
+                inputs: [...locking, version, { env: 'UV_PREVIEW_FEATURES' }],
                 metadata: { description: 'Checks that uv.lock holds every change the manifests state with uv lock --check, writing nothing', help: { command: 'uv lock --help', example: { args: ['--offline'] } } },
             },
             'upgrade--uv': {
-                options: { cwd: member.root, commands: [{ apply: ['uv', 'lock', '--upgrade'], preview: ['uv', 'lock', '--upgrade', '--dry-run'] }] },
+                options: { cwd: root, commands: [{ apply: ['uv', 'lock', '--upgrade'], preview: ['uv', 'lock', '--upgrade', '--dry-run'] }] },
                 inputs: locking,
                 metadata: { description: 'Moves every locked package to its newest allowed release with uv lock --upgrade', help: { command: 'uv lock --help', example: { options: { dryRun: true } } } },
             },
         }),
-        ...(member.packaged && {
+        ...(packaged && {
             'build--uv': {
-                command: line(['uv', 'build', '--package', member.name, '--no-sources', ...Option.match(distributions, { onNone: () => [], onSome: (at) => ['--out-dir', posix.relative(member.workspace, at), '--clear', '--no-create-gitignore'] })]),
-                options: { cwd: member.workspace },
+                command: line(['uv', 'build', '--package', name, '--no-sources', ...(outputPath === undefined ? [] : ['--out-dir', posix.relative(workspace.root, outputPath), '--clear', '--no-create-gitignore'])]),
+                options: { cwd: workspace.root },
                 cache: true,
-                inputs: ['default', ...built, posix.join('{workspaceRoot}', escapeGlob(member.workspace), 'pyproject.toml'), ...settings, UV.version],
-                outputs: Option.match(distributions, {
-                    onNone: () => [...['.tar.gz', '-*.whl'].map((suffix) => posix.join('{workspaceRoot}', escapeGlob(folder), `${member.distribution}${suffix}`)), posix.join('{workspaceRoot}', escapeGlob(folder), '.gitignore')],
-                    onSome: (at) => [posix.join('{workspaceRoot}', at)],
-                }),
+                inputs: [...packed, input(workspace.root, MANIFEST), ...settings, version],
+                outputs: outputPath === undefined ? [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => input(folder, file)) : [posix.join('{workspaceRoot}', outputPath)],
                 metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
             },
-            'attach--gh': { dependsOn: ['build--uv'], metadata: { help: { command: 'gh release upload --help', example: { options: { dryRun: true } } } } },
+            'attach--gh': { dependsOn: ['build--uv'] },
         }),
-        ...(member.scripted && {
-            'install--uv': {
-                command: `${line(['uv', '--color', 'never', 'export', '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${line(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((name) => ['--reinstall-package', name]), ...flagged('--python', member.python), '.'])}`,
-                options: { cwd: member.root },
-                inputs: ['default', ...built, ...project],
-                metadata: {
-                    description: "Installs the member scripts from the checkout into uv's tool folder at the versions uv.lock pins, on an interpreter its requires-python accepts, with uv export piped to uv tool install --constraints",
-                    help: { command: 'uv tool install --help', example: { args: ['--editable'] } },
+        ...(packaged &&
+            !Record.isEmptyRecord(scripts) && {
+                'install--uv': {
+                    command: `${line(['uv', '--color', 'never', 'export', '--locked', '--package', name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${line(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((local) => ['--reinstall-package', local]), ...option('--python', range || undefined), '.'])}`,
+                    options: { cwd: root },
+                    inputs: [...packed, ...resolution],
+                    metadata: {
+                        description: "Installs the member scripts from the checkout into uv's tool folder at the versions uv.lock pins, on an interpreter its requires-python accepts, with uv export piped to uv tool install --constraints",
+                        help: { command: 'uv tool install --help', example: { args: ['--editable'] } },
+                    },
                 },
-            },
-        }),
-        ...([...emptied, ...scattered, ...pruned, ...environment].length > 0 && {
-            'clean--uv': {
-                options: { commands: pruned, cwd: member.root },
-                configurations: { cache: { folders: emptied, patterns: [...scattered, ...environment] } },
-                metadata: {
-                    description: [
-                        ...(pruned.length > 0 ? ['Removes the unused entries and cached environments of the uv cache every uv root of the workspace shares with uv cache prune, on the uv root nearest the workspace root alone'] : []),
-                        'under configuration cache empties the folder environmentPath names for the project (its environments and the caches of its checkers and tests) and removes each __pycache__ folder under a project holding no other and the .venv a uv root syncs',
-                    ].join(', and '),
+            }),
+        ...(packaged &&
+            !(dynamic.includes('classifiers') || classifiers.some((classifier) => classifier.startsWith('Private ::'))) && {
+                'nx-release-publish': {
+                    options: { publish: ['uv', 'publish', ...option('--index', workspace.index)], preview: ['--dry-run'], credential: 'ACTIONS_ID_TOKEN_REQUEST_URL' },
+                    dependsOn: ['build--uv', '^nx-release-publish'],
+                    metadata: { description: 'Publishes the distributions build--uv wrote with uv publish through trusted publishing, where GitHub Actions grants an OIDC token', help: { command: 'uv publish --help', example: { options: { dryRun: true } } } },
                 },
-            },
-        }),
-        ...(member.published && {
-            'nx-release-publish': {
-                options: { publish: ['uv', 'publish', ...flagged('--index', member.index)], preview: ['--dry-run'], credential: 'ACTIONS_ID_TOKEN_REQUEST_URL' },
-                dependsOn: ['build--uv', '^nx-release-publish'],
-                metadata: { description: 'Publishes the distributions build--uv wrote with uv publish through trusted publishing, where GitHub Actions grants an OIDC token', help: { command: 'uv publish --help', example: { options: { dryRun: true } } } },
-            },
-        }),
+            }),
     };
+    return { checks, targets, patterns: [...mypy.paths.map((leaf) => posix.join(Glob.escape(leaf), '**', '__pycache__')), ...(owner ? [Glob.escape(posix.join(root, '.venv'))] : [])] };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CHECKERS, CONFIGS, Options, targets };
+export { inferTargets, Options };
