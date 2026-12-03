@@ -1,11 +1,11 @@
 use core::future::ready;
-use core::iter;
 use core::pin::pin;
+use core::{iter, mem};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use futures::future::{self, BoxFuture, Either};
+use futures::future::{self, BoxFuture, Either, OptionFuture};
 use futures::{FutureExt as _, StreamExt as _, TryFutureExt as _, stream};
 use itertools::Itertools as _;
 use jsonschema::error::ValidationErrorKind;
@@ -158,7 +158,6 @@ impl Node {
 struct Declared {
     parameters: BTreeSet<String>,
     advertised: JsonObject,
-    exact: Value,
 }
 
 impl Declared {
@@ -173,17 +172,16 @@ impl Declared {
         let properties = described.collect::<Result<JsonObject, _>>()?;
         let required = properties.keys().filter(|name| branches.iter().all(|branch| branch.required.contains(*name))).cloned().collect();
         let parameters = properties.keys().cloned().collect();
-        let bare = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest.clone(), ..Node::default() };
+        let bare = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest, ..Node::default() };
         let definitions = jsonschema::dereference(&serde_path_to_error::serialize(&bare, serde_json::value::Serializer)?).map_or_else(
             |circular| {
                 tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(&circular), tool, "tool input keeps its definitions for circular references");
-                node.definitions.clone()
+                node.definitions
             },
             |_| None,
         );
         let advertised = serde_path_to_error::deserialize(serde_path_to_error::serialize(&Node { definitions, ..bare }, serde_json::value::Serializer)?)?;
-        let exact = serde_path_to_error::serialize(&Node { additional_properties: None, unevaluated_properties: Some(false.into()), ..node }, serde_json::value::Serializer)?;
-        Ok(Self { parameters, advertised, exact })
+        Ok(Self { parameters, advertised })
     }
 }
 
@@ -249,13 +247,15 @@ impl Elicitation {
 pub(super) fn compile<A>(route: ToolRoute<A>) -> Validated<(Cow<'static, str>, ToolRoute<A>), DeclarationError>
 where A: Send + Sync + 'static {
     fn explain(error: ValidationError<'static>, nearest: &impl Fn(&str) -> Violation) -> Vec<(Location, Violation)> {
-        let rank = |branch: &Vec<ValidationError<'static>>| (branch.iter().filter(|held| matches!(held.kind(), ValidationErrorKind::Constant { .. })).count(), branch.len());
         match error.kind() {
             ValidationErrorKind::AdditionalProperties { unexpected } | ValidationErrorKind::UnevaluatedProperties { unexpected } =>
                 unexpected.iter().map(|key| (error.instance_path().join(key), nearest(key))).collect(),
             ValidationErrorKind::OneOfNotValid { .. } | ValidationErrorKind::AnyOf { .. } => match error.into_parts().kind {
-                ValidationErrorKind::OneOfNotValid { context } | ValidationErrorKind::AnyOf { context } =>
-                    context.into_iter().min_set_by_key(rank).into_iter().flatten().flat_map(|closest| explain(closest, nearest)).collect(),
+                ValidationErrorKind::OneOfNotValid { context } | ValidationErrorKind::AnyOf { context } => {
+                    let parted = context.into_iter().map(|branch| branch.into_iter().partition::<Vec<_>, _>(|held| matches!(held.kind(), ValidationErrorKind::Constant { .. })));
+                    let closest = parted.min_set_by_key(|(constants, rest)| (constants.len(), if constants.is_empty() { rest.len() } else { 0 }));
+                    closest.into_iter().flat_map(|(constants, rest)| if constants.is_empty() { rest } else { constants }).flat_map(|held| explain(held, nearest)).collect()
+                }
                 _ => Vec::new(),
             },
             _ => vec![(error.instance_path().clone(), Violation::Invalid(error))],
@@ -264,16 +264,24 @@ where A: Send + Sync + 'static {
     let ToolRoute { call, mut attr, .. } = route;
     let root = jsonschema::dereference(&Value::Object(JsonObject::clone(&attr.input_schema))).map_err(|source| DeclarationError::Schema { tool: attr.name.clone(), source: source.into() });
     let declared = root.and_then(|root| Declared::of(&root, &attr.name).map_err(|source| DeclarationError::Properties { tool: attr.name.clone(), source }));
-    let compiled = declared.and_then(|Declared { parameters, advertised, exact }| {
-        attr.input_schema = Arc::new(advertised);
-        validator_for(&exact).map(|validator| (parameters, validator)).map_err(|source| DeclarationError::Schema { tool: attr.name.clone(), source })
-    });
     let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| DeclarationError::ToolName { tool: attr.name.clone() });
-    Validated::from(compiled).map2(Validated::from(named), |(parameters, validator), ()| {
+    Validated::from(declared).map2(Validated::from(named), |Declared { parameters, advertised }, ()| {
+        let (schema, compiled) = (mem::replace(&mut attr.input_schema, Arc::new(advertised)), OnceLock::new());
+        let compile = move || {
+            let keywords = schema.iter().filter(|(keyword, _)| *keyword != "additionalProperties").map(|(keyword, value)| (keyword.clone(), value.clone()));
+            validator_for(&keywords.chain([("unevaluatedProperties".to_owned(), false.into())]).collect())
+        };
         let nearest = move |unexpected: &str| {
             if parameters.contains(unexpected) { Violation::Excluded } else { Violation::Unexpected { nearest: rank_nearest(unexpected, parameters.iter().cloned()) } }
         };
         let routed = ToolRoute::new_dyn(attr, move |context: ToolCallContext<'_, A>| {
+            let validator = match compiled.get_or_try_init(&compile) {
+                Ok(validator) => validator,
+                Err(source) => {
+                    let errors = NEVec::new(DeclarationError::Schema { tool: context.name, source });
+                    return ready(ToolError(RouterError::Declarations { errors }).into_call_tool_result()).boxed();
+                }
+            };
             let arguments = Value::Object(context.arguments.clone().unwrap_or_default());
             let errors = validator.iter_errors(&arguments).map(ValidationError::to_owned).collect_vec();
             let unioned = errors.iter().filter(|error| matches!(error.kind(), ValidationErrorKind::OneOfNotValid { .. } | ValidationErrorKind::AnyOf { .. }));
@@ -336,22 +344,23 @@ where A: Server {
         drop(server.paused.with_mut(|waiting| waiting.insert(state, (paused, expiry))));
         CallToolResponse::from(required)
     };
-    if context.client_capabilities().is_some_and(|capabilities| capabilities.supports_tasks()) && server.info.capabilities.supports_tasks() {
-        let options = TaskOptions::default().with_ttl_ms(server.retention.as_millis().saturating_cast::<u64>());
-        Ok(CreateTaskResult::new(server.tasks.spawn(options, |task| server.routers.tracker.track_future(run_task(running, task)).boxed())).into())
-    } else if running.pending.is_empty() {
-        let mut asked = Vec::new();
-        tokio::select! {
-            biased;
-            1.. = running.questions.recv_many(&mut asked, usize::MAX) => {
-                running.pending.extend(asked);
-                Ok(pause(running))
-            }
-            completed = running.progress.relay(&context, &mut running.call) => completed,
-            () = context.ct.cancelled() => Err(fail(ServiceError::Cancelled { reason: None })),
+    if !running.pending.is_empty() {
+        return Ok(pause(running));
+    }
+    let mut asked = Vec::new();
+    let task_after = server.task_after.filter(|_| context.client_capabilities().is_some_and(|capabilities| capabilities.supports_tasks()));
+    tokio::select! {
+        biased;
+        Some(()) = OptionFuture::from(task_after.map(time::sleep)) => {
+            let options = TaskOptions::default().with_ttl_ms(server.retention.as_millis().saturating_cast::<u64>());
+            Ok(CreateTaskResult::new(server.tasks.spawn(options, |task| server.routers.tracker.track_future(run_task(running, task)).boxed())).into())
         }
-    } else {
-        Ok(pause(running))
+        1.. = running.questions.recv_many(&mut asked, usize::MAX) => {
+            running.pending.extend(asked);
+            Ok(pause(running))
+        }
+        completed = running.progress.relay(&context, &mut running.call) => completed,
+        () = context.ct.cancelled() => Err(fail(ServiceError::Cancelled { reason: None })),
     }
 }
 

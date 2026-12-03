@@ -94,6 +94,9 @@ pub enum StdioError {
     Attachment { attachment: Attachment, source: std::io::Error },
     #[error("MCP initialize failed")]
     Initialize { source: Box<rmcp::service::ServerInitializeError> },
+    #[cfg(feature = "app")]
+    #[error(transparent)]
+    Router(#[from] crate::RouterError),
 }
 
 #[cfg(feature = "stdio")]
@@ -102,6 +105,8 @@ impl From<StdioError> for sysexits::ExitCode {
         match value {
             StdioError::Attachment { source, .. } => source.into(),
             StdioError::Initialize { .. } => Self::Protocol,
+            #[cfg(feature = "app")]
+            StdioError::Router(_) => Self::Software,
         }
     }
 }

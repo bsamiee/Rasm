@@ -283,7 +283,13 @@ async fn asked(context: RequestContext<RoleServer>, message: &str, schema: &str)
 }
 
 pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everything), McpError> {
-    let settings = Settings { instructions: Some("Everything server for the MCP suites".to_owned()), page: const { NonZero::new(50).unwrap() }, retention: Duration::from_mins(1), .. };
+    let settings = Settings {
+        instructions: Some("Everything server for the MCP suites".to_owned()),
+        page: const { NonZero::new(50).unwrap() },
+        retention: Duration::from_mins(1),
+        task_after: Some(Duration::ZERO),
+        ..
+    };
     let listed = |uri: &str, name: &str, mime: &str| Resource::new(uri, name).with_mime_type(mime);
     let binary = || ready(vec![ResourceContents::BlobResourceContents { uri: "test://static-binary".to_owned(), mime_type: Some("image/png".to_owned()), blob: IMAGE.to_owned(), meta: None }]);
     let matching = |values: [&str; 3], argument: &ArgumentInfo| ready(Ok::<_, ErrorData>(Vec::from_iter(values.into_iter().filter(|value| value.starts_with(&argument.value)).map(str::to_owned))));

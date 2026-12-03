@@ -63,6 +63,7 @@ pub struct Settings {
     pub instructions: Option<String> = None,
     pub page: NonZero<usize> = NonZero::new(1024).unwrap(),
     pub retention: Duration = Duration::from_hours(1),
+    pub task_after: Option<Duration> = None,
     pub versions: &'static [ProtocolVersion] = ProtocolVersion::KNOWN_VERSIONS,
     pub always_load: bool = false,
     pub cache_ttl: Option<Duration> = None,
@@ -281,6 +282,7 @@ where A: Server
     routers: Routers<A>,
     page: NonZero<usize>,
     retention: Duration,
+    task_after: Option<Duration>,
     versions: &'static [ProtocolVersion],
     ttl_ms: Option<u64>,
     cache_scope: Option<CacheScope>,
@@ -295,7 +297,7 @@ where A: Server
 {
     pub async fn new(
         identity: Implementation,
-        Settings { instructions, page, retention, versions, always_load, cache_ttl, cache_scope }: Settings,
+        Settings { instructions, page, retention, task_after, versions, always_load, cache_ttl, cache_scope }: Settings,
         notifier: broadcast::Sender<ServerNotification>,
         build: impl AsyncFnOnce(Routers<A>) -> Result<A, A::Error>,
     ) -> Result<Self, A::Error> {
@@ -318,11 +320,12 @@ where A: Server
             prompts: enabled.prompts.filter(|_| routers.prompts.load().is_some()),
             resources: enabled.resources.filter(|_| resources),
             tools: enabled.tools.filter(|_| tools),
-            extensions: enabled.extensions.filter(|_| tools),
+            extensions: enabled.extensions.filter(|_| tools && task_after.is_some()),
             ..enabled
         };
         let info = instructions.into_iter().fold(ServerConfig::new(served.build()).with_server_info(identity), ServerConfig::with_instructions);
-        Ok(Self { app, info, routers, page, retention, versions, ttl_ms: cache_ttl.map(|ttl| ttl.as_millis().saturating_cast()), cache_scope, paused: Arc::default(), tasks: TaskManager::default() })
+        let ttl_ms = cache_ttl.map(|ttl| ttl.as_millis().saturating_cast());
+        Ok(Self { app, info, routers, page, retention, task_after, versions, ttl_ms, cache_scope, paused: Arc::default(), tasks: TaskManager::default() })
     }
 
     fn paginate<'rows, T>(&self, rows: impl IntoIterator<Item = &'rows T>, cursor: Option<&str>, key: impl Fn(&T) -> &str) -> (Vec<T>, Option<Cursor>)
