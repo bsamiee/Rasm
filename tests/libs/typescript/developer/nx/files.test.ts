@@ -1,5 +1,4 @@
 import { based, globbed, inside, within } from '@rasm/nx/files';
-import { templated } from '@rasm/nx/inference';
 import { it } from '@rasm/testing/nx';
 import { Effect } from 'effect';
 import { describe, expect } from 'vitest';
@@ -58,15 +57,5 @@ describe(globbed, () => {
         const found = await Effect.runPromise(Effect.all([globbed(workspace.root, []), globbed(workspace.root, ['libs/core/**'])]));
 
         expect(found.map((files) => files.toSorted())).toStrictEqual([[], ['libs/core/index.ts', 'libs/core/src/main.ts']]);
-    });
-});
-
-describe(templated, () => {
-    it.for([
-        { root: 'libs/core', at: 'libs/core/src/index.ts', token: '{projectRoot}/src/index.ts', partition: 'a file inside the project' },
-        { root: 'libs/core', at: 'tsconfig.base.json', token: '{workspaceRoot}/tsconfig.base.json', partition: 'a file outside the project' },
-        { root: '.', at: 'libs/core/index.ts', token: '{workspaceRoot}/libs/core/index.ts', partition: 'a file of the root project' },
-    ])('states $at of project $root as $token, $partition', ({ root, at, token }) => {
-        expect(templated(root)(at)).toBe(token);
     });
 });

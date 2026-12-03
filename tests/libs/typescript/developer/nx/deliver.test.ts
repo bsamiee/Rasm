@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { execute as attach } from '@rasm/nx/executors/attach';
 import { execute as publish } from '@rasm/nx/executors/release-publish';
-import { EXECUTORS } from '@rasm/nx/inference';
 import { shimmed, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
@@ -11,7 +10,7 @@ import { describe, expect, vi } from 'vitest';
 
 const rhino = {
     'rhino/marker-1.2.4-rh8-any.yak': 'archive',
-    'rhino/project.json': JSON.stringify({ name: 'marker', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/*.yak'] }, attach: { executor: EXECUTORS.attach, dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }),
+    'rhino/project.json': JSON.stringify({ name: 'marker', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/*.yak'] }, attach: { executor: '@rasm/nx:attach', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }),
 };
 const registry = {
     'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nconst [file, ...argv] = process.argv.slice(2);\nwriteFileSync(file, argv.join('\\n'));\n",
@@ -20,7 +19,7 @@ const registry = {
         name: 'lib',
         targets: {
             pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] },
-            'nx-release-publish': { executor: EXECUTORS['release-publish'], dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] },
+            'nx-release-publish': { executor: '@rasm/nx:release-publish', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] },
         },
     }),
 };

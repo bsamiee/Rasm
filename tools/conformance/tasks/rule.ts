@@ -6,7 +6,7 @@ import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { execute } from '@rasm/nx/executors/clean';
 import { based, inside } from '@rasm/nx/files';
-import { EXECUTORS } from '@rasm/nx/inference';
+import nx from '@rasm/nx/package.json' with { type: 'json' };
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
@@ -20,6 +20,7 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 const Located = Schema.Struct({ cwd: Schema.String });
 const Cleaned = execute.options.mapFields(Struct.pick(['targets']));
+const cleaner = `${nx.name}:clean`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,7 +36,7 @@ const strings = (value: unknown, at: string): readonly (readonly [at: string, te
 export default createConformanceRule({
     name: 'tasks',
     category: 'reliability',
-    description: `Keeps each output of a cached target, under each configuration, in a folder the .gitignore files ignore and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a ${EXECUTORS.clean} target of its project, as a clean run removes those alone, and keeps every cached task from running or depending on a ${EXECUTORS.clean} task, as a replay skips or undoes its deletion; has every cached task running an executor of a workspace project hash a file of that project, as Nx hashes no file of a workspace executor; and keeps a path under the checkout, home, or temporary folder, spelled as Node names it or as its symlinks resolve, out of the inputs of every cached target, the configuration of every project a cached task hashes, and every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner`,
+    description: `Keeps each output of a cached target, under each configuration, in a folder the .gitignore files ignore and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a ${cleaner} target of its project, as a clean run removes those alone, and keeps every cached task from running or depending on a ${cleaner} task, as a replay skips or undoes its deletion; has every cached task running an executor of a workspace project hash a file of that project, as Nx hashes no file of a workspace executor; and keeps a path under the checkout, home, or temporary folder, spelled as Node names it or as its symlinks resolve, out of the inputs of every cached target, the configuration of every project a cached task hashes, and every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner`,
     implementation: ({ tree, projectGraph }) =>
         Effect.gen(function* () {
             const { root } = tree;
@@ -56,7 +57,7 @@ export default createConformanceRule({
             const writers = Array.groupBy(bases, Struct.get('base'));
             const removed = new Set(
                 declared
-                    .filter(({ configuration }) => configuration.executor === EXECUTORS.clean)
+                    .filter(({ configuration }) => configuration.executor === cleaner)
                     .flatMap(({ node, configuration }) =>
                         Option.toArray(Schema.decodeUnknownOption(Cleaned)(configuration.options))
                             .flatMap(({ targets }) => targets)
@@ -83,7 +84,7 @@ export default createConformanceRule({
                     ].map(([at, text]) => ({ project: name, at, text })),
                 );
             const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
-            const cleaning = tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === EXECUTORS.clean ? [index] : []));
+            const cleaning = tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === cleaner ? [index] : []));
             const dependencies = Graph.fromSnapshot({
                 type: 'directed',
                 nodes: tasks.map((data, index) => ({ index, data })),
@@ -91,7 +92,7 @@ export default createConformanceRule({
             });
             const found = [
                 ...Array.filterMap(Graph.values(Graph.dfs(dependencies, { start: cleaning, direction: 'incoming' })), ({ id, cache, target }) =>
-                    cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${EXECUTORS.clean} task, so a replay skips or undoes its deletion, drop the cache or that dependsOn entry` }) : Result.failVoid,
+                    cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${cleaner} task, so a replay skips or undoes its deletion, drop the cache or that dependsOn entry` }) : Result.failVoid,
                 ),
                 ...bases
                     .filter(({ base }) => isContainedRelativePath(base) && (base === '.' || !(ignored.isIgnoredDirectory(base) || ignored.isIgnoredFile(base))))
@@ -110,7 +111,7 @@ export default createConformanceRule({
                     ),
                     (owner, [{ project }]) => ({
                         sourceProject: project,
-                        message: `${owner} is cached and declares outputs no ${EXECUTORS.clean} target of ${project} names in its targets, so no clean run removes them, name it in one`,
+                        message: `${owner} is cached and declares outputs no ${cleaner} target of ${project} names in its targets, so no clean run removes them, name it in one`,
                     }),
                 ),
                 ...inspected

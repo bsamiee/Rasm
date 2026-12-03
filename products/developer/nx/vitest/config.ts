@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { inside, within } from '@rasm/nx/files';
-import { type Anchor, parsed, required } from '@rasm/nx/inference';
+import { parsed, required } from '@rasm/nx/inference';
 import { request } from '@rasm/nx/runtime';
 import { imported } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Record, Result, Schema, Struct } from 'effect';
@@ -28,7 +28,7 @@ const Loaded = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Pick<Anchor, 'workspaceRoot' | 'holds'>, file: string, outputPath: string | undefined) {
+const read = Effect.fnUntraced(function* ({ workspaceRoot, holds }: { readonly workspaceRoot: string; readonly holds: (root: string) => boolean }, file: string, outputPath: string | undefined) {
     const entry = join(workspaceRoot, file);
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
     const start = Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: entry, env: { NODE_ENV: 'test', ...env, TEST: 'true', VITEST: 'true' } }));
