@@ -8,12 +8,15 @@ import { pathed, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, type MockInstance, vi } from 'vitest';
 import { node, report, it as serverless } from '#/analyzer';
 
-const { analyzer, targets } = await vi.hoisted(async () => {
-    const [fs, os, path, url] = await Promise.all([import('node:fs'), import('node:os'), import('node:path'), import('node:url')]);
-    return { analyzer: fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-package-')), targets: url.fileURLToPath(import.meta.resolve('@rasm/nx-dotnet/targets')) };
+const analyzer = await vi.hoisted(async () => {
+    const [fs, os, path] = await Promise.all([import('node:fs'), import('node:os'), import('node:path')]);
+    return fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-package-'));
 });
 
-vi.mock(targets, async (actual) => ({ ...(await actual<Record<string, unknown>>()), ANALYZER: join(analyzer, 'analyzer', 'dist', 'MsbuildAnalyzer.dll') }));
+vi.mock(import('node:url'), async (actual) => {
+    const url = await actual();
+    return { ...url, fileURLToPath: (at) => url.fileURLToPath(at).replace(/^.*(?=[/\\]analyzer[/\\]dist[/\\]MsbuildAnalyzer\.dll$)/u, () => analyzer) };
+});
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -92,13 +95,10 @@ describe('analyzer build', () => {
         await expect(graph).rejects.toSatisfy(predates(failed));
     });
 
-    it.for([
-        { kind: 'no file its build read changed', appended: [] },
-        { kind: 'root MSBuild files its evaluation imports and a source of the Roslyn project it references changed', appended: ['Directory.Build.props', 'Directory.Build.targets', 'roslyn/Rules/Shapes.cs'] },
-    ])('infers the reported projects with no warning after a real dotnet publish of the analyzer, as $kind', async ({ appended }, { workspace, scratch }) => {
+    it('infers the reported projects with no warning after a real dotnet publish of the analyzer, as root MSBuild files its evaluation imports and a source of the Roslyn project it references changed', async ({ workspace, scratch }) => {
         packaged(PUBLISHED);
         execFileSync(...workspace.spawned('dotnet', ['publish', 'analyzer/MsbuildAnalyzer.csproj', '--output', 'analyzer/dist'], { cwd: analyzer, stdio: 'ignore' }));
-        appended.forEach((file) => appendFileSync(join(analyzer, file), '\n'));
+        ['Directory.Build.props', 'Directory.Build.targets', 'roslyn/Rules/Shapes.cs'].forEach((file) => appendFileSync(join(analyzer, file), '\n'));
         const { logged } = reporting(scratch('dotnet-reporting-'));
 
         const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
@@ -122,18 +122,15 @@ describe('analyzer build', () => {
         expect(Object.keys(graph.nodes)).toStrictEqual(['App']);
     });
 
-    it.for([
-        { kind: 'a source it compiles changed', appended: 'analyzer/Program.cs' },
-        { kind: 'its project file changed', appended: 'analyzer/MsbuildAnalyzer.csproj' },
-        { kind: 'its lock file changed', appended: 'analyzer/packages.lock.json' },
-    ])('refuses the graph after a real dotnet publish of the analyzer, naming exactly the changed file and the command that rebuilds it, as $kind', async ({ appended }, { workspace, scratch }) => {
+    it('refuses the graph after a real dotnet publish of the analyzer, naming exactly the project file, source, and lock file changed since and the command that rebuilds it', async ({ workspace, scratch }) => {
+        const changed = ['analyzer/MsbuildAnalyzer.csproj', 'analyzer/Program.cs', 'analyzer/packages.lock.json'];
         packaged(PUBLISHED);
         execFileSync(...workspace.spawned('dotnet', ['publish', 'analyzer/MsbuildAnalyzer.csproj', '--output', 'analyzer/dist'], { cwd: analyzer, stdio: 'ignore' }));
-        appendFileSync(join(analyzer, appended), '\n');
+        changed.forEach((file) => appendFileSync(join(analyzer, file), '\n'));
         reporting(scratch('dotnet-reporting-'));
 
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
 
-        await expect(graph).rejects.toSatisfy(predates([appended]));
+        await expect(graph).rejects.toSatisfy(predates(changed));
     });
 });

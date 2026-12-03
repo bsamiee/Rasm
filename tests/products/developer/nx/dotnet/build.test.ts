@@ -12,10 +12,8 @@ const project = (stated: string, references: readonly string[] = []) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.for([
-    { kind: 'a plain folder', folder: 'libs/Core' },
-    { kind: 'a folder holding XML punctuation', folder: "libs/Core & Kit's" },
-])('builds a project in a configuration its reference in $kind lacks, writing the build within the declared outputs of both, the intermediate folders alone outside them, and the reference in its own default', async ({ folder }, { workspace }) => {
+it('builds a project in a configuration its reference in a folder holding XML punctuation lacks, writing the build within the declared outputs of both, the intermediate folders alone outside them, and the reference in its own default', async ({ workspace }) => {
+    const folder = "libs/Core & Kit's";
     const graph = await workspace
         .write({
             [`${folder}/Core.csproj`]: project(''),

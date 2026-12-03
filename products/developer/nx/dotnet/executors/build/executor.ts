@@ -23,11 +23,11 @@ const execute = batched(
         description: "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log",
     }),
     (tasks, { root, taskGraph }) => {
-        const groups = tasks.reduce<readonly Array.NonEmptyReadonlyArray<(typeof tasks)[number]>[]>((held, task) => {
-            const needed = Array.map(taskGraph?.dependencies[task.id] ?? [], Struct.get('id'));
-            const after = held.findLastIndex((group) => Array.intersection(needed, Array.map(group, Struct.get('id'))).length > 0);
-            const at = held.findIndex(([{ options }], index) => index >= after && Equal.equals(Struct.omit(options, ['project', 'outputs']), Struct.omit(task.options, ['project', 'outputs'])));
-            return Option.getOrElse(Array.modify(held, at, Array.append(task)), () => [...held, [task]]);
+        const groups = tasks.reduce<readonly Array.NonEmptyReadonlyArray<(typeof tasks)[number]>[]>((ordered, task) => {
+            const required = Array.map(taskGraph?.dependencies[task.id] ?? [], Struct.get('id'));
+            const after = ordered.findLastIndex((group) => Array.intersection(required, Array.map(group, Struct.get('id'))).length > 0);
+            const at = ordered.findIndex(([{ options }], index) => index >= after && Equal.equals(Struct.omit(options, ['project', 'outputs']), Struct.omit(task.options, ['project', 'outputs'])));
+            return Option.getOrElse(Array.modify(ordered, at, Array.append(task)), () => [...ordered, [task]]);
         }, []);
         return Stream.fromIterable(groups).pipe(
             Stream.mapEffect(
@@ -36,21 +36,12 @@ const execute = batched(
                     const folder = yield* fs.makeTempDirectoryScoped();
                     const [file, log] = [path.join(folder, 'batch.proj'), path.join(folder, 'batch.binlog')];
                     const projects = Array.map(group, ({ options }) => path.resolve(root, options.project));
-                    const {
-                        command: [verb, ...switches],
-                        solution = {},
-                        __unparsed__: words,
-                    } = Array.headNonEmpty(group).options;
+                    const { command, solution = {}, __unparsed__: words } = Array.headNonEmpty(group).options;
+                    const [verb, ...switches] = command;
                     yield* fs.writeFileString(path.join(folder, 'projects'), projects.join('\n'));
-                    yield* Record.isEmptyRecord(solution)
-                        ? Effect.void
-                        : Stream.fromIterable(
-                              Xml.toEvents({
-                                  name: 'SolutionConfiguration',
-                                  attributes: {},
-                                  children: Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: path.resolve(root, project) }, children: [configuration] })),
-                              }),
-                          ).pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.run(fs.sink(path.join(folder, 'solution'))));
+                    const configurations = Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: path.resolve(root, project) }, children: [configuration] }));
+                    const events = Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children: configurations }));
+                    yield* events.pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.run(fs.sink(path.join(folder, 'solution'))), Effect.when(Effect.succeed(configurations.length > 0)));
                     yield* fs.writeFileString(
                         file,
                         `<Project>
@@ -66,9 +57,9 @@ const execute = batched(
                         </Project>`,
                     );
                     const run = spawned(['dotnet', verb, file, ...switches, `-bl:${log}`, ...words], { cwd: root });
-                    const said = yield* Effect.catchTag(run, 'UnknownError', (error) => Effect.mapError(Effect.as(fs.access(log), error.message), Function.constant(error)));
+                    const output = yield* Effect.catchTag(run, 'UnknownError', (error) => Effect.mapError(Effect.as(fs.access(log), error.message), Function.constant(error)));
                     const outcomes = yield* Effect.flatMap(spawned(['dotnet', fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll')), 'results', root, log], { cwd: root, env: { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1' } }), Schema.decodeEffect(Outcomes));
-                    return Array.zipWith(group, projects, ({ id: task }, project) => ({ task, result: outcomes[project] ?? { success: false, terminalOutput: said } }));
+                    return Array.zipWith(group, projects, ({ id: task }, project) => ({ task, result: outcomes[project] ?? { success: false, terminalOutput: output } }));
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,

@@ -1,15 +1,10 @@
 import { basename, dirname, posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/files';
 import { PLATFORM } from '@rasm/nx/inference';
 import { line } from '@rasm/nx/runtime';
 import { Array, Option, Record, Schema } from 'effect';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll'));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,7 +45,7 @@ class Node extends Schema.Opaque<Node>()(
 
 const metadata = (verb: string, description: string) => ({ description, help: { command: `dotnet ${verb} --help`, example: { args: ['--verbosity', 'detailed'] } } });
 
-const targets = (node: Node, closure: readonly Node[], listed: Option.Option<string>): Record<string, TargetConfiguration> => {
+const targets = (node: Node, closure: readonly Node[], paths: Option.Option<string>): Record<string, TargetConfiguration> => {
     const root = dirname(node.file);
     const project = posix.join('{projectRoot}', basename(node.file));
     const verb = node.publishable ? 'publish' : 'build';
@@ -61,25 +56,25 @@ const targets = (node: Node, closure: readonly Node[], listed: Option.Option<str
         ...node.environment.map((env) => ({ env })),
         ...node.runtime.map((runtime) => ({ runtime })),
         ...files.map((input) => posix.join('{workspaceRoot}', input)),
-        ...Option.toArray(listed).map((at) => ({ runtime: `git hash-object --no-filters --stdin-paths < ${quoteShellArg(at)}` })),
+        ...Option.toArray(paths).map((at) => ({ runtime: `git hash-object --no-filters --stdin-paths < ${quoteShellArg(at)}` })),
     ];
-    const configure = <A extends object>(state: (mode: Node['evaluated']) => A) => ({ options: state(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), state(mode)] as const) });
-    const compile = <A extends { readonly outputs: readonly string[] }>(sources: string, state: (mode: Node['evaluated']) => A) => {
-        const { options, configurations } = configure((mode) => ({ project, ...state(mode) }));
+    const configure = <A extends object>(options: (mode: Node['evaluated']) => A) => ({ options: options(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), options(mode)] as const) });
+    const compile = <A extends { readonly outputs: readonly string[] }>(sources: string, run: (mode: Node['evaluated']) => A) => {
+        const { options, configurations } = configure((mode) => ({ project, ...run(mode) }));
         return { executor: 'build', options, configurations, outputs: Array.dedupe([options, ...Object.values(configurations)].flatMap(({ outputs }) => outputs.map((_, index) => `{options.outputs.${index}}`))), cache: true, inputs: hash(node.inputs, sources, '^default', PLATFORM) };
     };
-    const format = { executor: 'format', options: { project, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) }, dependsOn: ['build--dotnet'], inputs: hash(node.inputs, 'default', '^default') };
+    const format = (...commands: readonly (readonly string[])[]) => ({ executor: 'format', options: { project, commands, ...(node.frameworks.length > 1 && { frameworks: node.frameworks }) }, dependsOn: ['build--dotnet'], inputs: hash(node.inputs, 'default', '^default') });
     return {
         'build--dotnet': {
             ...compile('default', ({ configuration, outputs, published, documents }) => {
-                const assigned = closure.map((each) => [each.file, Array.findFirst(each.declared, (mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()).pipe(Option.getOrElse(() => each.evaluated)).configuration, each.platform] as const);
+                const modes = closure.map(({ file, platform, declared, evaluated }) => ({ file, platform, configuration: (declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? evaluated).configuration }));
                 return {
                     command: [verb, '--configuration', configuration],
                     outputs: [...outputs, ...published, ...documents],
-                    solution: assigned.every(([, held]) => held === configuration) ? {} : Record.fromIterableWith(assigned, ([file, held, platform]) => [file, `${held}|${platform}`] as const),
+                    solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
                 };
             }),
-            dependsOn: ['^build--dotnet', ...Array.match(node.implicit, { onEmpty: () => [], onNonEmpty: (projects) => [{ projects: [...projects], target: 'build--*' }] })],
+            dependsOn: ['^build--dotnet', ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: 'build--*' }] : [])],
             metadata: metadata(verb, `${node.publishable ? 'Builds and publishes' : 'Builds'} ${node.name} and its references in one MSBuild run with dotnet ${verb}, in configuration ${node.evaluated.configuration} unless the run names another the project declares`),
         },
         'check--dotnet-build': {
@@ -89,20 +84,12 @@ const targets = (node: Node, closure: readonly Node[], listed: Option.Option<str
             metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
         },
         'check--dotnet-format': {
-            ...format,
-            options: { ...format.options, commands: [['format', 'style', '--verify-no-changes']] },
+            ...format(['format', 'style', '--verify-no-changes']),
             cache: true,
             metadata: metadata('format', `Fails on each IDE code style finding of warning severity or higher in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes run once per target framework, as no build runs IDE rules`),
         },
         'fix--dotnet-format': {
-            ...format,
-            options: {
-                ...format.options,
-                commands: [
-                    ['format', 'style'],
-                    ['format', 'analyzers'],
-                ],
-            },
+            ...format(['format', 'style'], ['format', 'analyzers']),
             parallelism: false,
             metadata: metadata('format', `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers, one task at a time, as concurrent runs editing a source file two projects compile keep the edits of one run alone`),
         },
@@ -135,9 +122,7 @@ const targets = (node: Node, closure: readonly Node[], listed: Option.Option<str
                 metadata: metadata('pack', `Packs the build build--dotnet wrote for ${node.name} into its PackageOutputPath with dotnet pack --no-build, which compiles nothing`),
             },
             'attach--gh': { dependsOn: ['pack--dotnet'] },
-        }),
-        ...(node.packable &&
-            node.pushed && {
+            ...(node.pushed && {
                 'nx-release-publish': {
                     options: { publish: ['dotnet', 'nuget', 'push', '--skip-duplicate'], credential: 'NUGET_API_KEY', flag: '--api-key' },
                     dependsOn: ['pack--dotnet', '^nx-release-publish'],
@@ -147,9 +132,10 @@ const targets = (node: Node, closure: readonly Node[], listed: Option.Option<str
                     },
                 },
             }),
+        }),
     };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYZER, Node, targets };
+export { Node, targets };

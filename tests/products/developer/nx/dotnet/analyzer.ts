@@ -1,5 +1,4 @@
 import { join, parse } from 'node:path';
-import type { Node } from '@rasm/nx-dotnet/targets';
 import { shimmed, it as workspaced } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { vi } from 'vitest';
@@ -11,9 +10,9 @@ const SERVERLESS = { UseSharedCompilation: 'false' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mode = (configuration: string, stated: Partial<(typeof Node.Encoded)['evaluated']> = {}): (typeof Node.Encoded)['evaluated'] => ({ configuration, outputs: [], published: [], documents: [], packed: '', ...stated });
+const mode = (configuration: string, stated: Readonly<Record<string, unknown>> = {}) => ({ configuration, outputs: [], published: [], documents: [], packed: '', ...stated });
 
-const node = (file: string, stated: Partial<typeof Node.Encoded> = {}): typeof Node.Encoded => ({
+const node = (file: string, stated: Readonly<Record<string, unknown>> = {}) => ({
     file,
     name: parse(file).name,
     language: 'C#',
@@ -44,7 +43,7 @@ const node = (file: string, stated: Partial<typeof Node.Encoded> = {}): typeof N
     ...stated,
 });
 
-const report = (nodes: readonly (typeof Node.Encoded)[]) => ({ [STUB.report]: JSON.stringify({ nodes, solutions: {}, failures: [], evaluated: [], probed: [], variables: [] }) });
+const report = (nodes: readonly ReturnType<typeof node>[]) => ({ [STUB.report]: JSON.stringify({ nodes, solutions: {}, failures: [], evaluated: [], probed: [], variables: [] }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
