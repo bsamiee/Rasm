@@ -58,6 +58,7 @@ const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
     const fs = yield* FileSystem.FileSystem;
     const parsedConfigs = new Map<string, ParsedCommandLine>();
     const parsedConfig = (file: string) => parsedConfigs.getOrInsertComputed(file, (at) => api.parseConfigFile(at));
+    const informed = (parsed: ParsedCommandLine) => Array.fromNullishOr(api.getTsBuildInfoEmitOutputFilePath({ ...parsed.options, build: Array.isReadonlyArrayNonEmpty(parsed.projectReferences ?? []) }));
     const linked = (at: string) => UndefinedOr.liftThrowable((file: string) => referenced(parsedConfig(file)))(at) ?? [];
     const reached = (pending: readonly string[], following: (at: string) => readonly string[], seen: ReadonlySet<string>): ReadonlySet<string> =>
         Array.match(Array.dedupe(pending.filter((at) => !seen.has(at))), { onEmpty: () => seen, onNonEmpty: (fresh) => reached(fresh.flatMap(following), following, new Set([...seen, ...fresh])) });
@@ -69,12 +70,12 @@ const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
         const owned = [...local].filter((at) => at !== file);
         const references = [...(Array.isReadonlyArrayEmpty(read.fileNames) ? [] : referenced(read)), ...owned.flatMap(linked)];
         const external = [...reached(references, linked, local)].filter((at) => !local.has(at));
-        return { entry: { file, parsed: read, chain: [file], loaded: read.fileNames }, owned, external };
+        return { entry: { file, parsed: read, chain: [file], loaded: read.fileNames, buildInfo: informed(read) }, owned, external };
     };
     const reads = configs.map((config) => [config, Result.try({ try: () => parsed(config), catch: (cause) => new Cause.UnknownError(cause, `${config} does not parse as a tsconfig`) })] as const);
     const files = yield* Effect.filter(Array.dedupe(Array.getSuccesses(reads.map(([, read]) => read)).flatMap(({ entry, owned, external }) => [entry.file, ...owned, ...external])), (at) => fs.exists(at));
     const snapshot = yield* Effect.acquireDisposable(Effect.try({ try: () => api.createSnapshot({ openProjects: files }), catch: unopened }));
-    const configured = (file: string) => Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), (project) => [file, { file, parsed: project.parsedCommandLine, chain: project.program.getConfigFileNames(), loaded: project.program.getSourceFileNames() }] as const);
+    const configured = (file: string) => Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), (project) => [file, { file, parsed: project.parsedCommandLine, chain: project.program.getConfigFileNames(), loaded: project.program.getSourceFileNames(), buildInfo: informed(project.parsedCommandLine) }] as const);
     const opened = new Map(yield* Effect.try({ try: () => Array.getSomes(files.map(configured)), catch: unopened }));
     const members = (listed: readonly string[]) => Array.getSomes(listed.map((file) => Option.fromUndefinedOr(opened.get(file))));
     return reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => ({ config, entry: opened.get(entry.file) ?? entry, members: members(owned), external: members(external), absent: Array.difference([...owned, ...external], [...opened.keys()]) }))] as const);
@@ -86,13 +87,13 @@ const resolved = (workspaceRoot: string, { config, entry, members, external, abs
     const holding = [entry, ...members].filter(({ parsed }) => parsed.fileNames.length > 0);
     const declared = new Set(external.flatMap(({ parsed }) => parsed.fileNames).filter((at) => !/\.(?:d\.[cm]?ts|json)$/u.test(at)));
     const checked = entry.parsed.fileNames.length > 0 || (Array.isReadonlyArrayEmpty(holding) && Array.isReadonlyArrayEmpty(entry.parsed.projectReferences ?? [])) ? [entry] : holding;
-    const placed = holding.map(({ file, loaded, parsed: { options, projectReferences = [] } }) => {
+    const placed = holding.map(({ file, loaded, buildInfo, parsed: { options } }) => {
         const offset = options.outDir === undefined || options.rootDir === undefined ? '.' : relative(options.rootDir, dirname(file));
         const base = join(options.outDir ?? dirname(file), inside('.')(offset) ? offset : '.');
         const scripts = options.emitDeclarationOnly === true ? [] : [join(base, `**/*.{js,cjs,mjs,jsx}${options.sourceMap === true ? '{,.map}' : ''}`), ...(loaded.some((at) => extname(at) === '.json') ? [join(base, '**/*.json')] : [])];
         const declarations = options.declaration === true || options.composite === true ? [join(options.declarationDir ?? base, `**/*.{d.ts,d.cts,d.mts}${options.declarationMap === true ? '{,.map}' : ''}`)] : [];
         const emitted = options.noEmit === true ? [] : [...scripts, ...declarations].map(local);
-        const informed = options.incremental === true || options.composite === true || projectReferences.length > 0 ? [local(options.tsBuildInfoFile ?? join(resolve(options.outDir ?? dirname(file), offset), `${basename(file, '.json')}.tsbuildinfo`))] : [];
+        const informed = buildInfo.map(local);
         return { emitted, informed, cleared: Array.isReadonlyArrayEmpty(emitted) || [base, options.declarationDir ?? base].some((at) => inside(at)(dirname(file))) ? [] : [...emitted, ...informed] };
     });
     return {
