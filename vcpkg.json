@@ -22,7 +22,7 @@
         "catch2"
       ]
     },
-    "hwy": {
+    "highway": {
       "description": "SIMD lanes with run-time dispatch, as no family's standard library holds std::simd",
       "dependencies": [
         "highway"
