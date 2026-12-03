@@ -21,7 +21,7 @@ describe('package', () => {
             'Viewer.xcarchive/Products/Applications/Viewer.app/Contents/MacOS/Viewer': '#!/bin/sh\n',
         });
 
-        const { success } = await execute({ exports: [{ archive: 'Viewer.xcarchive', folder: 'dist', run: ['mkdir', '-p', 'dist'] }] }, workspace.context({ nodes: {}, dependencies: {} }, 'Viewer', 'pack--ditto'));
+        const { success } = await execute({ exports: [{ archive: 'Viewer.xcarchive', folder: 'dist', run: ['mkdir', '-p', 'dist'] }] }, workspace.context({ nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, 'Viewer', 'pack--ditto'));
         const unpacked = join(workspace.root, 'unpacked');
         execFileSync(...workspace.spawned('ditto', ['-x', '-k', join(workspace.root, 'dist/Viewer.zip'), unpacked]));
 

@@ -10,7 +10,7 @@ import { it } from '#/analyzer';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEBUG = ['build', '--configuration', 'Debug'] as const;
-const EMPTY = { nodes: {}, dependencies: {} };
+const FORMATTED = { nodes: { a: { name: 'a', type: 'lib', data: { root: 'a' } }, app: { name: 'app', type: 'app', data: { root: 'nested/app' } } }, dependencies: {} } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,7 +36,12 @@ describe('one MSBuild run per batch', () => {
             .graph({});
 
         const ran = await Array.fromAsync(
-            batch(taskGraph(graph, ['lib', 'app', 'bad'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG }, 'bad:build--dotnet': { project: 'bad/bad.csproj', command: DEBUG } }, {}, workspace.context(graph, 'app', 'build--dotnet')),
+            batch(
+                taskGraph(graph, ['lib', 'app', 'bad'], ['build--dotnet']),
+                { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'app:build--dotnet': { project: 'app/app.csproj', command: DEBUG }, 'bad:build--dotnet': { project: 'bad/bad.csproj', command: DEBUG } },
+                {},
+                workspace.context(graph, 'app', 'build--dotnet'),
+            ),
         );
 
         expect(Record.fromIterableWith(ran, ({ task, result: { success, terminalOutput } }) => [task, { success, errors: terminalOutput.match(/\w+\.cs\(\d+,\d+\): error CS\d+/gu) ?? [] }] as const)).toStrictEqual({
@@ -67,9 +72,7 @@ describe('one MSBuild run per batch', () => {
     });
 
     it('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {
-        const graph = await workspace
-            .write({ 'lib/lib.csproj': project([]), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(['../lib/lib.csproj']), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: ['lib'] }) })
-            .graph({});
+        const graph = await workspace.write({ 'lib/lib.csproj': project([]), 'lib/Shapes.cs': 'namespace Lib;\n\npublic static class Shapes;\n', 'app/app.csproj': project(['../lib/lib.csproj']), 'app/Views.cs': 'namespace App;\n\npublic static class Views;\n', ...declared({ lib: [], app: ['lib'] }) }).graph({});
         const before = vi.getRealSystemTime();
 
         const ran = Record.fromIterableWith(
@@ -103,7 +106,7 @@ describe('format project', () => {
             'nested/app/Values.cs': source,
         });
 
-        const result = await format({ project: 'nested/app/app.csproj', commands: style }, workspace.context(EMPTY, 'app', 'format--dotnet'));
+        const result = await format({ project: 'nested/app/app.csproj', commands: style }, workspace.context(FORMATTED, 'app', 'format--dotnet'));
 
         expect([result, readFileSync(join(workspace.root, 'nested/app/Values.cs'), 'utf-8')]).toStrictEqual([{ success: false }, source]);
     });
@@ -115,7 +118,7 @@ describe('format project', () => {
         const source = `namespace Shared;\n\n${linked}\n`;
         workspace.write(linkedProject(source));
 
-        const result = await format({ project: 'a/a.csproj', commands: style }, workspace.context(EMPTY, 'a', 'format--dotnet'));
+        const result = await format({ project: 'a/a.csproj', commands: style }, workspace.context(FORMATTED, 'a', 'format--dotnet'));
 
         expect([result, readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8')]).toStrictEqual([{ success }, source, dependency]);
     });
@@ -123,7 +126,7 @@ describe('format project', () => {
     it('fixes linked source without editing a nested referenced project', async ({ workspace }) => {
         workspace.write(linkedProject('namespace Shared;\n\nstatic class Linked;\n'));
 
-        const result = await format({ project: 'a/a.csproj', commands: [['format', 'style']] }, workspace.context(EMPTY, 'a', 'format--dotnet'));
+        const result = await format({ project: 'a/a.csproj', commands: [['format', 'style']] }, workspace.context(FORMATTED, 'a', 'format--dotnet'));
 
         expect([result, readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8'), readFileSync(join(workspace.root, 'a/nested/Dependency.cs'), 'utf-8')]).toStrictEqual([{ success: true }, 'namespace Shared;\n\ninternal static class Linked;\n', dependency]);
     });
@@ -137,8 +140,8 @@ describe('format project', () => {
         });
         const options = { project: 'a/a.csproj', commands: style, frameworks: ['net10.0', 'net11.0'] };
 
-        const all = await format(options, workspace.context(EMPTY, 'a', 'format--dotnet'));
-        const first = await format({ ...options, frameworks: ['net10.0'] }, workspace.context(EMPTY, 'a', 'format--dotnet'));
+        const all = await format(options, workspace.context(FORMATTED, 'a', 'format--dotnet'));
+        const first = await format({ ...options, frameworks: ['net10.0'] }, workspace.context(FORMATTED, 'a', 'format--dotnet'));
 
         expect([all, first]).toStrictEqual([{ success: false }, { success: true }]);
     });

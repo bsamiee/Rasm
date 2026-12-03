@@ -7,7 +7,7 @@ import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const repository = { 'package.json': '{ "name": "repo" }' };
+const repository = { 'package.json': '{ "name": "repo", "nx": {} }' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

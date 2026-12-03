@@ -11,7 +11,7 @@ const manifest = (service: string, sidecar = 'docker.io/library/busybox') => `{\
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined));
+const it = workspaced.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined)).extend('rooted', { auto: true }, ({ workspace }) => workspace.write({ 'package.json': '{ "name": "root", "workspaces": ["stack"] }' }));
 
 describe('upgrade--docker', () => {
     it.for([

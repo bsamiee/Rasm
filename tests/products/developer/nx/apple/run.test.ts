@@ -9,7 +9,7 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EMPTY = { nodes: {}, dependencies: {} };
+const VIEWER = { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
 const ARCHIVED = 'mkdir -p "$2/Products$0" && printf new > "$2/Products$0/Viewer"';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -28,7 +28,7 @@ describe('run install', () => {
         });
         await once(child, 'spawn');
 
-        const { success } = await execute({ runs: [['sh', '-c', ARCHIVED, contents]], applications: ['Viewer.app'] }, workspace.context(EMPTY, 'Viewer', 'install--xcodebuild'));
+        const { success } = await execute({ runs: [['sh', '-c', ARCHIVED, contents]], applications: ['Viewer.app'] }, workspace.context(VIEWER, 'Viewer', 'install--xcodebuild'));
 
         expect({ success, notices: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, notices });
     });
@@ -44,7 +44,7 @@ describe('run install', () => {
             writeFileSync(join(contents, 'Viewer'), 'old');
         }
 
-        const { success } = await execute({ runs: [['sh', '-c', ARCHIVED, contents], ...(failing ? [['false']] : [])], applications: ['Viewer.app'] }, workspace.context(EMPTY, 'Viewer', 'install--xcodebuild'));
+        const { success } = await execute({ runs: [['sh', '-c', ARCHIVED, contents], ...(failing ? [['false']] : [])], applications: ['Viewer.app'] }, workspace.context(VIEWER, 'Viewer', 'install--xcodebuild'));
 
         expect({ success, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ success: !failing, executable });
     });

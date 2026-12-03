@@ -6,7 +6,7 @@ import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const version = execFileSync('uv', ['self', 'version', '--short'], { encoding: 'utf-8' }).trim();
+const version = execFileSync('uv', ['self', 'version', '--short', '--color', 'never'], { encoding: 'utf-8' }).trim();
 const BUILT = `\n[build-system]\nrequires = ["uv_build==${version}"]\nbuild-backend = "uv_build"\n`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

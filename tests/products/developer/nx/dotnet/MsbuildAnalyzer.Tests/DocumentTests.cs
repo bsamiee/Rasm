@@ -39,8 +39,8 @@ public sealed class DocumentTests(DocumentWorkspace analyzed) : IClassFixture<Do
     public void BuildWritesTheDocumentAndItsNamedVariantsIntoTheDocumentsDirectoryInEveryConfiguration(string project, params string[] documents) {
         Node node = analyzed.Node($"docs/{project}/{project}.csproj");
 
-        Assert.Equal(documents, node.Evaluated.Documents);
-        Assert.Equal(documents, Assert.Single(node.Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).Documents);
+        Assert.Equal(documents, node.Evaluated.Documents, StringComparer.Ordinal);
+        Assert.Equal(documents, Assert.Single(node.Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).Documents, StringComparer.Ordinal);
     }
 
     [Theory]
