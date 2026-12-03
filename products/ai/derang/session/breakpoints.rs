@@ -176,17 +176,20 @@ impl Registry {
         Ok(Self { requested, exceptions, caught: BTreeMap::new() })
     }
 
-    pub(super) const fn cleared() -> Self { Self { requested: Vec::new(), exceptions: Some(Vec::new()), caught: BTreeMap::new() } }
+    pub(crate) async fn renewed(&self, language: Language) -> Result<Self, DerangError> {
+        let specs = self.requested.iter().filter(|held| !held.until).map(|held| held.spec.clone()).collect_vec();
+        Self::of(language, &specs, self.exceptions.clone()).await
+    }
 
-    pub(crate) fn specs(&self) -> Vec<Spec> { self.requested.iter().filter(|held| !held.until).map(|held| held.spec.clone()).collect() }
+    pub(super) const fn cleared() -> Self { Self { requested: Vec::new(), exceptions: Some(Vec::new()), caught: BTreeMap::new() } }
 
     pub(crate) fn places(&self) -> Vec<Place> { self.requested.iter().filter_map(Requested::line).map(|(place, _)| place.clone()).unique().collect() }
 
     pub(super) fn capabilities(&self) -> impl Iterator<Item = Capability> { self.requested.iter().flat_map(Requested::capabilities) }
 
     pub(crate) fn rebound(&self, before: &Self) -> Vec<Row> {
-        let kept = |registry: &Self| registry.requested.iter().filter(|held| !held.until).collect_vec();
-        let changed = iter::zip(kept(before), kept(self)).filter(|(was, now)| was.anchor != now.anchor || was.binding().0 != now.binding().0);
+        let [earlier, later] = [before, self].map(|registry| registry.requested.iter().filter(|held| !held.until).collect_vec());
+        let changed = iter::zip(earlier, later).filter(|(was, now)| was.anchor != now.anchor || was.binding().0 != now.binding().0);
         changed.map(|(was, now)| now.row(None).facts((was.anchor != now.anchor).then(|| format!("was {}", was.anchor)))).collect()
     }
 

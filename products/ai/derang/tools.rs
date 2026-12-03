@@ -520,8 +520,10 @@ impl Derang {
         let waited = Duration::from_secs(start.wait_seconds);
         let target = start.target.clone();
         let opened = async {
-            let (specs, exceptions) = kept.as_ref().map_or_else(|| (start.breakpoints.clone(), start.exceptions.clone()), |before| (before.specs(), before.exceptions.clone()));
-            let registry = Registry::of(start.language, &specs, exceptions).await?;
+            let registry = match &kept {
+                Some(before) => before.renewed(start.language).await?,
+                None => Registry::of(start.language, &start.breakpoints, start.exceptions.clone()).await?,
+            };
             Session::open(id, start, &self.folder, registry, &self.tracker).await.map_err(|source| {
                 let holder = self
                     .sessions
