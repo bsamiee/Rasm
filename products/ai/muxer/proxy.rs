@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
+use futures::FutureExt as _;
 use futures::future::{OptionFuture, join3};
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
@@ -316,7 +317,7 @@ impl Proxy {
         });
         let lists = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build();
         let attached = Box::pin(join3(session, OptionFuture::from(lines), stop.run_until_cancelled(relay.follow(lists))));
-        let reaped = rasm_process::reap(child, GRACE, stop.cancelled(), attached).await;
+        let reaped = rasm_process::reap(child, GRACE, stop.cancelled().map(|()| GRACE), attached).await;
         relay.launch.with_mut(|held| held.pid = None);
         let status = reaped.map_or_else(|error| Report::new(&error).to_string(), |(status, _)| status.to_string());
         let exit = Exit { status: status.into(), stderr: tail };

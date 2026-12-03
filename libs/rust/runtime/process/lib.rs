@@ -241,13 +241,13 @@ pub fn spawn(mut command: Command, buffer: usize, grace: Duration) -> Result<(Gr
     spawned.map_err(|source| ProcessError { program, source })
 }
 
-pub async fn reap<T>(mut child: Group, grace: Duration, stopping: impl Future<Output = ()>, reading: impl Future<Output = T>) -> io::Result<(ExitStatus, Option<T>)> {
+pub async fn reap<T>(mut child: Group, grace: Duration, stopping: impl Future<Output = Duration>, reading: impl Future<Output = T>) -> io::Result<(ExitStatus, Option<T>)> {
     let mut reading = pin!(reading);
     let mut ended = pin!(async {
         let exited = tokio::select! {
             biased;
             exited = child.inner_mut().wait() => Ok(exited),
-            () = stopping => timeout(grace, child.wait()).await,
+            limit = stopping => timeout(limit, child.wait()).await,
         };
         #[cfg(unix)]
         let exited = match exited {

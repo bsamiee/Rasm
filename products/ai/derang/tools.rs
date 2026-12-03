@@ -61,9 +61,9 @@ const RETENTION: SignedDuration = SignedDuration::from_hours(4);
 pub(crate) struct SessionId(Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct Spec {
+pub(crate) struct BreakpointSpec {
     #[serde(flatten)]
-    pub(crate) point: Point,
+    pub(crate) point: BreakpointKind,
     #[schemars(description = "Stop only when this expression is true")]
     pub(crate) condition: Option<String>,
     #[schemars(description = "Stop on this hit count in the adapter's own syntax: an expression such as >=5 or %2 for debugpy, js-debug, and CodeLLDB, a count for lldb-dap and DNCDbg")]
@@ -72,7 +72,7 @@ pub(crate) struct Spec {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub(crate) enum Point {
+pub(crate) enum BreakpointKind {
     Source {
         #[schemars(description = "Absolute source path, or a source a frame or sources row names by URL or angle-bracket name (<string>, <node_internals>/main.js), which takes line alone")]
         file: String,
@@ -112,7 +112,7 @@ pub(crate) enum Line {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct Catch {
+pub(crate) struct ExceptionFilter {
     #[schemars(description = "Exception filter the adapter declares, as breakpoints lists them")]
     pub(crate) filter: String,
     #[schemars(description = "Stop only when this expression is true for the exception, or for Python only for this exception type, as ZeroDivisionError")]
@@ -128,7 +128,7 @@ pub(crate) struct Location {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Start<T, L = Language> {
-    #[schemars(description = "Language of the program, required with program, pid, address, wait, and core; module and test imply python, url, websocket, and uxp javascript, specifier extendscript")]
+    #[schemars(description = "Language debugged, read from the target when absent; give it with address, or for one of several runtimes a process holds")]
     pub(crate) language: L,
     #[serde(flatten)]
     pub(crate) target: T,
@@ -144,9 +144,9 @@ pub(crate) struct Start<T, L = Language> {
     #[schemars(description = "Adapter launch or attach keys laid over the generated configuration (initCommands, postRunCommands), a null removing a generated key")]
     pub(crate) settings: Map<String, Value>,
     #[serde(default)]
-    pub(crate) breakpoints: Vec<Spec>,
+    pub(crate) breakpoints: Vec<BreakpointSpec>,
     #[schemars(description = "Exception filters to arm; the adapter's defaults when absent")]
-    pub(crate) exceptions: Option<Vec<Catch>>,
+    pub(crate) exceptions: Option<Vec<ExceptionFilter>>,
     #[schemars(range(max = 300), description = "Seconds to wait for a stop or the exit; 10 for launch and 0 for attach when absent")]
     pub(crate) wait_seconds: Option<u64>,
 }
@@ -154,7 +154,7 @@ pub(crate) struct Start<T, L = Language> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
-pub(crate) enum Launched {
+pub(crate) enum LaunchTarget {
     #[schemars(description = "Program to run: a script, a built binary, a DLL, or a bundle; absolute")]
     Program(#[schemars(with = "String")] Utf8PathBuf),
     #[schemars(description = "Python: run this module in place of a program")]
@@ -168,7 +168,7 @@ pub(crate) enum Launched {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Launch {
     #[serde(flatten)]
-    pub(crate) program: Launched,
+    pub(crate) program: LaunchTarget,
     #[serde(default)]
     pub(crate) args: Vec<String>,
     #[serde(default)]
@@ -181,7 +181,7 @@ pub(crate) struct Launch {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, strum::IntoStaticStr, derive_more::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
-pub(crate) enum Attached {
+pub(crate) enum AttachTarget {
     #[display("pid {_0}")]
     Pid(u32),
     #[schemars(description = "host:port of a debug adapter listening there (debugpy.listen, lldb-dap or CodeLLDB in server mode), or for JavaScript a Node inspector")]
@@ -206,10 +206,10 @@ pub(crate) enum Attached {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, derive_more::Display, derive_more::From)]
-pub(crate) enum Opened {
+pub(crate) enum Target {
     #[display("{}", _0.program)]
     Launch(Launch),
-    Attach(Attached),
+    Attach(AttachTarget),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -218,7 +218,7 @@ pub(crate) enum Opened {
 pub(crate) enum Lifecycle {
     List,
     Launch(Start<Launch, Option<Language>>),
-    Attach(Start<Attached, Option<Language>>),
+    Attach(Start<AttachTarget, Option<Language>>),
     #[schemars(description = "Launch or attach the session again as first started, its id and breakpoints kept, after a rebuild")]
     Restart {
         session: SessionId,
@@ -236,11 +236,12 @@ pub(crate) enum Lifecycle {
 pub(crate) struct Edit {
     pub(crate) session: SessionId,
     #[serde(default)]
-    pub(crate) add: Vec<Spec>,
+    pub(crate) add: Vec<BreakpointSpec>,
     #[serde(default)]
-    pub(crate) remove: Vec<Point>,
+    #[schemars(description = "Breakpoints to remove, named as their rows print them")]
+    pub(crate) remove: Vec<String>,
     #[schemars(description = "Replaces the armed exception filters")]
-    pub(crate) exceptions: Option<Vec<Catch>>,
+    pub(crate) exceptions: Option<Vec<ExceptionFilter>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -420,8 +421,8 @@ impl Derang {
             Lifecycle::Detach { session: id, terminate } => {
                 let session = self.sessions.get(id).map_err(DerangError::from)?;
                 drop(self.sessions.close(id));
-                let left = session.release(terminate).await;
-                let rows = [Row::new(["session".to_owned(), id.to_string()]).value("detached"), Row::new(["program"]).value(left)];
+                let outcome = session.release(terminate).await;
+                let rows = [Row::new(["session".to_owned(), id.to_string()]).value("detached"), Row::new(["program"]).value(outcome)];
                 Ok(rows.into_iter().chain(session.listener()).collect())
             }
         }
@@ -454,23 +455,23 @@ impl Derang {
     }
 
     async fn start<T>(&self, id: SessionId, asked: Start<T, Option<Language>>, kept: Option<Registry>, progress: &Progress, cancelled: &CancellationToken) -> Answer
-    where Opened: From<T> {
-        let target = Opened::from(asked.target);
-        let (implied, settled) = match &target {
-            Opened::Launch(Launch { program: Launched::Module(_) | Launched::Test(_), .. }) => (Some(Language::Python), 10),
-            Opened::Launch(Launch { program: Launched::Url(_), .. }) => (Some(Language::Javascript), 10),
-            Opened::Launch(Launch { program: Launched::Program(_), .. }) => (None, 10),
-            Opened::Attach(Attached::Websocket(_) | Attached::Uxp(_)) => (Some(Language::Javascript), 0),
-            Opened::Attach(Attached::Specifier(_)) => (Some(Language::Extendscript), 0),
-            Opened::Attach(Attached::Pid(_) | Attached::Address(_) | Attached::Wait(_) | Attached::Core { .. }) => (None, 0),
+    where Target: From<T> {
+        let target = Target::from(asked.target);
+        let derived = match asked.language {
+            Some(language) => Some(language),
+            None => Language::of(&target).await?,
         };
-        let Some(language) = asked.language.or(implied) else { return Err(DerangError::from(Fault::Language { target: Box::new(target) }).into()) };
+        let Some(language) = derived else { return Err(DerangError::from(Fault::Language { target: Box::new(target) }).into()) };
         let start = Start { language, target, ..asked };
-        let waited = Duration::from_secs(start.wait_seconds.unwrap_or(settled));
-        let holder = self.sessions.list().into_iter().find_map(|(other, session)| (other != id && matches!(start.target, Opened::Attach(_)) && session.start.target == start.target).then_some(other));
+        let default = match start.target {
+            Target::Launch(_) => 10,
+            Target::Attach(_) => 0,
+        };
+        let waited = Duration::from_secs(start.wait_seconds.unwrap_or(default));
+        let holder = self.sessions.list().into_iter().find_map(|(other, session)| (other != id && matches!(start.target, Target::Attach(_)) && session.start.target == start.target).then_some(other));
         let opening = async {
             let registry = match &kept {
-                Some(before) => before.renewed(start.language).await?,
+                Some(before) => before.renew(start.language).await?,
                 None => Registry::of(start.language, &start.breakpoints, start.exceptions.clone()).await?,
             };
             Session::open(id, start, &self.folder, registry, &self.tracker).await.map_err(|source| match holder {
@@ -482,18 +483,13 @@ impl Derang {
         let (session, adapter) = opened.map_err(|source| DerangError::Session { session: id, program: None, source: Box::new(source) })?;
         self.sessions.hold(id, session.clone());
         cancelled.run_until_cancelled(stops::settle(&session, None, waited, progress)).await;
-        let system = session.read(|held| held.system.clone());
-        let found = matches!(session.start.target, Opened::Launch(Launch { python: None, .. }));
-        let interpreter = system.as_ref().filter(|_| found).map(|info| Row::new(["python"]).value(&info.process.executable).facts([&info.python.version]));
-        let head = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(interpreter).chain(session.listener());
-        let rebound = kept.map_or_default(|before| session.read(|held| held.registry.rebound(&before)));
+        let head = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(session.listener());
+        let rebound = kept.map_or_default(|before| session.read(|held| held.registry.changes_since(&before)));
         Ok(head.chain(stops::snapshot(&session).await).chain(rebound).collect())
     }
 
     async fn within(&self, id: SessionId, program: Option<usize>, call: impl AsyncFnOnce(Session) -> Result<Vec<Row>, DerangError>) -> Answer {
         let session = self.sessions.get(id).map_err(DerangError::from)?;
-        let events = stops::notices(&session);
-        let rows = call(session).await.map_err(|source| DerangError::Session { session: id, program, source: Box::new(source) })?;
-        Ok(events.into_iter().chain(rows).collect())
+        Ok(stops::notified(session, call).await.map_err(|source| DerangError::Session { session: id, program, source: Box::new(source) })?.collect())
     }
 }

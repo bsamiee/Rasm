@@ -69,9 +69,9 @@ struct Link {
 
 impl Link {
     fn send(&mut self, message: impl FnOnce(u64) -> Message) -> Result<u64, DerangError> {
-        let outgoing = self.outgoing.as_ref().map_err(|source| DerangError::Died { stranded: None, source: source.clone() })?;
+        let outgoing = self.outgoing.as_ref().map_err(|source| DerangError::Died { suspension: None, source: source.clone() })?;
         self.sent = self.sent.saturating_add(1);
-        outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| DerangError::Died { stranded: None, source: None })?;
+        outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| DerangError::Died { suspension: None, source: None })?;
         Ok(self.sent)
     }
 
@@ -109,7 +109,7 @@ impl Connection {
                 tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent");
             }
         });
-        let closed = |oneshot::error::RecvError { .. }| DerangError::Died { stranded: None, source: self.0.lock().outgoing.as_ref().err().cloned().flatten() };
+        let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.0.lock().outgoing.as_ref().err().cloned().flatten() };
         let Response { success, body, message, .. } = answered.await.map_err(closed)?;
         let unreadable = |source| DerangError::from(Fault::Answer { command: R::COMMAND, source });
         match (success, body) {

@@ -199,27 +199,6 @@ impl From<CommandError> for NEVec<CommandError> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn signals() -> Result<Signals, CommandError> {
-    (try bikeshed io::Result<Signals> {
-        cfg_select! {
-            unix => [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()].map(|kind| signal(kind).map(SignalStream::new)).into_iter().collect::<io::Result<Signals>>()?,
-            windows => {{
-                let (mut interrupt, mut interrupt_break, mut close, mut logoff, mut shutdown) =
-                    (windows::ctrl_c()?, windows::ctrl_break()?, windows::ctrl_close()?, windows::ctrl_logoff()?, windows::ctrl_shutdown()?);
-                let receivers: [Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<()>> + Send + Sync>; 5] = [
-                    Box::new(move |context| interrupt.poll_recv(context)),
-                    Box::new(move |context| interrupt_break.poll_recv(context)),
-                    Box::new(move |context| close.poll_recv(context)),
-                    Box::new(move |context| logoff.poll_recv(context)),
-                    Box::new(move |context| shutdown.poll_recv(context)),
-                ];
-                receivers.into_iter().map(stream::poll_fn).collect::<Signals>()
-            }}
-        }
-    })
-    .map_err(|source| CommandError::Io { operation: CommandOperation::Signal, source })
-}
-
 fn augmented(program: Command, augment: impl FnOnce(Command) -> Command) -> Command {
     let (about, long_about) = (program.get_about().cloned(), program.get_long_about().cloned());
     augment(program).about(Resettable::from(about)).long_about(Resettable::from(long_about))
@@ -227,7 +206,7 @@ fn augmented(program: Command, augment: impl FnOnce(Command) -> Command) -> Comm
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub fn run<A, W, L, T, E>(program: Program, stderr: W, layer: L, runtime: impl FnOnce(&A) -> Builder, work: impl AsyncFnOnce(Invocation<A>) -> Result<T, NEVec<E>>) -> ExitCode
+pub fn run<A, W, L, T, E>(program: Program, stderr: W, layer: L, runtime: impl FnOnce(&A) -> Builder, work: impl AsyncFnOnce(Invocation<A>, Signals) -> Result<T, NEVec<E>>) -> ExitCode
 where
     A: CommandFactory + FromArgMatches,
     W: MakeWriter,
@@ -295,6 +274,28 @@ where
         Ok(runtime) => runtime,
         Err(source) => return reported(CommandError::Io { operation: CommandOperation::Runtime, source }),
     };
+    let entered = runtime.enter();
+    let signals = match try bikeshed io::Result<Signals> {
+        cfg_select! {
+            unix => [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()].map(|kind| signal(kind).map(SignalStream::new)).into_iter().collect::<io::Result<Signals>>()?,
+            windows => {{
+                let (mut interrupt, mut interrupt_break, mut close, mut logoff, mut shutdown) =
+                    (windows::ctrl_c()?, windows::ctrl_break()?, windows::ctrl_close()?, windows::ctrl_logoff()?, windows::ctrl_shutdown()?);
+                let receivers: [Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<()>> + Send + Sync>; 5] = [
+                    Box::new(move |context| interrupt.poll_recv(context)),
+                    Box::new(move |context| interrupt_break.poll_recv(context)),
+                    Box::new(move |context| close.poll_recv(context)),
+                    Box::new(move |context| logoff.poll_recv(context)),
+                    Box::new(move |context| shutdown.poll_recv(context)),
+                ];
+                receivers.into_iter().map(stream::poll_fn).collect::<Signals>()
+            }}
+        }
+    } {
+        Ok(signals) => signals,
+        Err(source) => return reported(CommandError::Io { operation: CommandOperation::Signal, source }),
+    };
+    drop(entered);
     let chosen = EnumMap::<Root, _>::from_array([output_dir, cache_dir, state_dir, runtime_dir].map(|row| row.transpose().map(Option::flatten)));
     let owned = |shared: PathBuf| shared.join(command.get_name());
     let folders = EnumMap::from_fn(|folder| {
@@ -326,7 +327,7 @@ where
         let carried = global::get_text_map_propagator(|propagator| Vec::from_iter(propagator.fields().map(str::to_owned)));
         let stated = rows.into_iter().filter(|(_, (variable, _))| !carried.iter().any(|field| variable.eq_ignore_ascii_case(field)));
         let (export, settings) = stated.partition_map(|(exported, row)| if exported { Either::Left(row) } else { Either::Right(row) });
-        work(Invocation { args, executable, styles, folders, filter, parent, settings, export }).await
+        work(Invocation { args, executable, styles, folders, filter, parent, settings, export }, signals).await
     });
     runtime.block_on(instrumented).map_or_else(|failures| failures.either(status, status), Termination::report)
 }

@@ -121,7 +121,7 @@ struct Service {
 }
 
 impl Service {
-    async fn connected(address: SocketAddr, wanted: Vec<String>) -> Result<Self, UxpError> {
+    async fn connect(address: SocketAddr, wanted: Vec<String>) -> Result<Self, UxpError> {
         let (mut socket, _) = client_async(format!("ws://{address}/socket/cli"), TcpStream::connect(address).await?).await?;
         let listed = frames(&mut socket).try_take_while(|frame| ready(Ok(!matches!(frame, Frame::DidCompleteConnection))));
         let clients = listed
@@ -163,7 +163,7 @@ impl Service {
 
 fn text(message: &Value) -> Message { Message::text(message.to_string()) }
 
-fn decoded<T>(subject: &str, text: &str) -> Result<T, UxpError>
+fn decode<T>(subject: &str, text: &str) -> Result<T, UxpError>
 where T: DeserializeOwned {
     serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text)).map_err(|source| UxpError::Decoded { subject: subject.to_owned(), source })
 }
@@ -171,27 +171,27 @@ where T: DeserializeOwned {
 fn frames(socket: &mut WebSocketStream<TcpStream>) -> impl Stream<Item = Result<Frame, UxpError>> + Unpin {
     socket.map_err(UxpError::from).try_filter_map(|message| {
         ready(match message {
-            Message::Text(text) => decoded("UXP Developer Tools frame", &text).map(Some),
+            Message::Text(text) => decode("UXP Developer Tools frame", &text).map(Some),
             Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Close(_) | Message::Frame(_) => Ok(None),
         })
     })
 }
 
-pub(crate) fn scripted(target: &Utf8Path) -> Option<(&'static str, &Utf8Path, &str)> {
+pub(crate) fn script_host(target: &Utf8Path) -> Option<(&'static str, &Utf8Path, &str)> {
     let (_, app) = [("idjs", "ID"), ("psjs", "PS")].into_iter().find(|&(extension, _)| target.extension() == Some(extension))?;
     Some((app, target.parent()?, target.file_name()?))
 }
 
-pub(crate) async fn attached(target: &Utf8Path, tracker: &TaskTracker) -> Result<SocketAddr, UxpError> {
+pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker) -> Result<SocketAddr, UxpError> {
     const ANSWERED: Duration = Duration::from_secs(20);
     const PORT: u16 = 14_001;
     const RELEASE: i32 = i32::MAX;
-    let script = scripted(target);
+    let script = script_host(target);
     let (action, wanted, fields) = if let Some((app, folder, name)) = script {
         ("runScript", vec![app.to_owned()], json!({ "params": { "provider": { "type": "disk", "path": folder }, "fileName": name, "userArgs": [] } }))
     } else {
         let path = target.join("manifest.json");
-        let Manifest { host } = decoded(path.as_str(), &fs_err::tokio::read_to_string(&path).await?)?;
+        let Manifest { host } = decode(path.as_str(), &fs_err::tokio::read_to_string(&path).await?)?;
         ("load", host.into_iter().map(|host| host.app).collect(), json!({ "params": { "provider": { "type": "disk", "path": target } }, "breakOnStart": false }))
     };
     let preferences = dirs::config_dir().map(|folder| folder.join("Adobe").join("Adobe UXP Developer Tool").join("app_prefs.json"));
@@ -199,11 +199,11 @@ pub(crate) async fn attached(target: &Utf8Path, tracker: &TaskTracker) -> Result
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         read => read?,
     };
-    let stated = written.zip(preferences).map(|(text, path)| decoded::<Preferences>(&path.display().to_string(), &text)).transpose()?;
+    let stated = written.zip(preferences).map(|(text, path)| decode::<Preferences>(&path.display().to_string(), &text)).transpose()?;
     let port = stated.and_then(|held| held.port).unwrap_or(PORT);
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let opened = async {
-        let mut service = Service::connected(address, wanted).await?;
+        let mut service = Service::connect(address, wanted).await?;
         let Loaded { plugin_session_id } = service.request(action, fields).await?;
         let Debugged { wsdebug_url } = service.request("debug", json!({ "pluginSessionId": plugin_session_id })).await?;
         let (host, _) = client_async(wsdebug_url.replacen("ws=", "ws://", 1), TcpStream::connect(address).await?).await?;
@@ -214,7 +214,7 @@ pub(crate) async fn attached(target: &Utf8Path, tracker: &TaskTracker) -> Result
     let served = listener.local_addr()?;
     let loaded = script.is_none();
     drop(tracker.spawn(async move {
-        let released = |message: &Message| message.to_text().is_ok_and(|text| decoded::<Answered>("CDP message", text).is_ok_and(|answered| answered.id == Some(RELEASE)));
+        let released = |message: &Message| message.to_text().is_ok_and(|text| decode::<Answered>("CDP message", text).is_ok_and(|answered| answered.id == Some(RELEASE)));
         let relay = async {
             let accepted = time::timeout(ANSWERED, listener.accept()).await;
             let (stream, _) = accepted.map_err(|source| UxpError::Unanswered { limit: ANSWERED, source })??;

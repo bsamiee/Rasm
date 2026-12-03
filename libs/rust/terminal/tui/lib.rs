@@ -24,7 +24,7 @@ use futures::stream::{self, LocalBoxStream};
 use futures::{Stream, StreamExt as _, executor};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rasm_cli::{CommandError, Failure, Invocation};
+use rasm_cli::{Failure, Invocation};
 use rasm_telemetry::process::Layer;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
@@ -46,7 +46,7 @@ pub type Effects<P> = UnboundedSender<LocalBoxStream<'static, Result<<P as Progr
 pub trait Program {
     type Action: Clone + fmt::Display;
     type Item: 'static;
-    type Error: Failure + From<CommandError> + From<ScreenError> + Send + 'static;
+    type Error: Failure + From<ScreenError> + Send + 'static;
 
     const REFRESH: Duration = Duration::from_millis(100);
     const HISTORY: NonZero<usize> = NonZero::new(10_000).unwrap();
@@ -123,13 +123,12 @@ where
 {
     const BATCH: usize = 256;
     let held = Arc::new(Held { lines: Mutex::default(), depth: P::HISTORY });
-    rasm_cli::run(telemetry, Arc::clone(&held), TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation: Invocation<A>| {
+    rasm_cli::run(telemetry, Arc::clone(&held), TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation: Invocation<A>, mut signals| {
         let styles = match AutoStream::choice(&io::stdout()) {
             ColorChoice::Never => Styles::plain(),
             ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => invocation.styles.clone(),
         };
         let (filter, level) = (invocation.filter.clone(), invocation.filter.level().as_log());
-        let mut signals = rasm_cli::signals().map_err(|error| NEVec::new(P::Error::from(error)))?;
         tui_logger::set_default_level(tui_logger::LevelFilter::Trace);
         tui_logger::set_buffer_depth(P::HISTORY.get());
         task::spawn_blocking(move || {

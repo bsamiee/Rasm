@@ -30,10 +30,10 @@ use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::Row;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use stops::Visited;
+use stops::PreviousStop;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, BufReader};
 use tokio::net::{TcpStream, lookup_host};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::time;
 use tokio_stream::wrappers::LinesStream;
@@ -41,19 +41,19 @@ use tokio_util::codec::FramedRead;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::TaskTracker;
 
-use crate::adapter::{Adapter, Feature, GRACE, Invocation, Language, Liveness, Reach, Target};
+use crate::adapter::{Adapter, Invocation, Language, Liveness, TargetProcess, Transport};
 use crate::dap::{Connection, Framing};
-use crate::tools::{Attached, Catch, Opened, SessionId, Start};
+use crate::tools::{AttachTarget, ExceptionFilter, SessionId, Start, Target};
 use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
-pub(crate) enum Stranded {
+pub(crate) enum Suspension {
     #[display("left suspended at its stop")]
-    Held,
+    AtStop,
     #[display("may be left suspended")]
-    Unsure,
+    Possible,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,7 +75,8 @@ enum Cause {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NAME: &str = env!("CARGO_PKG_NAME");
-const HANDSHAKE: Duration = Duration::from_secs(60);
+pub(crate) const HANDSHAKE: Duration = Duration::from_secs(60);
+const GRACE: Duration = Duration::from_secs(3);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,14 +85,14 @@ const HANDSHAKE: Duration = Duration::from_secs(60);
 pub(crate) enum Phase {
     Starting,
     Running,
-    Stopped(NEVec<Halt>),
+    Stopped(NEVec<Stop>),
     Exited { code: Option<u64> },
     Failed(Arc<DerangError>),
     Detached,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Halt {
+pub(crate) struct Stop {
     event: StoppedEvent,
     program: usize,
     cause: Option<Cause>,
@@ -99,31 +100,29 @@ pub(crate) struct Halt {
 }
 
 #[derive(Debug, Clone, derive_more::Display)]
-pub(crate) enum Left {
+pub(crate) enum DetachOutcome {
     #[display("ended")]
     Ended,
     Live(Liveness),
     #[display("left running")]
     Unwatched,
-    #[display("{_0} by the adapter's death")]
-    Stranded(Stranded),
+    Suspension(Suspension),
     #[display("unread, {}", Report::new(_0))]
     Unread(Arc<DerangError>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, derive_more::Display)]
-pub(crate) enum Place {
+pub(crate) enum SourcePath {
     File(Utf8PathBuf),
-    Named(String),
+    Virtual(String),
 }
 
 #[derive(Debug)]
 pub(crate) struct State {
     pub(crate) phase: Phase = Phase::Starting,
     pub(crate) registry: Registry,
-    pub(crate) system: Option<SystemInfo> = None,
     stops: u64 = 0,
-    asked: Option<Cause>,
+    expected: Option<Cause>,
     debuggees: Vec<Debuggee> = Vec::new(),
     progress: Option<String> = None,
     exit: Option<u64> = None,
@@ -132,13 +131,13 @@ pub(crate) struct State {
     seen: Seen = Seen { .. },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Seen {
     stop: u64 = 0,
     output: u64 = 0,
     ended: bool = false,
     children: Vec<bool> = Vec::new(),
-    previous: Option<Visited> = None,
+    previous: Option<PreviousStop> = None,
 }
 
 #[derive(Debug, Clone)]
@@ -177,7 +176,7 @@ struct Output {
 }
 
 #[derive(Debug, Deserialize)]
-struct Configured {
+struct ChildConfiguration {
     name: Option<String>,
     connect: Option<Connect>,
 }
@@ -188,33 +187,10 @@ struct Connect {
     port: u16,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct SystemInfo {
-    pub(crate) python: Interpreter,
-    pub(crate) process: Process,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Interpreter {
-    pub(crate) version: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Process {
-    pub(crate) executable: String,
-}
-
-impl requests::Request for SystemInfo {
-    type Arguments = ();
-    type Response = Self;
-
-    const COMMAND: &'static str = "pydevdSystemInfo";
-}
-
-impl Place {
+impl SourcePath {
     fn of(language: Language, given: &str) -> Result<Self, DerangError> {
-        match (given.starts_with('<') && given.ends_with('>'), language.profile().has(Feature::Named)) {
-            (true, true) => Ok(Self::Named(given.to_owned())),
+        match (given.starts_with('<') && given.ends_with('>'), language == Language::Python) {
+            (true, true) => Ok(Self::Virtual(given.to_owned())),
             (true, false) => Err(Fault::SourceName { name: given.to_owned(), language }.into()),
             (false, _) => Ok(Self::File(given.into())),
         }
@@ -235,38 +211,38 @@ impl Phase {
         }
     }
 
-    const fn stop(&self) -> Option<&NEVec<Halt>> {
-        let Self::Stopped(halts) = self else { return None };
-        Some(halts)
+    const fn stops(&self) -> Option<&NEVec<Stop>> {
+        let Self::Stopped(stops) = self else { return None };
+        Some(stops)
     }
 
-    fn focus(&self, program: Option<usize>) -> Option<&Halt> {
-        let rank = |halt: &&Halt| (halt.cause >= Some(Cause::Breakpoint), halt.cause.is_none() && halt.event.reason == StoppedEventReason::Exception, halt.cause.is_some(), halt.sequence);
-        self.stop()?.iter().filter(|halt| program.is_none_or(|index| halt.program == index)).max_by_key(rank)
+    fn focus(&self, program: Option<usize>) -> Option<&Stop> {
+        let rank = |stop: &&Stop| (stop.cause >= Some(Cause::Breakpoint), stop.cause.is_none() && stop.event.reason == StoppedEventReason::Exception, stop.cause.is_some(), stop.sequence);
+        self.stops()?.iter().filter(|stop| program.is_none_or(|index| stop.program == index)).max_by_key(rank)
     }
 
-    fn resume(&mut self, resumed: impl Fn(&Halt) -> bool) {
-        let Self::Stopped(halts) = self else { return };
-        *self = halts.clone().retain(|halt| !resumed(halt)).map_or(Self::Running, Self::Stopped);
+    fn resume(&mut self, resumed: impl Fn(&Stop) -> bool) {
+        let Self::Stopped(stops) = self else { return };
+        *self = stops.clone().retain(|stop| !resumed(stop)).map_or(Self::Running, Self::Stopped);
     }
 }
 
 impl Debuggee {
-    fn needs(&self, wanted: &Capabilities) -> Result<(), DerangError> {
+    fn require(&self, wanted: &Capabilities) -> Result<(), DerangError> {
         if self.capabilities.merge(wanted.clone()) == self.capabilities {
             return Ok(());
         }
         Err(Fault::Undeclared { wanted: Box::new(wanted.clone()) }.into())
     }
 
-    fn known(&self, stated: &[Catch]) -> Result<(), DerangError> {
+    fn check_filters(&self, stated: &[ExceptionFilter]) -> Result<(), DerangError> {
         let declared = self.capabilities.exception_breakpoint_filters.iter().flatten().map(|held| held.filter.clone()).collect_vec();
         let unknown = stated.iter().map(|held| &held.filter).filter(|filter| !declared.contains(filter)).cloned().collect_vec();
         if !unknown.is_empty() {
             return Err(Fault::Absent { given: unknown.iter().join(", "), held: declared }.into());
         }
         let conditioned = stated.iter().any(|held| held.condition.is_some()) && self.capabilities.supports_exception_options != Some(true);
-        self.needs(&Capabilities { supports_exception_filter_options: conditioned.then_some(true), ..Capabilities::default() })
+        self.require(&Capabilities { supports_exception_filter_options: conditioned.then_some(true), ..Capabilities::default() })
     }
 
     fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> { thread.or_else(|| self.threads.first().copied()).ok_or(DerangError::Thread) }
@@ -284,8 +260,8 @@ impl Debuggee {
 }
 
 impl Line {
-    fn row(&self, carrier: usize) -> Row {
-        let program = self.origin.program.filter(|program| *program > carrier).map(|program| format!("program {program}"));
+    fn row(&self, first_program: usize) -> Row {
+        let program = self.origin.program.filter(|program| *program > first_program).map(|program| format!("program {program}"));
         Row::new(["output"]).value(self).facts(iter::chain(self.origin.location.clone(), program))
     }
 }
@@ -313,10 +289,10 @@ impl Output {
 #[derive(Debug)]
 pub(crate) struct Core {
     pub(crate) id: SessionId,
-    pub(crate) start: Start<Opened>,
+    pub(crate) start: Start<Target>,
     adapter: Adapter,
     state: watch::Sender<State>,
-    left: OnceCell<Left>,
+    outcome: OnceCell<DetachOutcome>,
     closing: CancellationToken,
     quit: CancellationToken,
     spawned: TaskTracker,
@@ -335,7 +311,7 @@ impl Core {
 
     pub(crate) fn read<T>(&self, reader: impl FnOnce(&State) -> T) -> T { reader(&self.state.borrow()) }
 
-    fn carrier(&self) -> usize { usize::from(self.adapter.language.profile().has(Feature::Delegated)) }
+    fn first_program(&self) -> usize { usize::from(self.adapter.language == Language::Javascript) }
 
     fn debuggee(&self, index: usize) -> Result<Debuggee, DerangError> { self.read(|held| held.debuggees.get(index).cloned()).ok_or_else(|| Fault::Program { index }.into()) }
 
@@ -346,11 +322,11 @@ impl Core {
     async fn until(&self, limit: Duration, ready: impl FnMut(&State) -> bool) -> Result<(), DerangError> {
         let mut states = self.state.subscribe();
         let reached = time::timeout(limit, states.wait_for(ready)).await.map_err(|source| Fault::Handshake { limit, source })?;
-        reached.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })
+        reached.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { suspension: None, source: None })
     }
 
     pub(crate) fn listener(&self) -> Option<Row> {
-        let (Reach::Address(address), Opened::Attach(Attached::Pid(_))) = (&self.adapter.reach, &self.start.target) else { return None };
+        let (Transport::Tcp(address), Target::Attach(AttachTarget::Pid(_))) = (&self.adapter.transport, &self.start.target) else { return None };
         Some(Row::new(["listener"]).value(address))
     }
 
@@ -358,7 +334,7 @@ impl Core {
 
     // --- [EVENTS]
 
-    fn noticed(&self, index: usize, event: Events) {
+    fn handle_event(&self, index: usize, event: Events) {
         let terminated = index == 0 && matches!(event, Events::Terminated(_));
         self.state.send_modify(|held| {
             let Some(own) = held.debuggees.get_mut(index) else { return };
@@ -369,27 +345,27 @@ impl Core {
                 }
                 Events::Capabilities(changed) => own.capabilities = own.capabilities.merge(changed.capabilities),
                 Events::Stopped(event) if !held.phase.ended() => {
-                    let asked = held.asked.take();
-                    let cause = held.registry.hit(index, event.hit_breakpoint_ids.as_deref().unwrap_or_default()).or(asked);
+                    let expected = held.expected.take();
+                    let cause = held.registry.hit(index, event.hit_breakpoint_ids.as_deref().unwrap_or_default()).or(expected);
                     own.threads.extend(event.thread_id);
                     held.stops = held.stops.saturating_add(1);
-                    let others = held.phase.stop().into_iter().flat_map(NEVec::iter).filter(|other| (other.program, other.event.thread_id) != (index, event.thread_id)).cloned().collect();
-                    held.phase = Phase::Stopped(NEVec::from((Halt { event, program: index, cause, sequence: held.stops }, others)));
+                    let others = held.phase.stops().into_iter().flat_map(NEVec::iter).filter(|other| (other.program, other.event.thread_id) != (index, event.thread_id)).cloned().collect();
+                    held.phase = Phase::Stopped(NEVec::from((Stop { event, program: index, cause, sequence: held.stops }, others)));
                 }
                 Events::Continued(continued) =>
-                    held.phase.resume(|halt| halt.program == index && (continued.all_threads_continued != Some(false) || halt.event.thread_id == Some(continued.thread_id))),
+                    held.phase.resume(|stop| stop.program == index && (continued.all_threads_continued != Some(false) || stop.event.thread_id == Some(continued.thread_id))),
                 Events::Thread(ThreadEvent { reason: ThreadEventReason::Started, thread_id }) => own.threads.extend([thread_id]),
                 Events::Thread(ThreadEvent { reason: ThreadEventReason::Exited, thread_id }) => own.threads.retain(|id| *id != thread_id),
-                Events::Exited(exited) if index == self.carrier() => held.exit = Some(exited.exit_code),
+                Events::Exited(exited) if index == self.first_program() => held.exit = Some(exited.exit_code),
                 Events::Terminated(_) if terminated && !held.phase.ended() =>
                     held.phase = match (&self.start.target, held.exit) {
-                        (Opened::Attach(_), None) => Phase::Detached,
-                        (Opened::Launch(_) | Opened::Attach(_), code) => Phase::Exited { code },
+                        (Target::Attach(_), None) => Phase::Detached,
+                        (Target::Launch(_) | Target::Attach(_), code) => Phase::Exited { code },
                     },
                 Events::Output(output) if output.category != Some(OutputEventCategory::Telemetry) => {
                     let category = output.category.unwrap_or(OutputEventCategory::Console);
                     let quiet = category == OutputEventCategory::Console && own.stage < Stage::Configured;
-                    let label = (category != OutputEventCategory::Stdout).then(|| spelled(&category));
+                    let label = (category != OutputEventCategory::Stdout).then(|| wire_name(&category));
                     let location = output.source.and_then(|source| source.path).zip(output.line).map(|(path, line)| format!("{path}:{line}"));
                     held.output.record(&Origin { program: Some(index), label, location, quiet }, &output.output);
                 }
@@ -410,7 +386,7 @@ impl Core {
         }
     }
 
-    fn asked(self: &Arc<Self>, connection: &Connection, asked: &Asked) {
+    fn handle_request(self: &Arc<Self>, connection: &Connection, asked: &Asked) {
         let started = asked.arguments.clone().filter(|_| asked.command == requests::StartDebugging::COMMAND).map(serde_path_to_error::deserialize::<_, StartDebuggingRequestArguments>);
         let refusal = match &started {
             Some(Ok(_)) => None,
@@ -424,7 +400,7 @@ impl Core {
         let owner = Arc::clone(self);
         self.tracker.spawn(async move {
             let opened = async {
-                let Configured { name, connect } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
+                let ChildConfiguration { name, connect } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
                 let address = match connect {
                     Some(Connect { host, port }) => lookup_host((host.unwrap_or_else(|| Ipv4Addr::LOCALHOST.to_string()), port)).await?.next(),
                     None => owner.read(|held| held.announced),
@@ -451,8 +427,8 @@ impl Core {
         self.tracker.spawn(async move {
             let received = FramedRead::new(reader, Framing).try_for_each(|frame| {
                 match frame {
-                    Ok(Message::Event(event)) => owner.noticed(index, *event),
-                    Ok(Message::Request(asked)) => owner.asked(&connection, &asked),
+                    Ok(Message::Event(event)) => owner.handle_event(index, *event),
+                    Ok(Message::Request(asked)) => owner.handle_request(&connection, &asked),
                     Ok(Message::Response(response)) => connection.answer(response),
                     Err(undecoded) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(undecoded), "adapter message undecodable"),
                 }
@@ -460,8 +436,8 @@ impl Core {
             });
             let source = received.await.err().map(Arc::new);
             let died = |held: &State| {
-                let stranded = matches!(owner.start.target, Opened::Attach(_)).then(|| held.phase.stop().map_or(Stranded::Unsure, |_| Stranded::Held));
-                (!held.phase.ended()).then(|| Phase::Failed(Arc::new(DerangError::Died { stranded, source: source.clone() })))
+                let suspension = matches!(owner.start.target, Target::Attach(_)).then(|| held.phase.stops().map_or(Suspension::Possible, |_| Suspension::AtStop));
+                (!held.phase.ended()).then(|| Phase::Failed(Arc::new(DerangError::Died { suspension, source: source.clone() })))
             };
             if index == 0 {
                 owner.shift(died);
@@ -474,60 +450,64 @@ impl Core {
 
     // --- [LIFECYCLE]
 
-    pub(crate) async fn release(&self, terminate: bool) -> Left { self.left.get_or_init(|| self.released(terminate)).await.clone() }
+    pub(crate) async fn release(&self, terminate: bool) -> DetachOutcome { self.outcome.get_or_init(|| self.end(terminate)).await.clone() }
 
-    async fn released(&self, terminate: bool) -> Left {
-        async fn bounded<T, E>(step: &'static str, work: Option<impl Future<Output = Result<T, E>>>) -> Option<T>
+    async fn end(&self, terminate: bool) -> DetachOutcome {
+        async fn attempt<T, E>(step: &'static str, work: Option<impl Future<Output = Result<T, E>>>) -> Option<T>
         where E: Error {
             let ended = time::timeout(GRACE, work?).await.inspect_err(|_elapsed| tracing::debug!(step, "teardown step timed out")).ok()?;
             ended.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), step, "teardown step failed")).ok()
         }
-        let ends = terminate || matches!(self.start.target, Opened::Launch(_));
+        let ends = terminate || matches!(self.start.target, Target::Launch(_));
         let (phase, debuggees) = self.read(|held| (held.phase.clone(), held.debuggees.clone()));
         let live = self.shift(|held| (!held.phase.ended()).then_some(Phase::Detached));
         let pid = match &self.start.target {
-            Opened::Attach(Attached::Pid(pid)) => Some(*pid),
-            Opened::Launch(_) | Opened::Attach(Attached::Address(_) | Attached::Websocket(_) | Attached::Uxp(_) | Attached::Specifier(_) | Attached::Wait(_) | Attached::Core { .. }) =>
-                debuggees.get(self.carrier()).and_then(|debuggee| debuggee.pid),
+            Target::Attach(AttachTarget::Pid(pid)) => Some(*pid),
+            Target::Launch(_)
+            | Target::Attach(AttachTarget::Address(_) | AttachTarget::Websocket(_) | AttachTarget::Uxp(_) | AttachTarget::Specifier(_) | AttachTarget::Wait(_) | AttachTarget::Core { .. }) =>
+                debuggees.get(self.first_program()).and_then(|debuggee| debuggee.pid),
         };
-        let cleared = Registry::cleared();
+        let cleared = Registry::empty();
         for (index, Debuggee { connection, capabilities, .. }) in debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.connection.is_closed()) {
-            let stopped = phase.focus(Some(index)).and_then(|halt| halt.event.thread_id).filter(|_| live && !ends);
+            let stopped = phase.focus(Some(index)).and_then(|stop| stop.event.thread_id).filter(|_| live && !ends);
             let closed = self.adapter.release.filter(|_| live && !ends && index == 0);
             let disconnect = DisconnectArguments { restart: Some(false), terminate_debuggee: Some(ends), suspend_debuggee: Some(false) };
-            bounded("clear breakpoints", live.then(|| breakpoints::apply(self, index, None, Some(&cleared)))).await;
-            bounded("continue", stopped.map(|thread_id| connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }))).await;
+            attempt("clear breakpoints", live.then(|| breakpoints::apply(self, index, None, Some(&cleared)))).await;
+            attempt("continue", stopped.map(|thread_id| connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }))).await;
             let context = Some(EvaluateArgumentsContext::Repl);
             let evaluate = closed.map(|expression| EvaluateArguments { expression: expression.to_owned(), frame_id: None, line: None, column: None, source: None, context, format: None });
-            bounded("release", evaluate.map(|arguments| connection.request::<requests::Evaluate>(arguments))).await;
+            attempt("release", evaluate.map(|arguments| connection.request::<requests::Evaluate>(arguments))).await;
             let terminates = live && ends && capabilities.supports_terminate_request == Some(true);
-            bounded("terminate", terminates.then(|| connection.request::<requests::Terminate>(TerminateArguments { restart: None }))).await;
-            bounded("disconnect", Some(connection.request::<requests::Disconnect>(disconnect))).await;
+            attempt("terminate", terminates.then(|| connection.request::<requests::Terminate>(TerminateArguments { restart: None }))).await;
+            attempt("disconnect", Some(connection.request::<requests::Disconnect>(disconnect))).await;
             connection.close(None);
         }
         self.quit.cancel();
         self.spawned.close();
         self.spawned.wait().await;
         let ended = ends || matches!(phase, Phase::Exited { .. });
-        let Some(pid) = pid else { return if ended { Left::Ended } else { Left::Unwatched } };
-        if bounded("program exit", NonZero::new(pid).filter(|_| ends).map(rasm_process::exited)).await.is_some() {
-            return Left::Ended;
+        let Some(pid) = pid else { return if ended { DetachOutcome::Ended } else { DetachOutcome::Unwatched } };
+        if attempt("program exit", NonZero::new(pid).filter(|_| ends).map(rasm_process::exited)).await.is_some() {
+            return DetachOutcome::Ended;
         }
         let read = async {
-            let found = Target::liveness(pid).await?;
+            let found = TargetProcess::liveness(pid).await?;
             #[cfg(unix)]
             if !ends && found == Liveness::Stopped {
                 kill(Pid::from_raw(pid.cast_signed()), Signal::SIGCONT).map_err(|source| Fault::Signal { signal: Signal::SIGCONT, pid, source })?;
-                return Target::liveness(pid).await;
+                return TargetProcess::liveness(pid).await;
             }
             Ok(found)
         };
         match read.await {
-            Err(error) => Left::Unread(Arc::new(error)),
-            Ok(Liveness::Gone) => Left::Ended,
+            Err(error) => DetachOutcome::Unread(Arc::new(error)),
+            Ok(Liveness::Gone) => DetachOutcome::Ended,
             Ok(liveness @ (Liveness::Running | Liveness::Stopped)) => {
-                let Phase::Failed(DerangError::Died { stranded: Some(stranded), .. }) = &phase else { return Left::Live(liveness) };
-                Left::Stranded(*stranded)
+                let Phase::Failed(failed) = &phase else { return DetachOutcome::Live(liveness) };
+                let DerangError::Died { suspension: Some(suspension), .. } = failed else {
+                    return self.adapter.language.profile().refused.map_or(DetachOutcome::Live(liveness), DetachOutcome::Suspension);
+                };
+                DetachOutcome::Suspension(*suspension)
             }
         }
     }
@@ -538,15 +518,15 @@ impl Core {
     }
 
     async fn connect(self: &Arc<Self>) -> Result<usize, DerangError> {
-        let name = self.adapter.reach.to_string();
-        match &self.adapter.reach {
-            Reach::Address(address) => self.dial(*address, name).await,
-            Reach::Pipes(invocation) => {
-                let (stdin, stdout) = self.spawn(invocation)?;
+        let name = self.adapter.transport.to_string();
+        match &self.adapter.transport {
+            Transport::Tcp(address) => self.dial(*address, name).await,
+            Transport::Stdio(invocation) => {
+                let (stdin, stdout) = self.spawn(invocation, GRACE)?;
                 Ok(self.listen(stdout, stdin, name))
             }
-            Reach::Announced { invocation, announcement, .. } => {
-                let (_, stdout) = self.spawn(invocation)?;
+            Transport::Server { invocation, announcement, .. } => {
+                let (_, stdout) = self.spawn(invocation, Duration::ZERO)?;
                 let mut printed = LinesStream::new(BufReader::new(stdout).lines());
                 let parsed = |line: String| future::ready(line.strip_prefix(announcement).map(str::parse::<SocketAddr>).transpose().map_err(io::Error::other));
                 let found = time::timeout(HANDSHAKE, printed.by_ref().try_filter_map(parsed).try_next()).await.map_err(io::Error::from).flatten();
@@ -559,17 +539,17 @@ impl Core {
         }
     }
 
-    fn spawn(self: &Arc<Self>, invocation: &Invocation) -> Result<(ChildStdin, ChildStdout), DerangError> {
-        let mut command = Command::new(&invocation.program);
+    fn spawn(self: &Arc<Self>, invocation: &Invocation, limit: Duration) -> Result<(ChildStdin, ChildStdout), DerangError> {
         let environment = &self.adapter.environment;
-        command.args(&invocation.arguments).current_dir(&environment.folder).env_clear().envs(&environment.variables).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut command = invocation.command(environment);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let refused = |source: io::Error| DerangError::from(Fault::Tool { invocation: Box::new(invocation.clone()), folder: environment.folder.clone(), source });
         let mut child = rasm_process::grouped(command, GRACE).map_err(refused)?;
         let (stdin, stdout, stderr) = (child.stdin().take(), child.stdout().take(), child.stderr().take());
         let (owner, adapter) = (Arc::clone(self), Origin { label: Some("adapter".to_owned()), quiet: true, .. });
         let printed = move |line: &str| owner.state.send_modify(|held| held.output.record(&adapter, &format!("{line}\n")));
         let printing = OptionFuture::from(stderr.map(|stderr| rasm_process::lines(stderr, 65_536, printed)));
-        let reaped = rasm_process::reap(child, GRACE, self.quit.clone().cancelled_owned(), printing).map_ok(drop);
+        let reaped = rasm_process::reap(child, GRACE, self.quit.clone().cancelled_owned().map(move |()| limit), printing).map_ok(drop);
         self.tracker.spawn(self.spawned.track_future(reaped.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter unreaped"))));
         stdin.zip(stdout).ok_or_else(|| refused(io::ErrorKind::BrokenPipe.into()))
     }
@@ -614,11 +594,11 @@ impl Core {
         if self.read(|held| held.phase.ended()) {
             return Ok(());
         }
-        let (ready, delegated) = (self.debuggee(index)?, index < self.carrier());
+        let (ready, delegated) = (self.debuggee(index)?, index < self.first_program());
         if !delegated {
             let registry = self.read(|held| held.registry.clone());
-            registry.capabilities().try_for_each(|wanted| ready.needs(&wanted))?;
-            ready.known(registry.exceptions.as_deref().unwrap_or_default())?;
+            registry.capabilities().try_for_each(|wanted| ready.require(&wanted))?;
+            ready.check_filters(registry.exceptions.as_deref().unwrap_or_default())?;
             breakpoints::apply(self, index, None, None).await?;
         }
         if ready.capabilities.supports_configuration_done_request == Some(true) {
@@ -635,30 +615,26 @@ impl Core {
             answered => answered?,
         };
         self.update(index, |own| own.threads.extend(threads.iter().map(|thread| thread.id)));
-        if index == 0 && self.adapter.language.profile().has(Feature::Tracer) {
-            let system = connection.request::<SystemInfo>(()).await?;
-            self.state.send_modify(|held| held.system = Some(system));
-            if self.start.stop_on_entry && matches!(self.start.target, Opened::Attach(_)) {
-                connection.request::<requests::Pause>(PauseArguments { thread_id: 0 }).await?;
-            }
+        if index == 0 && self.adapter.language == Language::Python && self.start.stop_on_entry && matches!(self.start.target, Target::Attach(_)) {
+            connection.request::<requests::Pause>(PauseArguments { thread_id: 0 }).await?;
         }
         Ok(())
     }
 }
 
 impl Session {
-    pub(crate) async fn open(id: SessionId, start: Start<Opened>, caller: &Utf8Path, registry: Registry, tracker: &TaskTracker) -> Result<(Self, Vec<Row>), DerangError> {
+    pub(crate) async fn open(id: SessionId, start: Start<Target>, caller: &Utf8Path, registry: Registry, tracker: &TaskTracker) -> Result<(Self, Vec<Row>), DerangError> {
         let ((mut adapter, configuration), request) = match &start.target {
-            Opened::Launch(launch) => (Adapter::launched(&start, launch, caller, &registry.places()).await?, StartDebuggingRequestArgumentsRequest::Launch),
-            Opened::Attach(attached) => (Adapter::attached(&start, attached, caller, tracker).await?, StartDebuggingRequestArgumentsRequest::Attach),
+            Target::Launch(launch) => (Adapter::for_launch(&start, launch, caller, &registry.places()).await?, StartDebuggingRequestArgumentsRequest::Launch),
+            Target::Attach(attached) => (Adapter::for_attach(&start, attached, caller, tracker).await?, StartDebuggingRequestArgumentsRequest::Attach),
         };
-        let (rows, asked) = (mem::take(&mut adapter.rows), start.stop_on_entry.then_some(Cause::Entry));
+        let (rows, expected) = (mem::take(&mut adapter.rows), start.stop_on_entry.then_some(Cause::Entry));
         let core = Arc::new(Core {
             id,
             start,
             adapter,
-            state: watch::Sender::new(State { registry, asked, .. }),
-            left: OnceCell::new(),
+            state: watch::Sender::new(State { registry, expected, .. }),
+            outcome: OnceCell::new(),
             closing: CancellationToken::new(),
             quit: CancellationToken::new(),
             spawned: TaskTracker::new(),
@@ -677,16 +653,16 @@ impl Session {
         };
         let Err(cause) = connected.await else { return Ok((session, rows)) };
         core.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(Arc::clone(&cause))));
-        let left = core.release(false).await;
+        let outcome = core.release(false).await;
         core.state.send_modify(|held| held.output.flush());
         let output = core.read(|held| held.output.lines.iter().map(ToString::to_string).collect());
-        Err(Fault::Unstarted { cause, output, left }.into())
+        Err(Fault::Unstarted { cause, output, outcome }.into())
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn spelled(value: &impl Serialize) -> String { fmt::from_fn(|formatter| value.serialize(formatter)).to_string() }
+fn wire_name(value: &impl Serialize) -> String { fmt::from_fn(|formatter| value.serialize(formatter)).to_string() }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

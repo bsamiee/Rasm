@@ -13,7 +13,7 @@ use nonempty_collections::NEVec;
 use rasm_mcp::{Call, Row};
 use serde::{Deserialize, Serialize};
 
-use super::{Core, Debuggee, Phase, spelled, stops};
+use super::{Core, Debuggee, Phase, stops, wire_name};
 use crate::adapter::Liveness;
 use crate::tools::{Context, Derang, Evaluate, Form, Read, Subject, Thread};
 use crate::{DerangError, Fault};
@@ -21,14 +21,14 @@ use crate::{DerangError, Fault};
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(super) struct Selected {
+pub(super) struct Selection {
     pub(super) debuggee: Debuggee,
     pub(super) index: usize,
     pub(super) thread: Option<i64>,
     pub(super) frames: Vec<StackFrame>,
 }
 
-impl Selected {
+impl Selection {
     async fn frame(&self, thread: Option<i64>, frame: usize) -> Result<StackFrame, DerangError> {
         match self.frames.get(frame).filter(|_| thread == self.thread) {
             Some(held) => Ok(held.clone()),
@@ -39,13 +39,13 @@ impl Selected {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Thrown {
+pub(super) struct ExceptionInfo {
     exception_id: String,
     description: Option<String>,
     details: Option<ExceptionDetails>,
 }
 
-impl requests::Request for Thrown {
+impl requests::Request for ExceptionInfo {
     type Arguments = ExceptionInfoArguments;
     type Response = Self;
 
@@ -75,11 +75,11 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
     let next = |subject: Subject| Call::new(Derang::read_tool_attr, &Read { session: session.id, of: subject, program: Some(selection.index) });
     let (rows, tail): (Vec<Row>, Row) = match of {
         Subject::Output { since } => {
-            let (carrier, mut page) = (session.carrier(), (Vec::new(), Row::default()));
+            let (first_program, mut page) = (session.first_program(), (Vec::new(), Row::default()));
             session.state.send_modify(|held| {
                 held.output.flush();
                 held.seen.output = held.seen.output.max(held.output.next);
-                let lines = held.output.lines.iter().filter(|line| line.index >= since).map(|line| line.row(carrier));
+                let lines = held.output.lines.iter().filter(|line| line.index >= since).map(|line| line.row(first_program));
                 let dropped = held.output.lines.front().map(|first| first.index.saturating_sub(since)).filter(|dropped| *dropped > 0);
                 let tail = Row::new(["output"]).facts(dropped.map(|dropped| format!("{dropped} older lines dropped")));
                 page = (lines.collect(), tail.call(next(Subject::Output { since: held.output.next })));
@@ -96,9 +96,9 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             let read = stream::iter(threads).then(async |id| {
                 let (frames, total) = debuggee.frames(Some(id), start, count).await?;
                 let end = start.saturating_add(frames.len().saturating_cast());
-                let located = stops::located(session, frames).await?;
-                let rows = iter::zip(start.., &located).map(|(position, held)| stops::frame_row(position, held, &debuggee.modules));
-                let rows = rows.chain(stops::later(session, end, total.unwrap_or(end), Some(id), Some(selection.index)));
+                let resolve_frames = stops::resolve_frames(session, frames).await?;
+                let rows = iter::zip(start.., &resolve_frames).map(|(position, held)| stops::frame_row(position, held, &debuggee.modules));
+                let rows = rows.chain(stops::more_frames(session, end, total.unwrap_or(end), Some(id), Some(selection.index)));
                 Ok::<_, DerangError>(match thread {
                     Some(Thread::All) => vec![Row::new([format!("thread {id}")]).rows(rows)],
                     Some(Thread::Id(_)) | None => rows.collect(),
@@ -133,9 +133,9 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             (nested(debuggee, listed, depth.map_or(0, |depth| depth.get().saturating_sub(1)), None).await?, tail)
         }
         Subject::Threads => {
-            let debuggees = session.read(|state| state.debuggees.clone()).into_iter().enumerate().skip(session.carrier());
+            let debuggees = session.read(|state| state.debuggees.clone()).into_iter().enumerate().skip(session.first_program());
             let read = stream::iter(debuggees.filter(|(program, _)| target.is_none_or(|asked| *program == asked))).then(async |(program, held)| {
-                let stopped = session.read(|state| state.phase.stop().into_iter().flat_map(NEVec::iter).filter(|halt| halt.program == program).cloned().collect_vec());
+                let stopped = session.read(|state| state.phase.stops().into_iter().flat_map(NEVec::iter).filter(|stop| stop.program == program).cloned().collect_vec());
                 let answered = held.connection.request::<requests::Threads>(ThreadsArgument {}).await;
                 let threads = match answered.map(|answer| Some(answer.threads.into_iter().map(|listed| (listed.id, Some(listed.name))).collect_vec())) {
                     Err(DerangError::Fault(Fault::Refused { .. })) => Some(held.threads.iter().map(|id| (*id, None)).collect()),
@@ -144,7 +144,7 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
                 };
                 let liveness = threads.as_ref().map_or(Liveness::Gone, |_| if stopped.is_empty() { Liveness::Running } else { Liveness::Stopped });
                 let rows = threads.into_iter().flatten().map(|(id, name)| {
-                    let reason = stopped.iter().find(|halt| halt.event.thread_id == Some(id)).map(|halt| format!("stopped, {}", spelled(&halt.event.reason)));
+                    let reason = stopped.iter().find(|stop| stop.event.thread_id == Some(id)).map(|stop| format!("stopped, {}", wire_name(&stop.event.reason)));
                     Row { value: name, ..Row::new([format!("thread {id}")]).facts(reason) }
                 });
                 Ok::<_, DerangError>(Row::new([format!("program {program}")]).value(liveness).rows(rows))
@@ -163,7 +163,7 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             (rows.collect(), Row::new(["modules"]))
         }
         Subject::Sources => {
-            debuggee.needs(&Capabilities { supports_loaded_sources_request: Some(true), ..Capabilities::default() })?;
+            debuggee.require(&Capabilities { supports_loaded_sources_request: Some(true), ..Capabilities::default() })?;
             let sources = debuggee.connection.request::<requests::LoadedSources>(LoadedSourcesArguments {}).await?.sources;
             let rows = sources.into_iter().map(|source| Row { value: source.path.or(source.name), ..Row::new(["source"]).facts(facts(None, source.source_reference.unwrap_or_default())) });
             (rows.collect(), Row::new(["sources"]))
@@ -174,12 +174,12 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
             (rows.collect(), Row::new(["source"]))
         }
         Subject::Exception { thread } => {
-            let thrown = session.read(|held| held.phase.focus(Some(selection.index)).is_some_and(|halt| halt.event.reason == StoppedEventReason::Exception));
+            let thrown = session.read(|held| held.phase.focus(Some(selection.index)).is_some_and(|stop| stop.event.reason == StoppedEventReason::Exception));
             let thread_id = thread.or_else(|| selection.thread.filter(|_| thrown)).ok_or(DerangError::Unthrown)?;
-            let answer = debuggee.connection.request::<Thrown>(ExceptionInfoArguments { thread_id }).await?;
+            let answer = debuggee.connection.request::<ExceptionInfo>(ExceptionInfoArguments { thread_id }).await?;
             let form = Form::Evaluated { context: Context::Watch };
             let watched = Evaluate { session: session.id, expression: String::new(), frame: None, thread: Some(thread_id), program: Some(selection.index), form };
-            (thrown_rows(&answer, &watched), Row::new(["exception"]))
+            (exception_rows(&answer, &watched), Row::new(["exception"]))
         }
     };
     let tail = if rows.is_empty() { tail.value("none") } else { tail };
@@ -198,7 +198,7 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
     let (value, kind, reference) = match form {
         Form::Evaluated { context: Context::Watch } => asked(expression, EvaluateArgumentsContext::Watch).await?,
         Form::Evaluated { context: Context::Clipboard } => {
-            debuggee.needs(&Capabilities { supports_clipboard_context: Some(true), ..Capabilities::default() })?;
+            debuggee.require(&Capabilities { supports_clipboard_context: Some(true), ..Capabilities::default() })?;
             asked(expression, EvaluateArgumentsContext::Clipboard).await?
         }
         Form::Evaluated { context: Context::Repl } => {
@@ -231,12 +231,12 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
         }
     };
     let result = Row::new(["result"]).value(if value.is_empty() { "none" } else { &value }).facts(facts(kind.as_deref(), reference));
-    Ok(iter::once(result).chain(stops::heard(session, vec!["output".to_owned()])).collect())
+    Ok(iter::once(result).chain(stops::take_output(session, vec!["output".to_owned()])).collect())
 }
 
 // --- [PROGRAMS]
 
-pub(super) fn current(session: &Core, target: Option<usize>, live: bool) -> Result<Selected, DerangError> {
+pub(super) fn current(session: &Core, target: Option<usize>, live: bool) -> Result<Selection, DerangError> {
     session.read(|held| {
         match &held.phase {
             Phase::Failed(cause) if live => return Err(DerangError::Failed { source: Arc::clone(cause) }),
@@ -244,12 +244,12 @@ pub(super) fn current(session: &Core, target: Option<usize>, live: bool) -> Resu
             Phase::Detached if live => return Err(DerangError::Detached),
             Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Failed(_) | Phase::Exited { .. } | Phase::Detached => {}
         }
-        let lead = held.phase.focus(None).map(|halt| halt.program);
+        let lead = held.phase.focus(None).map(|stop| stop.program);
         let index = target.or(lead).or_else(|| held.debuggees.iter().rposition(|debuggee| !debuggee.connection.is_closed())).unwrap_or_default();
         let debuggee = held.debuggees.get(index).cloned().ok_or(Fault::Program { index })?;
-        let halt = held.phase.focus(Some(index));
-        let frames = held.seen.previous.as_ref().zip(halt).and_then(|(visited, halt)| visited.held(halt)).unwrap_or_default();
-        Ok(Selected { debuggee, index, thread: halt.and_then(|halt| halt.event.thread_id), frames })
+        let stop = held.phase.focus(Some(index));
+        let frames = held.seen.previous.as_ref().zip(stop).and_then(|(visited, stop)| visited.frames_at(stop)).unwrap_or_default();
+        Ok(Selection { debuggee, index, thread: stop.and_then(|stop| stop.event.thread_id), frames })
     })
 }
 
@@ -279,7 +279,7 @@ pub(super) fn variable(label: &str, position: usize, value: &Variable, whole: Op
     Row { call, ..Row::new([label, name]).value(shown).facts(facts(value.type_.as_deref(), value.variables_reference).chain(cut)) }
 }
 
-pub(super) fn thrown_rows(thrown: &Thrown, watched: &Evaluate) -> Vec<Row> {
+pub(super) fn exception_rows(thrown: &ExceptionInfo, watched: &Evaluate) -> Vec<Row> {
     let trace = |held: &ExceptionDetails| {
         let lines = held.stack_trace.iter().flat_map(|trace| trace.lines()).filter(|line| !line.trim().is_empty());
         lines.map(|line| Row::new(["trace"]).value(line).cut(1)).collect_vec()

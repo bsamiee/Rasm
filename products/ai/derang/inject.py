@@ -9,7 +9,7 @@ import sys
 # --- [OPERATIONS] ----------------------------------------------------------------------
 
 
-def answered(*, site: str, host: str, answer: int, folder: str, children: bool) -> None:
+def inject(*, site: str, host: str, answer: int, folder: str, children: bool) -> None:
     """Answers a new listener's port, listened where the process listens already, or debugpy's refusal, and starts none once derang stopped waiting."""
     shutil.rmtree(folder)
     with contextlib.suppress(OSError), socket.create_connection((host, answer)) as answering:

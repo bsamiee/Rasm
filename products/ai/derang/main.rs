@@ -14,8 +14,7 @@ use dap_types::Capabilities;
 use futures::{FutureExt as _, StreamExt as _};
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
-use rasm_cli::CommandError;
-use rasm_mcp::{Call, HandleError, Hub, Next, Remedy, RouterError, Settings, StdioError};
+use rasm_mcp::{Call, HandleError, Hub, Next, Remedy, Settings, StdioError};
 use rasm_telemetry::process::Program;
 use serde::de::value;
 use serde_json::json;
@@ -23,9 +22,9 @@ use tokio::runtime::Builder;
 use tokio::time::error::Elapsed;
 use tracing_subscriber::layer::Identity;
 
-use crate::adapter::{CODE, Diagnostics, Invocation, Language, NodeActivation, Unreachable};
-use crate::session::{Left, Stranded};
-use crate::tools::{Action, Derang, Lifecycle, Opened, Read, Resume, SessionId, Subject};
+use crate::adapter::{CODE, DebugpyFailure, InspectorFailure, Invocation, Language};
+use crate::session::{DetachOutcome, Suspension};
+use crate::tools::{Action, Derang, Lifecycle, Read, Resume, SessionId, Subject, Target};
 use crate::uxp::UxpError;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -60,8 +59,8 @@ enum DerangError {
     Frame { frame: usize },
     #[error("no exception at this stop")]
     Unthrown,
-    #[error("adapter connection closed{}", fmt::from_fn(|text| stranded.map_or(Ok(()), |stranded| write!(text, ", program {stranded}"))))]
-    Died { stranded: Option<Stranded>, source: Option<Arc<io::Error>> },
+    #[error("adapter connection closed{}", fmt::from_fn(|text| suspension.map_or(Ok(()), |suspension| write!(text, ", program {suspension}"))))]
+    Died { suspension: Option<Suspension>, source: Option<Arc<io::Error>> },
     #[error("pause stopped nothing in {} s", waited.as_secs())]
     Unpaused { waited: Duration },
     #[error(transparent)]
@@ -91,11 +90,9 @@ enum Fault {
     #[error("{language} takes no {target}")]
     Unsupported { language: Language, target: &'static str },
     #[error("{target} implies no language, give language")]
-    Language { target: Box<Opened> },
+    Language { target: Box<Target> },
     #[error("adapter session unconfigured after {} s", limit.as_secs())]
     Handshake { limit: Duration, source: Elapsed },
-    #[error("Node inspector of process {pid} did not answer in {} s", limit.as_secs())]
-    Inspector { pid: u32, limit: Duration, source: Elapsed },
     #[error("call cancelled")]
     Cancelled,
     #[error("program {index} unknown")]
@@ -107,14 +104,14 @@ enum Fault {
     #[error("frame source {path} unparsable")]
     Source { path: String, source: url::ParseError },
     #[error(
-        "session unstarted: {}, program {left}{}",
+        "session unstarted: {}, program {outcome}{}",
         Report::new(cause),
         output.iter().dedup_with_count().format_with("", |(times, line), write| match times {
             1 => write(&format_args!("\n  {line}")),
             counted => write(&format_args!("\n  {line}, {counted} times")),
         })
     )]
-    Unstarted { cause: Arc<DerangError>, output: Vec<String>, left: Left },
+    Unstarted { cause: Arc<DerangError>, output: Vec<String>, outcome: DetachOutcome },
     #[error("{invocation} in {folder} unstarted")]
     Tool { invocation: Box<Invocation>, folder: Utf8PathBuf, source: io::Error },
     #[error("{invocation} in {folder} ended {status}{}", stderr.lines().format_with("", |line, write| write(&format_args!("\n  {line}"))))]
@@ -131,43 +128,31 @@ enum Fault {
         Some(variable) => write!(text, "{variable}=0 disables it; restart the process without {variable}"),
         None => write!(text, "process {pid} runs no CoreCLR runtime"),
     }))]
-    Pipe { pid: u32, folder: Utf8PathBuf, disabled: Option<Diagnostics> },
-    #[error("{program} holds no object file")]
+    Pipe { pid: u32, folder: Utf8PathBuf, disabled: Option<&'static str> },
+    #[error("{program} unreadable as an object file")]
     Object { program: Utf8PathBuf, source: object::Error },
     #[cfg(target_os = "macos")]
     #[error("{program} {signing}; debug an own build, or a copy signed ad hoc with codesign --force --sign - <copy>")]
     Signed { program: Utf8PathBuf, signing: adapter::Signing },
     #[error("process {pid} absent")]
     Gone { pid: u32 },
-    #[error("environment of process {pid} unreadable")]
-    Environ { pid: u32, source: serde_path_to_error::Error<value::Error> },
     #[cfg(unix)]
     #[error("{signal} to process {pid} refused")]
     Signal { signal: nix::sys::signal::Signal, pid: u32, source: nix::Error },
     #[error("python attach by pid {pid}: {cause}")]
-    Debugpy { pid: u32, cause: Unreachable },
+    Debugpy { pid: u32, cause: DebugpyFailure },
     #[error("debugpy in process {pid} refused: {refusal}")]
-    Injected { pid: u32, refusal: String },
+    Injection { pid: u32, refusal: String },
     #[error("{address} unreachable")]
     Connect { address: SocketAddr, source: io::Error },
     #[error("Node inspector of process {pid}: {cause}")]
-    NodeActivation { pid: u32, cause: NodeActivation },
+    Inspector { pid: u32, cause: InspectorFailure },
     #[error("child session names no address")]
     Unaddressed,
     #[error("adapter configuration unreadable")]
     Configuration { source: serde_path_to_error::Error<serde_json::Error> },
     #[error(transparent)]
     Uxp(#[from] UxpError),
-}
-
-#[derive(Debug, thiserror::Error)]
-enum Serving {
-    #[error(transparent)]
-    Signals(#[from] CommandError),
-    #[error("tool router refused")]
-    Router(#[from] RouterError),
-    #[error(transparent)]
-    Stdio(#[from] StdioError),
 }
 
 impl Remedy for DerangError {
@@ -202,16 +187,6 @@ impl Remedy for DerangError {
     }
 }
 
-impl From<Serving> for sysexits::ExitCode {
-    fn from(value: Serving) -> Self {
-        match value {
-            Serving::Signals(source) => source.into(),
-            Serving::Stdio(source) => source.into(),
-            Serving::Router(_) => Self::Software,
-        }
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() -> ExitCode {
@@ -219,12 +194,11 @@ fn main() -> ExitCode {
         Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         io::stderr,
         Identity::new(),
-        |_: &Arguments| Builder::new_multi_thread(),
-        async |rasm_cli::Invocation { args: Arguments { folder }, .. }| {
+        |_: &Arguments| Builder::new_current_thread(),
+        async |rasm_cli::Invocation { args: Arguments { folder }, .. }, mut signals| {
             let instructions = "program indexes a session's programs, 0 the root and higher its children, and defaults to the one that stopped, as thread defaults to its stopped thread";
             let settings = Settings { instructions: Some(instructions.to_owned()), always_load: true, .. };
-            let served = try bikeshed Result<(), Serving> {
-                let mut signals = rasm_cli::signals()?;
+            let served = try bikeshed Result<(), StdioError> {
                 let hub = Hub::routed(rasm_mcp::implementation!(), settings, async |routers| Derang::build(&routers, folder.clone())).await?;
                 hub.stdio(signals.next().map(drop)).await?;
             };

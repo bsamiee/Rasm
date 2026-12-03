@@ -11,7 +11,7 @@ use inquire::InquireError;
 use inquire::error::InquireResult;
 use minus::MinusError;
 use nonempty_collections::NEVec;
-use rasm_cli::{Augmented, CommandError, Failure, Invocation};
+use rasm_cli::{Augmented, Failure, Invocation};
 use rasm_telemetry::process::{Layer, Program};
 use serde::Serialize;
 use sysexits::ExitCode;
@@ -79,7 +79,7 @@ where
     A: CommandFactory + FromArgMatches + Send + 'static,
     L: Layer,
     R: Serialize,
-    E: Failure + From<CommandError> + From<OutputError> + Send + 'static,
+    E: Failure + From<OutputError> + Send + 'static,
     S: Stream<Item = Result<R, E>>,
 {
     let progress = IndicatifLayer::new().with_span_field_formatter(hide_indicatif_span_fields(DefaultFields::new()));
@@ -89,9 +89,9 @@ where
         stderr,
         progress.with_filter(IndicatifFilter::new(false)).and_then(layer),
         |Augmented { args, .. }| runtime(args),
-        async move |Invocation { args: Augmented { options, args }, executable, styles, folders, filter, parent, settings, export }| {
+        async move |Invocation { args: Augmented { options, args }, executable, styles, folders, filter, parent, settings, export }, mut signals| {
             inquire::set_global_render_config(theme::prompts(&styles));
-            let (header, mut signals) = (*styles.get_header(), rasm_cli::signals().map_err(|error| NEVec::new(E::from(error)))?);
+            let header = *styles.get_header();
             task::spawn_blocking(move || {
                 let outcome = match executor::block_on(select(pin!(work(Invocation { args, executable, styles, folders, filter, parent, settings, export })), signals.next())) {
                     Either::Left((started, next)) => started.and_then(|items| formats::written(options, header, stdout, Box::pin(items).take_until(next))),

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use camino::Utf8Path;
 use dap_types::{
-    Breakpoint, BreakpointEvent, BreakpointEventReason, BreakpointReason, Capabilities, DataBreakpoint, DataBreakpointInfoArguments, ExceptionBreakMode, ExceptionFilterOptions, ExceptionOptions,
+    BreakpointEvent, BreakpointEventReason, BreakpointReason, Capabilities, DataBreakpoint, DataBreakpointInfoArguments, ExceptionBreakMode, ExceptionFilterOptions, ExceptionOptions,
     ExceptionPathSegment, FunctionBreakpoint, SetBreakpointsArguments, SetDataBreakpointsArguments, SetExceptionBreakpointsArguments, SetFunctionBreakpointsArguments, SourceBreakpoint, requests,
 };
 use futures::{StreamExt as _, TryStreamExt as _, stream};
@@ -15,17 +15,17 @@ use rasm_mcp::Row;
 use serde::Deserialize;
 use serde::de::IntoDeserializer as _;
 
-use super::inspection::{self, Selected};
-use super::{Cause, Core, Debuggee, Place, Stage, spelled};
+use super::inspection::{self, Selection};
+use super::{Cause, Core, Debuggee, SourcePath, Stage, wire_name};
 use crate::adapter::Language;
-use crate::tools::{Catch, Edit, Line, Location, Point, Spec};
+use crate::tools::{BreakpointKind, BreakpointSpec, Edit, ExceptionFilter, Line, Location};
 use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
 #[display(rename_all = "lowercase")]
-pub(super) enum Binding {
+pub(super) enum BindingState {
     Failed,
     Pending,
     Bound,
@@ -33,7 +33,7 @@ pub(super) enum Binding {
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Raise {
+enum DebugpyFilter {
     Raised,
     Uncaught,
     UserUnhandled,
@@ -42,8 +42,8 @@ enum Raise {
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-struct Placement {
-    binding: Binding,
+struct Binding {
+    state: BindingState,
     id: Option<u64> = None,
     line: Option<u64> = None,
     message: Option<String>,
@@ -51,62 +51,62 @@ struct Placement {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Position {
-    place: Place,
+    place: SourcePath,
     line: u64,
     column: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct Requested {
-    spec: Spec,
+pub(super) struct Breakpoint {
+    spec: BreakpointSpec,
     at: Option<Position>,
     data: Option<String> = None,
     pub(super) stops: u64 = 0,
-    placements: BTreeMap<usize, Placement> = BTreeMap::new(),
+    bindings: BTreeMap<usize, Binding> = BTreeMap::new(),
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Registry {
-    pub(super) requested: Vec<Requested>,
-    pub(super) exceptions: Option<Vec<Catch>> = None,
-    until: BTreeMap<usize, Vec<Requested>> = BTreeMap::new(),
-    caught: BTreeMap<usize, BTreeMap<String, Placement>> = BTreeMap::new(),
+    pub(super) requested: Vec<Breakpoint>,
+    pub(super) exceptions: Option<Vec<ExceptionFilter>> = None,
+    until: BTreeMap<usize, Vec<Breakpoint>> = BTreeMap::new(),
+    caught: BTreeMap<usize, BTreeMap<String, Binding>> = BTreeMap::new(),
 }
 
-impl From<Breakpoint> for Placement {
-    fn from(Breakpoint { id, verified, message, line, reason, .. }: Breakpoint) -> Self {
-        let binding = match (verified, reason) {
-            (true, _) => Binding::Bound,
-            (false, Some(BreakpointReason::Failed)) => Binding::Failed,
-            (false, Some(BreakpointReason::Pending) | None) => Binding::Pending,
+impl From<dap_types::Breakpoint> for Binding {
+    fn from(dap_types::Breakpoint { id, verified, message, line, reason, .. }: dap_types::Breakpoint) -> Self {
+        let state = match (verified, reason) {
+            (true, _) => BindingState::Bound,
+            (false, Some(BreakpointReason::Failed)) => BindingState::Failed,
+            (false, Some(BreakpointReason::Pending) | None) => BindingState::Pending,
         };
-        Self { binding, id, line, message }
+        Self { state, id, line, message }
     }
 }
 
-impl TryFrom<&Catch> for ExceptionOptions {
+impl TryFrom<&ExceptionFilter> for ExceptionOptions {
     type Error = Fault;
 
-    fn try_from(Catch { filter, condition }: &Catch) -> Result<Self, Fault> {
-        let raise = Raise::deserialize(filter.as_str().into_deserializer()).map_err(|source| Fault::Unconditioned { filter: filter.clone(), source })?;
+    fn try_from(ExceptionFilter { filter, condition }: &ExceptionFilter) -> Result<Self, Fault> {
+        let raise = DebugpyFilter::deserialize(filter.as_str().into_deserializer()).map_err(|source| Fault::Unconditioned { filter: filter.clone(), source })?;
         let break_mode = match raise {
-            Raise::Raised => ExceptionBreakMode::Always,
-            Raise::Uncaught => ExceptionBreakMode::Unhandled,
-            Raise::UserUnhandled => ExceptionBreakMode::UserUnhandled,
+            DebugpyFilter::Raised => ExceptionBreakMode::Always,
+            DebugpyFilter::Uncaught => ExceptionBreakMode::Unhandled,
+            DebugpyFilter::UserUnhandled => ExceptionBreakMode::UserUnhandled,
         };
         let path = iter::chain(["Python Exceptions"], condition.as_deref()).map(|name| ExceptionPathSegment { negate: None, names: vec![name.to_owned()] });
         Ok(Self { path: Some(path.collect()), break_mode })
     }
 }
 
-impl Requested {
-    async fn of(language: Language, spec: Spec) -> Result<Self, DerangError> {
-        let Point::Source { file, line: given, .. } = &spec.point else { return Ok(Self { spec, at: None, .. }) };
-        let place = Place::of(language, file)?;
+impl Breakpoint {
+    async fn of(language: Language, spec: BreakpointSpec) -> Result<Self, DerangError> {
+        let BreakpointKind::Source { file, line: given, .. } = &spec.point else { return Ok(Self { spec, at: None, .. }) };
+        let place = SourcePath::of(language, file)?;
         let (number, column) = match (&place, given) {
-            (Place::File(_) | Place::Named(_), Line::Number { line, column }) => (*line, *column),
-            (Place::Named(name), Line::Statement { .. }) => return Err(Fault::Named { name: name.clone() }.into()),
-            (Place::File(path), Line::Statement { statement, near }) => {
+            (SourcePath::File(_) | SourcePath::Virtual(_), Line::Number { line, column }) => (*line, *column),
+            (SourcePath::Virtual(name), Line::Statement { .. }) => return Err(Fault::Named { name: name.clone() }.into()),
+            (SourcePath::File(path), Line::Statement { statement, near }) => {
                 let (text, wanted) = (fs_err::tokio::read_to_string(path).await?, statement.trim());
                 let holding = iter::zip(1_u32.., text.lines().map(str::trim)).filter(|(_, line)| line.contains(wanted));
                 let lines = holding.max_set_by_key(|(_, line)| *line == wanted).into_iter().map(|(number, _)| number).collect_vec();
@@ -119,33 +119,25 @@ impl Requested {
     }
 
     fn name(&self) -> String {
-        let (Point::Source { file: name, .. } | Point::Function { function: name } | Point::Data { watch: name, .. }) = &self.spec.point;
+        let (BreakpointKind::Source { file: name, .. } | BreakpointKind::Function { function: name } | BreakpointKind::Data { watch: name, .. }) = &self.spec.point;
         self.at.as_ref().map_or_else(|| name.clone(), |Position { place, line, column }| iter::chain([place.to_string(), line.to_string()], column.map(|column| column.to_string())).join(":"))
     }
 
-    fn group(&self) -> (Discriminant<Point>, Option<&Place>) { (mem::discriminant(&self.spec.point), self.at.as_ref().map(|at| &at.place)) }
+    fn group(&self) -> (Discriminant<BreakpointKind>, Option<&SourcePath>) { (mem::discriminant(&self.spec.point), self.at.as_ref().map(|at| &at.place)) }
 
     fn same(&self, other: &Self) -> bool { self.at == other.at && (self.at.is_some() || self.spec.point == other.spec.point) }
 
-    fn matches(&self, asked: &Self) -> bool {
-        let covered = iter::zip(&self.at, &asked.at).any(|(held, at)| {
-            let placed = held.line == at.line || self.placements.values().any(|placed| placed.line == Some(at.line));
-            placed && held.place == at.place && (at.column.is_none() || held.column == at.column)
-        });
-        covered || self.same(asked)
-    }
-
     pub(super) const fn log(&self) -> Option<&String> {
-        let Point::Source { log, .. } = &self.spec.point else { return None };
+        let BreakpointKind::Source { log, .. } = &self.spec.point else { return None };
         log.as_ref()
     }
 
     fn capabilities(&self) -> impl Iterator<Item = Capabilities> {
-        let Spec { point, condition, hit } = &self.spec;
+        let BreakpointSpec { point, condition, hit } = &self.spec;
         let kind = match point {
-            Point::Source { log, .. } => log.as_ref().map(|_| Capabilities { supports_log_points: Some(true), ..Capabilities::default() }),
-            Point::Function { .. } => Some(Capabilities { supports_function_breakpoints: Some(true), ..Capabilities::default() }),
-            Point::Data { .. } => Some(Capabilities { supports_data_breakpoints: Some(true), ..Capabilities::default() }),
+            BreakpointKind::Source { log, .. } => log.as_ref().map(|_| Capabilities { supports_log_points: Some(true), ..Capabilities::default() }),
+            BreakpointKind::Function { .. } => Some(Capabilities { supports_function_breakpoints: Some(true), ..Capabilities::default() }),
+            BreakpointKind::Data { .. } => Some(Capabilities { supports_data_breakpoints: Some(true), ..Capabilities::default() }),
         };
         let conditional = condition.as_ref().map(|_| Capabilities { supports_conditional_breakpoints: Some(true), ..Capabilities::default() });
         let counted = hit.as_ref().map(|_| Capabilities { supports_hit_conditional_breakpoints: Some(true), ..Capabilities::default() });
@@ -153,68 +145,68 @@ impl Requested {
     }
 
     fn watchpoint(&self) -> Option<Result<DataBreakpoint, Fault>> {
-        let Spec { point: Point::Data { watch, access, .. }, condition, hit } = &self.spec else { return None };
+        let BreakpointSpec { point: BreakpointKind::Data { watch, access, .. }, condition, hit } = &self.spec else { return None };
         let resolved = self.data.clone().ok_or_else(|| Fault::Unwatched { watch: watch.clone() });
         Some(resolved.map(|data_id| DataBreakpoint { data_id, access_type: *access, condition: condition.clone(), hit_condition: hit.clone() }))
     }
 
-    pub(super) fn hit_by(&self, index: usize, ids: &[i64]) -> bool { self.placements.get(&index).and_then(|placed| placed.id).is_some_and(|id| ids.contains(&id.cast_signed())) }
+    pub(super) fn hit_by(&self, index: usize, ids: &[i64]) -> bool { self.bindings.get(&index).and_then(|placed| placed.id).is_some_and(|id| ids.contains(&id.cast_signed())) }
 
-    fn placed(&self) -> Option<&Placement> { self.placements.values().max_by_key(|placed| placed.binding) }
+    fn best_binding(&self) -> Option<&Binding> { self.bindings.values().max_by_key(|binding| binding.state) }
 
-    pub(super) fn binding(&self) -> (Binding, Option<u64>) {
-        let placed = self.placed();
-        let binding = if self.stops > 0 { Binding::Bound } else { placed.map_or(Binding::Pending, |held| held.binding) };
-        let moved = placed.and_then(|held| held.line).filter(|bound| binding == Binding::Bound && self.at.as_ref().is_some_and(|at| at.line != *bound));
-        (binding, moved)
+    pub(super) fn state(&self) -> (BindingState, Option<u64>) {
+        let best = self.best_binding();
+        let state = if self.stops > 0 { BindingState::Bound } else { best.map_or(BindingState::Pending, |held| held.state) };
+        let moved = best.and_then(|held| held.line).filter(|bound| state == BindingState::Bound && self.at.as_ref().is_some_and(|at| at.line != *bound));
+        (state, moved)
     }
 
     pub(super) fn row(&self, outcome: Option<&str>) -> Row {
         let (kind, watched) = match &self.spec.point {
-            Point::Source { .. } => (outcome.is_none().then_some("breakpoint"), [None, None]),
-            Point::Function { .. } => (Some("function"), [None, None]),
-            Point::Data { reference, access, .. } => (Some("data"), [Some(format!("ref {reference}")), access.as_ref().map(spelled)]),
+            BreakpointKind::Source { .. } => (outcome.is_none().then_some("breakpoint"), [None, None]),
+            BreakpointKind::Function { .. } => (Some("function"), [None, None]),
+            BreakpointKind::Data { reference, access, .. } => (Some("data"), [Some(format!("ref {reference}")), access.as_ref().map(wire_name)]),
         };
         let stopped = match self.stops {
             0 => None,
             1 => Some("stopped 1 time".to_owned()),
             stops => Some(format!("stopped {stops} times")),
         };
-        let (binding, moved) = self.binding();
-        let message = self.placed().filter(|placed| placed.binding == binding).and_then(|placed| placed.message.clone());
+        let (state, moved) = self.state();
+        let message = self.best_binding().filter(|held| held.state == state).and_then(|held| held.message.clone());
         let [condition, hit, log] = [("if", self.spec.condition.as_ref()), ("hit", self.spec.hit.as_ref()), ("log", self.log())].map(|(term, held)| held.map(|held| format!("{term} {held}")));
         let facts = iter::chain([moved.map(|line| format!("moved to line {line}")), stopped, message], watched).chain([condition, hit, log]);
-        Row::new(iter::chain(outcome, kind).map(str::to_owned).chain([self.name()])).value(binding).facts(facts.flatten())
+        Row::new(iter::chain(outcome, kind).map(str::to_owned).chain([self.name()])).value(state).facts(facts.flatten())
     }
 }
 
 impl Registry {
-    pub(crate) async fn of(language: Language, specs: &[Spec], exceptions: Option<Vec<Catch>>) -> Result<Self, DerangError> {
+    pub(crate) async fn of(language: Language, specs: &[BreakpointSpec], exceptions: Option<Vec<ExceptionFilter>>) -> Result<Self, DerangError> {
         let read = stream::iter(specs).then(async |spec| {
-            if let Point::Source { file, line: Line::Number { .. }, .. } = &spec.point
+            if let BreakpointKind::Source { file, line: Line::Number { .. }, .. } = &spec.point
                 && Utf8Path::new(file).is_absolute()
             {
                 fs_err::tokio::metadata(file).await?;
             }
-            Requested::of(language, spec.clone()).await
+            Breakpoint::of(language, spec.clone()).await
         });
         Ok(Self { requested: read.try_collect().await?, exceptions, .. })
     }
 
-    pub(crate) async fn renewed(&self, language: Language) -> Result<Self, DerangError> {
+    pub(crate) async fn renew(&self, language: Language) -> Result<Self, DerangError> {
         let specs = self.requested.iter().filter(|held| held.data.is_none()).map(|held| held.spec.clone()).collect_vec();
         Self::of(language, &specs, self.exceptions.clone()).await
     }
 
-    pub(super) const fn cleared() -> Self { Self { requested: Vec::new(), exceptions: Some(Vec::new()), .. } }
+    pub(super) const fn empty() -> Self { Self { requested: Vec::new(), exceptions: Some(Vec::new()), .. } }
 
-    pub(crate) fn places(&self) -> Vec<Place> { self.requested.iter().filter_map(|held| held.at.as_ref()).map(|at| at.place.clone()).unique().collect() }
+    pub(crate) fn places(&self) -> Vec<SourcePath> { self.requested.iter().filter_map(|held| held.at.as_ref()).map(|at| at.place.clone()).unique().collect() }
 
-    pub(super) fn capabilities(&self) -> impl Iterator<Item = Capabilities> { self.requested.iter().flat_map(Requested::capabilities) }
+    pub(super) fn capabilities(&self) -> impl Iterator<Item = Capabilities> { self.requested.iter().flat_map(Breakpoint::capabilities) }
 
-    pub(crate) fn rebound(&self, before: &Self) -> Vec<Row> {
+    pub(crate) fn changes_since(&self, before: &Self) -> Vec<Row> {
         let (data, kept): (Vec<_>, Vec<_>) = before.requested.iter().partition(|was| was.data.is_some());
-        let changed = iter::zip(kept, &self.requested).filter(|(was, now)| was.at != now.at || was.binding() != now.binding());
+        let changed = iter::zip(kept, &self.requested).filter(|(was, now)| was.at != now.at || was.state() != now.state());
         let rows = changed.map(|(was, now)| now.row(None).facts((was.at != now.at).then(|| format!("was {}", was.name()))));
         rows.chain(data.into_iter().map(|own| Row::new(["data".to_owned(), own.name()]).value("dropped with its process"))).collect()
     }
@@ -230,17 +222,19 @@ impl Registry {
 
     pub(super) fn changed(&mut self, index: usize, event: &BreakpointEvent) {
         let Some(id) = event.breakpoint.id else { return };
-        let placed = iter::chain(&mut self.requested, self.until.entry(index).or_default()).filter(|held| held.placements.get(&index).is_some_and(|placed| placed.id == Some(id)));
+        let placed = iter::chain(&mut self.requested, self.until.entry(index).or_default()).filter(|held| held.bindings.get(&index).is_some_and(|placed| placed.id == Some(id)));
         placed.for_each(|held| match event.reason {
-            BreakpointEventReason::Removed => drop(held.placements.remove(&index)),
-            _ => drop(held.placements.insert(index, event.breakpoint.clone().into())),
+            BreakpointEventReason::Removed => drop(held.bindings.remove(&index)),
+            _ => drop(held.bindings.insert(index, event.breakpoint.clone().into())),
         });
     }
 
-    fn merge(&mut self, removed: &[Requested], changed: &mut Self) -> Result<(), Fault> {
-        let unmatched = removed.iter().find(|asked| !self.requested.iter().any(|held| held.matches(asked)));
-        unmatched.map_or(Ok(()), |asked| Err(Fault::Absent { given: asked.name(), held: self.requested.iter().map(Requested::name).collect() }))?;
-        let gone = self.requested.extract_if(.., |held| removed.iter().any(|asked| held.matches(asked)) || changed.requested.iter().any(|added| added.same(held)));
+    fn merge(&mut self, removed: &[String], changed: &mut Self) -> Result<(), Fault> {
+        let held = self.requested.iter().map(Breakpoint::name).collect_vec();
+        if let Some(given) = removed.iter().find(|name| !held.contains(name)) {
+            return Err(Fault::Absent { given: given.clone(), held });
+        }
+        let gone = self.requested.extract_if(.., |requested| removed.contains(&requested.name()) || changed.requested.iter().any(|added| added.same(requested)));
         let gone = gone.collect_vec();
         self.requested.extend_from_slice(&changed.requested);
         self.exceptions = changed.exceptions.clone().or_else(|| self.exceptions.take());
@@ -252,20 +246,18 @@ impl Registry {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, .. }: Edit) -> Result<Vec<Row>, DerangError> {
-    let Selected { debuggee, index: active, .. } = inspection::current(session, None, false)?;
-    let language = session.adapter.language;
-    let mut asked = Registry::of(language, &add, exceptions).await?;
-    let removed = stream::iter(remove).then(|point| Requested::of(language, Spec { point, condition: None, hit: None })).try_collect::<Vec<_>>().await?;
-    asked.capabilities().try_for_each(|wanted| debuggee.needs(&wanted))?;
-    debuggee.known(asked.exceptions.as_deref().unwrap_or_default())?;
-    for Requested { spec, data, .. } in &mut asked.requested {
-        let Point::Data { watch, reference, .. } = &spec.point else { continue };
+    let Selection { debuggee, index: active, .. } = inspection::current(session, None, false)?;
+    let mut asked = Registry::of(session.adapter.language, &add, exceptions).await?;
+    asked.capabilities().try_for_each(|wanted| debuggee.require(&wanted))?;
+    debuggee.check_filters(asked.exceptions.as_deref().unwrap_or_default())?;
+    for Breakpoint { spec, data, .. } in &mut asked.requested {
+        let BreakpointKind::Data { watch, reference, .. } = &spec.point else { continue };
         let resolving = DataBreakpointInfoArguments { variables_reference: Some(*reference), name: watch.clone(), frame_id: None, bytes: None, as_address: None, mode: None };
         let info = debuggee.connection.request::<requests::DataBreakpointInfo>(resolving).await?;
         *data = Some(info.data_id.ok_or_else(|| Fault::Unwatchable { watch: watch.clone(), reason: info.description })?);
     }
     let mut merged = Ok(());
-    session.state.send_modify(|held| merged = held.registry.merge(&removed, &mut asked));
+    session.state.send_modify(|held| merged = held.registry.merge(&remove, &mut asked));
     merged?;
     let changed = Arc::new(asked);
     if changed.exceptions.is_some() || !changed.requested.is_empty() {
@@ -279,14 +271,14 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, ..
     }
     let registry = session.read(|held| held.registry.clone());
     let caught = registry.caught.get(&active);
-    let armed = armed(session, &debuggee, registry.exceptions.as_deref());
+    let armed = effective_filters(session, &debuggee, registry.exceptions.as_deref());
     let filters = debuggee.capabilities.exception_breakpoint_filters.iter().flatten().map(|declared| {
         let placed = caught.and_then(|held| held.get(&declared.filter));
         let catch = armed.iter().find(|own| own.filter == declared.filter);
         let value = match (catch, placed) {
             (None, _) => "unarmed".to_owned(),
             (Some(_), None) => "armed".to_owned(),
-            (Some(_), Some(placed)) => placed.binding.to_string(),
+            (Some(_), Some(placed)) => placed.state.to_string(),
         };
         let condition = catch.and_then(|own| own.condition.as_ref()).map(|held| format!("if {held}"));
         let facts = [condition, placed.and_then(|held| held.message.clone()), declared.condition_description.as_ref().filter(|_| catch.is_none()).map(|form| format!("condition as {form}"))];
@@ -299,7 +291,7 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, ..
 pub(super) async fn apply(session: &Core, index: usize, changed: Option<&Registry>, replacing: Option<&Registry>) -> Result<(), DerangError> {
     let debuggee = session.debuggee(index)?;
     let _ordered = debuggee.edits.lock().await;
-    let unready = index < session.carrier() || debuggee.stage < Stage::Initialized || debuggee.connection.is_closed();
+    let unready = index < session.first_program() || debuggee.stage < Stage::Initialized || debuggee.connection.is_closed();
     if unready || (replacing.is_none() && session.read(|held| held.phase.ended())) {
         return Ok(());
     }
@@ -312,39 +304,39 @@ pub(super) async fn apply(session: &Core, index: usize, changed: Option<&Registr
     for group in groups {
         let sent = sending.iter().copied().filter(|own| own.group() == group.group()).collect_vec();
         let placed = match &group.spec.point {
-            Point::Source { file, .. } => {
+            BreakpointKind::Source { file, .. } => {
                 let breakpoints = sent.iter().filter_map(|own| {
-                    let Spec { condition, hit, .. } = own.spec.clone();
+                    let BreakpointSpec { condition, hit, .. } = own.spec.clone();
                     own.at.as_ref().map(|at| SourceBreakpoint { line: at.line, column: at.column, condition, hit_condition: hit, log_message: own.log().cloned(), mode: None })
                 });
-                let source = Place::of(session.adapter.language, file)?.source();
+                let source = SourcePath::of(session.adapter.language, file)?.source();
                 let asked = SetBreakpointsArguments { source, breakpoints: Some(breakpoints.collect()), lines: None, source_modified: Some(false) };
-                debuggee.connection.request::<requests::SetBreakpoints>(asked).await?.breakpoints.into_iter().map(Placement::from).collect_vec()
+                debuggee.connection.request::<requests::SetBreakpoints>(asked).await?.breakpoints.into_iter().map(Binding::from).collect_vec()
             }
-            Point::Function { .. } if debuggee.capabilities.supports_function_breakpoints == Some(true) => {
+            BreakpointKind::Function { .. } if debuggee.capabilities.supports_function_breakpoints == Some(true) => {
                 let breakpoints = sent.iter().map(|own| FunctionBreakpoint { name: own.name(), condition: own.spec.condition.clone(), hit_condition: own.spec.hit.clone() }).collect();
                 let asked = SetFunctionBreakpointsArguments { breakpoints };
-                debuggee.connection.request::<requests::SetFunctionBreakpoints>(asked).await?.breakpoints.into_iter().map(Placement::from).collect()
+                debuggee.connection.request::<requests::SetFunctionBreakpoints>(asked).await?.breakpoints.into_iter().map(Binding::from).collect()
             }
-            Point::Data { .. } if debuggee.capabilities.supports_data_breakpoints == Some(true) => {
+            BreakpointKind::Data { .. } if debuggee.capabilities.supports_data_breakpoints == Some(true) => {
                 let asked = SetDataBreakpointsArguments { breakpoints: sent.iter().filter_map(|own| own.watchpoint()).collect::<Result<_, _>>()? };
-                debuggee.connection.request::<requests::SetDataBreakpoints>(asked).await?.breakpoints.into_iter().map(Placement::from).collect()
+                debuggee.connection.request::<requests::SetDataBreakpoints>(asked).await?.breakpoints.into_iter().map(Binding::from).collect()
             }
-            Point::Function { .. } | Point::Data { .. } => continue,
+            BreakpointKind::Function { .. } | BreakpointKind::Data { .. } => continue,
         };
         session.state.send_modify(|held| {
             let Registry { requested, until, .. } = &mut held.registry;
             for own in iter::chain(requested, until.entry(index).or_default()).filter(|own| own.group() == group.group()) {
                 let answer = iter::zip(&sent, &placed).find(|(request, _)| request.at == own.at && request.spec == own.spec);
-                own.placements.remove(&index);
-                own.placements.extend(answer.map(|(_, placement)| (index, placement.clone())));
+                own.bindings.remove(&index);
+                own.bindings.extend(answer.map(|(_, binding)| (index, binding.clone())));
             }
         });
     }
     let declared = debuggee.capabilities.exception_breakpoint_filters.as_ref().is_some_and(|filters| !filters.is_empty());
     if declared && changed.is_none_or(|update| update.exceptions.is_some()) {
         let stated = replacing.unwrap_or(&live).exceptions.as_deref();
-        let (plain, conditioned): (Vec<_>, Vec<_>) = armed(session, &debuggee, stated).into_iter().partition(|own| own.condition.is_none());
+        let (plain, conditioned): (Vec<_>, Vec<_>) = effective_filters(session, &debuggee, stated).into_iter().partition(|own| own.condition.is_none());
         let filters = plain.iter().map(|own| own.filter.clone()).collect();
         let (filter_options, exception_options) = match (conditioned.is_empty(), debuggee.capabilities.supports_exception_filter_options) {
             (true, _) => (None, None),
@@ -353,15 +345,15 @@ pub(super) async fn apply(session: &Core, index: usize, changed: Option<&Registr
         };
         let asked = SetExceptionBreakpointsArguments { filters, filter_options, exception_options };
         let answers = debuggee.connection.request::<requests::SetExceptionBreakpoints>(asked).await?.breakpoints.unwrap_or_default();
-        let caught = iter::zip(iter::chain(plain, conditioned).map(|own| own.filter), answers.into_iter().map(Placement::from)).collect::<BTreeMap<_, _>>();
+        let caught = iter::zip(iter::chain(plain, conditioned).map(|own| own.filter), answers.into_iter().map(Binding::from)).collect::<BTreeMap<_, _>>();
         session.state.send_modify(|held| held.registry.caught.extend([(index, caught)]));
     }
     Ok(())
 }
 
 pub(super) async fn until(session: &Arc<Core>, index: usize, Location { file, line }: &Location) -> Result<DropGuard<Registry, impl FnOnce(Registry)>, DerangError> {
-    let point = Point::Source { file: file.clone(), line: Line::Number { line: *line, column: None }, log: None };
-    let asked = Requested::of(session.adapter.language, Spec { point, condition: None, hit: None }).await?;
+    let point = BreakpointKind::Source { file: file.clone(), line: Line::Number { line: *line, column: None }, log: None };
+    let asked = Breakpoint::of(session.adapter.language, BreakpointSpec { point, condition: None, hit: None }).await?;
     let mut armed = Registry { requested: vec![asked], .. };
     session.state.send_modify(|held| {
         let until = held.registry.until.entry(index).or_default();
@@ -381,8 +373,9 @@ pub(super) async fn forget(session: &Core, index: usize, armed: &Registry) -> Re
     apply(session, index, Some(armed), None).await
 }
 
-fn armed(session: &Core, debuggee: &Debuggee, stated: Option<&[Catch]>) -> Vec<Catch> {
+fn effective_filters(session: &Core, debuggee: &Debuggee, stated: Option<&[ExceptionFilter]>) -> Vec<ExceptionFilter> {
     let declared = debuggee.capabilities.exception_breakpoint_filters.iter().flatten();
-    let defaults = || declared.filter(|filter| session.adapter.language.arms(&session.start.target, filter)).map(|filter| Catch { filter: filter.filter.clone(), condition: None }).collect();
-    stated.map_or_else(defaults, <[Catch]>::to_vec)
+    let defaults =
+        || declared.filter(|filter| session.adapter.language.arms_by_default(&session.start.target, filter)).map(|filter| ExceptionFilter { filter: filter.filter.clone(), condition: None }).collect();
+    stated.map_or_else(defaults, <[ExceptionFilter]>::to_vec)
 }

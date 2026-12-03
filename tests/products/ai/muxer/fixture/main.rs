@@ -43,8 +43,7 @@ fn main() -> ExitCode {
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }| {
-            let mut signals = rasm_cli::signals()?;
+        async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }, mut signals| {
             if fail_start {
                 tracing::error!("fixture refuses to start");
                 return Ok::<_, NEVec<CommandError>>(ExitCode::from(7));

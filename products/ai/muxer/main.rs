@@ -25,7 +25,7 @@ use moka::future::Cache;
 use nonempty_collections::NEVec;
 use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rasm_cli::{CommandError, CommandOperation, Invocation};
+use rasm_cli::{CommandError, CommandOperation, Invocation, Signals};
 use rasm_http::HttpError;
 use rasm_telemetry::metrics;
 use rasm_telemetry::process::Program;
@@ -177,12 +177,11 @@ impl Daemon {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn run(invocation: Invocation<Cli>) -> Result<(), MuxerError> {
+async fn run(invocation: Invocation<Cli>, signals: Signals) -> Result<(), MuxerError> {
     const GRACE: Duration = Duration::from_secs(10);
     let Invocation { args: Cli { listen, idle }, executable, .. } = invocation;
     let build = Binary::read(executable).await.map_err(|source| CommandError::Io { operation: CommandOperation::Executable, source })?;
     let home = dirs::home_dir().ok_or(MuxerError::Home)?;
-    let signals = rasm_cli::signals()?;
     let listeners = rasm_http::bind(listen, PORT).await?;
     let proxies = Cache::<Command, Arc<Proxy>>::builder().build();
     let pids = {
@@ -225,7 +224,7 @@ fn main() -> ExitCode {
         Program { scopes: Vec::from([env!("CARGO_CRATE_NAME"), rasm_http::TARGET, rasm_mcp::TARGET, rasm_process::TARGET].map(|scope| (scope, None))), .. },
         io::stderr,
         Identity::new(),
-        |_: &Cli| Builder::new_multi_thread(),
-        async |invocation| run(invocation).await.map_err(NEVec::new),
+        |_: &Cli| Builder::new_current_thread(),
+        async |invocation, signals| run(invocation, signals).await.map_err(NEVec::new),
     )
 }
