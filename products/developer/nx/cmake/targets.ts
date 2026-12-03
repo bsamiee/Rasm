@@ -22,11 +22,7 @@ const REGISTRIES = new Set<string>(Record.values(REGISTRY));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }).annotate({
-        description: 'outputPath: workspace folder each project writes its CPack archives under as <outputPath>/cpack, {projectName} naming the project, absent writes archives under packages in the project build folder',
-    }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
