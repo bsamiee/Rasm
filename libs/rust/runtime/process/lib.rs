@@ -2,8 +2,12 @@
 #![cfg_attr(unix, feature(exit_status_error))]
 
 use core::error::Error;
+#[cfg(windows)]
+use core::ffi::c_void;
 #[cfg(unix)]
 use core::hash::BuildHasher as _;
+#[cfg(windows)]
+use core::mem::ManuallyDrop;
 use core::num::NonZero;
 use core::pin::{Pin, pin};
 #[cfg(windows)]
@@ -30,10 +34,14 @@ use std::os::unix::fs::FileTypeExt as _;
 use std::os::unix::net::UnixStream as Socket;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStringExt as _;
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::Path;
 #[cfg(unix)]
 use std::process;
 use std::process::{ExitStatus, Stdio};
+#[cfg(windows)]
+use std::sync::Arc;
 
 use itertools::Itertools as _;
 #[cfg(unix)]
@@ -65,19 +73,23 @@ use tokio::net::UnixStream;
 use tokio::net::unix::pipe;
 use tokio::process::ChildStderr;
 #[cfg(windows)]
+use tokio::sync::Notify;
+#[cfg(windows)]
 use tokio::task;
 use tokio::time::{Instant, sleep_until, timeout};
 #[cfg(unix)]
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
 #[cfg(windows)]
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE, WIN32_ERROR};
 #[cfg(windows)]
 use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 #[cfg(windows)]
 use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 #[cfg(windows)]
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken, PROCESS_SYNCHRONIZE, RegisterWaitForSingleObject, UnregisterWaitEx, WT_EXECUTEINWAITTHREAD, WT_EXECUTEONLYONCE,
+};
 #[cfg(windows)]
 use windows::core::{Owned, PCWSTR};
 
@@ -195,6 +207,49 @@ impl Drop for Released {
     }
 }
 
+#[cfg(windows)]
+struct Waiting {
+    registration: HANDLE,
+    process: ManuallyDrop<OwnedHandle>,
+    exit: ManuallyDrop<Arc<Notify>>,
+}
+
+#[cfg(windows)]
+unsafe impl Send for Waiting {}
+
+#[cfg(windows)]
+impl Waiting {
+    fn register(process: OwnedHandle) -> io::Result<Self> {
+        unsafe extern "system" fn signalled(exit: *mut c_void, _timed_out: u8) { unsafe { &*exit.cast_const().cast::<Notify>() }.notify_one(); }
+        let exit = Arc::new(Notify::new());
+        let mut registration = HANDLE::default();
+        unsafe {
+            RegisterWaitForSingleObject(
+                &raw mut registration,
+                HANDLE(process.as_raw_handle()),
+                Some(signalled),
+                Some(Arc::as_ptr(&exit).cast::<c_void>()),
+                INFINITE,
+                WT_EXECUTEINWAITTHREAD | WT_EXECUTEONLYONCE,
+            )
+        }?;
+        Ok(Self { registration, process: ManuallyDrop::new(process), exit: ManuallyDrop::new(exit) })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        match unsafe { UnregisterWaitEx(self.registration, Some(INVALID_HANDLE_VALUE)) } {
+            Ok(()) => unsafe {
+                ManuallyDrop::drop(&mut self.process);
+                ManuallyDrop::drop(&mut self.exit);
+            },
+            Err(error) => tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process exit wait stays registered, so its process handle and signal stay held"),
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[cfg(unix)]
@@ -214,9 +269,10 @@ pub fn grouped(command: impl Into<CommandWrap>, grace: Duration) -> CommandWrap 
         unix => command.wrap(ProcessGroup::leader()).wrap(KillOnParentDeath { grace }),
         windows => {{
             let _: Duration = grace;
-            command.wrap(KillOnDrop).wrap(JobObject)
+            command.wrap(JobObject)
         }}
     };
+    command.wrap(KillOnDrop);
     command
 }
 
@@ -246,27 +302,40 @@ pub fn standard(buffer: Option<usize>) -> io::Result<(impl AsyncRead + Send + Un
     Ok((attached(io::stdin(), buffer, pipe::Receiver::from_owned_fd, tokio::io::stdin())?, attached(io::stdout(), buffer, pipe::Sender::from_owned_fd, tokio::io::stdout())?))
 }
 
-#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
 pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
-    let watched = cfg_select! {
-        target_vendor = "apple" => {{
-            let queue = Kqueue::new()?;
-            let change = KEvent::new(pid.get().try_into().map_err(io::Error::other)?, EventFilter::EVFILT_PROC, EvFlags::EV_ADD | EvFlags::EV_ONESHOT, FilterFlag::NOTE_EXIT, 0, 0);
-            match queue.kevent(&[change], &mut [], None) {
-                Err(nix::errno::Errno::ESRCH) => return Ok(()),
-                registered => registered.map(|_| OwnedFd::from(queue))?,
-            }
+    cfg_select! {
+        windows => {{
+            let process = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
+                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => return Ok(()),
+                opened => unsafe { OwnedHandle::from_raw_handle(opened?.0) },
+            };
+            let waiting = Waiting::register(process)?;
+            waiting.exit.notified().await;
+            Ok(())
         }}
         _ => {{
-            let target = rustix::process::Pid::from_raw(pid.get().cast_signed()).ok_or(io::ErrorKind::InvalidInput)?;
-            match rustix::process::pidfd_open(target, rustix::process::PidfdFlags::empty()) {
-                Err(Errno::SRCH) => return Ok(()),
-                opened => opened?,
-            }
+            let watched = cfg_select! {
+                target_vendor = "apple" => {{
+                    let queue = Kqueue::new()?;
+                    let change = KEvent::new(pid.get().try_into().map_err(io::Error::other)?, EventFilter::EVFILT_PROC, EvFlags::EV_ADD | EvFlags::EV_ONESHOT, FilterFlag::NOTE_EXIT, 0, 0);
+                    match queue.kevent(&[change], &mut [], None) {
+                        Err(nix::errno::Errno::ESRCH) => return Ok(()),
+                        registered => registered.map(|_| OwnedFd::from(queue))?,
+                    }
+                }}
+                _ => {{
+                    let target = rustix::process::Pid::from_raw(pid.get().cast_signed()).ok_or(io::ErrorKind::InvalidInput)?;
+                    match rustix::process::pidfd_open(target, rustix::process::PidfdFlags::empty()) {
+                        Err(Errno::SRCH) => return Ok(()),
+                        opened => opened?,
+                    }
+                }}
+            };
+            let registered = unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }?;
+            registered.readable().await.map(drop)
         }}
-    };
-    let registered = unsafe { AsyncFd::register_with_interest(watched, Interest::READABLE) }?;
-    registered.readable().await.map(drop)
+    }
 }
 
 pub async fn tail<R>(reader: R, kept: usize, limit: u64, mut each: impl FnMut(&str)) -> VecDeque<String>
@@ -300,7 +369,6 @@ pub async fn run(
 ) -> Result<ExitStatus, ProcessError> {
     let failed = |operation| move |source| Failure::Io { operation, source };
     let mut command = grouped(command, grace);
-    command.wrap(KillOnDrop);
     let program = command.command().as_std().get_program().to_owned();
     let refused = |failure| ProcessError { program: program.clone(), process: None, failures: NEVec::new(failure) };
     if stopping.is_cancelled() {
