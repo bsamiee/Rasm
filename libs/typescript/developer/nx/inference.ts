@@ -82,7 +82,7 @@ const resolveImports = (workspaceRoot: string, files: readonly string[], seen: R
 };
 
 const aggregates = (targets: Readonly<Record<string, TargetConfiguration>>): Record<string, TargetConfiguration> => {
-    const rows = Record.toEntries(targets).filter(([name, { executor, command, inputs }]) => name.includes('--') && (inputs ?? executor ?? command) !== undefined);
+    const rows = Record.toEntries(targets).filter(([name]) => name.includes('--'));
     return Record.map(
         Array.groupBy(rows, ([name]) => name.slice(0, name.indexOf('--'))),
         (members, verb) => ({
@@ -260,7 +260,7 @@ const completeProject =
             const own = target.command === undefined ? executors[target.executor ?? name.replaceAll(/^nx-|--.*$/gu, '')] : undefined;
             const row = own === undefined ? target : mergeTargetConfigurations({ ...target, executor: own.executor }, { inputs: target.dependsOn === undefined ? [] : [{ dependentTasksOutputFiles: '**/*' }], metadata: { description: own.description, help: { command: `${exec} nx run --help`, example: {} } } });
             const modules = UndefinedOr.match(row.executor, { onUndefined: Array.empty<string>, onDefined: findModules });
-            const inputs = row.inputs === undefined || row.inputs.some(Predicate.hasProperty('externalDependencies')) ? row.inputs : [...row.inputs, { externalDependencies: [] }];
+            const inputs = row.inputs === undefined || (row.executor ?? row.command) === undefined || row.inputs.some(Predicate.hasProperty('externalDependencies')) ? row.inputs : [...row.inputs, { externalDependencies: [] }];
             return {
                 ...(row.executor === 'nx:run-commands' ? Struct.evolve(row, { options: quoteCommands, configurations: (stated = {}) => Record.map(stated, quoteCommands) }) : row),
                 ...(name.startsWith('nx-') && { dependsOn: [...(row.dependsOn ?? []), `^${name}`] }),
@@ -326,4 +326,4 @@ const infer = (
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { aggregates, infer, type Workspace };
+export { infer, type Workspace };

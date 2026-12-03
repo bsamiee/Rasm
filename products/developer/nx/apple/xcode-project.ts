@@ -174,7 +174,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
                     help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
                 },
             },
-            'check--xcodebuild': { dependsOn: ['build--xcodebuild'], inputs: read, metadata: { description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } },
+            'check--xcodebuild': { executor: 'nx:noop', dependsOn: ['build--xcodebuild'], inputs: read, metadata: { description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } },
             'upgrade--xcodebuild': {
                 executor: `${nx.name}:upgrade`,
                 inputs: read,

@@ -73,11 +73,7 @@
                 }
             },
             "clean--emscripten": {
-                "executor": "@rasm/nx:clean",
                 "options": {
-                    "targets": [
-                        "codegen--emscripten"
-                    ],
                     "patterns": [
                         "{projectRoot}/.cache/harfbuzzjs"
                     ]

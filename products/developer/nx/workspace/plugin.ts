@@ -2,7 +2,7 @@ import { join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { type CreateNodesResultArray, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
-import { aggregates, infer } from '@rasm/nx/inference';
+import { infer } from '@rasm/nx/inference';
 import { Config, Effect, Formatter, Option, Record, Schema } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
@@ -128,7 +128,10 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
         const manifests = files.filter((file) => isProject(posix.dirname(file)));
         const overrides = yield* workspace.forEach(manifests, (file) => Effect.sync(() => readJsonFile<PackageJson & Pick<ProjectConfiguration, 'targets'>>(join(workspaceRoot, file))));
         return [
-            ...overrides.map(([file, { scripts = {}, nx, targets: rows = nx?.targets ?? {} }]): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { targets: aggregates({ ...rows, ...Record.map(scripts, (command, name) => ({ command, ...rows[name] })) }) } } }]),
+            ...overrides.map(([file, { scripts = {}, nx, targets: stated = nx?.targets ?? {} }]): CreateNodesResultArray[number] => {
+                const rows = { ...stated, ...Record.map(scripts, (command, name) => ({ command, ...stated[name] })) };
+                return [file, { projects: { [posix.dirname(file)]: { targets: Record.filter(rows, ({ executor, command, inputs }, name) => name.includes('--') && (executor ?? command ?? inputs) !== undefined) } } }];
+            }),
             ...files.filter((file) => file === 'package.json' && found.length > 0).map((file): CreateNodesResultArray[number] => [file, { projects: { '.': { metadata: { technologies: ['mise'] }, targets } } }]),
         ];
     },
