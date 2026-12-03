@@ -52,9 +52,15 @@ class DotnetVersionActions extends versionActions({
     write: (text, version, at) => Effect.map(located(text, at), ({ position }) => `${text.slice(0, position.startOffset)}${version}${text.slice(position.endOffset + 1)}`),
 }) {
     override readCurrentVersionFromRegistry(tree: Tree) {
-        const search = ['package', 'search', this.projectGraphNode.name, '--exact-match', '--format', 'json'];
+        const search = ['package', 'search', this.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'];
         const listed = Effect.flatMap(spawned(['dotnet', ...search], { cwd: tree.root }), Schema.decodeEffect(Found));
-        return run(Effect.map(listed, ({ searchResult }) => Option.getOrNull(Array.findLast(searchResult, ({ packages }) => Array.last(packages)).pipe(Option.map(({ version }) => ({ currentVersion: version, logText: `dotnet ${search.join(' ')}` }))))));
+        return run(
+            Effect.map(listed, ({ searchResult }) => {
+                const versions = Array.getSuccesses(searchResult.flatMap(({ packages }) => packages.map(({ version }) => SemVer.parse(version))));
+                const highest = Option.map(Option.liftPredicate(versions, Array.isReadonlyArrayNonEmpty), Array.max(SemVer.Order));
+                return Option.getOrNull(Option.map(highest, (version) => ({ currentVersion: SemVer.format(version), logText: `dotnet ${search.join(' ')}` })));
+            }),
+        );
     }
 
     override calculateNewVersion(currentVersion: string | null, newVersionInput: string, newVersionInputReason: string, newVersionInputReasonData: Record<string, unknown>, preid: string) {
