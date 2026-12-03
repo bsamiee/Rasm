@@ -51,8 +51,8 @@ pub fn intersections<const LEFT: Closure, const RIGHT: Closure>(left: &Polyline<
         Station { point: Point2::new(point.x, point.y), lengths: [before, after], tangents: [ahead, onward] }
     };
     let along_left = |contact: &Either<Station<2>, [Station<2>; 2]>| match contact {
-        Either::Left(Station { point: _, lengths: [on_left, _], tangents: _ }) => *on_left,
-        Either::Right([Station { point: _, lengths: [start, _], tangents: _ }, Station { point: _, lengths: [end, _], tangents: _ }]) => start.min(*end),
+        Either::Left(Station { lengths: [on_left, _], .. }) => *on_left,
+        Either::Right([Station { lengths: [start, _], .. }, Station { lengths: [end, _], .. }]) => start.min(*end),
     };
     let PlineIntersectsCollection { basic_intersects: crossings, overlapping_intersects: mut overlaps } =
         first.find_intersects_opt(second, &FindIntersectsOptions { pline1_aabb_index: Some(spatial_index), pos_equal_eps: reach });
@@ -60,7 +60,7 @@ pub fn intersections<const LEFT: Closure, const RIGHT: Closure>(left: &Polyline<
     crossings
         .into_iter()
         .map(|PlineBasicIntersect { start_index1, start_index2, point }| Either::Left(station(point, start_index1, start_index2)))
-        .chain(spans.into_iter().map(|OverlappingSlice { start_indexes: (start_left, start_right), end_indexes: (end_left, end_right), view_data, is_loop: _, opposing_directions: _ }| {
+        .chain(spans.into_iter().map(|OverlappingSlice { start_indexes: (start_left, start_right), end_indexes: (end_left, end_right), view_data, .. }| {
             Either::Right([station(view_data.updated_start.pos(), start_left, start_right), station(view_data.end_point, end_left, end_right)])
         }))
         .sorted_by(|before, after| along_left(before).total_cmp(&along_left(after)))
@@ -85,7 +85,7 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
                 path.find_intersects_opt(&boundary.polyline, &FindIntersectsOptions { pline1_aabb_index: Some(spatial_index), pos_equal_eps: reach });
             crossings
                 .into_iter()
-                .map(|PlineBasicIntersect { start_index1, start_index2: _, point }| (start_index1, point))
+                .map(|PlineBasicIntersect { start_index1, point, .. }| (start_index1, point))
                 .chain(overlaps.into_iter().flat_map(|overlap| [(overlap.start_index1, overlap.point1), (overlap.start_index1, overlap.point2)]))
                 .map(|(index, point)| along(polyline, index, point, tolerance).0)
                 .collect_vec()
@@ -161,7 +161,7 @@ fn nearest(outline: &IndexedPolyline<f64>, at: Vector2<f64>, tolerance: Strictly
 
 fn along<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, index: usize, point: Vector2<f64>, tolerance: StrictlyPositiveFinite) -> (f64, UnitVector2<f64>) {
     let (start, end) = segment(&polyline.outline.polyline, index);
-    let SplitResult { updated_start: _, split_vertex } = polyline::seg_split_at_point(start, end, point, tolerance.get());
+    let SplitResult { split_vertex, .. } = polyline::seg_split_at_point(start, end, point, tolerance.get());
     (polyline.lengths[index] - polyline::seg_length(split_vertex, end), tangent((start, end), point))
 }
 
@@ -171,7 +171,7 @@ fn tangent((start, end): (PlineVertex<f64>, PlineVertex<f64>), point: Vector2<f6
 }
 
 fn located<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, length: f64, tolerance: StrictlyPositiveFinite) -> (usize, Vector2<f64>, f64) {
-    let Polyline { outline: IndexedPolyline { polyline: path, spatial_index: _ }, lengths } = polyline;
+    let Polyline { outline: IndexedPolyline { polyline: path, .. }, lengths } = polyline;
     let total = *lengths.last();
     let target = match CLOSURE {
         Closure::Open => length.clamp(0.0, total),

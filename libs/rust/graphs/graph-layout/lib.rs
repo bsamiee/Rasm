@@ -132,7 +132,7 @@ where
     Ty: EdgeType,
 {
     let nodes = graph.node_references().map(|(index, weight)| (index, node(index, weight))).collect::<BTreeMap<_, _>>();
-    let parents = DiGraphMap::<NodeIndex, ()>::from_edges(nodes.iter().filter_map(|(&child, &Node { extent: _, parent, shape: _ })| parent.map(|parent| (child, parent))));
+    let parents = DiGraphMap::<NodeIndex, ()>::from_edges(nodes.iter().filter_map(|(&child, &Node { parent, .. })| parent.map(|parent| (child, parent))));
     let missing = |member: NodeIndex| (!graph.contains_node(member)).then_some((member, Refusal::Missing));
     let refusals = parents
         .nodes()
@@ -153,10 +153,7 @@ where
     match NEBTreeSet::try_from_set(refusals) {
         Some(refusals) => Err(LayoutError::Refused { refusals }),
         None => Ok(Hierarchy {
-            titles: nodes
-                .iter()
-                .filter_map(|(&index, &Node { extent, parent: _, shape: _ })| (is_cluster(&parents, index) && !extent.into_inner().is_zero_area()).then_some((index, extent)))
-                .collect(),
+            titles: nodes.iter().filter_map(|(&index, &Node { extent, .. })| (is_cluster(&parents, index) && !extent.into_inner().is_zero_area()).then_some((index, extent))).collect(),
             nodes,
             edges: graph.edge_references().map(|reference| (reference.id(), reference.source(), reference.target(), edge(reference.id(), reference.weight()))).collect(),
             parents,
@@ -190,7 +187,7 @@ fn linked(parents: &DiGraphMap<NodeIndex, ()>, source: NodeIndex, target: NodeIn
 fn titled(nodes: &BTreeMap<NodeIndex, Node>, parents: &DiGraphMap<NodeIndex, ()>, titles: &BTreeMap<NodeIndex, Extent>) -> impl Iterator<Item = ((NodeIndex, Extent), (NodeIndex, Extent))> {
     nodes
         .iter()
-        .filter_map(move |(&member, &Node { extent, parent: _, shape: _ })| if is_cluster(parents, member) { titles.get(&member).map(|&title| (member, title)) } else { Some((member, extent)) })
+        .filter_map(move |(&member, &Node { extent, .. })| if is_cluster(parents, member) { titles.get(&member).map(|&title| (member, title)) } else { Some((member, extent)) })
         .flat_map(move |(member, extent)| ancestors(parents, member).filter_map(move |cluster| titles.get(&cluster).map(|&title| ((cluster, title), (member, extent)))))
 }
 
@@ -381,7 +378,7 @@ where
         (None, None) => Ok(Drawing {
             graph: graph.filter_map_owned(
                 |index, weight| {
-                    let ((frame, label), &Node { extent: _, parent, shape }) = frames.remove(&index).zip(nodes.get(&index))?;
+                    let ((frame, label), &Node { parent, shape, .. }) = frames.remove(&index).zip(nodes.get(&index))?;
                     Some(Placed { weight, frame, shape, parent, label })
                 },
                 |index, weight| routes.remove(&index).map(|(path, label)| Routed { weight, path, label }),

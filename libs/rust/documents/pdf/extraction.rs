@@ -48,7 +48,7 @@ pub fn paths<P>(document: &Document, pages: P, area: Option<Rect>, tolerance: St
 where P: IntoIterator<Item = usize> {
     let paint = |layout::Color { r, g, b }: layout::Color| Color::Srgb(OpaqueColor::new([r, g, b]));
     let painted = |path: &PathContent, frame: Affine, scale: f64| {
-        let PathContent { bbox: _, operations, stroke_color, fill_color, stroke_width, line_cap, line_join, dash_pattern: _, matrix: _, reading_order: _, artifact_type: _, layer: _ } = path;
+        let PathContent { operations, stroke_color, fill_color, stroke_width, line_cap, line_join, .. } = path;
         let user = |x: f32, y: f32| Point::new(f64::from(x), f64::from(y));
         let outline = Some(
             frame

@@ -195,7 +195,7 @@ impl Typesetter {
             };
             Range { start: range.start, end }
         };
-        let Self { fonts, context, layout, database: _, faces } = self;
+        let Self { fonts, context, layout, faces, .. } = self;
         let mut builder = context.ranged_builder(fonts, &text.content, 1.0, false);
         builder.push_default(StyleProperty::FontFamily(text.family.clone()));
         let defaults = [
@@ -326,22 +326,19 @@ impl Typesetter {
         };
         indexed::<_, Vec<_>, _>(elements.into_iter().map(|element| match element {
             Element::Text { text, color, opacity } => {
-                let Block { runs, extent: _ } = self.typeset(&text)?;
+                let Block { runs, .. } = self.typeset(&text)?;
                 runs.into_iter().map(|run| painted(&self.faces, run, color.clone(), opacity)).collect::<Validated<Vec<_>, _>>().ok()
             }
             Element::Glyphs { run, color, opacity } => painted(&self.faces, run, color, opacity).ok().map(|drawn| vec![drawn]),
             Element::Clip { region, keep, elements: grouped } => self.shape(grouped.into_inner(), output).map(|shaped| vec![Element::Clip { region, keep, elements: shaped.into() }]),
-            kept @ (Element::Stroke { path: _, pen: _, linetype: _ }
-            | Element::Fill { region: _, color: _, opacity: _ }
-            | Element::Hatch { region: _, pattern: _, placement: _, pen: _ }
-            | Element::Placed { content: _, placement: _, opacity: _ }) => Ok(vec![kept]),
+            kept @ (Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Placed { .. }) => Ok(vec![kept]),
         }))
         .map(|shaped| shaped.into_iter().flatten().collect())
     }
 }
 
 pub(crate) fn em(typesetter: &mut Typesetter, text: &Text) -> Result<(u32, f64), DraftingError> {
-    let Typesetter { fonts, context: _, layout: _, database: _, faces } = typesetter;
+    let Typesetter { fonts, faces, .. } = typesetter;
     let names = match &text.family {
         FontFamily::Source(source) =>
             Cow::Owned(FontFamilyName::parse_css_list(source).collect::<Result<Vec<_>, _>>().map_err(|parse| DraftingError::Stack { list: Arc::from(source.as_ref()), source: parse })?),

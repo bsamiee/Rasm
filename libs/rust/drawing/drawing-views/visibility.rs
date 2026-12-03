@@ -111,14 +111,14 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
             let piercings = assembly
                 .leaves(along)
                 .map(|leaf| &scene.bodies[leaf as usize])
-                .flat_map(|Prepared { body: _, mesh, sources: _, surface: _ }| mesh.bvh().leaves(along).filter_map(|face| mesh.triangle(face).cast_local_ray(&probe, length, false)))
+                .flat_map(|Prepared { mesh, .. }| mesh.bvh().leaves(along).filter_map(|face| mesh.triangle(face).cast_local_ray(&probe, length, false)))
                 .filter(|&time| tolerance < time && time < length - tolerance)
                 .sorted_by(f64::total_cmp)
                 .dedup_by(|&kept, &next| next - kept <= tolerance)
                 .map(move |time| start + direction.scale(time));
             iter::once(start).chain(piercings).chain([end]).tuple_windows::<(_, _)>().map(move |ends| Feature { ends: ends.into(), kind })
         })
-        .filter_map(|feature @ Feature { ends: [start, end], kind: _ }| {
+        .filter_map(|feature @ Feature { ends: [start, end], .. }| {
             let [head, tail] = [start, end].map(|point| clip(frame, &point));
             let line = Line::new(picture(frame, head)?, picture(frame, tail)?);
             (cell(line.p0) != cell(line.p1)).then_some((feature, [head.w, tail.w], line))
@@ -144,9 +144,8 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
             },
         ))
     };
-    let position = |&(Feature { ends: [start, end], kind: _ }, [entering, leaving], _): &(Feature, [f64; 2], Line), station: f64| {
-        start.lerp(&end, station * entering / station.mul_add(entering - leaving, leaving))
-    };
+    let position =
+        |&(Feature { ends: [start, end], .. }, [entering, leaving], _): &(Feature, [f64; 2], Line), station: f64| start.lerp(&end, station * entering / station.mul_add(entering - leaving, leaving));
     let bounds = |line: &Line| {
         let Rect { x0, y0, x1, y1 } = line.bounding_box();
         Aabb::new(Vector::new(x0, y0, 0.0), Vector::new(x1, y1, 0.0))
@@ -185,7 +184,7 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
     let (near, far): (Vec<_>, Vec<_>) = segments
         .par_iter()
         .enumerate()
-        .flat_map_iter(|(index, segment @ &(Feature { ends: _, kind }, _, line))| {
+        .flat_map_iter(|(index, segment @ &(Feature { kind, .. }, _, line))| {
             let length = line.length();
             let [first, last] = endpoints(index);
             let point = move |station: f64| position(segment, station);

@@ -105,7 +105,7 @@ where
         acyclicer: acyclicer.as_ref().map(ToString::to_string),
         ..defaults
     });
-    for (&index, &Node { extent, parent: _, shape: _ }) in &nodes {
+    for (&index, &Node { extent, .. }) in &nodes {
         let Size { width, height } = if is_cluster(&parents, index) { Size::ZERO } else { extent.into_inner() };
         layered.set_node(id(index), NodeLabel { width, height, ..NodeLabel::default() });
     }
@@ -128,14 +128,14 @@ where
         let (Size { width, height }, edge_defaults) = (extent.into_inner(), EdgeLabel::default());
         EdgeLabel { width, height, labelpos: labelpos.unwrap_or(edge_defaults.labelpos), labeloffset: labeloffset.map_or(edge_defaults.labeloffset, f64::from), ..edge_defaults }
     };
-    for &(index, source, target, Edge { label, minlen, weight, interpolation: _ }) in &ranked {
+    for &(index, source, target, Edge { label, minlen, weight, .. }) in &ranked {
         layered.set_edge_named(id(non_cluster(source)), id(non_cluster(target)), Some(id(index)), Some(EdgeLabel { minlen, weight: f64::from(weight), ..label.map_or_default(edge_label) }));
     }
     dugong::layout_controlled(&mut layered, work)?;
     let canvas = Size::new(layered.graph().width, layered.graph().height).to_rect();
     let placed = |name: &str| layered.node(name).and_then(|label| label.x.zip(label.y).map(|center| Rect::from_center_size(center, (label.width, label.height))));
     let frames = nodes.keys().filter_map(|&index| placed(&id(index)).map(|frame| (index, (frame, title_ids.get(&index).and_then(|title| placed(title)))))).collect::<HashMap<_, _>>();
-    let shaped = |member: NodeIndex| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { extent: _, parent: _, shape })| (frame, shape));
+    let shaped = |member: NodeIndex| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape));
     let beside = |rect: Rect, label: &EdgeLabel| {
         let shift = match layered.graph().rankdir {
             RankDir::TB | RankDir::BT => Vec2::new(label.labeloffset + rect.width() / 2.0, 0.0),
@@ -160,7 +160,7 @@ where
     };
     let routes = ranked
         .iter()
-        .filter_map(|&(index, source, target, Edge { label, minlen: _, weight: _, interpolation })| {
+        .filter_map(|&(index, source, target, Edge { label, interpolation, .. })| {
             let (tail, head) = (non_cluster(source), non_cluster(target));
             let laid = layered.edge(&id(tail), &id(head), Some(id(index).as_str()))?;
             let (((source_frame, source_shape), (target_frame, target_shape)), ((tail_frame, _), (head_frame, _))) = shaped(source).zip(shaped(target)).zip(shaped(tail).zip(shaped(head)))?;
@@ -170,13 +170,13 @@ where
                 index,
                 (
                     path(interpolation, &clipped(&points, &outline(source_shape, source_frame), &outline(target_shape, target_frame))),
-                    label.zip(laid.x.zip(laid.y)).map(|(Label { extent, labelpos: _, labeloffset: _ }, center)| Rect::from_center_size(center, extent.into_inner())),
+                    label.zip(laid.x.zip(laid.y)).map(|(Label { extent, .. }, center)| Rect::from_center_size(center, extent.into_inner())),
                 ),
             ))
         })
-        .chain(direct.iter().filter_map(|&(index, source, target, Edge { label, minlen: _, weight: _, interpolation })| {
+        .chain(direct.iter().filter_map(|&(index, source, target, Edge { label, interpolation, .. })| {
             let ((source_frame, source_shape), (target_frame, target_shape)) = shaped(source).zip(shaped(target))?;
-            let extent = label.map(|Label { extent, labelpos: _, labeloffset: _ }| extent);
+            let extent = label.map(|Label { extent, .. }| extent);
             let (path, rect) =
                 route((source_frame, source_shape, None), (target_frame, target_shape, None), (CurveStyle::Straight, *spread.get(&index)?), nesting(&parents, source, target), interpolation, extent);
             Some((

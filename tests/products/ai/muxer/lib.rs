@@ -298,7 +298,7 @@ pub async fn refusal(agent: Agent, server: StreamableHttpClientTransportConfig, 
     fn answered(refused: ClientInitializeError) -> Result<ErrorData, Box<ClientInitializeError>> {
         match refused {
             ClientInitializeError::JsonRpcError(answer) => Ok(answer),
-            ClientInitializeError::LegacyFallbackFailed { discover: _, fallback } => answered(*fallback),
+            ClientInitializeError::LegacyFallbackFailed { fallback, .. } => answered(*fallback),
             other => Err(Box::new(other)),
         }
     }

@@ -227,7 +227,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 .and_then(|value| if let XRecordValue::Int32(packed) = value { Some(Color::from_true_color_value(packed)) } else { None })
                 .unwrap_or(layer.color),
             Color::None | Color::ByBlock => Color::WHITE,
-            Color::Index(_) | Color::Rgb { r: _, g: _, b: _ } => color,
+            Color::Index(_) | Color::Rgb { .. } => color,
         };
         let (index, object) = match resolved {
             Color::Rgb { r, g, b } => (None, OpaqueColor::from_rgb8(r, g, b)),
@@ -503,7 +503,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             Either::Right((expansion, _)) => expansion.entities.pop_front().map(Either::Right),
         };
         let Some(entity) = next else {
-            if let Either::Right((Expansion { entities: _, name: Some(name) }, _)) = frame.source {
+            if let Either::Right((Expansion { name: Some(name), .. }, _)) = frame.source {
                 chain.remove(&name);
             }
             let Some(mut parent) = parents.pop() else { return frame.layers.ok() };
@@ -587,19 +587,19 @@ fn entities(
     #[stacksafe::stacksafe]
     fn masked(element: &Element) -> bool {
         match element {
-            Element::Text { text: _, color: _, opacity: _ } | Element::Glyphs { run: _, color: _, opacity: _ } | Element::Placed { content: _, placement: _, opacity: _ } => true,
-            Element::Stroke { path: _, pen: _, linetype: _ } | Element::Fill { region: _, color: _, opacity: _ } | Element::Hatch { region: _, pattern: _, placement: _, pen: _ } => false,
-            Element::Clip { region: _, keep: _, elements } => elements.iter().any(masked),
+            Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => true,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } => false,
+            Element::Clip { elements, .. } => elements.iter().any(masked),
         }
     }
     let refusing = |reason| NEVec::new(CadError::Refused { subject: subject.clone(), reason });
     let misshapen = |source| NEVec::new(CadError::Geometry { subject: subject.clone(), source });
     let dxf_color = |color: &rasm_drawing::Color, opacity: NormalizedF64| match color {
         rasm_drawing::Color::Srgb(srgb) => {
-            let Rgba8 { r, g, b, a: _ } = srgb.to_rgba8();
+            let Rgba8 { r, g, b, .. } = srgb.to_rgba8();
             Ok((Color::from_rgb(r, g, b), Transparency::from_percent(1.0 - opacity.get())))
         }
-        rasm_drawing::Color::Cmyk(_) | rasm_drawing::Color::Spot { name: _, tint: _, alternate: _ } => Err(refusing(Refusal::DeviceColor)),
+        rasm_drawing::Color::Cmyk(_) | rasm_drawing::Color::Spot { .. } => Err(refusing(Refusal::DeviceColor)),
     };
     let weighted = |width: Width| {
         (u8::MIN..=LineWeight::Default.to_dwg_index())
@@ -637,7 +637,7 @@ fn entities(
                 .map(|linetype| -> Result<String, NEVec<CadError>> {
                     let offset = match linetype.alignment {
                         Alignment::Start { dash_offset } => dash_offset.get(),
-                        Alignment::Center | Alignment::Corners { angle: _ } => 0.0,
+                        Alignment::Center | Alignment::Corners { .. } => 0.0,
                     };
                     let scale = frame.determinant().abs().sqrt();
                     let lengths = curves::signed(&linetype.dashes, offset).into_iter().map(|length| length * scale).collect::<Vec<_>>();
@@ -715,8 +715,8 @@ fn entities(
             &color,
             opacity,
         ),
-        Element::Placed { content: _, placement: _, opacity: _ } => Err(refusing(Refusal::Content)),
-        Element::Clip { region: _, keep: _, elements } if elements.iter().any(masked) => Err(refusing(Refusal::Clipped)),
+        Element::Placed { .. } => Err(refusing(Refusal::Content)),
+        Element::Clip { elements, .. } if elements.iter().any(masked) => Err(refusing(Refusal::Clipped)),
         Element::Clip { region, keep, elements } => cleanup::clip(elements, &region, keep, tolerance)
             .map_err(|errors| errors.into_nonempty_iter().map(|source| CadError::Geometry { subject: subject.clone(), source }).collect::<NEVec<_>>())?
             .into_iter()

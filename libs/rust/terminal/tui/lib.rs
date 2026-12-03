@@ -101,7 +101,7 @@ pub enum ScreenError {
 impl From<ScreenError> for ExitCode {
     fn from(value: ScreenError) -> Self {
         match value {
-            ScreenError::Terminal { operation: _, source } => source.into(),
+            ScreenError::Terminal { source, .. } => source.into(),
             ScreenError::Detached => Self::Usage,
         }
     }
@@ -180,16 +180,12 @@ where
                 Err(source) => (vec![P::Error::from(session::failed(Operation::Enter)(source))], level, filter),
                 Ok(terminal) => {
                     let Session {
-                        terminal: _,
-                        program: _,
-                        pane: _,
                         level: stepped,
-                        logs: _,
                         filter,
-                        effects: _,
                         #[cfg(unix)]
                         held: _,
                         failures,
+                        ..
                     } = executor::block_on_stream(inputs.as_mut())
                         .try_fold(
                             Session {

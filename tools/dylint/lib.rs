@@ -610,7 +610,6 @@ dylint_linting::__maybe_mangle! {
             manual::manual_type_changing_struct_update,
             manual::manual_upcast,
             manual::manual_vec_from_fn,
-            patterns::rest_pattern_workspace_field,
             patterns::wildcard_workspace_enum_match_arm,
             representation::empty_string_default,
             representation::formatted_tracing_value(Rc::clone(&recorded), reported.clone()),

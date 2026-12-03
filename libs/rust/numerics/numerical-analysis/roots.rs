@@ -184,7 +184,7 @@ pub fn real(coefficients: &[f64], interval: RangeInclusive<f64>) -> Result<Vec<f
         roots
             .into_iter()
             .filter(|&Root { value, error }| value.im.abs() <= error && RangeInclusive { start: interval.start - error, last: interval.last + error }.contains(&value.re))
-            .map(|Root { value, error: _ }| value.re.clamp(interval.start, interval.last))
+            .map(|Root { value, .. }| value.re.clamp(interval.start, interval.last))
             .sorted_by(f64::total_cmp)
             .dedup_by(|left, right| almost::equal(*left, *right))
             .collect()

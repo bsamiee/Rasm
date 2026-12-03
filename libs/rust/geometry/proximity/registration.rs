@@ -113,7 +113,7 @@ pub fn register(
     let planar = move |pose: &Isometry3<f64>, pairs: &[Correspondence<'_>]| {
         let (hessian, gradient) = pairs
             .iter()
-            .flat_map(|&Correspondence { point: _, moved, corresponding, normal, weight }| {
+            .flat_map(|&Correspondence { moved, corresponding, normal, weight, .. }| {
                 directions(normal).map(move |direction| {
                     (Vector6::from_iterator(iter::chain(moved.coords.cross(&direction).iter(), direction.iter()).copied()), (moved - corresponding).dot(&direction), weight.get())
                 })
@@ -153,7 +153,7 @@ pub fn register(
             }
             Target::Assembly(assembly) => itertools::izip!(source.as_ref(), &transformed, distances::project(assembly, &transformed, max_correspondence_distance)?)
                 .filter_map(|(point, moved, projection)| {
-                    projection.map(|Projection { element: _, subshape: _, point: corresponding, distance }| {
+                    projection.map(|Projection { point: corresponding, distance, .. }| {
                         (point, moved, corresponding, matches!(metric, Metric::Plane(_)).then(|| Unit::try_new(moved - corresponding, 0.0)).flatten(), distance.abs())
                     })
                 })
@@ -171,13 +171,12 @@ pub fn register(
         let shortfall = |shortfall| NEVec::new(ProximityError::Unfitted { iteration, shortfall });
         let (matched, fitted) = NonZero::new(pairs.len()).ok_or_else(|| shortfall(Shortfall::Unmatched)).and_then(|matched| {
             match metric {
-                Metric::Point =>
-                    fit(pairs.iter().map(|&Correspondence { point, moved: _, corresponding, normal: _, weight }| (*point, corresponding, weight))).ok_or_else(|| shortfall(Shortfall::Degenerate)),
+                Metric::Point => fit(pairs.iter().map(|&Correspondence { point, corresponding, weight, .. }| (*point, corresponding, weight))).ok_or_else(|| shortfall(Shortfall::Degenerate)),
                 Metric::Plane(_) => planar(&pose, &pairs).ok_or_else(|| shortfall(Shortfall::Degenerate)),
             }
             .map(|fitted| (matched, fitted))
         })?;
-        let [squared, total] = pairs.iter().fold([0.0_f64; 2], |[squared, total], &Correspondence { point, moved: _, corresponding, normal, weight }| {
+        let [squared, total] = pairs.iter().fold([0.0_f64; 2], |[squared, total], &Correspondence { point, corresponding, normal, weight, .. }| {
             let offset = fitted.transform_point(point) - corresponding;
             [directions(normal).map(|direction| offset.dot(&direction).powi(2)).sum::<f64>().mul_add(weight.get(), squared), total + weight.get()]
         });
@@ -192,6 +191,6 @@ pub fn register(
             .checked_add(1)
             .filter(|&iteration| iteration <= iterations)
             .map(|iteration| step(*pose, iteration).map(|next| Registration { converged: next.matched == *matched && (rms - next.rms).abs() <= tolerance.into_inner() * rms, ..next })),
-        Ok(Registration { pose: _, rms: _, matched: _, iterations: _, converged: true }) | Err(_) => None,
+        Ok(Registration { converged: true, .. }) | Err(_) => None,
     })
 }

@@ -83,7 +83,7 @@ where
                 optimize(space, start.into_owned(), Target::Minimize, |point: &[f64], slot: Option<&mut [f64]>| objective(network, &resolved, &grouping, &mut densities, point, slot), settings)
                     .map_err(|failure| failure.either(NEVec::new, |failures| failures.into_nonempty_iter().map(FormError::from).collect()))?;
             grouped(&grouping, solution.point.as_slice(), &mut densities);
-            let Solved { factor: _, spans, free } = solved(network, densities.as_view()).map_err(NEVec::new)?;
+            let Solved { spans, free, .. } = solved(network, densities.as_view()).map_err(NEVec::new)?;
             Ok(Optimum { solution, form: form(network, free.as_ref(), spans.as_ref(), densities.as_view(), balance(network, spans.as_ref(), densities.as_view())) })
         })
         .collect())
@@ -105,20 +105,20 @@ fn objective(network: &Network, goals: &[(usize, Goal)], grouping: &SparseColMat
     let Solved { factor, spans, free } = solved(network, densities.as_view())?;
     let edge = |column: usize| Unit::try_new_and_get(vector(spans.row(column)), 0.0).map_or_else(|| (Vector3::zeros(), 0.0), |(direction, length)| (direction.into_inner(), length));
     let mut terms = goals.iter().map(|&(column, Goal { weight, measure })| match measure {
-        Measure::Position { node: _, target } => {
+        Measure::Position { target, .. } => {
             let residual = vector(free.row(column)) - target.coords;
             (weight * residual.norm_squared(), Either::Left((column, residual * (2.0 * weight))))
         }
-        Measure::Plane { node: _, plane } => {
+        Measure::Plane { plane, .. } => {
             let residual = plane.inverse_transform_point(&Point3::from(vector(free.row(column)))).z;
             (weight * residual * residual, Either::Left((column, plane.rotation * Vector3::z() * (2.0 * weight * residual))))
         }
-        Measure::Length { edge: _, target } => {
+        Measure::Length { target, .. } => {
             let (direction, length) = edge(column);
             let residual = length - target;
             (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual), 0.0)))
         }
-        Measure::Force { edge: _, target } => {
+        Measure::Force { target, .. } => {
             let ((direction, length), density) = (edge(column), densities[column]);
             let residual = density.mul_add(length, -target);
             (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual * density), 2.0 * weight * residual * length)))

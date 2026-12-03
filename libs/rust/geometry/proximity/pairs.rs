@@ -72,7 +72,7 @@ pub fn separations(assembly: &Assembly, other: Option<&Assembly>, max_distance: 
                     |partner, _| {
                         let candidate @ (_, candidate_pose, candidate_shape, _) = leaf(candidates, partner).filter(|&(partner, ..)| (other.is_some() || partner != index) && rule(index, partner))?;
                         Some(match query::distance(pose, &**shape, candidate_pose, &**candidate_shape) {
-                            Ok(ShapeDistance { distance, subshape1: _, subshape2: _ }) => (distance, Ok(candidate)),
+                            Ok(ShapeDistance { distance, .. }) => (distance, Ok(candidate)),
                             Err(Unsupported) => (f64::NEG_INFINITY, Err(unsupported(element, candidate))),
                         })
                     },
@@ -94,7 +94,7 @@ pub fn separations(assembly: &Assembly, other: Option<&Assembly>, max_distance: 
 fn leaf(owner: &Assembly, index: u32) -> Option<Leaf<'_>> { owner.element(index).zip(owner.bvh.leaf_node(index).map(BvhNode::aabb)).map(|((element, pose, shape), aabb)| (element, pose, shape, aabb)) }
 
 fn clash(element: Leaf<'_>, candidate: Leaf<'_>, contact: Option<Contact>) -> Option<Clash> {
-    let witness = |Contact { point1, point2, normal1, normal2: _, dist, subshape1, subshape2 }: Contact| Interference::Contact {
+    let witness = |Contact { point1, point2, normal1, dist, subshape1, subshape2, .. }: Contact| Interference::Contact {
         points: [point1, point2].map(Point3::from),
         normal: Vector3::from(normal1),
         dist,

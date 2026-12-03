@@ -199,14 +199,7 @@ fn reachable<'held, V>(schemas: &IndexMap<&'held str, &'held Schema>, data: &'he
             match &description.data_type {
                 DataType::Array { restrictions } => pending.push(&restrictions.value),
                 DataType::Object { restrictions } => pending.extend(restrictions.iter().flat_map(|restrictions| restrictions.values.values())),
-                DataType::Real { quantity_kind: _ }
-                | DataType::Boolean
-                | DataType::Integer
-                | DataType::String
-                | DataType::DateTime
-                | DataType::Enum { restrictions: _ }
-                | DataType::Reference
-                | DataType::Blob => (),
+                DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob => (),
             }
             for id in &description.inherits {
                 yield &**id;

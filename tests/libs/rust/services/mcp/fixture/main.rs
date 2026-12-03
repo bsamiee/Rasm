@@ -29,7 +29,7 @@ fn main() -> ExitCode {
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |Invocation { args: Arguments, executable: _, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ }| {
+        async |Invocation { args: Arguments, .. }| {
             let mut signals = rasm_cli::signals()?;
             let hub = match everything().await {
                 Ok((hub, _)) => hub,

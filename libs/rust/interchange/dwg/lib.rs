@@ -169,7 +169,7 @@ pub enum CadError {
     Drawing { operation: Operation, source: DxfError },
     #[error("drawing unit code {code} names no length")]
     Unit { code: i16 },
-    #[error("audit refuses the drawing{}", fmt::from_fn(|formatter| .issues.iter().try_for_each(|AuditIssue { code: _, severity: _, location, handle: _, message, repairable: _ }| match location {
+    #[error("audit refuses the drawing{}", fmt::from_fn(|formatter| .issues.iter().try_for_each(|AuditIssue { location, message, .. }| match location {
         AuditLocation::Document => write!(formatter, "\ndocument: {message}"),
         AuditLocation::TableEntry { table, name, handle } => write!(formatter, "\n{table} entry {name} {handle}: {message}"),
         AuditLocation::Entity { handle } => write!(formatter, "\nentity {handle}: {message}"),

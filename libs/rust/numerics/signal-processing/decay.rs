@@ -144,7 +144,7 @@ pub fn definition(decay: &Decay, early: Time) -> Result<Ratio, SpectraError> { s
 
 #[must_use]
 pub fn centre(decay: &Decay) -> Time {
-    let Decay { curve, noise: _, onset: _, energy, remainder, attenuation, peak: _ } = decay;
+    let Decay { curve, energy, remainder, attenuation, .. } = decay;
     let moment =
         remainder.mul_add(convert::<usize, f64>(energy.len()) + attenuation / (1.0 - attenuation), energy.iter().enumerate().map(|(index, power)| convert::<usize, f64>(index) * power).sum::<f64>());
     moment / (energy.sum() + remainder) / *curve.series.rate
@@ -186,7 +186,7 @@ pub fn interaural(decay: &Decay, left: &Series, right: &Series, window: Range<Ti
 }
 
 pub(crate) fn refused(lundeby: &Lundeby) -> impl Iterator<Item = (&'static str, f64, &'static str)> {
-    let Lundeby { interval, range, drop, iterations: _ } = *lundeby;
+    let Lundeby { interval, range, drop, .. } = *lundeby;
     iter::once(("interval", interval.get::<second>(), "s"))
         .chain([("range", range), ("drop", drop)].map(|(setting, value)| (setting, value, "dB")))
         .filter(|&(_, value, _)| !(value.is_finite() && value > 0.0))

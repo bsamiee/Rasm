@@ -63,7 +63,7 @@ pub fn affine(viewport: &Viewport) -> Result<Placement, LineworkError> {
 
 pub fn paper(viewport: Viewport) -> Result<Vec<Layer>, NEVec<LineworkError>> {
     let model = affine(&viewport).map_err(|error| nev![error])?;
-    let Viewport { boundary, placement: _, scale: _, layers } = viewport;
+    let Viewport { boundary, layers, .. } = viewport;
     layers
         .into_iter()
         .map(|Layer { name, print, view, elements }| {

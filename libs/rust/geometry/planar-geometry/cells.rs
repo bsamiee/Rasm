@@ -48,7 +48,7 @@ where I: IntoIterator<Item: Borrow<Point2<f64>>> {
     let Shape { ccw_plines: bodies, cw_plines: holes, plines_index } = shape;
     let pos_equal_eps = tolerance.get();
     let clip = |source: &IndexedPolyline<f64>, other: &IndexedPolyline<f64>, operation: BooleanOp| {
-        let BooleanResult { pos_plines: kept, neg_plines: carved, result_info: _ } =
+        let BooleanResult { pos_plines: kept, neg_plines: carved, .. } =
             source.polyline.boolean_opt(&other.polyline, operation, &PlineBooleanOptions { pline1_aabb_index: Some(&source.spatial_index), pos_equal_eps, collapsed_area_eps: None });
         (kept.into_iter().map(|piece| IndexedPolyline::new(piece.pline)).collect_vec(), carved.into_iter().map(|piece| piece.pline).collect_vec())
     };

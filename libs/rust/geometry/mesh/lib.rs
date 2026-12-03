@@ -99,9 +99,9 @@ impl Solid {
             WindingRule::Nonzero => imported.repair_orientation_with_token(token),
         };
         match checked(oriented) {
-            Err(MeshError::Invalid { operation: _, defect: _ } | MeshError::Kernel { operation: _, status: Error::NotManifold }) if imported.status() == Error::NoError =>
+            Err(MeshError::Invalid { .. } | MeshError::Kernel { status: Error::NotManifold, .. }) if imported.status() == Error::NoError =>
                 checked(Manifold::from_impl(robust::rebuild_with_rule(imported.as_impl(), rule, token, progress))),
-            result @ (Ok(_) | Err(MeshError::Kernel { operation: _, status: _ } | MeshError::Invalid { operation: _, defect: _ } | MeshError::Mesh { operation: _, source: _ })) => result,
+            result @ (Ok(_) | Err(MeshError::Kernel { .. } | MeshError::Invalid { .. } | MeshError::Mesh { .. })) => result,
         }
     }
 

@@ -126,7 +126,7 @@ where Ty: EdgeType {
         .take(4)
         .with_position()
         .enumerate()
-        .map(|(position, (Position { is_first: _, is_last }, (_, (shape, factor))))| match (shape == ARROW_GAP.0, position, is_last) {
+        .map(|(position, (Position { is_last, .. }, (_, (shape, factor))))| match (shape == ARROW_GAP.0, position, is_last) {
             (true, 3, _) | (true, 0, true) => 0.0,
             _ => factor,
         })
@@ -134,7 +134,7 @@ where Ty: EdgeType {
     }
     let directed = drawing.graph.is_directed();
     let (points, inches) = (unit.get::<point_computer>(), unit.get::<inch>());
-    let Rect { x0: _, y0, x1: _, y1 } = drawing.canvas;
+    let Rect { y0, y1, .. } = drawing.canvas;
     let placement = Affine::FLIP_Y.then_translate(Vec2::new(0.0, y0 + y1)).then_scale(points);
     let coordinates = move |point: Point| {
         let Point { x, y } = placement * point;
@@ -165,7 +165,7 @@ where Ty: EdgeType {
             (low <= high).then(|| segment.subsegment(parameter(segment, low - start, length)..parameter(segment, high - start, length)).to_cubic())
         });
         iter::chain(tail.map(|_| format!("s,{}", coordinates(segments.first().start()))), head.map(|_| format!("e,{}", coordinates(segments.last().end()))))
-            .chain(cubics.with_position().flat_map(|(Position { is_first, is_last: _ }, CubicBez { p0, p1, p2, p3 })| iter::chain(is_first.then_some(p0), [p1, p2, p3])).map(coordinates))
+            .chain(cubics.with_position().flat_map(|(Position { is_first, .. }, CubicBez { p0, p1, p2, p3 })| iter::chain(is_first.then_some(p0), [p1, p2, p3])).map(coordinates))
             .join(" ")
     };
     let depth = move |placed: &Placed<N>| iter::successors(placed.parent, |&parent| drawing.graph.node_weight(parent).and_then(|cluster| cluster.parent)).count();
@@ -189,7 +189,7 @@ where Ty: EdgeType {
     Ok(fmt::from_fn(move |formatter| {
         writeln!(formatter, "{} {{", if directed { "digraph" } else { "graph" })?;
         writeln!(formatter, "    graph [bb=\"{},{},{},{}\"]", bounds.x0, bounds.y0, bounds.x1, bounds.y1)?;
-        drawing.graph.node_references().sorted_by_cached_key(|&(_, placed)| depth(placed)).try_for_each(|(index, Placed { weight, frame, shape, parent: _, label: _ })| {
+        drawing.graph.node_references().sorted_by_cached_key(|&(_, placed)| depth(placed)).try_for_each(|(index, Placed { weight, frame, shape, .. })| {
             let attributes = merged(
                 [
                     (POS, coordinates(frame.center())),

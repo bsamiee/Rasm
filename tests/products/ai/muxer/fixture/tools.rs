@@ -56,7 +56,7 @@ impl Fixture {
     }
 
     #[tool(description = "Stop reading standard input, report progress once its notice is written, and read again after the time given")]
-    async fn stall(&self, Parameters(Slow { millis, steps: _ }): Parameters<Slow>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+    async fn stall(&self, Parameters(Slow { millis, .. }): Parameters<Slow>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
         self.reading.send_replace(false);
         tracing::info!(millis, "reading no request");
         if let Some(token) = context.meta.get_progress_token() {

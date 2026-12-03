@@ -70,7 +70,7 @@ impl Chart {
     fn buffer(&self, dimensions: usize) -> DVector<f64> {
         DVector::zeros(match self {
             Self::Cartesian => dimensions,
-            Self::Triangle { affine, area: _ } => affine.as_ref().either(MatrixXx3::nrows, MatrixXx3::nrows),
+            Self::Triangle { affine, .. } => affine.as_ref().either(MatrixXx3::nrows, MatrixXx3::nrows),
             Self::Spherical(_) => 3,
         })
     }
@@ -333,7 +333,7 @@ where
         })
         .break_value()
         .transpose()?;
-    let Refinement { pieces: _, next: _, estimate, error, evaluations } = state;
+    let Refinement { estimate, error, evaluations, .. } = state;
     accepted(Integral { estimate, error, evaluations }, settings, &norm).map_err(NEVec::new)
 }
 
@@ -343,8 +343,8 @@ where
     T: DualNum<Primitive = f64>,
 {
     let span = match weighting {
-        Weight::Jacobi { interval, alpha: _, beta: _ } => RangeInclusive { start: interval.start, last: interval.last },
-        Weight::Laguerre { alpha: _ } => RangeInclusive { start: 0.0, last: f64::INFINITY },
+        Weight::Jacobi { interval, .. } => RangeInclusive { start: interval.start, last: interval.last },
+        Weight::Laguerre { .. } => RangeInclusive { start: 0.0, last: f64::INFINITY },
         Weight::Hermite => RangeInclusive { start: f64::NEG_INFINITY, last: f64::INFINITY },
     };
     let measured = |degree: NonZero<usize>, width: Option<usize>| -> Result<(DVector<T>, usize), AnalysisError> {

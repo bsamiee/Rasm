@@ -40,6 +40,6 @@ pub fn equilibrium(network: &Network, densities: DVectorView<'_, f64>) -> Result
     .map(Err)
     .collect::<Validated<(), _>>()
     .ok()?;
-    let Solved { factor: _, spans, free } = solved(network, densities).map_err(NEVec::new)?;
+    let Solved { spans, free, .. } = solved(network, densities).map_err(NEVec::new)?;
     Ok(form(network, free.as_ref(), spans.as_ref(), densities, balance(network, spans.as_ref(), densities)))
 }

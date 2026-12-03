@@ -88,8 +88,8 @@ fn delivered(out: &mut Out, scratch: &[u8]) -> io::Result<usize> {
 
 fn finished(sink: Sink, header: Style, paging: Paging, unpaged: bool) -> Result<(), OutputError> {
     match sink {
-        Sink::Jsonl { out: _, scratch: _ } | Sink::Csv { out: _, writer: _, columns: _, width: _ } | Sink::Grid { table: None, columns: _ } => Ok(()),
-        Sink::Json { mut out, mut scratch, mut formatter, first: _ } => (try bikeshed io::Result<()> {
+        Sink::Jsonl { .. } | Sink::Csv { .. } | Sink::Grid { table: None, .. } => Ok(()),
+        Sink::Json { mut out, mut scratch, mut formatter, .. } => (try bikeshed io::Result<()> {
             formatter.end_array(&mut scratch)?;
             scratch.push(b'\n');
             delivered(&mut out, &scratch)?;
@@ -133,14 +133,14 @@ where
     fn appended(sink: &mut Sink, row: usize, value: &impl Serialize) -> Result<(), OutputError> {
         let flattened = |columns: &mut Columns| cells::flattened(value, columns).map_err(|source| OutputError::Encode { row, source });
         match sink {
-            Sink::Jsonl { out: _, scratch } => {
+            Sink::Jsonl { scratch, .. } => {
                 let mark = scratch.len();
                 serde_json::to_writer(&mut *scratch, value)
                     .inspect(|()| scratch.push(b'\n'))
                     .inspect_err(|_| scratch.truncate(mark))
                     .map_err(|source| OutputError::Encode { row, source: source.into() })
             }
-            Sink::Json { out: _, scratch, formatter, first } => {
+            Sink::Json { scratch, formatter, first, .. } => {
                 let (mark, mut next) = (scratch.len(), formatter.clone());
                 let encoded = try bikeshed Result<(), serde_json::Error> {
                     next.begin_array_value(&mut *scratch, *first).map_err(serde_json::Error::io)?;
@@ -149,7 +149,7 @@ where
                 };
                 encoded.inspect(|()| (*formatter, *first) = (next, false)).inspect_err(|_| scratch.truncate(mark)).map_err(|source| OutputError::Encode { row, source: source.into() })
             }
-            Sink::Csv { out: _, writer, columns, width } => {
+            Sink::Csv { writer, columns, width, .. } => {
                 let Row { named, fields } = flattened(columns)?;
                 let first = width.is_none();
                 let width = *width.get_or_insert(columns.names.len());
@@ -183,12 +183,12 @@ where
     }
     let flushed = |sink: &mut Sink| {
         match sink {
-            Sink::Jsonl { out, scratch } | Sink::Json { out, scratch, formatter: _, first: _ } => delivered(out, scratch).map(|lines| {
+            Sink::Jsonl { out, scratch } | Sink::Json { out, scratch, .. } => delivered(out, scratch).map(|lines| {
                 scratch.drain(..lines);
             }),
-            Sink::Csv { out, writer, columns: _, width: _ } =>
+            Sink::Csv { out, writer, .. } =>
                 mem::replace(&mut **writer, csv::Writer::from_writer(Vec::new())).into_inner().map_err(IntoInnerError::into_error).and_then(|scratch| delivered(out, &scratch)).map(|_lines| ()),
-            Sink::Grid { table: _, columns: _ } => Ok(()),
+            Sink::Grid { .. } => Ok(()),
         }
         .map_err(failed)
     };
@@ -209,8 +209,8 @@ where
         let flow = executor::block_on_stream((&mut items).enumerate().ready_chunks(BATCH)).try_fold((opened, Vec::new()), |state, batch| {
             let (mut sink, failures) = batch.into_iter().try_fold(state, |(mut sink, mut failures), (row, item)| match item.map(|value| appended(&mut sink, row, &value)) {
                 Ok(Ok(())) => ControlFlow::Continue((sink, failures)),
-                Ok(Err(error @ OutputError::Write { source: _ })) => ControlFlow::Break((failures, Err(error))),
-                Ok(Err(error @ (OutputError::Encode { row: _, source: _ } | OutputError::Column { row: _, name: _ } | OutputError::Pager(_) | OutputError::Prompt(_)))) => {
+                Ok(Err(error @ OutputError::Write { .. })) => ControlFlow::Break((failures, Err(error))),
+                Ok(Err(error @ (OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Pager(_) | OutputError::Prompt(_)))) => {
                     failures.push(E::from(error));
                     ControlFlow::Continue((sink, failures))
                 }

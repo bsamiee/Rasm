@@ -245,7 +245,7 @@ where A: Send + Sync + 'static {
         match error.kind() {
             ValidationErrorKind::AdditionalProperties { unexpected } | ValidationErrorKind::UnevaluatedProperties { unexpected } =>
                 unexpected.iter().map(|key| (error.instance_path().join(key), nearest(key))).collect(),
-            ValidationErrorKind::OneOfNotValid { context: _ } | ValidationErrorKind::AnyOf { context: _ } => match error.into_parts().kind {
+            ValidationErrorKind::OneOfNotValid { .. } | ValidationErrorKind::AnyOf { .. } => match error.into_parts().kind {
                 ValidationErrorKind::OneOfNotValid { context } | ValidationErrorKind::AnyOf { context } =>
                     context.into_iter().min_set_by_key(rank).into_iter().flatten().flat_map(|closest| explain(closest, nearest)).collect(),
                 _ => Vec::new(),
@@ -296,7 +296,7 @@ where A: Server {
             .transpose()
     })?;
     let mut running = if let Some(mut held) = resumed {
-        let answered = request.input_responses.into_iter().flatten().filter_map(|(key, answer)| held.pending.remove(&key).map(|Question { request: _, responder }| (key, responder, answer)));
+        let answered = request.input_responses.into_iter().flatten().filter_map(|(key, answer)| held.pending.remove(&key).map(|Question { responder, .. }| (key, responder, answer)));
         answered.for_each(|(key, responder, answer)| deliver(&key, responder, Ok(answer)));
         held
     } else {
@@ -325,7 +325,7 @@ where A: Server {
     };
     let pause = |paused: ToolCall| {
         let state = Uuid::new_v4().to_string();
-        let inputs = paused.pending.iter().map(|(key, Question { request: input, responder: _ })| (key.clone(), input.clone())).collect();
+        let inputs = paused.pending.iter().map(|(key, Question { request: input, .. })| (key.clone(), input.clone())).collect();
         let required = InputRequiredResult::new(Some(inputs), Some(state.clone()));
         let (calls, expiring) = (Arc::clone(&server.paused), state.clone());
         let expiry = AbortOnDropHandle::new(server.routers.tracker.spawn(time::sleep(server.retention).map(move |()| drop(calls.with_mut(|held| held.remove(&expiring))))));
@@ -365,7 +365,7 @@ fn deliver(key: &str, responder: oneshot::Sender<Value>, answer: Result<Value, T
 }
 
 async fn run_task(running: ToolCall, task: TaskContext) -> Result<CallToolResult, TaskExit> {
-    let ToolCall { mut call, tool: _, arguments: _, questions, pending, progress, destructive, released } = running;
+    let ToolCall { mut call, questions, pending, progress, destructive, released, .. } = running;
     let asked = stream::iter(pending).chain(UnboundedReceiverStream::new(questions)).map(Either::Left);
     let reported = WatchStream::new(progress.0.subscribe()).filter_map(|latest| ready(latest.and_then(|update| update.message))).map(Either::Right);
     let side = stream::select(asked, reported).for_each_concurrent(None, |item| {

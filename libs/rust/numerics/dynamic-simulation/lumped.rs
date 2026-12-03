@@ -605,7 +605,7 @@ pub fn instance(network: Network, initial: Vec<ThermodynamicTemperature>, method
 }
 
 fn settings(network: &Network, initial: &[ThermodynamicTemperature], options: Options) -> Result<Options<Vec<NodeIndex>>, DynamicsError> {
-    let Options { rtol, atol, sens_rtol, sens_atol, sensors: _ } = options;
+    let Options { rtol, atol, sens_rtol, sens_atol, .. } = options;
     let (nodes, found) = (network.graph.node_count(), initial.len());
     (found == nodes).ok_or(DynamicsError::Initial { nodes, found })?;
     let selected = match options.sensors {

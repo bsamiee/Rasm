@@ -22,8 +22,8 @@ where
 {
     min_spanning_tree(&compact(graph, |edge| (weight(edge), edge.id())))
         .filter_map(|element| match element {
-            Element::Edge { source: _, target: _, weight: (_, edge) } => Some(edge),
-            Element::Node { weight: _ } => None,
+            Element::Edge { weight: (_, edge), .. } => Some(edge),
+            Element::Node { .. } => None,
         })
         .collect()
 }
@@ -37,7 +37,7 @@ where
     let network = compact(graph, |edge| (cost(edge), edge.id()));
     let located = terminals.into_iter().map(|node| locate(&network, *node.borrow())).collect::<Validated<BTreeSet<_>, _>>().ok().map_err(NetworkError::Refused)?;
     let tree = steiner_tree(&network, &located.into_iter().collect::<Vec<_>>(), |edge| Ok::<f64, !>(edge.weight().0.get())).into_ok();
-    Ok(tree.map(|SteinerTreeResult { used_node_indices: _, used_edge_endpoints }| {
+    Ok(tree.map(|SteinerTreeResult { used_edge_endpoints, .. }| {
         used_edge_endpoints
             .into_iter()
             .filter_map(|(source, target)| network.edges_connecting(NodeIndex::new(source), NodeIndex::new(target)).map(|edge| *edge.weight()).min().map(|(_, edge)| edge))

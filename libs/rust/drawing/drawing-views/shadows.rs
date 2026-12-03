@@ -52,7 +52,7 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
             .is_none_or(|(normal, offset)| members.iter().all(|(_, triangle)| triangle.vertices().iter().all(|&corner| (normal.dot(corner) - offset).abs() <= reach)));
         members.first().filter(|_| flat).map(|&(first, _)| first)
     };
-    let keyed = |Prepared { body: _, mesh, sources, surface: _ }: &Prepared| {
+    let keyed = |Prepared { mesh, sources, .. }: &Prepared| {
         let seeds = izip!(0_u32.., mesh.triangles(), sources)
             .filter_map(|(index, triangle, source)| source.map(|source| (source, (index, triangle))))
             .into_group_map()
@@ -89,7 +89,7 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
     let (lit, receivers) = sunward
         .map_or_else(Validated::Fail, Validated::Good)
         .map2(viewed.map_or_else(Validated::Fail, Validated::Good), |outcomes, receivers| {
-            (outcomes.into_iter().map(|(Face { body, source, normal: _, region }, _)| ((body, source), region)).collect::<HashMap<_, _>>(), receivers)
+            (outcomes.into_iter().map(|(Face { body, source, region, .. }, _)| ((body, source), region)).collect::<HashMap<_, _>>(), receivers)
         })
         .ok()?;
     let mapped = |from: &Frame, to: &Frame, (anchor, normal): (Point3<f64>, UnitVector3<f64>), path: &BezPath| {

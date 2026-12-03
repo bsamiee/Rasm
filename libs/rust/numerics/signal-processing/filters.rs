@@ -83,7 +83,7 @@ where I: IntoIterator<Item: Borrow<Stage>> {
         Direction::Forward => run(&sections, |_| 0.0, signal.iter().copied()).collect::<Array1<f64>>(),
         Direction::Reverse => run(&sections, |_| 0.0, signal.iter().rev().copied()).collect::<Array1<f64>>().slice_axis_move(Axis(0), Slice::from(..).step_by(-1)),
         Direction::ZeroPhase => {
-            let radius = |&Coefficients { a1, a2, b0: _, b1: _, b2: _ }: &Coefficients<f64>| match a1.mul_add(a1, -4.0 * a2) {
+            let radius = |&Coefficients { a1, a2, .. }: &Coefficients<f64>| match a1.mul_add(a1, -4.0 * a2) {
                 discriminant if discriminant < 0.0 => a2.sqrt(),
                 discriminant => a1.abs().midpoint(discriminant.sqrt()),
             };
@@ -207,8 +207,8 @@ where I: IntoIterator<Item: Borrow<Stage>> {
                 Stage::Section { filter, f0, q_value } => designed(filter, f0.get::<hertz>(), q_value, 1.0).map(|coefficients| vec![coefficients]),
                 Stage::Butterworth { pass: Pass::Low(cutoff), order } => prototype(Type::LowPass, cutoff, order, identity),
                 Stage::Butterworth { pass: Pass::High(cutoff), order } => prototype(Type::HighPass, cutoff, order, complement),
-                Stage::Butterworth { pass: Pass::Band(band) | Pass::Stop(band), order: _ } if band.last >= *rate / 2.0 => Err(refused(band.last.get::<hertz>())(Errors::OutsideNyquist)),
-                Stage::Butterworth { pass: Pass::Band(band) | Pass::Stop(band), order: _ } if band.start.get::<hertz>() <= 0.0 => Err(refused(band.start.get::<hertz>())(Errors::NegativeFrequency)),
+                Stage::Butterworth { pass: Pass::Band(band) | Pass::Stop(band), .. } if band.last >= *rate / 2.0 => Err(refused(band.last.get::<hertz>())(Errors::OutsideNyquist)),
+                Stage::Butterworth { pass: Pass::Band(band) | Pass::Stop(band), .. } if band.start.get::<hertz>() <= 0.0 => Err(refused(band.start.get::<hertz>())(Errors::NegativeFrequency)),
                 Stage::Butterworth { pass: Pass::Band(band), order } => {
                     let (width, _, pairs) = resonances(band, order, identity);
                     pairs.map(|(omega, q_value)| designed(Type::BandPass, tuned(omega), q_value, width / omega)).collect()

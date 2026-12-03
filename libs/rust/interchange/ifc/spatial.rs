@@ -127,7 +127,7 @@ impl Attribute for SpaceBoundary {
 
 pub fn kind(node: &Composed) -> Result<Option<Kind>, IfcError> { attribute::<Class>(node).map(|class| class.and_then(|class| entity(&class)?.parse().ok())) }
 
-pub(crate) fn entity(Class { code, uri: _ }: &Class) -> Option<&str> { code.trim_end_matches(|letter: char| letter.is_ascii_uppercase() || letter == '_').strip_prefix("Ifc") }
+pub(crate) fn entity(Class { code, .. }: &Class) -> Option<&str> { code.trim_end_matches(|letter: char| letter.is_ascii_uppercase() || letter == '_').strip_prefix("Ifc") }
 
 pub fn classifications(node: &Composed) -> Result<IndexMap<&str, Class>, NEVec<IfcError>> {
     node.attributes

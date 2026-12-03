@@ -331,26 +331,19 @@ pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error
     let record: StringRecord = record.iter().map(|field| if matches!(field, "N/A" | "N_A") { "" } else { field }).collect();
     match (record.deserialize::<Option<u8>>(None)?, record.len(), record.get(19) == Some("Cooling"), record.get(1).is_some_and(|source| source.contains("2017"))) {
         (None | Some(0), ..) => Ok(None),
-        (Some(_), 69, true, false) => record.deserialize::<Ashrae2009<'_>>(None).map(
-            |Ashrae2009 { count: _, source, blank: _, heating_label: _, heating, cooling_label: _, cooling, hours, extremes_label: _, wind, wet_bulb, dry_bulb }| {
-                Some(Design { source: source.to_owned(), edition: Edition::Ashrae2009 { hours }, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } })
-            },
-        ),
-        (Some(_), 68, ..) | (Some(_), 69, true, true) => record.deserialize::<Ashrae2017<'_>>(None).map(
-            |Ashrae2017 { count: _, source, blank: _, heating_label: _, heating, cooling_label: _, cooling, wet_bulb, extremes_label: _, wind, dry_bulb, minimum_wet_bulb }| {
+        (Some(_), 69, true, false) => record.deserialize::<Ashrae2009<'_>>(None).map(|Ashrae2009 { source, heating, cooling, hours, wind, wet_bulb, dry_bulb, .. }| {
+            Some(Design { source: source.to_owned(), edition: Edition::Ashrae2009 { hours }, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } })
+        }),
+        (Some(_), 68, ..) | (Some(_), 69, true, true) =>
+            record.deserialize::<Ashrae2017<'_>>(None).map(|Ashrae2017 { source, heating, cooling, wet_bulb, wind, dry_bulb, minimum_wet_bulb, .. }| {
                 Some(Design { source: source.to_owned(), edition: Edition::Ashrae2017 { minimum_wet_bulb }, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } })
-            },
-        ),
-        (Some(_), 69, ..) => record.deserialize::<Ashrae2021<'_>>(None).map(
-            |Ashrae2021 { count: _, source, blank: _, heating_label: _, heating, shielding, cooling_label: _, cooling, wet_bulb, extremes_label: _, wind, dry_bulb }| {
-                Some(Design { source: source.to_owned(), edition: Edition::Ashrae2021 { shielding }, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } })
-            },
-        ),
-        (Some(_), ..) => record.deserialize::<Ashrae2025<'_>>(None).map(
-            |Ashrae2025 { count: _, source, heating_label: _, heating, shielding, cooling_label: _, cooling, wet_bulb, extremes_label: _, wind, dry_bulb, annual_wet_bulb }| {
-                Some(Design { source: source.to_owned(), edition: Edition::Ashrae2025 { shielding, wet_bulb: annual_wet_bulb }, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } })
-            },
-        ),
+            }),
+        (Some(_), 69, ..) => record.deserialize::<Ashrae2021<'_>>(None).map(|Ashrae2021 { source, heating, shielding, cooling, wet_bulb, wind, dry_bulb, .. }| {
+            Some(Design { source: source.to_owned(), edition: Edition::Ashrae2021 { shielding }, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } })
+        }),
+        (Some(_), ..) => record.deserialize::<Ashrae2025<'_>>(None).map(|Ashrae2025 { source, heating, shielding, cooling, wet_bulb, wind, dry_bulb, annual_wet_bulb, .. }| {
+            Some(Design { source: source.to_owned(), edition: Edition::Ashrae2025 { shielding, wet_bulb: annual_wet_bulb }, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } })
+        }),
     }
 }
 

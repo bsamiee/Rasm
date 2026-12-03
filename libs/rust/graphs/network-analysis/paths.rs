@@ -65,7 +65,7 @@ where G: Network + IntoEdgesDirected {
         travel: impl Fn(H::EdgeRef) -> R,
         cost: impl Fn(R) -> PositiveFinite,
         extent: impl Fn(R, PositiveFinite) -> PositiveFinite,
-        Catchment { radius, tolerance, direction: _ }: Catchment,
+        Catchment { radius, tolerance, .. }: Catchment,
     ) -> IndexMap<H::NodeId, Reached<R>>
     where
         H: IntoEdges + Visitable<NodeId: Hash + Eq>,
@@ -91,7 +91,7 @@ where G: Network + IntoEdgesDirected {
                     let tied = frontier.remove(&node).into_iter().flatten().filter(|&(_, arrival, _, _)| arrival - distance <= tolerance * distance);
                     let reached = tied.fold(None, |reached, (edge, _, spanned, paths)| match reached {
                         None => Some(Reached { distance, extent: spanned, paths, predecessors: vec![edge] }),
-                        Some(Reached { distance: _, extent: least, paths: counted, mut predecessors }) => {
+                        Some(Reached { extent: least, paths: counted, mut predecessors, .. }) => {
                             predecessors.push(edge);
                             Some(Reached { distance, extent: least.min(spanned), paths: counted + paths, predecessors })
                         }

@@ -92,7 +92,7 @@ impl Anchor {
             }
         };
         let (file, given) = match point {
-            Point::Source { file, line, log: _ } => (file, line),
+            Point::Source { file, line, .. } => (file, line),
             Point::Function { function } => return Ok(Self::Function(function.clone())),
             Point::Data { watch, reference, frame, access } => return Ok(Self::Data { watch: watch.clone(), reference: *reference, frame: *frame, access: *access }),
         };
@@ -101,7 +101,7 @@ impl Anchor {
             (Place::File(path), Line::Number { line }) if path.is_absolute() => fs_err::tokio::metadata(path).await.map(|_| *line)?,
             (Place::File(_) | Place::Named(_), Line::Number { line }) => *line,
             (Place::File(path), Line::Statement { statement, near }) => matched(&fs_err::tokio::read_to_string(path).await?, path, statement.trim(), *near)?,
-            (Place::Named(name), Line::Statement { statement: _, near: _ }) => return Err(Retry::Named { name: name.clone() }.into()),
+            (Place::Named(name), Line::Statement { .. }) => return Err(Retry::Named { name: name.clone() }.into()),
         };
         Ok(Self::Line(place, number))
     }
@@ -113,14 +113,14 @@ impl Requested {
     pub(super) const fn line(&self) -> Option<(&Place, u32)> {
         match &self.anchor {
             Anchor::Line(place, line) => Some((place, *line)),
-            Anchor::Function(_) | Anchor::Data { watch: _, reference: _, frame: _, access: _ } => None,
+            Anchor::Function(_) | Anchor::Data { .. } => None,
         }
     }
 
     pub(super) const fn log(&self) -> Option<&String> {
         match &self.spec.point {
-            Point::Source { file: _, line: _, log } => log.as_ref(),
-            Point::Function { function: _ } | Point::Data { watch: _, reference: _, frame: _, access: _ } => None,
+            Point::Source { log, .. } => log.as_ref(),
+            Point::Function { .. } | Point::Data { .. } => None,
         }
     }
 
@@ -128,7 +128,7 @@ impl Requested {
         let kind = match &self.anchor {
             Anchor::Line(_, _) => None,
             Anchor::Function(_) => Some(Capability::FunctionBreakpoints),
-            Anchor::Data { watch: _, reference: _, frame: _, access: _ } => Some(Capability::DataBreakpoints),
+            Anchor::Data { .. } => Some(Capability::DataBreakpoints),
         };
         let stated = [(self.spec.condition.is_some(), Capability::Conditions), (self.spec.hit.is_some(), Capability::HitCounts), (self.log().is_some(), Capability::Logpoints)];
         iter::chain(kind, stated.into_iter().filter_map(|(wanted, capability)| wanted.then_some(capability)))
@@ -158,9 +158,9 @@ impl Requested {
         let (kind, access) = match &self.anchor {
             Anchor::Line(_, _) => (outcome.is_none().then_some("breakpoint"), None),
             Anchor::Function(_) => (Some("function"), None),
-            Anchor::Data { watch: _, reference: _, frame: _, access } => (Some("data"), access.as_ref().and_then(spelled)),
+            Anchor::Data { access, .. } => (Some("data"), access.as_ref().and_then(spelled)),
         };
-        let Spec { point: _, condition, hit } = &self.spec;
+        let Spec { condition, hit, .. } = &self.spec;
         let conditions = [condition.as_ref().map(|held| format!("if {held}")), hit.as_ref().map(|held| format!("hit {held}")), self.log().map(|held| format!("log {held}"))];
         let stopped = match self.stops {
             0 => None,
@@ -243,7 +243,7 @@ impl Registry {
         Some(Temporary { program, place, line: *line, previous })
     }
 
-    fn forgotten(&mut self, Temporary { program: _, place, line, previous }: Temporary) {
+    fn forgotten(&mut self, Temporary { place, line, previous, .. }: Temporary) {
         self.requested.retain(|held| !held.until || held.line() != Some((&place, line)));
         self.requested.extend(previous);
     }
@@ -251,8 +251,8 @@ impl Registry {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) async fn edit(session: &Arc<Core>, Edit { session: _, add, remove, exceptions, clear }: Edit) -> Result<Vec<Row>, DerangError> {
-    let Selected { debuggee, index: active, thread: _, frames: _ } = inspection::current(session, None, false)?;
+pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, clear, .. }: Edit) -> Result<Vec<Row>, DerangError> {
+    let Selected { debuggee, index: active, .. } = inspection::current(session, None, false)?;
     let language = session.adapter.language;
     let added = stream::iter(&add).then(|spec| Requested::of(language, spec)).try_collect::<Vec<_>>().await?;
     let removed = stream::iter(&remove).then(|point| Anchor::of(language, point)).try_collect::<Vec<_>>().await?;
@@ -265,7 +265,7 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { session: _, add, remove, ex
         let affected = kept.iter().copied().filter(|requested| clear || removed.iter().any(|anchor| requested.matches(anchor))).chain(&added).collect_vec();
         let places = affected.iter().filter_map(|requested| requested.line().map(|(place, _)| place.clone())).unique().collect();
         let functions = affected.iter().any(|requested| matches!(requested.anchor, Anchor::Function(_)));
-        let data = affected.iter().any(|requested| matches!(requested.anchor, Anchor::Data { watch: _, reference: _, frame: _, access: _ }));
+        let data = affected.iter().any(|requested| matches!(requested.anchor, Anchor::Data { .. }));
         let followers =
             held.debuggees.iter().enumerate().skip(session.carrier()).filter(|(index, follower)| *index != active && follower.stage >= Stage::Initialized && !follower.connection.is_closed());
         let followers = followers.map(|(index, _)| index).collect_vec();
@@ -334,7 +334,7 @@ pub(super) async fn apply(session: &Core, index: usize, Changes { places, functi
     if functions && debuggee.can(Capability::FunctionBreakpoints) {
         let named = registry.requested.iter().filter_map(|requested| match &requested.anchor {
             Anchor::Function(name) => Some((requested, FunctionBreakpoint { name: name.clone(), condition: requested.spec.condition.clone(), hit_condition: requested.spec.hit.clone() })),
-            Anchor::Line(_, _) | Anchor::Data { watch: _, reference: _, frame: _, access: _ } => None,
+            Anchor::Line(_, _) | Anchor::Data { .. } => None,
         });
         let (requested, breakpoints): (Vec<_>, Vec<_>) = named.unzip();
         let answers = debuggee.connection.request::<requests::SetFunctionBreakpoints>(SetFunctionBreakpointsArguments { breakpoints }).await?.breakpoints;

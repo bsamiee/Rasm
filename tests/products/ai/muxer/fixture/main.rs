@@ -45,7 +45,7 @@ fn main() -> ExitCode {
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |Invocation { args: Arguments { fail_start, speaks, linger }, executable: _, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ }| {
+        async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }| {
             let mut signals = rasm_cli::signals()?;
             if fail_start {
                 tracing::error!("fixture refuses to start");

@@ -174,10 +174,10 @@ pub fn project(
             let samples = sample::<(f64, Vector3<f64>)>(shape, evaluation, active.iter().map(|&index| steps[index].into_value())).map_err(|error| match error {
                 ImplicitError::NotFinite { index } => ImplicitError::NotFinite { index: active[index] },
                 unmapped @ (ImplicitError::Evaluation(_)
-                | ImplicitError::Singular { cell: _ }
-                | ImplicitError::Resolution { size: _, extent: _ }
+                | ImplicitError::Singular { .. }
+                | ImplicitError::Resolution { .. }
                 | ImplicitError::Cancelled
-                | ImplicitError::Capacity { vertices: _, source: _ }
+                | ImplicitError::Capacity { .. }
                 | ImplicitError::Mesh(_)) => unmapped,
             })?;
             iter::zip(active, samples).for_each(|(index, (value, gradient))| {

@@ -41,7 +41,7 @@ pub struct Propagation<'graph, 'id, N, E> {
 }
 
 impl<'id, N, E> Propagation<'_, 'id, N, E> {
-    pub fn finish(&mut self, Ready { node, brand: _ }: Ready<'id>, outcome: Outcome) -> Vec<Ready<'id>> {
+    pub fn finish(&mut self, Ready { node, .. }: Ready<'id>, outcome: Outcome) -> Vec<Ready<'id>> {
         let released = self.settle(node, outcome);
         self.advance(released)
     }

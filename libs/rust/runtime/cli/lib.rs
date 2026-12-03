@@ -178,8 +178,8 @@ pub enum CommandError {
     #[error("platform names no per-user {folder} folder, set --{}-dir", Root::from(.folder))]
     Folder { folder: Folder },
     #[error("{}", fmt::from_fn(|formatter| match phase {
-        settings::Phase::Parse(origin) | settings::Phase::Decode { path: _, origin: Some(origin) } => formatter.write_str(&origin.excerpt(&phase.to_string())),
-        settings::Phase::Decode { path: _, origin: None } => write!(formatter, "{phase}"),
+        settings::Phase::Parse(origin) | settings::Phase::Decode { origin: Some(origin), .. } => formatter.write_str(&origin.excerpt(&phase.to_string())),
+        settings::Phase::Decode { origin: None, .. } => write!(formatter, "{phase}"),
     }))]
     Settings { phase: Phase, source: Box<de::Error> },
 }
@@ -187,8 +187,8 @@ pub enum CommandError {
 impl From<CommandError> for sysexits::ExitCode {
     fn from(value: CommandError) -> Self {
         match value {
-            CommandError::Io { operation: _, source } | CommandError::File(source) => source.into(),
-            CommandError::Folder { folder: _ } | CommandError::Settings { phase: _, source: _ } => Self::Config,
+            CommandError::Io { source, .. } | CommandError::File(source) => source.into(),
+            CommandError::Folder { .. } | CommandError::Settings { .. } => Self::Config,
         }
     }
 }
@@ -275,8 +275,8 @@ where
         }
         .map_or_else(reported, |()| ExitCode::SUCCESS)
     };
-    let (Augmented { options: Options { manual: Manual { manual: _ }, color, named: Named { output_dir, cache_dir, state_dir, runtime_dir, telemetry } }, args }, rows) = match parsed {
-        Ok((Augmented { options: Options { manual: Manual { manual: Some(directory) }, color: _, named: _ }, args: _ }, _)) => return written(directory),
+    let (Augmented { options: Options { manual: Manual { .. }, color, named: Named { output_dir, cache_dir, state_dir, runtime_dir, telemetry } }, args }, rows) = match parsed {
+        Ok((Augmented { options: Options { manual: Manual { manual: Some(directory) }, .. }, .. }, _)) => return written(directory),
         Ok(parsed) => parsed,
         Err(error) => {
             return match factory().ignore_errors(true).try_get_matches().and_then(|mut matches| Manual::from_arg_matches_mut(&mut matches)) {

@@ -131,15 +131,13 @@ where
                     },
                 )
                 .map(|(_, (_, swept))| {
-                    swept.map(|(element, element_pose, ShapeCastHit { time_of_impact, witness1, witness2, normal1, normal2: _, status, subshape1, subshape2 }): (usize, Pose, ShapeCastHit)| {
-                        Obstruction {
-                            element,
-                            subshapes: [subshape1, subshape2],
-                            points: [Pose { translation: ray.point_at(time_of_impact), ..pose }.transform_point(witness1), element_pose.transform_point(witness2)].map(Point3::from),
-                            normal: Vector3::from(pose.transform_vector(normal1)),
-                            status,
-                            time_of_impact: start + time_of_impact,
-                        }
+                    swept.map(|(element, element_pose, ShapeCastHit { time_of_impact, witness1, witness2, normal1, status, subshape1, subshape2, .. }): (usize, Pose, ShapeCastHit)| Obstruction {
+                        element,
+                        subshapes: [subshape1, subshape2],
+                        points: [Pose { translation: ray.point_at(time_of_impact), ..pose }.transform_point(witness1), element_pose.transform_point(witness2)].map(Point3::from),
+                        normal: Vector3::from(pose.transform_vector(normal1)),
+                        status,
+                        time_of_impact: start + time_of_impact,
                     })
                 })
         },

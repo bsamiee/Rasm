@@ -586,7 +586,7 @@ impl Target {
     }
 
     async fn pipe(&self) -> Result<&Utf8Path, DerangError> {
-        let Environ { temporary, suspend, node_options: _ } = &self.environ;
+        let Environ { temporary, suspend, .. } = &self.environ;
         let (folder, prefix) = (temporary.clone(), format!("clr-debug-pipe-{}-", self.pid));
         let listed = task::spawn_blocking(move || {
             fs_err::read_dir(folder)?.map_ok(|entry| entry.file_name()).process_results(|mut names| names.any(|name| name.as_encoded_bytes().starts_with(prefix.as_bytes())))
@@ -615,7 +615,7 @@ impl Target {
         let injected = json!({ "site": site, "host": Ipv4Addr::LOCALHOST, "answer": listener.local_addr()?.port(), "folder": folder, "children": children });
         fs_err::tokio::write(&script, [include_str!("inject.py"), &format!("answered(**json.loads({}))\n", Value::String(injected.to_string()))].concat()).await?;
         let remote = Step::Remote.invocation(None, &[python.as_str(), "-c", "import sys; sys.remote_exec(int(sys.argv[1]), sys.argv[2])", &self.pid.to_string(), script.as_str()]);
-        let Output { status, stdout: _, stderr } = remote.output(&environment.folder, &environment.variables).await?;
+        let Output { status, stderr, .. } = remote.output(&environment.folder, &environment.variables).await?;
         if !status.success() {
             let arguments = self.arguments.iter().skip(1).cloned().collect();
             return Err(refused(Unreachable::Remote { stderr, executable: python.to_owned(), debugpy: site.join("debugpy"), arguments }));
@@ -824,7 +824,7 @@ impl Adapter {
         };
         let (folder, binary) = match &target {
             Attached::Pid(process) => (process.folder.clone(), process.executable.clone()),
-            Attached::Wait(program) | Attached::Core { core: _, program } => (program.parent().map(Utf8Path::to_owned), Some(program.clone())),
+            Attached::Wait(program) | Attached::Core { program, .. } => (program.parent().map(Utf8Path::to_owned), Some(program.clone())),
             Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) => (None, None),
         };
         let mut environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
@@ -864,7 +864,7 @@ impl Adapter {
             (Language::Extendscript, Attached::Specifier(specifier)) => (None, None, json!({ "specifier": specifier })),
             (
                 language @ (Language::Javascript | Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript),
-                unattached @ (Attached::Pid(_) | Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) | Attached::Wait(_) | Attached::Core { core: _, program: _ }),
+                unattached @ (Attached::Pid(_) | Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) | Attached::Wait(_) | Attached::Core { .. }),
             ) => return Err(Retry::Unsupported { language, target: unattached.into() }.into()),
         };
         let folders = iter::chain(binary.as_deref().and_then(Utf8Path::parent), [environment.folder.as_path()]);

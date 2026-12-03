@@ -62,7 +62,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let reach = end.x - near;
     let landing = if underlined { Line::new(elbow, Point::new(far + reach, end.y)) } else { Line::new(elbow, end) };
     let paths = iter::zip(legs.iter(), tips)
-        .map(|(Leg { tip: _, vertices, head: _ }, tip)| {
+        .map(|(Leg { vertices, .. }, tip)| {
             let points = vertices.iter().map(|vertex| *placement * *vertex);
             match curve {
                 Curve::Straight => polyline(iter::once(tip).chain(points).chain(iter::once(elbow))),

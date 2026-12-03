@@ -243,7 +243,7 @@ impl Opening for Attached {
         match self {
             Self::Websocket(_) => Ok(Language::Javascript),
             Self::Specifier(_) => Ok(Language::Extendscript),
-            unnamed @ (Self::Pid(_) | Self::Address(_) | Self::Wait(_) | Self::Core { core: _, program: _ }) => Err(Retry::Language { target: unnamed.into() }),
+            unnamed @ (Self::Pid(_) | Self::Address(_) | Self::Wait(_) | Self::Core { .. }) => Err(Retry::Language { target: unnamed.into() }),
         }
     }
 }
@@ -560,7 +560,7 @@ impl Derang {
         self.sessions.hold(id, session.clone());
         stops::settle(&session, None, waited, progress, cancelled).await;
         let system = session.read(|held| held.system.clone());
-        let found = matches!(session.start.target, Opened::Launch(Launch { program: _, args: _, env: _, python: None }));
+        let found = matches!(session.start.target, Opened::Launch(Launch { python: None, .. }));
         let interpreter = system.as_ref().filter(|_| found).map(|info| Row::new(["python"]).value(&info.process.executable).facts([&info.python.version]));
         let tracer = system.as_ref().filter(|info| !info.pydevd.using_cython).map(|_| Row::new(["tracer"]).value("pure python"));
         let opening = iter::once(Row::new(["session"]).value(id)).chain(adapter).chain(interpreter).chain(tracer).chain(listener(&session));

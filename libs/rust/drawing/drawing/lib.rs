@@ -440,8 +440,8 @@ pub fn rebase(elements: Vec<Element>, viewport: Placement) -> Result<Vec<Element
             match element {
                 Element::Stroke { path, pen, linetype } => match linetype {
                     None => Validated::Good(None),
-                    Some(linetype @ Linetype { dashes: _, alignment: _, target: Target::Model }) => Validated::Good(Some(linetype)),
-                    Some(linetype @ Linetype { dashes: _, alignment: _, target: Target::Drafting }) => scaled(Linetype { target: Target::Model, ..linetype }, scale).map(Some),
+                    Some(linetype @ Linetype { target: Target::Model, .. }) => Validated::Good(Some(linetype)),
+                    Some(linetype @ Linetype { target: Target::Drafting, .. }) => scaled(Linetype { target: Target::Model, ..linetype }, scale).map(Some),
                 }
                 .map(|linetype| Element::Stroke { path, pen, linetype }),
                 Element::Text { text, color, opacity } =>
@@ -466,7 +466,7 @@ fn scaled(Linetype { dashes, alignment, target }: Linetype, scale: f64) -> Valid
         Validated::from(
             match alignment {
                 Alignment::Start { dash_offset } => NonNaNFinite::new(dash_offset.get() * scale).map(|dash_offset| Alignment::Start { dash_offset }),
-                Alignment::Center | Alignment::Corners { angle: _ } => Ok(alignment),
+                Alignment::Center | Alignment::Corners { .. } => Ok(alignment),
             }
             .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| LineworkError::Scaled(Dash::Offset)),
         ),
@@ -511,7 +511,7 @@ fn polygons(region: &Region, tolerance: StrictlyPositiveFinite) -> MultiPolygon<
             holes.get_mut(*parent).into_iter().for_each(|group| group.push(ring(path)));
             holes
         }
-        Contour { path: _, parent: _, outer: _ } => holes,
+        Contour { .. } => holes,
     });
     region.0.iter().zip(holes).filter_map(|(contour, holes)| contour.outer.then(|| Polygon::new(ring(&contour.path), holes))).collect()
 }

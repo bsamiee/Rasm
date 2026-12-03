@@ -147,7 +147,7 @@ pub(crate) fn draw(surface: &mut Surface<'_>, elements: &[Element], sheet: Rect,
                 }
                 Err(errors) => Validated::Fail(errors.into_nonempty_iter().map(|error| (index, PdfError::from(error))).collect()),
             },
-            Element::Text { text, color: _, opacity: _ } => located(Err(PdfError::Named { name: Arc::clone(&text.content), refusal: Refusal::Unshaped })),
+            Element::Text { text, .. } => located(Err(PdfError::Named { name: Arc::clone(&text.content), refusal: Refusal::Unshaped })),
             Element::Glyphs { run, color, opacity } => located(glyphs(surface, run, color, *opacity, drawing, leaves)),
             Element::Placed { content, placement, opacity } => placed(surface, content, *placement, *opacity, drawing, leaves)
                 .map_or_else(|errors| Validated::Fail(errors.into_nonempty_iter().map(|error| (index, error)).collect()), Validated::Good),

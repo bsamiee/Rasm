@@ -113,7 +113,7 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
     const VAPOUR_HEAT: f64 = 1.86;
     const DRY_AIR_MOLAR_MASS: MolarMass = measure(28.965_46e-3);
     let (tdb, options) = (temperature(dry_bulb), PsyTaRhOptions { p_atm: atmospheric(pressure) });
-    let PsychrometricValues { p_sat: saturation_pressure, p_vap: vapour_pressure, hr, t_wb: _, t_dp: _, h: enthalpy } = psy_ta_rh(tdb, humidity(relative_humidity), options);
+    let PsychrometricValues { p_sat: saturation_pressure, p_vap: vapour_pressure, hr, h: enthalpy, .. } = psy_ta_rh(tdb, humidity(relative_humidity), options);
     let (air, hr) = (tdb.as_celsius(), hr.as_kilograms_per_kilogram());
     let inside = air > LOWEST && positive(pressure) && (0.0..=1.0).contains(&relative_humidity.get::<ratio>()) && (0.0..f64::INFINITY).contains(&hr);
     refused((!inside).then_some(Refusal::Psychrometric { dry_bulb, relative_humidity, pressure }))?;
@@ -266,6 +266,6 @@ pub fn adaptive(conditions: Conditions, running_mean: ThermodynamicTemperature, 
 }
 
 fn environment(conditions: Conditions) -> (Temperature, Temperature, Speed, thermalcomfort::Humidity) {
-    let Conditions { dry_bulb, mean_radiant, air_speed, relative_humidity, pressure: _ } = conditions;
+    let Conditions { dry_bulb, mean_radiant, air_speed, relative_humidity, .. } = conditions;
     (temperature(dry_bulb), temperature(mean_radiant), Speed::from_meters_per_second(air_speed.get::<meter_per_second>()), humidity(relative_humidity))
 }

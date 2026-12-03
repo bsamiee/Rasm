@@ -177,7 +177,7 @@ impl Daemon {
 
     async fn sweep(self: Arc<Self>) {
         let servers = stream::iter(self.instances.iter()).for_each_concurrent(None, async |(command, instance)| {
-            let Launch { binary: Some(held), pid: _, search } = instance.launch.get_cloned() else { return };
+            let Launch { binary: Some(held), search, .. } = instance.launch.get_cloned() else { return };
             match command.locate(search).await {
                 Ok(found) if found != held => {
                     tracing::info!(program = %command.program.display(), "server program resolves to another file, server replaced");
@@ -203,7 +203,7 @@ impl rasm_http::Service for Daemon {
     type Error = io::Error;
 
     fn router(self: Arc<Self>, stopping: CancellationToken) -> Router {
-        let snapshot = async |State(Routes { daemon, stopping: _ }): State<Routes>| {
+        let snapshot = async |State(Routes { daemon, .. }): State<Routes>| {
             let instances = BTreeMap::from_iter(daemon.instances.iter());
             let readings = daemon.memory.as_ref().map_or_default(|read| read());
             let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
@@ -260,7 +260,7 @@ struct Routes {
 async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
     const BACKLOG: u32 = 1024;
     const GRACE: Duration = Duration::from_secs(10);
-    let Invocation { args: Cli { listen, idle }, executable, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ } = invocation;
+    let Invocation { args: Cli { listen, idle }, executable, .. } = invocation;
     let build = Binary::read(executable).await.map_err(|source| MuxerError::Entry(CommandError::Io { operation: CommandOperation::Executable, source }))?;
     let home = dirs::home_dir().ok_or(MuxerError::Home)?;
     let signals = rasm_cli::signals().map_err(MuxerError::Entry)?;

@@ -99,7 +99,7 @@ impl Region {
     }
 
     pub fn transformed(&self, placement: &Similarity2<f64>, mirror: Option<&Reflection2<f64>>, tolerance: StrictlyPositiveFinite) -> Result<Self, PlanarError> {
-        let Shape { ccw_plines: bodies, cw_plines: holes, plines_index: _ } = &self.0;
+        let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &self.0;
         resulting(bodies.iter().map(|body| placed(&body.polyline, placement, mirror)), holes.iter().map(|hole| placed(&hole.polyline, placement, mirror)), tolerance)
     }
 }
@@ -167,7 +167,7 @@ pub fn winding_number(region: &Region, point: Point2<f64>, tolerance: StrictlyPo
 
 pub fn boolean(left: &Polyline<{ Closure::Closed }>, right: &Polyline<{ Closure::Closed }>, operation: BooleanOp, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
     let IndexedPolyline { polyline: first, spatial_index } = &left.outline;
-    let BooleanResult { pos_plines: bodies, neg_plines: holes, result_info: _ } =
+    let BooleanResult { pos_plines: bodies, neg_plines: holes, .. } =
         first.boolean_opt(&right.outline.polyline, operation, &PlineBooleanOptions { pline1_aabb_index: Some(spatial_index), pos_equal_eps: tolerance.get(), collapsed_area_eps: None });
     resulting(bodies.iter().map(|body| body.pline.iter_vertexes()), holes.iter().map(|hole| hole.pline.iter_vertexes()), tolerance)
 }
@@ -183,8 +183,8 @@ fn checked<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f6
         outline.polyline.visit_self_intersects_opt::<Control<()>, _>(
             &mut |intersect: PlineIntersect<f64>| {
                 match intersect {
-                    PlineIntersect::Basic(PlineBasicIntersect { start_index1: _, start_index2: _, point }) => points.push(point),
-                    PlineIntersect::Overlapping(PlineOverlappingIntersect { start_index1: _, start_index2: _, point1, point2 }) => points.extend([point1, point2]),
+                    PlineIntersect::Basic(PlineBasicIntersect { point, .. }) => points.push(point),
+                    PlineIntersect::Overlapping(PlineOverlappingIntersect { point1, point2, .. }) => points.extend([point1, point2]),
                 }
                 Control::Continue
             },
@@ -222,7 +222,7 @@ fn surviving<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<
     match checked::<CLOSURE>(vertices, tolerance) {
         Ok(outline) => Ok(Some(outline)),
         Err(Defect::Collapsed) => Ok(None),
-        Err(defect @ (Defect::NonFinite { vertex: _ } | Defect::SelfIntersecting { points: _ } | Defect::Unenclosed | Defect::Overlapping)) => Err(PlanarError::Invalid { defect }),
+        Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(PlanarError::Invalid { defect }),
     }
 }
 
@@ -244,7 +244,7 @@ fn separated(vertices: &[PlineVertex<f64>], tolerance: StrictlyPositiveFinite) -
             .filter_map(|piece| match checked::<{ Closure::Closed }>(piece.into_iter(), tolerance) {
                 Ok(outline) => Some(Ok(outline)),
                 Err(Defect::Collapsed) => None,
-                Err(defect @ (Defect::NonFinite { vertex: _ } | Defect::SelfIntersecting { points: _ } | Defect::Unenclosed | Defect::Overlapping)) => Some(Err(defect)),
+                Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Some(Err(defect)),
             })
             .collect()
     };
@@ -252,7 +252,7 @@ fn separated(vertices: &[PlineVertex<f64>], tolerance: StrictlyPositiveFinite) -
         Ok(outline) => Ok(vec![outline]),
         Err(Defect::Collapsed) => Ok(Vec::new()),
         Err(Defect::SelfIntersecting { points }) => pieces(points),
-        Err(defect @ (Defect::NonFinite { vertex: _ } | Defect::Unenclosed | Defect::Overlapping)) => Err(defect),
+        Err(defect @ (Defect::NonFinite { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(defect),
     }
 }
 
@@ -351,7 +351,7 @@ where
     let subjects = iter::chain(body_subjects, hole_subjects).collect_vec();
     let (pos_equal_eps, plines_index) = (tolerance.get(), &shape.plines_index);
     let remains = |left: &IndexedPolyline<f64>, right: &IndexedPolyline<f64>, operation: BooleanOp| {
-        let BooleanResult { pos_plines: kept, neg_plines: carved, result_info: _ } =
+        let BooleanResult { pos_plines: kept, neg_plines: carved, .. } =
             left.polyline.boolean_opt(&right.polyline, operation, &PlineBooleanOptions { pline1_aabb_index: Some(&left.spatial_index), pos_equal_eps, collapsed_area_eps: None });
         iter::chain(&kept, &carved).any(|piece| !collapsed(&piece.pline, tolerance))
     };
@@ -403,7 +403,7 @@ where
     H: IntoIterator<Item = IndexedPolyline<f64>>,
 {
     let turned = |role: PlineOrientation| {
-        move |IndexedPolyline { polyline: mut outline, spatial_index: _ }: IndexedPolyline<f64>| {
+        move |IndexedPolyline { polyline: mut outline, .. }: IndexedPolyline<f64>| {
             if outline.orientation() != role {
                 outline.invert_direction_mut();
             }
@@ -414,7 +414,7 @@ where
 }
 
 fn rings(shape: &Shape<f64>) -> impl Iterator<Item = (&IndexedPolyline<f64>, Vec<&IndexedPolyline<f64>>)> {
-    let Shape { ccw_plines: bodies, cw_plines: holes, plines_index: _ } = shape;
+    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = shape;
     let mut owned = iter::zip(holes, owners(shape)).filter_map(|(hole, owner)| owner.map(|owner| (owner, hole))).into_group_map();
     bodies.iter().enumerate().map(move |(body, outline)| (outline, owned.remove(&body).unwrap_or_default()))
 }

@@ -159,7 +159,7 @@ pub fn trajectory(subsystems: Vec<Subsystem>, connections: &[Connection], grid: 
     );
     let late = blocks
         .into_iter()
-        .flat_map(|Block { members: _, torn }| torn)
+        .flat_map(|Block { torn, .. }| torn)
         .map(|(_, _, index)| index)
         .sorted_unstable()
         .filter_map(|index| Some((connections.get(index).copied()?, couplings.get(index)?)))

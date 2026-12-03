@@ -226,8 +226,8 @@ pub enum StdioError {
 impl From<StdioError> for sysexits::ExitCode {
     fn from(value: StdioError) -> Self {
         match value {
-            StdioError::Attachment { attachment: _, source } => source.into(),
-            StdioError::Initialize { source: _ } => Self::Protocol,
+            StdioError::Attachment { source, .. } => source.into(),
+            StdioError::Initialize { .. } => Self::Protocol,
         }
     }
 }
@@ -246,29 +246,29 @@ impl Remedy for McpError {
 
 const fn classify(error: &McpError) -> (ErrorCode, Option<Next>) {
     match error {
-        McpError::ResourceNotFound { uri: _ } => (ErrorCode::RESOURCE_NOT_FOUND, Some(Next::Method(ListResourcesRequestMethod::VALUE))),
-        McpError::Task { task: _ } => (ErrorCode::INVALID_PARAMS, None),
+        McpError::ResourceNotFound { .. } => (ErrorCode::RESOURCE_NOT_FOUND, Some(Next::Method(ListResourcesRequestMethod::VALUE))),
+        McpError::Task { .. } => (ErrorCode::INVALID_PARAMS, None),
         McpError::Stopping => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
         #[cfg(feature = "app")]
-        McpError::ToolNotFound { tool: _, nearest: _ } | McpError::Encoding { uri: _, source: _ } => (ErrorCode::INVALID_PARAMS, None),
+        McpError::ToolNotFound { .. } | McpError::Encoding { .. } => (ErrorCode::INVALID_PARAMS, None),
         #[cfg(feature = "app")]
-        McpError::Arguments { tool: _, violations: _ } => (ErrorCode::INVALID_PARAMS, Some(Next::Retry)),
+        McpError::Arguments { .. } => (ErrorCode::INVALID_PARAMS, Some(Next::Retry)),
         #[cfg(feature = "app")]
-        McpError::Variables { uri: _, source: _ } => (ErrorCode::INVALID_PARAMS, Some(Next::Method(ListResourceTemplatesRequestMethod::VALUE))),
+        McpError::Variables { .. } => (ErrorCode::INVALID_PARAMS, Some(Next::Method(ListResourceTemplatesRequestMethod::VALUE))),
         #[cfg(feature = "app")]
         McpError::RequestState => (ErrorCode::INVALID_PARAMS, Some(Next::Without(REQUEST_STATE))),
         #[cfg(feature = "app")]
-        McpError::Elicitation { action: ElicitationAction::Decline } | McpError::Unsupported | McpError::Form { source: _ } => (ErrorCode::INTERNAL_ERROR, None),
+        McpError::Elicitation { action: ElicitationAction::Decline } | McpError::Unsupported | McpError::Form { .. } => (ErrorCode::INTERNAL_ERROR, None),
         #[cfg(feature = "app")]
-        McpError::Elicitation { action: _ } | McpError::Abandoned | McpError::Answer { data: _, source: _ } | McpError::Service { source: _ } => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
+        McpError::Elicitation { .. } | McpError::Abandoned | McpError::Answer { .. } | McpError::Service { .. } => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
         #[cfg(feature = "app")]
-        McpError::Route { pattern: _, source: _ }
-        | McpError::Template { template: _, expression: _ }
-        | McpError::ToolName { tool: _ }
-        | McpError::Schema { tool: _, source: _ }
-        | McpError::Properties { tool: _, source: _ }
-        | McpError::Completion { prompt: _ }
-        | McpError::Declarations { errors: _ } => (ErrorCode::INTERNAL_ERROR, None),
+        McpError::Route { .. }
+        | McpError::Template { .. }
+        | McpError::ToolName { .. }
+        | McpError::Schema { .. }
+        | McpError::Properties { .. }
+        | McpError::Completion { .. }
+        | McpError::Declarations { .. } => (ErrorCode::INTERNAL_ERROR, None),
     }
 }
 

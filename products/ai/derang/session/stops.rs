@@ -91,7 +91,7 @@ impl Visited {
 pub(crate) async fn settle(session: &Core, after: Option<u64>, limit: Duration, progress: &Progress, cancelled: &CancellationToken) {
     let ready = |held: &State| match (&held.phase, after) {
         (Phase::Stopped(stop), Some(after)) => stop.sequence() > after,
-        (Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Failed(_) | Phase::Detached, _) => true,
+        (Phase::Stopped(_) | Phase::Exited { .. } | Phase::Failed(_) | Phase::Detached, _) => true,
         (Phase::Starting | Phase::Running, _) => false,
     };
     let (mut states, began, total) = (session.state.subscribe(), time::Instant::now(), Some(limit.as_secs_f64()));
@@ -114,10 +114,10 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
         let halted = lead.and_then(|halt| Some((halt.clone(), held.debuggees.get(halt.program)?.clone())));
         let ids = lead.and_then(|halt| halt.event.hit_breakpoint_ids.as_deref()).unwrap_or_default();
         let hit = |halt: &Halt| held.registry.requested.iter().filter(|requested| !requested.until && requested.hit_by(halt.program, ids)).map(|requested| requested.row(None)).collect_vec();
-        let exited = held.registry.requested.iter().filter(|requested| matches!(held.phase, Phase::Exited { code: _ }) && !requested.until && requested.stops == 0);
+        let exited = held.registry.requested.iter().filter(|requested| matches!(held.phase, Phase::Exited { .. }) && !requested.until && requested.stops == 0);
         let unhit = exited.filter_map(|requested| match (requested.binding().0, requested.log()) {
-            (Binding::Bound { moved: _ }, Some(_)) => None,
-            (Binding::Bound { moved: _ }, None) => Some(requested.row(Some("unhit"))),
+            (Binding::Bound { .. }, Some(_)) => None,
+            (Binding::Bound { .. }, None) => Some(requested.row(Some("unhit"))),
             (Binding::Pending | Binding::Failed, _) => Some(requested.row(Some("unbound"))),
         });
         (phase_row(session, held), halted, lead.map_or_default(hit), unhit.collect_vec(), held.seen.previous.clone())
@@ -151,7 +151,7 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
             let repeated = previous.as_ref().is_some_and(|before| before.repeats(halt, &frames));
             let focused = frames.get(focus);
             let excerpt = async {
-                let Some(Located { frame, class: _, file }) = focused else { return Ok(Vec::new()) };
+                let Some(Located { frame, file, .. }) = focused else { return Ok(Vec::new()) };
                 let reference = frame.source.as_ref().and_then(|source| source.source_reference).filter(|reference| *reference > 0);
                 let text = match (file, reference, frame.line) {
                     (_, _, 0) | (None, None, _) => return Ok(Vec::new()),
@@ -336,17 +336,12 @@ pub(super) fn phase_row(session: &Core, held: &State) -> Row {
 
 // --- [EXECUTION]
 
-pub(crate) async fn resume(
-    session: &Arc<Core>,
-    Resume { action, session: _, thread, program, wait_seconds }: Resume,
-    progress: &Progress,
-    cancelled: &CancellationToken,
-) -> Result<Vec<Row>, DerangError> {
+pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program, wait_seconds, .. }: Resume, progress: &Progress, cancelled: &CancellationToken) -> Result<Vec<Row>, DerangError> {
     let after = session.read(|held| held.stops);
-    let Selected { debuggee, index, thread: stopped, frames: _ } = inspection::current(session, program, true)?;
+    let Selected { debuggee, index, thread: stopped, .. } = inspection::current(session, program, true)?;
     let limit = match action {
         Action::Pause => GRACE,
-        Action::Wait | Action::Continue | Action::Next | Action::StepIn { into: _ } | Action::StepOut | Action::Until(_) | Action::Goto(_) | Action::RestartFrame { frame: _ } =>
+        Action::Wait | Action::Continue | Action::Next | Action::StepIn { .. } | Action::StepOut | Action::Until(_) | Action::Goto(_) | Action::RestartFrame { .. } =>
             Duration::from_secs(wait_seconds),
     };
     let until = match &action {
@@ -359,7 +354,7 @@ pub(crate) async fn resume(
             });
             until
         }
-        Action::Wait | Action::Continue | Action::Next | Action::StepIn { into: _ } | Action::StepOut | Action::Pause | Action::Goto(_) | Action::RestartFrame { frame: _ } => None,
+        Action::Wait | Action::Continue | Action::Next | Action::StepIn { .. } | Action::StepOut | Action::Pause | Action::Goto(_) | Action::RestartFrame { .. } => None,
     };
     let temporary = until.map(|armed| {
         let owner = Arc::clone(session);
@@ -377,7 +372,7 @@ pub(crate) async fn resume(
         &debuggee.connection
     };
     let resumed = match (&action, stopped.map(|held| thread.unwrap_or(held))) {
-        (Action::Continue | Action::Next | Action::StepIn { into: _ } | Action::StepOut | Action::Goto(_) | Action::RestartFrame { frame: _ }, None) | (Action::Pause, Some(_)) =>
+        (Action::Continue | Action::Next | Action::StepIn { .. } | Action::StepOut | Action::Goto(_) | Action::RestartFrame { .. }, None) | (Action::Pause, Some(_)) =>
             return Ok(snapshot(session).await),
         (Action::Wait, _) => false,
         (Action::Until(_), None) => {

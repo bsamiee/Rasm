@@ -50,7 +50,7 @@ impl From<OutputError> for ExitCode {
     fn from(value: OutputError) -> Self {
         match value {
             OutputError::Write { source } | OutputError::Pager(MinusError::Draw(source)) | OutputError::Prompt(InquireError::IO(source)) => source.into(),
-            OutputError::Encode { row: _, source: _ } | OutputError::Column { row: _, name: _ } | OutputError::Prompt(InquireError::Custom(_)) => Self::DataErr,
+            OutputError::Encode { .. } | OutputError::Column { .. } | OutputError::Prompt(InquireError::Custom(_)) => Self::DataErr,
             OutputError::Pager(_) => Self::IoErr,
             OutputError::Prompt(InquireError::NotTTY) => Self::NoInput,
             OutputError::Prompt(InquireError::InvalidConfiguration(_)) => Self::Software,
@@ -88,7 +88,7 @@ where
         program,
         stderr,
         progress.with_filter(IndicatifFilter::new(false)).and_then(layer),
-        |Augmented { options: _, args }| runtime(args),
+        |Augmented { args, .. }| runtime(args),
         async move |Invocation { args: Augmented { options, args }, executable, styles, folders, filter, parent, settings, export }| {
             inquire::set_global_render_config(theme::prompts(&styles));
             let (header, mut signals) = (*styles.get_header(), rasm_cli::signals().map_err(|error| NEVec::new(E::from(error)))?);

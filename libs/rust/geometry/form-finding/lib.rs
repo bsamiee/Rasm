@@ -77,11 +77,11 @@ impl Network {
         let ((loads, index), (positions, supported)) = (
             side(|node| match *node {
                 Node::Support(_) => None,
-                Node::Free { position: _, load } => Some(load),
+                Node::Free { load, .. } => Some(load),
             }),
             side(|node| match *node {
                 Node::Support(position) => Some(position.coords),
-                Node::Free { position: _, load: _ } => None,
+                Node::Free { .. } => None,
             }),
         );
         let mut components = edges.iter().fold(UnionFind::<usize>::new(nodes.len()), |mut components, &[first, second]| {
@@ -189,7 +189,7 @@ fn form(network: &Network, free: MatRef<'_, f64>, spans: MatRef<'_, f64>, densit
         .iter()
         .filter_map(|node| match *node {
             Node::Support(position) => held.next().map(|reaction| (position, vector(reaction))),
-            Node::Free { position: _, load: _ } => moved.next().map(|(position, imbalance)| (Point3::from(vector(position)), -vector(imbalance))),
+            Node::Free { .. } => moved.next().map(|(position, imbalance)| (Point3::from(vector(position)), -vector(imbalance))),
         })
         .unzip();
     let lengths = DVector::from_iterator(spans.nrows(), spans.row_iter().map(|span| span.norm_l2()));

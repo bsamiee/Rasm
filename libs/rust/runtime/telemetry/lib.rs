@@ -93,14 +93,13 @@ pub enum ObservabilityError {
 impl From<ObservabilityError> for sysexits::ExitCode {
     fn from(value: ObservabilityError) -> Self {
         match value {
-            ObservabilityError::Exporter { signal: _, source: ExporterBuildError::InvalidConfiguration(_) } => Self::Config,
-            ObservabilityError::Exporter { signal: _, source: ExporterBuildError::InternalFailure(_) } | ObservabilityError::Provider { signal: _, source: OTelSdkError::AlreadyShutdown } =>
-                Self::Software,
-            ObservabilityError::Thread { signal: _, source } => source.into(),
-            ObservabilityError::Provider { signal: _, source: OTelSdkError::Timeout(_) } => Self::TempFail,
-            ObservabilityError::Provider { signal: _, source: OTelSdkError::InternalFailure(_) } => Self::Unavailable,
+            ObservabilityError::Exporter { source: ExporterBuildError::InvalidConfiguration(_), .. } => Self::Config,
+            ObservabilityError::Exporter { source: ExporterBuildError::InternalFailure(_), .. } | ObservabilityError::Provider { source: OTelSdkError::AlreadyShutdown, .. } => Self::Software,
+            ObservabilityError::Thread { source, .. } => source.into(),
+            ObservabilityError::Provider { source: OTelSdkError::Timeout(_), .. } => Self::TempFail,
+            ObservabilityError::Provider { source: OTelSdkError::InternalFailure(_), .. } => Self::Unavailable,
             #[cfg(feature = "process")]
-            ObservabilityError::Scope { scope: _, source: _ } | ObservabilityError::Reload(_) | ObservabilityError::Dispatch | ObservabilityError::Forward => Self::Software,
+            ObservabilityError::Scope { .. } | ObservabilityError::Reload(_) | ObservabilityError::Dispatch | ObservabilityError::Forward => Self::Software,
             #[cfg(feature = "process")]
             ObservabilityError::Folder => Self::Config,
         }

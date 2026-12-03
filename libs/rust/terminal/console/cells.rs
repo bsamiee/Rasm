@@ -65,7 +65,7 @@ fn walked(value: Value<'static>, columns: &mut Columns, row: &mut Row) -> Result
     fn keyed(key: Value<'static>) -> Result<Segment, serde_json::Error> {
         let Value::String(name) = key else {
             let (kind, json) = (mem::discriminant(&key), serde_json::to_string(&key)?);
-            return rendered(key).map(|field| Segment::Key { kind, label: field.map_or_else(|| json.clone(), |Field { text, numeric: _ }| text), json });
+            return rendered(key).map(|field| Segment::Key { kind, label: field.map_or_else(|| json.clone(), |Field { text, .. }| text), json });
         };
         Ok(Segment::Name(name))
     }
@@ -77,7 +77,7 @@ fn walked(value: Value<'static>, columns: &mut Columns, row: &mut Row) -> Result
         entry.or_insert_with(|| {
             let joined = path.iter().format_with(".", |segment, emit| match segment {
                 Segment::Name(name) => emit(name),
-                Segment::Key { kind: _, json: _, label } => emit(label),
+                Segment::Key { label, .. } => emit(label),
                 Segment::Index(position) => emit(position),
             });
             (path.clone().into_boxed_slice(), joined.to_string().into_boxed_str())

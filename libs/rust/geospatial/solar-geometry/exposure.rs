@@ -139,5 +139,5 @@ where
     } else {
         Either::Right(crossings(assembly, rays)?.into_iter().map(|hits| hits.iter().map(|hit| translucent.get(&hit.element).map_or_default(|transmittance| transmittance.get())).product::<f64>()))
     };
-    Ok(shares.zip(sensors.iter().map(move |Sensor { point: _, normal }| normal.dot(&direction).max(0.0))))
+    Ok(shares.zip(sensors.iter().map(move |Sensor { normal, .. }| normal.dot(&direction).max(0.0))))
 }

@@ -13,14 +13,14 @@ use futures::{FutureExt as _, StreamExt as _, stream};
 use rasm_mcp::{CompletionRouter, Elicitation, Hub, HubService, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::{Json, Parameters};
+#[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
+use rmcp::model::LoggingMessageNotificationParam;
 use rmcp::model::{
     ArgumentInfo, CallToolResult, CancelledNotificationParam, ClientCapabilities, ClientConfig, CompletionContext, ContentBlock, ElicitRequestParams, ElicitResult, ElicitationAction, Implementation,
     ProgressNotificationParam, PromptMessage, ProtocolVersion, Resource, ResourceContents, ResourceTemplate, ResourceUpdatedNotificationParam, Role, ServerNotification,
 };
 #[expect(deprecated, reason = "Sampling under SEP-2577 is deprecated, and revision 2025-11-25 scenarios still call it")]
 use rmcp::model::{CreateMessageRequestParams, CreateMessageResult, SamplingMessage};
-#[expect(deprecated, reason = "Logging under SEP-2577 is deprecated, and revision 2026-07-28 conformance still checks a server logs only at a requested level")]
-use rmcp::model::LoggingMessageNotificationParam;
 use rmcp::service::{ClientLifecycleMode, ClientServiceExt as _, NotificationContext, RequestContext, RunningService, ServiceExt as _};
 use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -289,7 +289,7 @@ impl Everything {
 
     #[tool(description = "Asks for input inside its own result stream")]
     async fn test_streaming_elicitation(Extension(elicitation): Extension<Elicitation>) -> Result<String, ErrorData> {
-        let Identity { username, email: _ } = elicitation.elicit("Provide a value").await?;
+        let Identity { username, .. } = elicitation.elicit("Provide a value").await?;
         Ok(username)
     }
 

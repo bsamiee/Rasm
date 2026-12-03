@@ -258,7 +258,7 @@ impl Alignment {
 
     #[must_use]
     pub fn length(&self) -> Length {
-        let &Segment { distance, length, geometry: _ } = self.horizontal.last();
+        let &Segment { distance, length, .. } = self.horizontal.last();
         Length::new::<meter>(distance + length)
     }
 
@@ -270,7 +270,7 @@ impl Alignment {
 
     #[must_use]
     pub fn placement(&self, reference: &LinearReference) -> Option<Isometry3<f64>> {
-        let &LinearReference { station, offset_lateral, offset_vertical, cartesian_point: _ } = reference;
+        let &LinearReference { station, offset_lateral, offset_vertical, .. } = reference;
         self.station(station).map(|frame| frame * Translation3::new(0.0, offset_lateral.get::<meter>(), offset_vertical.get::<meter>()))
     }
 
@@ -309,7 +309,7 @@ impl Alignment {
             .collect::<Vec<_>>();
         let last = breaks.last().copied();
         let bend = |segment: &Segment<Curve>, run: f64| {
-            let Segment { distance: _, length, geometry: Curve { start: _, direction: _, entry, change, lean, plan } } = *segment;
+            let Segment { length, geometry: Curve { entry, change, lean, plan, .. }, .. } = *segment;
             let ratio = rate(run, length);
             match plan {
                 Plan::Spiral(transition) => {
@@ -323,7 +323,7 @@ impl Alignment {
             let (middle, half) = (from.midpoint(to), (to - from) * 0.5);
             let plan = at(&self.horizontal, middle, 0.0).map_or_default(|(segment, run)| [run - half, run, run + half].into_iter().map(|along| bend(segment, along).abs()).fold(0.0, f64::max));
             let profile = self.vertical.as_ref().and_then(|layout| at(layout, middle, 0.0)).map_or_default(|(segment, _)| match segment.geometry {
-                Profile::Arc { height: _, inclination: _, curvature } | Profile::Parabola { height: _, gradient: _, curvature } => curvature.abs(),
+                Profile::Arc { curvature, .. } | Profile::Parabola { curvature, .. } => curvature.abs(),
             });
             let steps = ((to - from) / (8.0 * sagitta / plan.max(profile)).sqrt()).ceil().max(1.0).to_int_saturating::<usize>();
             (0..steps).map(move |step| nalgebra::convert::<usize, f64>(step).mul_add((to - from) / nalgebra::convert::<usize, f64>(steps), from))
@@ -334,7 +334,7 @@ impl Alignment {
     fn frame(&self, along: f64) -> Option<Isometry3<f64>> {
         let tolerance = self.evaluation.tolerance.map_or_default(|tolerance| tolerance.into_inner().get::<meter>());
         let (segment, arc) = at(&self.horizontal, along, tolerance)?;
-        let Segment { distance: _, length, geometry: Curve { start, direction, entry, change, lean, plan } } = *segment;
+        let Segment { length, geometry: Curve { start, direction, entry, change, lean, plan }, .. } = *segment;
         let heading = |run: f64| {
             let ratio = rate(run, length);
             direction
@@ -475,7 +475,7 @@ fn at<T>(layout: &NEVec<Segment<T>>, along: f64, tolerance: f64) -> Option<(&Seg
 fn rate(change: f64, length: f64) -> f64 { if length > 0.0 { change / length } else { 0.0 } }
 
 fn superelevation(layout: &NEVec<Segment<Superelevation>>, along: f64, tolerance: f64) -> Option<[f64; 3]> {
-    let (&Segment { distance: _, length, geometry: Superelevation { elevation, cant, rise, twist, transition } }, run) = at(layout, along, tolerance)?;
+    let (&Segment { length, geometry: Superelevation { elevation, cant, rise, twist, transition }, .. }, run) = at(layout, along, tolerance)?;
     let [_, shape, slope] = progress(transition, rate(run, length));
     Some([rise.mul_add(shape, elevation), rate(rise * slope, length), twist.mul_add(shape, cant)])
 }

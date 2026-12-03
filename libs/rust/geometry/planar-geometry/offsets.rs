@@ -24,7 +24,7 @@ pub fn parallel(
 
 pub fn region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
     let shape = region.as_ref();
-    let Shape { ccw_plines: bodies, cw_plines: holes, plines_index: _ } = shape;
+    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = shape;
     let (reach, signed) = (tolerance.get(), distance.get());
     let (positive, negative): (Vec<_>, Vec<_>) = iter::chain(bodies, holes)
         .enumerate()
@@ -43,7 +43,7 @@ pub fn region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositi
     let (grown, carved) = (looped(grown_parents, grown), looped(carved_parents, carved));
     let crossings = shape.find_intersects_between_offset_loops(&grown, &carved, &plines_index, reach);
     let slices = shape.create_valid_slices_from_intersects(&grown, &carved, &crossings, signed, &ShapeOffsetOptions { pos_equal_eps: reach, offset_dist_eps: reach, slice_join_eps: reach });
-    let Shape { ccw_plines: stitched, cw_plines: cut, plines_index: _ } = shape.stitch_slices_together(&slices, &grown, &carved, reach, reach);
+    let Shape { ccw_plines: stitched, cw_plines: cut, .. } = shape.stitch_slices_together(&slices, &grown, &carved, reach, reach);
     resulting(stitched.iter().map(|outline| outline.polyline.iter_vertexes()), cut.iter().map(|outline| outline.polyline.iter_vertexes()), tolerance)
 }
 

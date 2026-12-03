@@ -35,7 +35,7 @@ pub struct Member {
 pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPositiveFinite, steps: NonZero<u32>) -> Result<Form, NEVec<FormError>> {
     iter::chain(
         (members.len() != network.edges.len()).then_some(FormError::Shape { input: Input::Members, expected: network.edges.len(), found: members.len() }),
-        members.iter().enumerate().filter_map(|(index, &Member { stiffness, rest, response: _ })| {
+        members.iter().enumerate().filter_map(|(index, &Member { stiffness, rest, .. })| {
             (!(stiffness.is_finite() && stiffness > 0.0 && rest.is_finite() && rest >= 0.0)).then_some(FormError::Entry { input: Input::Members, index })
         }),
     )
@@ -76,7 +76,7 @@ pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPos
         .iter()
         .filter_map(|node| match *node {
             Node::Support(_) => None,
-            Node::Free { position, load: _ } => Some(<[f64; 3]>::from(position)),
+            Node::Free { position, .. } => Some(<[f64; 3]>::from(position)),
         })
         .collect::<Vec<_>>();
     let start = MatRef::from_row_major_slice(start.as_flattened(), start.len(), 3).cloned();

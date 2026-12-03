@@ -122,8 +122,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .into_iter()
                     .flatten();
                 let generic = match sourced {
-                    Source::Field { field: _, source } if source.has_type_flags(ty::TypeFlags::HAS_TY_PARAM) => Some(source),
-                    Source::Field { field: _, source: _ } | Source::Default => None,
+                    Source::Field { source, .. } if source.has_type_flags(ty::TypeFlags::HAS_TY_PARAM) => Some(source),
+                    Source::Field { .. } | Source::Default => None,
                 };
                 let source_bounds = generic.into_iter().flat_map(|source| {
                     [ty::TraitRef::new(tcx, error_trait, [source]).upcast(tcx), ty::Binder::dummy(ty::ClauseKind::TypeOutlives(ty::OutlivesClause(source, tcx.lifetimes.re_static))).upcast(tcx)]
@@ -146,7 +146,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 with_forced_trimmed_paths!(format!("`{implementor}` implements `core::error::Error` by hand")),
                 |diag| {
                     diag.help(match sourced {
-                        Source::Field { field, source: _ } =>
+                        Source::Field { field, .. } =>
                             Cow::Owned(format!("derive `derive_more::Error` with `#[error(ignore)]` and mark field `{}` `#[error(source, not(backtrace))]`", cx.tcx.item_name(field))),
                         Source::Default if adt.all_fields().next().is_some() => Cow::Borrowed("derive `derive_more::Error` with `#[error(ignore)]`"),
                         Source::Default => Cow::Borrowed("derive `derive_more::Error`"),

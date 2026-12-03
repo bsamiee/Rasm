@@ -115,7 +115,7 @@ impl TryFrom<MultiPolygon<f64>> for Boundary {
 }
 
 impl From<Boundary> for MultiPolygon<f64> {
-    fn from(Boundary { geometry, extent: _ }: Boundary) -> Self { geometry }
+    fn from(Boundary { geometry, .. }: Boundary) -> Self { geometry }
 }
 
 impl Serialize for Boundary {

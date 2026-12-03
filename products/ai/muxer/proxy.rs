@@ -136,18 +136,18 @@ struct State {
 impl State {
     fn uplink(&self) -> Option<Uplink> {
         match (&self.server, &self.info) {
-            (Server::Up { peer, replacing: _ }, Some(info)) => Some(Uplink { peer: peer.clone(), info: Arc::clone(info), start: self.starts }),
-            (Server::Idle { cause: _ } | Server::Starting | Server::Up { peer: _, replacing: _ } | Server::Down { cause: _ } | Server::Stopped, _) => None,
+            (Server::Up { peer, .. }, Some(info)) => Some(Uplink { peer: peer.clone(), info: Arc::clone(info), start: self.starts }),
+            (Server::Idle { .. } | Server::Starting | Server::Up { .. } | Server::Down { .. } | Server::Stopped, _) => None,
         }
     }
 
-    const fn serves(&self, start: u32) -> bool { matches!(self.server, Server::Up { peer: _, replacing: _ }) && self.starts == start }
+    const fn serves(&self, start: u32) -> bool { matches!(self.server, Server::Up { .. }) && self.starts == start }
 
     fn retirement(&self, period: Duration) -> Option<Instant> {
         match (&self.server, &self.calls) {
-            (Server::Up { peer: _, replacing: true }, []) => Some(self.touched),
-            (Server::Up { peer: _, replacing: false }, []) => self.touched.checked_add(period),
-            (Server::Idle { cause: _ } | Server::Starting | Server::Up { peer: _, replacing: _ } | Server::Down { cause: _ } | Server::Stopped, _) => None,
+            (Server::Up { replacing: true, .. }, []) => Some(self.touched),
+            (Server::Up { replacing: false, .. }, []) => self.touched.checked_add(period),
+            (Server::Idle { .. } | Server::Starting | Server::Up { .. } | Server::Down { .. } | Server::Stopped, _) => None,
         }
     }
 
@@ -214,15 +214,15 @@ pub(crate) enum ProxyError {
 impl Remedy for ProxyError {
     fn next(&self) -> Option<Next> {
         match self {
-            Self::Down { cause: _, sent: _ } | Self::Lost | Self::Unrouted { method: _, reason: RouteRefusal::CallerAmbiguous } => Some(Next::Retry),
-            Self::Unrouted { method: _, reason: RouteRefusal::Idle | RouteRefusal::InputRequired } | Self::Root { root: _ } => None,
+            Self::Down { .. } | Self::Lost | Self::Unrouted { reason: RouteRefusal::CallerAmbiguous, .. } => Some(Next::Retry),
+            Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } | Self::Root { .. } => None,
         }
     }
 
     fn code(&self) -> ErrorCode {
         match self {
-            Self::Unrouted { method: _, reason: _ } => ErrorCode::METHOD_NOT_FOUND,
-            Self::Down { cause: _, sent: _ } | Self::Lost | Self::Root { root: _ } => ErrorCode::INTERNAL_ERROR,
+            Self::Unrouted { .. } => ErrorCode::METHOD_NOT_FOUND,
+            Self::Down { .. } | Self::Lost | Self::Root { .. } => ErrorCode::INTERNAL_ERROR,
         }
     }
 }
@@ -258,7 +258,7 @@ impl Proxy {
         let cause = match &held.server {
             Server::Idle { cause } => cause.clone(),
             Server::Down { cause } => Some(cause.clone()),
-            Server::Starting | Server::Up { peer: _, replacing: _ } | Server::Stopped => None,
+            Server::Starting | Server::Up { .. } | Server::Stopped => None,
         };
         let protocol = held.info.as_ref().map(|info| info.protocol_version.clone());
         Status { phase: Phase::from(&held.server), protocol, starts: held.starts, failures: held.failures, cause, cost: held.cost, calls: held.calls.len() }
@@ -269,8 +269,8 @@ impl Proxy {
 
     pub(crate) fn replace(&self) {
         self.0.service().state.send_if_modified(|held| match &mut held.server {
-            Server::Up { peer: _, replacing } => !mem::replace(replacing, true),
-            Server::Idle { cause: _ } | Server::Starting | Server::Down { cause: _ } | Server::Stopped => false,
+            Server::Up { replacing, .. } => !mem::replace(replacing, true),
+            Server::Idle { .. } | Server::Starting | Server::Down { .. } | Server::Stopped => false,
         });
     }
 

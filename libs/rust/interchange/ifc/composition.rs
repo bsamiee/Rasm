@@ -35,7 +35,7 @@ pub enum Subject<N = Name, A = Box<str>> {
 pub fn federate(layers: NEVec<Layer>) -> Layer {
     let header = layers.first().header.clone();
     let mut schemas = IndexMap::new();
-    let data = flatten(layers.into_iter().rev().flat_map(|Layer { header: _, imports: _, schemas: definitions, data }| {
+    let data = flatten(layers.into_iter().rev().flat_map(|Layer { schemas: definitions, data, .. }| {
         schemas.extend(definitions);
         data
     }));
@@ -101,7 +101,7 @@ pub fn compose(layers: NEVec<Layer>) -> Result<Model, NEVec<IfcError>> {
 
 #[must_use]
 pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
-    let Layer { header: _, imports: _, schemas, data } = federate(layers);
+    let Layer { schemas, data, .. } = federate(layers);
     let decode = schemas::decoder(schemas.iter().map(|(id, schema)| (&**id, schema)));
     let (opinions, refused) = transcoded(data.into_iter().map(|node| (node.path.clone(), node)), move |path, id, value: serde_json::Value| decode(path, id, &value).map(Arc::new));
     let stated = opinions

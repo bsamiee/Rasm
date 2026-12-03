@@ -218,8 +218,8 @@ pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> String {
                 return value.to_string();
             };
             let numbers = iter::once(degrees.to_string()).chain(places.iter().rev().with_position().map(|(position, place)| match position {
-                Position { is_first: _, is_last: true } => written(&digits, *place),
-                Position { is_first: _, is_last: false } => place.to_string(),
+                Position { is_last: true, .. } => written(&digits, *place),
+                Position { is_last: false, .. } => place.to_string(),
             }));
             let marks = [degree::abbreviation(), minute::abbreviation(), second::abbreviation()];
             format!("{}{}", signed(total, sign), numbers.zip(marks).map(|(number, mark)| format!("{number}{mark}")).join(""))
@@ -266,7 +266,7 @@ const fn signed(value: rust_decimal::Decimal, sign: Sign) -> &'static str {
 }
 
 fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> String {
-    let Decimal { increment: _, leading, trailing, separator, grouping } = *notation;
+    let Decimal { leading, trailing, separator, grouping, .. } = *notation;
     let shown = match trailing {
         Visibility::Visible => magnitude,
         Visibility::Hidden => magnitude.normalize(),

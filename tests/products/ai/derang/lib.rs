@@ -499,7 +499,7 @@ impl Paced {
     pub async fn line(&mut self) -> Result<String, HarnessError> { written(&mut self.lines, &self.program, PRINTED).await }
 
     pub async fn closed(self) -> Result<(), HarnessError> {
-        let Self { program, mut child, stdin, lines: _, target: _, pid: _ } = self;
+        let Self { program, mut child, stdin, .. } = self;
         drop(stdin);
         let status = time::timeout(PRINTED, child.wait()).await.map_err(|source| HarnessError::Silent { program: program.clone(), waited: PRINTED, source })??;
         if status.success() { Ok(()) } else { Err(HarnessError::Exited { program, status }) }

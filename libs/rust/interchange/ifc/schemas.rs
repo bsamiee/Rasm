@@ -147,14 +147,14 @@ impl<'schema> Descriptions<'schema> {
             (
                 None
                 | Some(
-                    DataType::Real { quantity_kind: _ }
+                    DataType::Real { .. }
                     | DataType::Boolean
                     | DataType::Integer
                     | DataType::String
                     | DataType::DateTime
-                    | DataType::Enum { restrictions: _ }
-                    | DataType::Array { restrictions: _ }
-                    | DataType::Object { restrictions: _ }
+                    | DataType::Enum { .. }
+                    | DataType::Array { .. }
+                    | DataType::Object { .. }
                     | DataType::Reference
                     | DataType::Blob,
                 ),
@@ -236,13 +236,13 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
                 .iter()
                 .map(|description| match &description.data_type {
                     DataType::Array { restrictions } => Some(&**restrictions),
-                    DataType::Real { quantity_kind: _ }
+                    DataType::Real { .. }
                     | DataType::Boolean
                     | DataType::Integer
                     | DataType::String
                     | DataType::DateTime
-                    | DataType::Enum { restrictions: _ }
-                    | DataType::Object { restrictions: _ }
+                    | DataType::Enum { .. }
+                    | DataType::Object { .. }
                     | DataType::Reference
                     | DataType::Blob => None,
                 })
@@ -270,13 +270,13 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
                 .iter()
                 .map(|description| match &description.data_type {
                     DataType::Object { restrictions } => Some(restrictions.as_ref()),
-                    DataType::Real { quantity_kind: _ }
+                    DataType::Real { .. }
                     | DataType::Boolean
                     | DataType::Integer
                     | DataType::String
                     | DataType::DateTime
-                    | DataType::Enum { restrictions: _ }
-                    | DataType::Array { restrictions: _ }
+                    | DataType::Enum { .. }
+                    | DataType::Array { .. }
                     | DataType::Reference
                     | DataType::Blob => None,
                 })

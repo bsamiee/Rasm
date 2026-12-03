@@ -48,10 +48,10 @@ impl Relay {
         let mut state = self.state.subscribe();
         loop {
             match &state.borrow_and_update().server {
-                Server::Up { peer: _, replacing: _ } => return Ok(()),
+                Server::Up { .. } => return Ok(()),
                 Server::Down { cause } => return Err(ToolError(ProxyError::Down { cause: cause.clone(), sent: false }).into()),
                 Server::Stopped => return Err(McpError::Stopping.into()),
-                Server::Idle { cause: _ } => self.demand.notify_one(),
+                Server::Idle { .. } => self.demand.notify_one(),
                 Server::Starting => {}
             }
             state.changed().await.map_err(|watch::error::RecvError { .. }| McpError::Stopping)?;
@@ -86,7 +86,7 @@ impl Relay {
         let left = state.wait_for(|held| !held.serves(start)).await;
         match left.as_deref().map(|held| &held.server) {
             Ok(Server::Down { cause } | Server::Idle { cause: Some(cause) }) => ToolError(ProxyError::Down { cause: cause.clone(), sent }).into(),
-            Ok(Server::Idle { cause: None } | Server::Starting | Server::Up { peer: _, replacing: _ }) => ToolError(ProxyError::Lost).into(),
+            Ok(Server::Idle { cause: None } | Server::Starting | Server::Up { .. }) => ToolError(ProxyError::Lost).into(),
             Ok(Server::Stopped) | Err(watch::error::RecvError { .. }) => McpError::Stopping.into(),
         }
     }
@@ -290,7 +290,7 @@ pub(super) async fn follow(peer: &Peer<RoleClient>, notifier: &broadcast::Sender
     loop {
         match (subscription.next().await?, subscription.end()) {
             (Some(notification), _) => fan(notification),
-            (None, Some(SubscriptionEnd::Lagged { capacity: _ })) => {
+            (None, Some(SubscriptionEnd::Lagged { .. })) => {
                 subscription = peer.listen(subscription.acknowledged().clone()).await?;
                 let acknowledged = subscription.acknowledged();
                 resync(acknowledged, acknowledged.resource_subscriptions.iter().flatten().cloned()).for_each(&fan);

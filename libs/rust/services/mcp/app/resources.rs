@@ -231,14 +231,14 @@ fn translate(template: &str) -> Result<(String, Query), McpError> {
                 query = Some(Query { variables: names.split(',').map(str::to_owned).collect(), literals: Vec::new() });
                 open
             }
-            (Some((_, Some('&'), names)), Some(Query { variables, literals: _ }), open) if is_list(names) => {
+            (Some((_, Some('&'), names)), Some(Query { variables, .. }), open) if is_list(names) => {
                 variables.extend(names.split(',').map(str::to_owned));
                 open
             }
             (Some((expression, _, _)), _, _) => return Err(refuse(expression)),
         };
         match (&mut query, open, literal.split_once('?')) {
-            (Some(Query { variables: _, literals }), _, _) => literals.extend(form_urlencoded::parse(literal.as_bytes()).into_owned()),
+            (Some(Query { literals, .. }), _, _) => literals.extend(form_urlencoded::parse(literal.as_bytes()).into_owned()),
             (None, _, _) if literal.is_empty() => {}
             (None, Some(open), _) => return Err(refuse(open)),
             (None, None, Some((path, pairs))) => {

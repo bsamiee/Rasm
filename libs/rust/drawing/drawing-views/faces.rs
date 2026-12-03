@@ -47,7 +47,7 @@ pub fn faces(view: &View) -> Result<Vec<Face>, NEVec<ViewsError>> { visible(&vie
 
 pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: StrictlyPositiveFinite) -> Result<Vec<(Face, Point3<f64>)>, NEVec<ViewsError>> {
     fn bounding(edge: Boundary<'_>) -> bool {
-        let owner = |side: Boundary<'_>| side.face().data().map(|Sample { key, point: _, normal: _ }| key);
+        let owner = |side: Boundary<'_>| side.face().data().map(|Sample { key, .. }| key);
         owner(edge) != owner(edge.rev())
     }
     fn after(edge: Boundary<'_>) -> Option<Boundary<'_>> { iter::successors(Some(edge.next()), |turn| Some(turn.rev().next())).find(|&turn| bounding(turn)).filter(|next| !next.data().replace(true)) }
@@ -62,7 +62,7 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
         .pieces
         .iter()
         .filter(|piece| piece.visibility == Visibility::Visible)
-        .map(|&Piece { ends, depths: _, kind: _, visibility: _ }| ends)
+        .map(|&Piece { ends, .. }| ends)
         .chain((first..first + corners.len()).circular_tuple_windows::<(usize, usize)>().map(<[usize; 2]>::from))
         .map(|[from, to]| [handles[from], handles[to]])
         .filter(|[from, to]| from != to)
@@ -102,7 +102,7 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
         .unzip();
     let crossed = rays::crossings(&scene.assembly, casts).map_err(|source| NEVec::new(ViewsError::from(source)))?;
     let owner = |hit: &Hit| {
-        let Prepared { body, mesh: _, sources, surface: _ } = &scene.bodies[hit.element];
+        let Prepared { body, sources, .. } = &scene.bodies[hit.element];
         sources[hit.subshape as usize].map(|source| (*body, source))
     };
     let front = |hits: &[Hit]| {

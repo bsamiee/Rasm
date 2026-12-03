@@ -127,27 +127,15 @@ where K: Ord + Send {
     fn children<'elements>(roots: &'elements [Element], element: Option<&'elements Element>) -> &'elements [Element] {
         match element {
             None => roots,
-            Some(Element::Clip { region: _, keep: _, elements }) => elements.as_slice(),
-            Some(
-                Element::Stroke { path: _, pen: _, linetype: _ }
-                | Element::Fill { region: _, color: _, opacity: _ }
-                | Element::Hatch { region: _, pattern: _, placement: _, pen: _ }
-                | Element::Text { text: _, color: _, opacity: _ }
-                | Element::Glyphs { run: _, color: _, opacity: _ }
-                | Element::Placed { content: _, placement: _, opacity: _ },
-            ) => &[],
+            Some(Element::Clip { elements, .. }) => elements.as_slice(),
+            Some(Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. }) => &[],
         }
     }
     let grid = tolerance.get();
     let (lines, ranks): (Vec<_>, Vec<_>) = walk_tree_prefix(None::<&Element>, |element| children(&elements, *element).iter().map(Some))
         .filter_map(|element| match element? {
-            element @ Element::Stroke { path, pen: _, linetype: _ } => Some((element, path)),
-            Element::Clip { region: _, keep: _, elements: _ }
-            | Element::Fill { region: _, color: _, opacity: _ }
-            | Element::Hatch { region: _, pattern: _, placement: _, pen: _ }
-            | Element::Text { text: _, color: _, opacity: _ }
-            | Element::Glyphs { run: _, color: _, opacity: _ }
-            | Element::Placed { content: _, placement: _, opacity: _ } => None,
+            element @ Element::Stroke { path, .. } => Some((element, path)),
+            Element::Clip { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => None,
         })
         .map(|(element, path)| {
             (path.subpaths().map(|subpath| crate::flattened(subpath.iter().copied(), tolerance).iter().flat_map(LineString::lines).collect::<Vec<_>>()).collect::<Vec<_>>(), priority(element))

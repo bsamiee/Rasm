@@ -225,7 +225,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
     let modeled = |viewport: pages::Viewport, subject: &Subject| -> Result<(Option<Region>, Placement, Vec<pages::Layer>), NEVec<CadError>> {
         let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
         let affine = pages::affine(&viewport).map_err(|source| NEVec::new(misshapen(source)))?;
-        let pages::Viewport { boundary, placement: _, scale: _, layers } = viewport;
+        let pages::Viewport { boundary, layers, .. } = viewport;
         layers
             .into_iter()
             .map(|pages::Layer { name, print, view, elements }| {
@@ -240,7 +240,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
     };
     let sheets = pages
         .into_iter()
-        .map(|(key, Page { size, unit, viewports, layers, links: _, fields: _ })| {
+        .map(|(key, Page { size, unit, viewports, layers, .. })| {
             viewports
                 .into_iter()
                 .enumerate()

@@ -51,9 +51,7 @@ enum Called {
 impl Called {
     const fn program(&self) -> Option<usize> {
         match self {
-            Self::Resume(Resume { action: _, session: _, thread: _, program, wait_seconds: _ })
-            | Self::Read(Read { session: _, of: _, program })
-            | Self::Evaluate(Evaluate { session: _, expression: _, frame: _, thread: _, program, form: _ }) => *program,
+            Self::Resume(Resume { program, .. }) | Self::Read(Read { program, .. }) | Self::Evaluate(Evaluate { program, .. }) => *program,
             Self::Session(_) | Self::Breakpoints(_) => None,
         }
     }
@@ -65,10 +63,7 @@ impl Called {
                 Some(Self::Session(Lifecycle::Launch(Start { breakpoints: breakpoints(&start.breakpoints), exceptions: start.exceptions.as_deref().map(filters), ..start.clone() }))),
             Self::Session(Lifecycle::Attach(start)) =>
                 Some(Self::Session(Lifecycle::Attach(Start { breakpoints: breakpoints(&start.breakpoints), exceptions: start.exceptions.as_deref().map(filters), ..start.clone() }))),
-            Self::Session(Lifecycle::List | Lifecycle::Restart { session: _, wait_seconds: _ } | Lifecycle::Detach { session: _, terminate: _ })
-            | Self::Resume(_)
-            | Self::Read(_)
-            | Self::Evaluate(_) => None,
+            Self::Session(Lifecycle::List | Lifecycle::Restart { .. } | Lifecycle::Detach { .. }) | Self::Resume(_) | Self::Read(_) | Self::Evaluate(_) => None,
         }
     }
 }
@@ -260,23 +255,15 @@ impl DerangError {
         let called = match (self, failed) {
             (Self::Session { session, called, source }, _) => return source.remedy(Some((*session, &**called))),
             (Self::Retry(retry), _) => return retry.remedy(failed.map(|(_, called)| called)),
-            (Self::Held { holder, source: _ }, _) => Called::Session(Lifecycle::Detach { session: *holder, terminate: false }),
+            (Self::Held { holder, .. }, _) => Called::Session(Lifecycle::Detach { session: *holder, terminate: false }),
             (Self::Handle(_), _) => Called::Session(Lifecycle::List),
-            (Self::Exited { code: _ } | Self::Failed { source: _ } | Self::Detached, Some((session, _))) => Called::Session(Lifecycle::Restart { session, .. }),
-            (Self::Thread | Self::Frame { frame: _ } | Self::Unthrown, Some((session, called))) => Called::Read(Read { session, of: Subject::Frames { .. }, program: called.program() }),
-            (Self::Expired { reference: _ }, Some((session, called))) => Called::Read(Read { session, of: Subject::Scopes { .. }, program: called.program() }),
-            (Self::Died { stranded: _, source: _ }, Some((session, called))) => Called::Read(Read { session, of: Subject::Output { since: 0 }, program: called.program() }),
-            (Self::Unpaused { waited: _ }, Some((session, called))) => Called::Resume(Resume { action: Action::Wait, session, program: called.program(), .. }),
+            (Self::Exited { .. } | Self::Failed { .. } | Self::Detached, Some((session, _))) => Called::Session(Lifecycle::Restart { session, .. }),
+            (Self::Thread | Self::Frame { .. } | Self::Unthrown, Some((session, called))) => Called::Read(Read { session, of: Subject::Frames { .. }, program: called.program() }),
+            (Self::Expired { .. }, Some((session, called))) => Called::Read(Read { session, of: Subject::Scopes { .. }, program: called.program() }),
+            (Self::Died { .. }, Some((session, called))) => Called::Read(Read { session, of: Subject::Output { since: 0 }, program: called.program() }),
+            (Self::Unpaused { .. }, Some((session, called))) => Called::Resume(Resume { action: Action::Wait, session, program: called.program(), .. }),
             (
-                Self::Exited { code: _ }
-                | Self::Failed { source: _ }
-                | Self::Detached
-                | Self::Thread
-                | Self::Frame { frame: _ }
-                | Self::Unthrown
-                | Self::Expired { reference: _ }
-                | Self::Died { stranded: _, source: _ }
-                | Self::Unpaused { waited: _ },
+                Self::Exited { .. } | Self::Failed { .. } | Self::Detached | Self::Thread | Self::Frame { .. } | Self::Unthrown | Self::Expired { .. } | Self::Died { .. } | Self::Unpaused { .. },
                 None,
             )
             | (Self::Fault(_) | Self::File(_) | Self::Path(_) | Self::Joined(_) | Self::Processes(_) | Self::Sockets(_), _) => return None,
@@ -293,35 +280,28 @@ impl Retry {
                     specs
                         .iter()
                         .map(|spec| match spec {
-                            Spec { point: Point::Source { file: given, line: Line::Statement { statement: stated, near: None }, log }, condition: _, hit: _ }
+                            Spec { point: Point::Source { file: given, line: Line::Statement { statement: stated, near: None }, log }, .. }
                                 if stated.trim() == statement && Utf8Path::new(given) == file =>
                                 Spec { point: Point::Source { file: given.clone(), line: Line::Statement { statement: stated.clone(), near: Some(*line) }, log: log.clone() }, ..spec.clone() },
-                            Spec {
-                                point:
-                                    Point::Source { file: _, line: Line::Number { line: _ } | Line::Statement { statement: _, near: _ }, log: _ }
-                                    | Point::Function { function: _ }
-                                    | Point::Data { watch: _, reference: _, frame: _, access: _ },
-                                condition: _,
-                                hit: _,
-                            } => spec.clone(),
+                            Spec { point: Point::Source { line: Line::Number { .. } | Line::Statement { .. }, .. } | Point::Function { .. } | Point::Data { .. }, .. } => spec.clone(),
                         })
                         .collect()
                 },
                 <[Catch]>::to_vec,
             ),
-            Self::Filters { unknown, declared: _ } => called?.rearmed(<[Spec]>::to_vec, |filters| filters.iter().filter(|kept| !unknown.contains(&kept.filter)).cloned().collect()),
+            Self::Filters { unknown, .. } => called?.rearmed(<[Spec]>::to_vec, |filters| filters.iter().filter(|kept| !unknown.contains(&kept.filter)).cloned().collect()),
             Self::Undeclared { capability } => {
                 let kept: fn(&Spec) -> Option<Spec> = match capability {
                     Capability::Conditions => |spec| Some(Spec { condition: None, ..spec.clone() }),
                     Capability::HitCounts => |spec| Some(Spec { hit: None, ..spec.clone() }),
                     Capability::Logpoints => |spec| {
                         Some(match &spec.point {
-                            Point::Source { file, line, log: _ } => Spec { point: Point::Source { file: file.clone(), line: line.clone(), log: None }, ..spec.clone() },
-                            Point::Function { function: _ } | Point::Data { watch: _, reference: _, frame: _, access: _ } => spec.clone(),
+                            Point::Source { file, line, .. } => Spec { point: Point::Source { file: file.clone(), line: line.clone(), log: None }, ..spec.clone() },
+                            Point::Function { .. } | Point::Data { .. } => spec.clone(),
                         })
                     },
-                    Capability::FunctionBreakpoints => |spec| (!matches!(spec.point, Point::Function { function: _ })).then(|| spec.clone()),
-                    Capability::DataBreakpoints => |spec| (!matches!(spec.point, Point::Data { watch: _, reference: _, frame: _, access: _ })).then(|| spec.clone()),
+                    Capability::FunctionBreakpoints => |spec| (!matches!(spec.point, Point::Function { .. })).then(|| spec.clone()),
+                    Capability::DataBreakpoints => |spec| (!matches!(spec.point, Point::Data { .. })).then(|| spec.clone()),
                     Capability::ExceptionConditions =>
                         return called?.rearmed(<[Spec]>::to_vec, |filters| filters.iter().map(|held| Catch { condition: None, ..held.clone() }).collect()).map(Call::from).map(Next::Call),
                     Capability::SetVariable
@@ -335,21 +315,20 @@ impl Retry {
                 };
                 called?.rearmed(|specs| specs.iter().filter_map(kept).collect(), <[Catch]>::to_vec)
             }
-            Self::Scope { name: _, held: _ } => match called? {
-                Called::Read(Read { session, of: Subject::Scopes { thread, frame, scope: _ }, program }) =>
+            Self::Scope { .. } => match called? {
+                Called::Read(Read { session, of: Subject::Scopes { thread, frame, .. }, program }) =>
                     Some(Called::Read(Read { session: *session, of: Subject::Scopes { thread: *thread, frame: *frame, scope: None }, program: *program })),
                 Called::Read(Read {
-                    session: _,
                     of:
-                        Subject::Frames { thread: _, start: _, count: _ }
-                        | Subject::Value { reference: _, start: _, count: _, depth: _ }
+                        Subject::Frames { .. }
+                        | Subject::Value { .. }
                         | Subject::Threads
-                        | Subject::Modules { start: _, count: _, name: _ }
+                        | Subject::Modules { .. }
                         | Subject::Sources
-                        | Subject::Source { reference: _ }
-                        | Subject::Exception { thread: _ }
-                        | Subject::Output { since: _ },
-                    program: _,
+                        | Subject::Source { .. }
+                        | Subject::Exception { .. }
+                        | Subject::Output { .. },
+                    ..
                 })
                 | Called::Session(_)
                 | Called::Breakpoints(_)
@@ -357,16 +336,16 @@ impl Retry {
                 | Called::Evaluate(_) => None,
             },
             Self::Cancelled => called.cloned(),
-            Self::Language { target: _ } => return Some(Next::Retry),
-            Self::Statement { statement: _, file: _, lines: _ }
-            | Self::Shared { reference: _, frames: _ }
-            | Self::Target { wanted: _, held: _ }
-            | Self::Unmatched { breakpoint: _, held: _ }
-            | Self::Named { name: _ }
-            | Self::Source { name: _, language: _ }
-            | Self::Unsupported { language: _, target: _ }
-            | Self::Handshake { limit: _, source: _ }
-            | Self::Inspector { pid: _, limit: _, source: _ } => None,
+            Self::Language { .. } => return Some(Next::Retry),
+            Self::Statement { .. }
+            | Self::Shared { .. }
+            | Self::Target { .. }
+            | Self::Unmatched { .. }
+            | Self::Named { .. }
+            | Self::Source { .. }
+            | Self::Unsupported { .. }
+            | Self::Handshake { .. }
+            | Self::Inspector { .. } => None,
         };
         retried.map(Call::from).map(Next::Call)
     }
@@ -381,7 +360,7 @@ impl From<Serving> for sysexits::ExitCode {
         match value {
             Serving::Signals(source) => source.into(),
             Serving::Stdio(source) => source.into(),
-            Serving::Router { source: _ } => Self::Software,
+            Serving::Router { .. } => Self::Software,
         }
     }
 }
@@ -403,7 +382,7 @@ fn main() -> ExitCode {
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_multi_thread(),
-        async |rasm_cli::Invocation { args: Arguments { folder }, executable: _, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ }| {
+        async |rasm_cli::Invocation { args: Arguments { folder }, .. }| {
             let mut signals = rasm_cli::signals().map_err(Serving::from)?;
             let settings = Settings {
                 instructions: Some(

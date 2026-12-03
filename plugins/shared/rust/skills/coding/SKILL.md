@@ -89,17 +89,17 @@ impl Notice {
     #[must_use]
     pub fn of(delivery: &Delivery, now: Timestamp, recent: SignedDuration) -> Self {
         match delivery {
-            Delivery::Shipped { carrier: _, tracking } => Self::Track(tracking.clone()),
+            Delivery::Shipped { tracking, .. } => Self::Track(tracking.clone()),
             Delivery::Delivered { at } if now.duration_since(*at) < recent => Self::Arrived,
-            Delivery::Returned { at: _, reason } => Self::Refund(*reason),
-            Delivery::Pending | Delivery::Delivered { at: _ } => Self::Quiet,
+            Delivery::Returned { reason, .. } => Self::Refund(*reason),
+            Delivery::Pending | Delivery::Delivered { .. } => Self::Quiet,
         }
     }
 }
 ```
 
 - Matches over an enum without `#[non_exhaustive]` list every variant in place of a catch-all, a new variant failing each match handling it
-- Patterns over a crate's own struct name every field (`field: _` for one ignored), and code tracking each field (a renderer) destructures it whole
+- Patterns bind the fields an arm reads and close with `..`, and code tracking each field of a crate's own struct (a renderer) destructures it whole
 - Arms read what their pattern and an `if let` guard bind, never a nested `match` re-reading a value the arm narrowed
 - Arms no value reaches go with the shape allowing them, a type narrowed at construction replacing an `unreachable!` arm
 - Matches through a smart pointer or an owned buffer are deref patterns, never a match on `as_str` or `as_slice`
@@ -274,9 +274,9 @@ Entry points report each failure as `Report::new(&error)` (`error_reporter`), th
 impl From<LedgerError> for ExitCode {
     fn from(value: LedgerError) -> Self {
         match value {
-            LedgerError::Refused { account: _, reason: Refusal::Missing } => Self::NoInput,
-            LedgerError::Refused { account: _, reason: Refusal::Overflow | Refusal::Frozen } => Self::DataErr,
-            LedgerError::Store { account: _, source } => source.into(),
+            LedgerError::Refused { reason: Refusal::Missing, .. } => Self::NoInput,
+            LedgerError::Refused { reason: Refusal::Overflow | Refusal::Frozen, .. } => Self::DataErr,
+            LedgerError::Store { source, .. } => source.into(),
         }
     }
 }

@@ -97,10 +97,10 @@ where X: Into<Self>
 {
     fn from(value: HttpError<X>) -> Self {
         match value {
-            HttpError::Resolve { authority: _, source: _ } => Self::NoHost,
-            HttpError::Io { operation: _, address: _, source } | HttpError::Serve { source } => source.into(),
+            HttpError::Resolve { .. } => Self::NoHost,
+            HttpError::Io { source, .. } | HttpError::Serve { source } => source.into(),
             HttpError::Service(source) => source.into(),
-            HttpError::Abandoned { reason: _, pending: _ } => Self::TempFail,
+            HttpError::Abandoned { .. } => Self::TempFail,
         }
     }
 }

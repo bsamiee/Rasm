@@ -29,7 +29,7 @@ pub struct Triangulation {
 impl Triangulation {
     pub fn new<I>(region: &Region, sites: I, tolerance: StrictlyPositiveFinite, refinement: Option<RefinementParameters<f64>>) -> Result<Self, PlanarError>
     where I: IntoIterator<Item: Borrow<Point2<f64>>> {
-        let Shape { ccw_plines: bodies, cw_plines: holes, plines_index: _ } = region.as_ref();
+        let Shape { ccw_plines: bodies, cw_plines: holes, .. } = region.as_ref();
         let loops = iter::chain(bodies, holes).map(|outline| flattened(&outline.polyline, tolerance)).collect::<Result<Vec<_>, _>>()?;
         let edges = loops
             .iter()

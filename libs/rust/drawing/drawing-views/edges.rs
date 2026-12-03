@@ -52,7 +52,7 @@ pub fn strokes(edges: impl IntoIterator<Item = Edge>, styles: &EnumMap<Class, (P
     let ranked = edges
         .into_iter()
         .sorted_by_key(|edge| (edge.class.visibility, Reverse(edge.class.kind)))
-        .map(|Edge { path, class, depth: _ }| {
+        .map(|Edge { path, class, .. }| {
             let (pen, linetype) = &styles[class];
             Element::Stroke { path, pen: pen.clone(), linetype: linetype.clone() }
         })
@@ -63,7 +63,7 @@ pub fn strokes(edges: impl IntoIterator<Item = Edge>, styles: &EnumMap<Class, (P
 }
 
 pub(super) fn features(frame: &Frame, prepared: &Prepared, crease: Deflection) -> Vec<Feature> {
-    let Prepared { body: _, mesh, sources, surface: _ } = prepared;
+    let Prepared { mesh, sources, .. } = prepared;
     let viewpoint = frame.inverse * Vector4::new(0.0, 0.0, -1.0, 0.0);
     let noise = f64::EPSILON.sqrt();
     let point = |vertex: u32| Point3::from(mesh.vertices()[vertex as usize]);

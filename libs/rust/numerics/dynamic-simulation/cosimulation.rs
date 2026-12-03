@@ -64,8 +64,8 @@ impl Fmu {
     #[must_use]
     pub fn default_experiment(&self) -> &dyn DefaultExperiment {
         match &self.instance {
-            Instance::Fmi2 { instance: _, import, variables: _ } => import.model_description(),
-            Instance::Fmi3 { instance: _, import, variables: _ } => import.model_description(),
+            Instance::Fmi2 { import, .. } => import.model_description(),
+            Instance::Fmi3 { import, .. } => import.model_description(),
         }
     }
 
@@ -76,12 +76,12 @@ impl Fmu {
         }
         let members = iter::zip(references.iter().copied(), values.iter().copied());
         match &mut self.instance {
-            Instance::Fmi2 { instance, import: _, variables } => grouped(variables, members)?.try_for_each(|(typed, held, written)| match typed {
+            Instance::Fmi2 { instance, variables, .. } => grouped(variables, members)?.try_for_each(|(typed, held, written)| match typed {
                 Fmi2Type::Real => stored(&held, written, identity, |vrs, narrowed| instance.set_real(vrs, narrowed)),
                 Fmi2Type::Integer => stored(&held, written, |value| value.round().to_int_saturating::<i32>(), |vrs, narrowed| instance.set_integer(vrs, narrowed)),
                 Fmi2Type::Boolean => stored(&held, written, |value| i32::from(value != 0.0), |vrs, narrowed| instance.set_boolean(vrs, narrowed)),
             }),
-            Instance::Fmi3 { instance, import: _, variables } => grouped(variables, members)?.try_for_each(|(typed, held, written)| match typed {
+            Instance::Fmi3 { instance, variables, .. } => grouped(variables, members)?.try_for_each(|(typed, held, written)| match typed {
                 Fmi3Type::Float32 => stored(&held, written, f64::cast::<f32>, |vrs, narrowed| instance.set_float32(vrs, narrowed)),
                 Fmi3Type::Float64 => stored(&held, written, identity, |vrs, narrowed| instance.set_float64(vrs, narrowed)),
                 Fmi3Type::Int8 => stored(&held, written, |value| value.round().to_int_saturating::<i8>(), |vrs, narrowed| instance.set_int8(vrs, narrowed)),
@@ -111,12 +111,12 @@ impl Fmu {
                 .try_for_each(|(typed, held, slots)| fetch(typed, &held).map(|fetched| iter::zip(slots, fetched).for_each(|(slot, value)| *slot = value)))
         }
         match &mut self.instance {
-            Instance::Fmi2 { instance, import: _, variables } => gathered(variables, references, values, |typed, held| match typed {
+            Instance::Fmi2 { instance, variables, .. } => gathered(variables, references, values, |typed, held| match typed {
                 Fmi2Type::Real => fetched(&mut **instance, held, identity, Common::get_real),
                 Fmi2Type::Integer => fetched(&mut **instance, held, f64::from, Common::get_integer),
                 Fmi2Type::Boolean => fetched(&mut **instance, held, f64::from, Common::get_boolean),
             }),
-            Instance::Fmi3 { instance, import: _, variables } => gathered(variables, references, values, |typed, held| match typed {
+            Instance::Fmi3 { instance, variables, .. } => gathered(variables, references, values, |typed, held| match typed {
                 Fmi3Type::Float32 => fetched(&mut **instance, held, f64::from, GetSet::get_float32),
                 Fmi3Type::Float64 => fetched(&mut **instance, held, identity, GetSet::get_float64),
                 Fmi3Type::Int8 => fetched(&mut **instance, held, f64::from, GetSet::get_int8),
@@ -132,10 +132,8 @@ impl Fmu {
 
     pub(crate) fn initialize(&mut self, grid: &Grid) -> Result<(), DynamicsError> {
         let variable = match &self.instance {
-            Instance::Fmi2 { instance: _, import, variables: _ } =>
-                import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size),
-            Instance::Fmi3 { instance: _, import, variables: _ } =>
-                import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size),
+            Instance::Fmi2 { import, .. } => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size),
+            Instance::Fmi3 { import, .. } => import.model_description().co_simulation.as_ref().and_then(|co_simulation| co_simulation.can_handle_variable_communication_step_size),
         };
         let (start, stop) = (grid.first().get::<second>(), grid.last().get::<second>());
         let resolution = Time::new::<second>(2.0 * (stop.abs().next_up() - stop.abs()));
@@ -147,22 +145,22 @@ impl Fmu {
         }
         let (stop, tolerance) = (Some(stop), self.tolerance.or_else(|| self.default_experiment().tolerance()));
         match &mut self.instance {
-            Instance::Fmi2 { instance, import: _, variables: _ } => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)),
-            Instance::Fmi3 { instance, import: _, variables: _ } => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)),
+            Instance::Fmi2 { instance, .. } => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)),
+            Instance::Fmi3 { instance, .. } => FmiInstance::enter_initialization_mode(&mut **instance, tolerance, start, stop).map(drop).map_err(failure(Operation::Initialize)),
         }
     }
 
     pub(crate) fn exit(&mut self) -> Result<(), DynamicsError> {
         match &mut self.instance {
-            Instance::Fmi2 { instance, import: _, variables: _ } => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)),
-            Instance::Fmi3 { instance, import: _, variables: _ } => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)),
+            Instance::Fmi2 { instance, .. } => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)),
+            Instance::Fmi3 { instance, .. } => FmiInstance::exit_initialization_mode(&mut **instance).map(drop).map_err(failure(Operation::Initialize)),
         }
     }
 
     pub(crate) fn step(&mut self, time: Time, step: Time, cancel: &AtomicBool) -> Result<ControlFlow<Option<Time>>, DynamicsError> {
         let (time, step) = (time.get::<second>(), step.get::<second>());
         match &mut self.instance {
-            Instance::Fmi2 { instance, import: _, variables: _ } => {
+            Instance::Fmi2 { instance, .. } => {
                 let mut settled = instance.do_step(time, step, true);
                 while matches!(settled, Ok(Fmi2Res::Pending)) && !cancel.load(Ordering::Relaxed) {
                     thread::yield_now();
@@ -179,7 +177,7 @@ impl Fmu {
                 }
                 .map_err(failure(Operation::Step))
             }
-            Instance::Fmi3 { instance, import: _, variables: _ } => {
+            Instance::Fmi3 { instance, .. } => {
                 let (mut event_handling_needed, mut terminate_simulation, mut early_return, mut last_successful_time) = (false, false, false, time);
                 let stepped = instance.do_step(time, step, true, &mut event_handling_needed, &mut terminate_simulation, &mut early_return, &mut last_successful_time);
                 match (stepped, terminate_simulation) {
@@ -193,8 +191,8 @@ impl Fmu {
 
     pub(crate) fn terminate(&mut self) -> Result<(), DynamicsError> {
         match &mut self.instance {
-            Instance::Fmi2 { instance, import: _, variables: _ } => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate)),
-            Instance::Fmi3 { instance, import: _, variables: _ } => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate)),
+            Instance::Fmi2 { instance, .. } => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate)),
+            Instance::Fmi3 { instance, .. } => FmiInstance::terminate(&mut **instance).map(drop).map_err(failure(Operation::Terminate)),
         }
     }
 }

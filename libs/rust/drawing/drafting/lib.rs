@@ -290,7 +290,7 @@ fn colored(color: AlphaColor<Srgb>) -> Result<(Color, NormalizedF64), DraftingEr
 fn terminated(terminator: &Terminator, head: Head, tip: Point, toward: Vec2, tolerance: StrictlyPositiveFinite) -> Result<Element, DraftingError> {
     (toward.is_finite() && toward != Vec2::ZERO).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
     let basis = oriented(tip, toward);
-    let Terminator { size, head: _, pen } = terminator;
+    let Terminator { size, pen, .. } = terminator;
     let length = size.into_inner();
     let accuracy = tolerance.get();
     let solid = |shape: BezPath| filled(basis * shape, FillRule::NonZero, pen.color.clone(), pen.opacity, tolerance);

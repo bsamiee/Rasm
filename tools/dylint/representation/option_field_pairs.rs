@@ -157,7 +157,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     },
                 );
             }
-            FieldPair::Outcome { value: _, error: _ } => {}
+            FieldPair::Outcome { .. } => {}
         });
     }
 }

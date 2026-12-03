@@ -13,14 +13,14 @@ use crate::{Operation, Prepared, View, ViewsError, clip, picture, window};
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn sections(view: &View) -> Result<Vec<(usize, Region)>, NEVec<ViewsError>> {
-    let View { frame, scene, lines: _, crease: _, tolerance } = view;
+    let View { frame, scene, tolerance, .. } = view;
     let border = window(view);
     let pictured = |vertex| picture(frame, clip(frame, &Point3::from(vertex))).ok_or(linesweeper::Error::Infinity);
     scene
         .bodies
         .par_iter()
         .filter(|prepared| prepared.sources.contains(&None))
-        .filter_map(|Prepared { body, mesh, sources, surface: _ }| {
+        .filter_map(|Prepared { body, mesh, sources, .. }| {
             mesh.triangles()
                 .zip(sources)
                 .filter(|&(_, source)| source.is_none())

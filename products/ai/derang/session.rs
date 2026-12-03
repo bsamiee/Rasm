@@ -279,14 +279,14 @@ impl Phase {
     const fn ended(&self) -> bool {
         match self {
             Self::Starting | Self::Running | Self::Stopped(_) => false,
-            Self::Exited { code: _ } | Self::Failed(_) | Self::Detached => true,
+            Self::Exited { .. } | Self::Failed(_) | Self::Detached => true,
         }
     }
 
     const fn stop(&self) -> Option<&Stop> {
         match self {
             Self::Stopped(stop) => Some(stop),
-            Self::Starting | Self::Running | Self::Exited { code: _ } | Self::Failed(_) | Self::Detached => None,
+            Self::Starting | Self::Running | Self::Exited { .. } | Self::Failed(_) | Self::Detached => None,
         }
     }
 }
@@ -413,7 +413,7 @@ impl Core {
         let injected = self.adapter.language == Language::Python && matches!(self.start.target, Opened::Attach(Attached::Pid(_)));
         match &self.adapter.reach {
             Reach::Address(address) if injected => Some(*address),
-            Reach::Address(_) | Reach::Pipes(_) | Reach::Announced { invocation: _, announcement: _, temporary: _ } => None,
+            Reach::Address(_) | Reach::Pipes(_) | Reach::Announced { .. } => None,
         }
     }
 
@@ -527,7 +527,7 @@ impl Core {
         let owner = Arc::clone(self);
         self.tracker.spawn(async move {
             let opened = async {
-                let Configured { kind: _, name, connect } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
+                let Configured { name, connect, .. } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
                 let stated = match connect {
                     Some(Connect { host, port }) => lookup_host((host.unwrap_or_else(|| Ipv4Addr::LOCALHOST.to_string()), port)).await.map_err(|source| Fault::Lookup { port, source })?.next(),
                     None => None,
@@ -590,11 +590,11 @@ impl Core {
     async fn released(&self, terminate: bool) -> Left {
         let ends = terminate || matches!(self.start.target, Opened::Launch(_));
         let (stop, debuggees, places, stranded, exited) =
-            self.read(|held| (held.phase.stop().cloned(), held.debuggees.clone(), held.registry.places(), held.stranded, matches!(held.phase, Phase::Exited { code: _ })));
+            self.read(|held| (held.phase.stop().cloned(), held.debuggees.clone(), held.registry.places(), held.stranded, matches!(held.phase, Phase::Exited { .. })));
         let live = self.shift(|held| (!held.phase.ended()).then_some(Phase::Detached));
         let pid = match &self.start.target {
             Opened::Attach(Attached::Pid(pid)) => Some(*pid),
-            Opened::Launch(_) | Opened::Attach(Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) | Attached::Wait(_) | Attached::Core { core: _, program: _ }) =>
+            Opened::Launch(_) | Opened::Attach(Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) | Attached::Wait(_) | Attached::Core { .. }) =>
                 debuggees.get(self.carrier()).and_then(|debuggee| debuggee.pid),
         };
         let (cleared, changes) = (Registry::cleared(), Changes { places: places.into(), functions: true, data: true, exceptions: true });
@@ -653,7 +653,7 @@ impl Core {
                 let (stdin, stdout) = self.spawn(invocation)?;
                 Connection::open(stdout, stdin, &self.tracker)
             }
-            Reach::Announced { invocation, announcement, temporary: _ } => {
+            Reach::Announced { invocation, announcement, .. } => {
                 let (_, stdout) = self.spawn(invocation)?;
                 let address = self.announced(invocation, announcement, stdout).await?;
                 dial(address, &self.tracker).await?
@@ -700,7 +700,7 @@ impl Core {
 
     async fn handshake(self: &Arc<Self>, index: usize, request: StartDebuggingRequestArgumentsRequest, configuration: Value) -> Result<(), DerangError> {
         let died = |watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None };
-        let Configured { kind, name: _, connect: _ } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
+        let Configured { kind, .. } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
         let opened = self.debuggee(index)?;
         let initialize = InitializeRequestArguments {
             client_id: Some(NAME.to_owned()),
@@ -760,7 +760,7 @@ impl Core {
         if !delegated {
             let listed = ready.connection.request::<requests::Threads>(ThreadsArgument {}).await.map(|answer| answer.threads);
             let threads = match listed {
-                Err(DerangError::Fault(Fault::Refused { command: _, message: _, detail: _ })) => Vec::new(),
+                Err(DerangError::Fault(Fault::Refused { .. })) => Vec::new(),
                 answer => answer?,
             };
             self.update(index, |own| own.threads.extend(threads.iter().map(|thread| thread.id)));
@@ -802,7 +802,7 @@ impl Session {
         let failed = connected.await.map_err(Arc::new).err().or_else(|| {
             core.read(|held| match &held.phase {
                 Phase::Failed(cause) => Some(Arc::clone(cause)),
-                Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Detached => None,
+                Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { .. } | Phase::Detached => None,
             })
         });
         let Some(cause) = failed else { return Ok((session, rows)) };

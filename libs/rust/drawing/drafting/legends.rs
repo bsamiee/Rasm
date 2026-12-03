@@ -94,7 +94,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 })
             });
             let rects = iter::zip(lefts, middles).map(|(left, middle)| Rect::from_center_size((swatch.width.mul_add(0.5, left), middle), *swatch));
-            let mut entered = |Entry { swatches, outline, label: _ }: &Entry, set: Result<Graphics, NEVec<DraftingError>>, rect: Rect| {
+            let mut entered = |Entry { swatches, outline, .. }: &Entry, set: Result<Graphics, NEVec<DraftingError>>, rect: Rect| {
                 let clearance =
                     Region::new(rect.inflate(gap, gap), FillRule::NonZero, style.tolerance).map(|region| Graphics { masks: vec![region], .. }).map_err(|error| NEVec::from(DraftingError::from(error)));
                 let samples = swatches.iter().map(|sample| swatched(typesetter, style, placement, sample, rect));

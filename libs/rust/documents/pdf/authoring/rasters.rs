@@ -86,7 +86,7 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl Iterator<Item = Result<(Size, R
 #[must_use]
 pub(crate) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> (u32, u32) {
     let (width, height) = match raster {
-        Raster::Encoded { image, bytes: _ } => image.size(),
+        Raster::Encoded { image, .. } => image.size(),
         Raster::Frame(frame) => frame.size,
         Raster::Pixels(pixels) => pixels.dimensions(),
     };
@@ -105,8 +105,8 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
         Image::from_custom(frame, false).map_err(|message| nev![PdfError::Named { name: message.into(), refusal: Refusal::Decode }])
     };
     match raster {
-        Raster::Encoded { image, bytes: _ } if image.size() == (across, down) => Ok(image.clone()),
-        Raster::Encoded { image: _, bytes } =>
+        Raster::Encoded { image, .. } if image.size() == (across, down) => Ok(image.clone()),
+        Raster::Encoded { bytes, .. } =>
             image::load_from_memory(bytes).map_err(|error| nev![PdfError::from(error)]).and_then(|decoded| image(&Raster::Pixels(decoded.into_rgba8()), (across, down), resizer)),
         Raster::Pixels(source) => {
             let pixels = if source.dimensions() == (across, down) {
@@ -120,7 +120,7 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
         }
         Raster::Frame(frame) if frame.size == (across, down) => custom(frame.clone()),
         Raster::Frame(frame) => {
-            let Frame { color_channel, alpha_channel, bits_per_component, size: (width, height), icc_profile: _, color_space } = frame;
+            let Frame { color_channel, alpha_channel, bits_per_component, size: (width, height), color_space, .. } = frame;
             let mut plane = |channel: &[u8], space: ImageColorspace| -> Result<Arc<[u8]>, PdfError> {
                 let wide = (*bits_per_component == BitsPerComponent::Sixteen).then(|| channel.as_chunks::<2>().0.iter().map(|&pair| u16::from_be_bytes(pair)).collect::<Vec<_>>());
                 let bytes = wide.as_ref().map_or(channel, |samples| bytemuck::cast_slice(samples));
@@ -160,7 +160,7 @@ fn decoded(reader: &mut Decoder<Cursor<&[u8]>>) -> Result<(Size, Frame), PdfErro
     let color = reader.colortype()?;
     let (color_space, components, samples) = match color {
         ColorType::Gray(_) => (ImageColorspace::Luma, 1_usize, 1_usize),
-        ColorType::GrayA(_) | ColorType::Multiband { bit_depth: _, num_samples: 2 } => (ImageColorspace::Luma, 1, 2),
+        ColorType::GrayA(_) | ColorType::Multiband { num_samples: 2, .. } => (ImageColorspace::Luma, 1, 2),
         ColorType::RGB(_) => (ImageColorspace::Rgb, 3, 3),
         ColorType::RGBA(_) => (ImageColorspace::Rgb, 3, 4),
         ColorType::CMYK(_) => (ImageColorspace::Cmyk, 4, 4),

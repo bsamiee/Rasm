@@ -152,7 +152,7 @@ impl Command {
                 Ok(())
             };
             let status = match rasm_process::run(child, Some(BUFFER), None, GRACE, &stop, attach).await {
-                Ok(status) | Err(ProcessError { program: _, process: Some((_, Some(status))), failures: _ }) => status.to_string(),
+                Ok(status) | Err(ProcessError { process: Some((_, Some(status))), .. }) => status.to_string(),
                 Err(error) => Report::new(&error).to_string(),
             };
             launch.with_mut(|held| held.pid = None);

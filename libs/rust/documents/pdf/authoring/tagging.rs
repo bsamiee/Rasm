@@ -40,7 +40,7 @@ impl Leaves {
 pub(crate) fn part<'layer>(layers: impl IntoIterator<Item = (&'layer Arc<str>, Leaves)>, links: impl IntoIterator<Item = Identifier>) -> Node {
     let drawn = layers
         .into_iter()
-        .flat_map(|(name, Leaves { graphics, runs, open: _ })| iter::chain((!graphics.is_empty()).then(|| Node::from(TagGroup::with_children(Tag::Figure(Some(name.to_string())), graphics))), runs));
+        .flat_map(|(name, Leaves { graphics, runs, .. })| iter::chain((!graphics.is_empty()).then(|| Node::from(TagGroup::with_children(Tag::Figure(Some(name.to_string())), graphics))), runs));
     let linked = links.into_iter().map(|identifier| Node::from(TagGroup::with_children(Tag::Link, vec![identifier.into()])));
     TagGroup::with_children(Tag::Part, iter::chain(drawn, linked).collect()).into()
 }

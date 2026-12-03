@@ -236,7 +236,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 listify(&written, |value| format!("`{value}`")).map(|shown| format!("{other} in place of {shown}"))
             };
             let varied = with_forced_trimmed_paths!(match form {
-                Difference::Type { from, traits: _, direct: _ } => Some(format!("another type in place of `{from}`")),
+                Difference::Type { from, .. } => Some(format!("another type in place of `{from}`")),
                 Difference::Value(_, differing) | Difference::ConstantPerType(_, differing) => values(differing),
             });
             let help = with_forced_trimmed_paths!(match form {
@@ -245,8 +245,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     Some(format!("replace {every} with one function that takes {}", if differing.len() == 1 { "the value as a parameter" } else { "the values as parameters" })),
                 Difference::ConstantPerType(implemented, _) => listify(&functions.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| format!("`{held}`"))
                     .map(|owners| format!("replace {owners} with one type holding the value as a field and one `{}` impl", tcx.item_name(*implemented))),
-                Difference::Type { from: _, traits: _, direct: Some(method) } => Some(format!("call `{}` directly in place of {every}", item_path(cx, *method))),
-                Difference::Type { from: _, traits, direct: None } =>
+                Difference::Type { direct: Some(method), .. } => Some(format!("call `{}` directly in place of {every}", item_path(cx, *method))),
+                Difference::Type { traits, direct: None, .. } =>
                     Some(format!("replace {every} with one function generic over `S: {}`", traits.iter().map(|implemented| implemented.print_only_trait_path().to_string()).join(" + "))),
             });
             let (Some(varied), Some(help)) = (varied, help) else { return };

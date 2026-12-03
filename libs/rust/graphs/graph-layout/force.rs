@@ -82,16 +82,16 @@ where
     let constrained = options
         .alignment_constraint
         .iter()
-        .flat_map(|Alignment { axis: _, members }| members.iter().copied())
-        .chain(options.relative_placement_constraint.iter().flat_map(|&Placement { axis: _, first, second, gap: _ }| [first, second]));
+        .flat_map(|Alignment { members, .. }| members.iter().copied())
+        .chain(options.relative_placement_constraint.iter().flat_map(|&Placement { first, second, .. }| [first, second]));
     let named = match &options.start {
-        Start::Spectral { node_separation: _ } => Either::Left(iter::empty()),
+        Start::Spectral { .. } => Either::Left(iter::empty()),
         Start::Centers(starts) => Either::Right(starts.keys().into_iter().copied()),
     };
     let Hierarchy { nodes, edges, parents, titles } = hierarchy(&graph, node, edge, named, constrained)?;
     let bounds = |center: Point| Rect::from_points(center, center);
     let start_bounds = match &options.start {
-        Start::Spectral { node_separation: _ } => HashMap::new(),
+        Start::Spectral { .. } => HashMap::new(),
         Start::Centers(starts) => starts
             .into_iter()
             .flat_map(|(&index, &center)| iter::once(index).chain(ancestors(&parents, index)).map(move |owner| (owner, bounds(center))))
@@ -100,7 +100,7 @@ where
     };
     let global_start_bounds = OnceCell::new();
     let start_center = |index: NodeIndex| match &options.start {
-        Start::Spectral { node_separation: _ } => Point::ORIGIN,
+        Start::Spectral { .. } => Point::ORIGIN,
         Start::Centers(starts) => start_bounds
             .get(&index)
             .copied()
@@ -128,12 +128,12 @@ where
     let indexed_graph = IndexedGraph {
         nodes: leaves
             .iter()
-            .map(|&(index, Node { extent, parent, shape: _ })| indexed(extent.into_inner(), parent, start_center(index)))
+            .map(|&(index, Node { extent, parent, .. })| indexed(extent.into_inner(), parent, start_center(index)))
             .chain(titles.iter().map(|(&cluster, &extent)| indexed(extent.into_inner(), Some(cluster), start_center(cluster))))
             .collect(),
         edges: springs
             .iter()
-            .filter_map(|&&(_, source, target, Edge { label, ideal_length, elasticity, source_anchor, target_anchor, curve_style, interpolation: _ })| {
+            .filter_map(|&&(_, source, target, Edge { label, ideal_length, elasticity, source_anchor, target_anchor, curve_style, .. })| {
                 let (label_width, label_height) = label.map(Extent::into_inner).map(|Size { width, height }| (width, height)).unzip();
                 Some(IndexedEdge {
                     source: leaf(non_cluster(source))?,
@@ -148,7 +148,7 @@ where
                 })
             })
             .collect(),
-        compounds: compounds.iter().map(|&(_, Node { extent: _, parent, shape: _ })| IndexedCompound { parent: parent.and_then(compound) }).collect(),
+        compounds: compounds.iter().map(|&(_, Node { parent, .. })| IndexedCompound { parent: parent.and_then(compound) }).collect(),
     };
     let (horizontal, vertical): (Vec<_>, Vec<_>) = options.alignment_constraint.iter().partition_map(|Alignment { axis, members }| {
         let aligned = members.iter().copied().filter_map(leaf).collect::<Vec<_>>();
@@ -179,7 +179,7 @@ where
         }))
         .collect();
     let indexed_opts = IndexedFcoseOptions {
-        randomize: matches!(options.start, Start::Spectral { node_separation: _ }),
+        randomize: matches!(options.start, Start::Spectral { .. }),
         node_separation: match &options.start {
             Start::Spectral { node_separation } => node_separation.map(f64::from),
             Start::Centers(_) => None,
@@ -192,22 +192,21 @@ where
         relocate_center: options.relocate_center.map(Into::into),
         ..IndexedFcoseOptions::default()
     };
-    let IndexedLayoutResult { node_positions, compound_positions: _, compound_bounds } =
-        layout_indexed_with_random_policy_and_work_control(&indexed_graph, &indexed_opts, options.random_policy, work)?;
+    let IndexedLayoutResult { node_positions, compound_bounds, .. } = layout_indexed_with_random_policy_and_work_control(&indexed_graph, &indexed_opts, options.random_policy, work)?;
     let title_frames = iter::zip(&titles, node_positions.iter().skip(leaves.len()))
         .map(|((&cluster, &extent), &manatee::Point { x, y })| (cluster, Rect::from_center_size((x, y), extent.into_inner())))
         .collect::<HashMap<_, _>>();
     let frames = iter::chain(
-        iter::zip(&leaves, &node_positions).map(|(&(index, Node { extent, parent: _, shape: _ }), &manatee::Point { x, y })| (index, (Rect::from_center_size((x, y), extent.into_inner()), None))),
+        iter::zip(&leaves, &node_positions).map(|(&(index, Node { extent, .. }), &manatee::Point { x, y })| (index, (Rect::from_center_size((x, y), extent.into_inner()), None))),
         iter::zip(&compounds, compound_bounds)
             .map(|(&(index, _), LayoutRect { left, top, width, height })| (index, (Rect::from_origin_size((left, top), (width, height)), title_frames.get(&index).copied()))),
     )
     .collect::<HashMap<_, _>>();
     let spread = offsets(options.control_point_step_size.get(), &edges);
-    let end = |member: NodeIndex, anchor: Option<Anchor>| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { extent: _, parent: _, shape })| (frame, shape, anchor));
+    let end = |member: NodeIndex, anchor: Option<Anchor>| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape, anchor));
     let routes = edges
         .iter()
-        .filter_map(|&(index, source, target, Edge { label, ideal_length: _, elasticity: _, source_anchor, target_anchor, curve_style, interpolation })| {
+        .filter_map(|&(index, source, target, Edge { label, source_anchor, target_anchor, curve_style, interpolation, .. })| {
             Some((index, route(end(source, source_anchor)?, end(target, target_anchor)?, (curve_style, *spread.get(&index)?), nesting(&parents, source, target), interpolation, label)))
         })
         .collect::<HashMap<_, _>>();

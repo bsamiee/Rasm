@@ -84,7 +84,7 @@ impl Set {
         let unresolved = |content: &BTreeMap<Arc<str>, Layer>| {
             content
                 .iter()
-                .flat_map(|(name, Layer { elements: _, annotations: _, references })| {
+                .flat_map(|(name, Layer { references, .. })| {
                     (!layers.contains_key(name)).then(|| DraftingError::Unknown { lookup: Lookup::Layer, name: Arc::clone(name) }).into_iter().chain(
                         references
                             .iter()
@@ -178,7 +178,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                 within(&Subject::Named { lookup: Lookup::Layer, name: Arc::clone(name) }, drawing).map(|(Drawing { graphics, mask }, destinations)| {
                     let links =
                         graphics.iter().skip(annotations.len()).zip(destinations).map(|(graphics, destination)| Link { area: bounds(graphics, Affine::IDENTITY), destination }).collect::<Vec<_>>();
-                    (name, states, model, graphics.into_iter().flat_map(|Graphics { elements, masks: _ }| elements).collect::<Vec<_>>(), links, mask)
+                    (name, states, model, graphics.into_iter().flat_map(|Graphics { elements, .. }| elements).collect::<Vec<_>>(), links, mask)
                 })
             })
             .collect::<Validated<Vec<_>, _>>()
@@ -247,7 +247,7 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                 .collect::<Validated<Vec<_>, _>>();
             let page = paper.map2(viewed, |(linework, annotation, derived), views| {
                 let (flat, framed, linked) = views.into_iter().collect::<(Vec<_>, Vec<_>, Vec<_>)>();
-                let mut merged = framed.into_iter().flatten().chain(linework).chain(annotation).map(|pages::Layer { name, print: _, view: _, elements }| (name, elements)).into_group_map();
+                let mut merged = framed.into_iter().flatten().chain(linework).chain(annotation).map(|pages::Layer { name, elements, .. }| (name, elements)).into_group_map();
                 Page {
                     size,
                     unit: style.unit,

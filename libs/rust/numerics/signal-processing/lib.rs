@@ -68,7 +68,7 @@ pub enum SpectraError {
     #[error("band from {} to {} {}", band.start.into_format_args(hertz, Abbreviation), band.last.into_format_args(hertz, Abbreviation), match band {
         RangeInclusive { start, last } if !start.is_finite() || !last.is_finite() => "is not finite",
         RangeInclusive { start, last } if start >= last => "does not rise",
-        RangeInclusive { start: _, last: _ } => "starts at no positive frequency",
+        RangeInclusive { .. } => "starts at no positive frequency",
     })]
     Band { band: RangeInclusive<Frequency> },
     #[error("series at {} and {} differ in sample rate", rates[0].into_format_args(hertz, Abbreviation), rates[1].into_format_args(hertz, Abbreviation))]

@@ -146,9 +146,9 @@ pub fn html(world: &dyn DiagnosticWorld, document: &HtmlDocument, options: &Html
 #[must_use]
 pub fn bundle(world: &dyn DiagnosticWorld, bundle: &Bundle, options: &BundleOptions, budget: Option<NonZero<u64>>) -> Validated<VirtualFs, TypesetError> {
     let pixels = bundle.files.iter().filter_map(|(path, file)| match file {
-        BundleFile::Document(BundleDocument::Paged(document, PagedExtras { format: PagedFormat::Png, anchors: _ })) =>
+        BundleFile::Document(BundleDocument::Paged(document, PagedExtras { format: PagedFormat::Png, .. })) =>
             document.pages().first().map(|page| pixel_count(path, NonZero::<usize>::MIN, page, &options.png)),
-        BundleFile::Document(BundleDocument::Paged(_, PagedExtras { format: PagedFormat::Pdf | PagedFormat::Svg, anchors: _ }) | BundleDocument::Html(_)) | BundleFile::Asset(_) => None,
+        BundleFile::Document(BundleDocument::Paged(_, PagedExtras { format: PagedFormat::Pdf | PagedFormat::Svg, .. }) | BundleDocument::Html(_)) | BundleFile::Asset(_) => None,
     });
     within_budget(world.main().get().vpath(), pixels, budget)
         .ok()

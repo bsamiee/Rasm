@@ -53,8 +53,8 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
     let mut ordered = meshopt::optimize_vertex_cache(&simplified, positions.len());
     match crate::trimesh(meshopt::optimize_vertex_fetch(&mut ordered, mesh.vertices()), ordered, mesh.flags(), Operation::Reduce) {
         Ok(reduced) => Ok(Some((reduced, f64::from(result_error * scale)))),
-        Err(MeshError::Mesh { operation: _, source: TriMeshBuilderError::EmptyIndices }) => Ok(None),
-        Err(error @ (MeshError::Kernel { operation: _, status: _ } | MeshError::Invalid { operation: _, defect: _ } | MeshError::Mesh { operation: _, source: _ })) => Err(error),
+        Err(MeshError::Mesh { source: TriMeshBuilderError::EmptyIndices, .. }) => Ok(None),
+        Err(error @ (MeshError::Kernel { .. } | MeshError::Invalid { .. } | MeshError::Mesh { .. })) => Err(error),
     }
 }
 

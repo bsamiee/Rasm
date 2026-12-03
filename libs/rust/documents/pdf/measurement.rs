@@ -95,12 +95,12 @@ where I: IntoIterator<Item: Borrow<Page>> {
     let ordered = |sign: f64, low: f64, high: f64| if sign < 0.0 { [high, low] } else { [low, high] };
     let sheets = structure.page_iter().collect::<Vec<_>>();
     iter::zip(sheets, pages).try_for_each(|(id, page)| {
-        let Page { size, unit: length, viewports, layers: _, links: _, fields: _ } = page.borrow();
+        let Page { size, unit: length, viewports, .. } = page.borrow();
         let (user, meters) = (Affine::FLIP_Y.then_translate(Vec2::new(0.0, size.height)).then_scale(length.get::<point_computer>()), length.get::<meter>());
         let entries = viewports
             .iter()
             .map(|viewport| {
-                let Viewport { boundary, placement: _, scale: Scale { paper, model }, layers: _ } = viewport;
+                let Viewport { boundary, scale: Scale { paper, model }, .. } = viewport;
                 let placed = user * *pages::affine(viewport)?;
                 let [xx, yx, xy, yy, _, _] = placed.inverse().as_coeffs();
                 let (horizontal, vertical) = (xx.hypot(yx) * meters, xy.hypot(yy) * meters);
