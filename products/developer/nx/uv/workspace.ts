@@ -4,7 +4,7 @@ import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { above, below } from '@rasm/nx/inference';
 import { toml } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
-import { Array, Cause, Effect, FileSystem, Function, Graph, Option, pipe, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Graph, Option, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { Ini } from 'effect/encoding';
 import { CHECKERS, CONFIGS } from '#/targets';
 
@@ -72,11 +72,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const { resolution } = metadata;
     const rooted = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const sited = Record.filterMap(resolution, ({ source }) => Result.fromNullishOr(UndefinedOr.map(source.editable ?? source.virtual ?? source.directory ?? source.path, rooted), Function.constVoid));
-    const grouped = new Set(Record.values(resolution).flatMap(({ dependency_groups }) => (dependency_groups ?? []).map(({ id }) => id)));
-    const owned = Array.groupBy(
-        Record.toEntries(sited).filter(([id]) => !grouped.has(id)),
-        ([, root]) => root,
-    );
+    const extended = (id: string) => [id, ...(resolution[id]?.optional_dependencies ?? []).map(Struct.get('id'))];
     const workspace = rooted(metadata.workspace.path);
     const listed = metadata.members.map(({ name, id, path }) => ({ name, id, root: rooted(path), listed: true }));
     const members = listed.some(({ root }) => root === workspace) ? listed : [...listed, { name: basename(join(workspaceRoot, workspace)), id: metadata.workspace.id, root: workspace, listed: false }];
@@ -123,7 +119,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             base: packages.has(member.root) ? posix.dirname(member.root) : member.root,
             own: new Map(own.map(({ name, id }) => [name, id] as const)),
             groups: [...own, ...shared],
-            installed: reach([member.id, ...(owning ? listed.map(({ id }) => id) : [])].flatMap((id) => [id, ...(resolution[id]?.optional_dependencies ?? []).map(Struct.get('id'))])),
+            installed: reach([member.id, ...(owning ? listed.map(({ id }) => id) : [])].flatMap(extended)),
             every: owning ? leaves : [],
         };
     });
@@ -177,11 +173,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             python: project?.['requires-python'],
             floor: UndefinedOr.map(project?.['requires-python'], floor),
             published: packaged && project !== undefined && !(project.dynamic.includes('classifiers') || project.classifiers.some((classifier) => classifier.startsWith('Private ::'))),
-            linked: pipe(
-                Array.filter(owned[member.root] ?? [], ([id]) => resolution[id]?.name === member.name),
-                Array.flatMap(([id]) => Array.getSomes((resolution[id]?.dependencies ?? []).map(resolved)).map(Struct.get('root'))),
-                Array.dedupe,
-            ),
+            linked: Array.dedupe(Array.getSomes(extended(member.id).flatMap((id) => resolution[id]?.dependencies ?? []).map(resolved)).map(Struct.get('root'))),
             checks: Option.toArray(Record.get(checks, member.root)).flat(),
         };
     });
