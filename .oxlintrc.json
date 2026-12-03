@@ -203,15 +203,8 @@
             }
         },
         {
-            "files": ["**/ai/harness/claude-code/host/register.ts"], // The engine's validator reads one literal on() per event, each behind the guard keeping an unhooked event off the worker
-            "rules": {
-                "complexity": "off"
-            }
-        },
-        {
             "files": ["**/*.es5.ts"], // Adobe hosts run ES3 (ExtendScript) or ES5 (Acrobat SpiderMonkey 24), swc lowers syntax alone
             "rules": {
-                "complexity": "off",
                 "guard-for-in": "off",
                 "no-nested-ternary": "off",
                 "no-param-reassign": ["error", { "props": false }], // ES3 has no `Reflect.set`, a host object takes each key by assignment
@@ -238,7 +231,6 @@
             "rules": {
                 "func-style": "off", // `claude plugin validate` takes `register` and every function receiving `$` only as a `function` declaration
                 "node/callback-return": "off", // Hooks await `next`, a `claude-code` continuation
-                "promise/no-callback-in-promise": "off", // Hooks await `next`, a `claude-code` continuation
                 "unicorn/catch-error-name": "off" // Reads the engine `$` a `claude-code` `on(...).catch` handler takes first as a rejection value
             }
         },
