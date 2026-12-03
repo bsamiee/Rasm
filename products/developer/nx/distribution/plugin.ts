@@ -68,7 +68,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
             ...(packages === undefined ? [] : [PLATFORM, posix.join('{workspaceRoot}', root, '**/*')]),
             ...Array.fromNullishOr(UndefinedOr.map(host.lock, (lock) => findProjectForPath(posix.join(root, lock), locks))).map((at) => `{workspaceRoot}/${at}`),
             ...Array.fromNullishOr(host.runtime).map((runtime) => ({ runtime })),
-            ...nativeSdks.map(({ variable }) => ({ env: variable })),
+            ...nativeSdks.map(({ variable, segments = [] }) => ({ runtime: joinShellArgs(['node', '--print', "process.env[process.argv[1]] && fs.readFileSync(path.join(process.env[process.argv[1]], ...process.argv.slice(2)), 'utf-8')", variable, ...segments]) })),
             ...loaders.map((other) => ({ runtime: joinShellArgs([...engine, other.file]) })),
         ];
         const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: 'install' }] }) };

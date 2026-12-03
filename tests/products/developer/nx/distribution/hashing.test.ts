@@ -50,14 +50,16 @@ describe('task hashes', () => {
         expect(before === after).toBe(!changes);
     });
 
-    it('hashes the folder a native SDK variable names into the build tagging its archive from that SDK', async ({ workspace }) => {
-        const graph = await workspace.write({ ...files, 'rhino/manifest.yml': 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n' }).graph({ createNodes }, { nativeSdks: { yak: [{ variable: 'FIXTURE_RHINO_SDK', segments: ['Version.h'] }] } });
-        const unset = await workspace.hashed(graph, 'marker', 'build--yak');
-        vi.stubEnv('FIXTURE_RHINO_SDK', '/sdk/9.1');
-        const older = await workspace.hashed(graph, 'marker', 'build--yak');
-        vi.stubEnv('FIXTURE_RHINO_SDK', '/sdk/9.2');
-        const newer = await workspace.hashed(graph, 'marker', 'build--yak');
+    it('hashes the version header of a native SDK and never the folder holding it', async ({ workspace }) => {
+        const sdks = { 'older/Version.h': '9.1\n', 'copied/Version.h': '9.1\n', 'newer/Version.h': '9.2\n' };
+        const graph = await workspace.write({ ...files, ...sdks, 'rhino/manifest.yml': 'name: marker\nversion: 1.2.3\nauthors: [Suite]\ndescription: Marks points\n' }).graph({ createNodes }, { nativeSdks: { yak: [{ variable: 'FIXTURE_RHINO_SDK', segments: ['Version.h'] }] } });
+        const hashUnder = (sdk: string) => {
+            vi.stubEnv('FIXTURE_RHINO_SDK', join(workspace.root, sdk));
+            return workspace.hashed(graph, 'marker', 'build--yak');
+        };
+        const [unset, older, copied, newer] = [await workspace.hashed(graph, 'marker', 'build--yak'), await hashUnder('older'), await hashUnder('copied'), await hashUnder('newer')];
 
+        expect(copied).toBe(older);
         expect(new Set([unset, older, newer]).size).toBe(3);
     });
 });
