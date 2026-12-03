@@ -51,11 +51,10 @@ const loaded = Effect.fnUntraced(function* (workspaceRoot: string, root: string)
     return [root, yield* Effect.result(Effect.all({ manifest, stated: manifested(workspaceRoot, root) }, { concurrency: 'unbounded' }))] as const;
 });
 
-const resolvable = (name: string, from: string) => UndefinedOr.liftThrowable(findPackageJSON)(name, pathToFileURL(from)) !== undefined;
+const installed = (name: string, base: string) => Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)(name, base));
 
-const tarball = (manager: PackageManager, outputPath: string | undefined, { manifest: { version, private: unpublished, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string, released: readonly string[], anchor: Anchor) => {
+const tarball = (manager: PackageManager, outputPath: string | undefined, released: readonly string[], anchor: Anchor) => {
     const { argv, to } = MANAGERS[manager];
-    const catalogs = getCatalogManager(anchor.workspaceRoot)?.getCatalogDefinitionFilePaths() ?? [];
     const packed = `pack--${manager}`;
     const packing = {
         dependsOn: ['codegen--*', 'build--*'],
@@ -64,42 +63,44 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, { mani
             'default',
             '^{projectRoot}/package.json',
             ...Array.match(
-                catalogs.filter((file) => file !== MANIFEST),
+                (getCatalogManager(anchor.workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).filter((file) => file !== MANIFEST),
                 { onEmpty: () => [{ json: posix.join('{workspaceRoot}', MANIFEST), fields: ['workspaces'] }], onNonEmpty: (files) => files.map((file) => posix.join('{workspaceRoot}', file)) },
             ),
             { dependentTasksOutputFiles: '**/*' },
         ],
     } satisfies TargetConfiguration;
-    const verbs: Verbs = {
-        pack: {
-            [manager]: {
-                executor: EXECUTORS.pack,
-                options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
-                ...packing,
-                inputs: [...packing.inputs, { externalDependencies: [] }],
-                outputs: [templated(root)(posix.join(outputPath ?? root, '*.tgz'))],
-                metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
-            },
-        },
-        ...(!unpublished &&
-            resolvable('publint', join(anchor.workspaceRoot, root, MANIFEST)) && {
-                check: {
-                    publint: {
-                        command: 'publint --strict',
-                        options: { cwd: root },
-                        ...packing,
-                        inputs: [...packing.inputs, { externalDependencies: ['publint'] }],
-                        metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${anchor.exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
-                    },
+    return ({ manifest: { version, private: unpublished, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string) => {
+        const verbs: Verbs = {
+            pack: {
+                [manager]: {
+                    executor: EXECUTORS.pack,
+                    options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
+                    ...packing,
+                    inputs: [...packing.inputs, { externalDependencies: [] }],
+                    outputs: [templated(root)(posix.join(outputPath ?? root, '*.tgz'))],
+                    metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
                 },
-            }),
-        attach: { gh: { dependsOn: [packed] } },
+            },
+            ...(!unpublished &&
+                Option.isSome(installed('publint', join(anchor.workspaceRoot, root, MANIFEST))) && {
+                    check: {
+                        publint: {
+                            command: 'publint --strict',
+                            options: { cwd: root },
+                            ...packing,
+                            inputs: [...packing.inputs, { externalDependencies: ['publint'] }],
+                            metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${anchor.exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
+                        },
+                    },
+                }),
+            attach: { gh: { dependsOn: [packed] } },
+        };
+        const systems = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
+        return UndefinedOr.match(version, {
+            onUndefined: () => Option.map(Option.liftPredicate(systems, Array.isReadonlyArrayNonEmpty), (tags): ProjectConfiguration => ({ root, tags: [...tags] })),
+            onDefined: () => Option.some(projected(root, 'npm', verbs, stated, anchor, { tags: [...released, ...systems] })),
+        });
     };
-    const systems = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
-    return UndefinedOr.match(version, {
-        onUndefined: () => Option.map(Option.liftPredicate(systems, Array.isReadonlyArrayNonEmpty), (tags): ProjectConfiguration => ({ root, tags: [...tags] })),
-        onDefined: () => Option.some(projected(root, 'npm', verbs, stated, anchor, { tags: [...released, ...systems] })),
-    });
 };
 
 const plugins = Effect.fnUntraced(function* (options: unknown, manifest: string) {
@@ -113,6 +114,7 @@ const plugins = Effect.fnUntraced(function* (options: unknown, manifest: string)
 
 const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, { knipConfig, supported }: { readonly knipConfig?: string; readonly supported: typeof Supported.Type }, options: unknown, { manifest: { jscpd }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }) {
     const { workspaceRoot } = anchor;
+    const base = join(workspaceRoot, MANIFEST);
     const { prune } = MANAGERS[manager];
     const pruned = [[manager, ...prune]];
     const lock = getLockFileName(manager);
@@ -123,12 +125,12 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
         const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[] } & typeof Scanned.Type>({ name: 'typescript-jscpd.hash', modules: [import.meta.url], options });
         const scanned = Effect.map(spawned(['jscpd', '--debug', '.'], { cwd: workspaceRoot }).pipe(Effect.flatMap(Schema.decodeEffect(Scanned))), (read) => ({
             sources: [config],
-            installed: Array.fromNullishOr(UndefinedOr.liftThrowable(findPackageJSON)('jscpd', pathToFileURL(join(workspaceRoot, MANIFEST)))),
+            installed: Option.toArray(installed('jscpd', base)),
             ...read,
         }));
         return yield* pass.recall(config, scanned);
     }).pipe(Effect.catchNoSuchElement);
-    const plugged = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)('knip', pathToFileURL(join(workspaceRoot, MANIFEST)))), (manifest) => plugins(options, manifest)));
+    const plugged = yield* Effect.transposeOption(Option.map(installed('knip', base), (manifest) => plugins(options, manifest)));
     const checks = Record.getSomes<string, TargetConfiguration>({
         jscpd: Option.zipWith(configured, current, (config, { pattern, ignore }) => ({
             command: 'jscpd .',
@@ -179,10 +181,10 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file
         const { exports } = yield* fs.readFileString(configured).pipe(Effect.flatMap(Schema.decodeEffect(Exported)));
         const cloudflare = yield* Effect.tryPromise({ try: (): Promise<{ readonly loadConfig: typeof loadConfig }> => import(pathToFileURL(join(dirname(configured), exports['.'].import)).href), catch: unresolved });
         const { dependencies } = yield* Effect.tryPromise({ try: () => cloudflare.loadConfig(at), catch: (cause) => new Cause.UnknownError(cause, `${file} does not load as a Cloudflare config`) });
-        return { sources: Array.dedupe([file, ...[...dependencies].map((dependency) => normalizePath(relative(anchor.workspaceRoot, dependency)))]).filter(within), installed: [...Array.fromNullishOr(UndefinedOr.liftThrowable(findPackageJSON)('cf', pathToFileURL(at))), configured] };
+        return { sources: Array.dedupe([file, ...[...dependencies].map((dependency) => normalizePath(relative(anchor.workspaceRoot, dependency)))]).filter(within), installed: [...Option.toArray(installed('cf', at)), configured] };
     });
     const { sources } = yield* recall(file, read);
-    const typed = resolvable('@cloudflare/workers-types', at);
+    const typed = Option.isSome(installed('@cloudflare/workers-types', at));
     return projected(
         root,
         'cloudflare',
@@ -208,4 +210,4 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CLOUDFLARE, loaded, MANAGERS, MANIFEST, resolvable, Supported, tarball, worker, workspace };
+export { CLOUDFLARE, installed, loaded, MANAGERS, MANIFEST, Supported, tarball, worker, workspace };

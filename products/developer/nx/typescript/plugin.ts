@@ -7,7 +7,7 @@ import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Or
 import npa from 'npm-package-arg';
 import { linted } from '#/eslint';
 import { compiled, CONFIG, Declared, type Lint, programmed } from '#/programs';
-import { CLOUDFLARE, loaded, MANIFEST, resolvable, Supported, tarball, worker, workspace } from '#/workspace';
+import { CLOUDFLARE, installed, loaded, MANIFEST, Supported, tarball, worker, workspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -60,7 +60,7 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
             return { config, files: [config, ...local], named };
         }),
     );
-    const backends = OXLINT.backends.filter((name) => resolvable(name, join(workspaceRoot, MANIFEST)));
+    const backends = OXLINT.backends.filter((name) => Option.isSome(installed(name, join(workspaceRoot, MANIFEST))));
     return (root: string): Lint => {
         const held = governing.filter(({ config }) => root === '.' || inside(posix.dirname(config))(root) || inside(root)(config));
         return {
@@ -76,19 +76,21 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const { workspaceRoot } = context;
     const listed = new Set(files);
     const anchor = anchored(workspaceRoot);
+    const base = join(workspaceRoot, MANIFEST);
     const held = new Set(Array.dedupe(files.map(dirname)).filter(Predicate.and((root: string) => root !== '.', anchor.holds)));
     const workers = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [`**/${CLOUDFLARE}`]));
     const nested = [...files, ...workers].filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));
     const anchors = new Set(Object.values(Array.groupBy(nested, dirname)).map(Array.min(Order.String)));
     const manager = detectPackageManager(workspaceRoot);
-    const synced = resolvable('@nx/js', join(workspaceRoot, MANIFEST));
+    const packaged = tarball(manager, settings.outputPath, tagged(context.nxJsonConfiguration), anchor);
+    const synced = Option.isSome(installed('@nx/js', base));
     const configured = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>({ name: 'typescript-cloudflare.hash', modules: [import.meta.resolve('#/workspace')], options: settings });
     const manifests = new Map(yield* Effect.forEach(Array.dedupe(nested.map(dirname)), (root) => loaded(workspaceRoot, root), { concurrency: 'unbounded' }));
     const programs = yield* programmed(workspaceRoot, settings.compiler, settings, held, nested);
     const linters = Array.filterMap([...programs], ([config, program]) => (Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.commands) ? Result.succeed(dirname(config)) : Result.failVoid));
-    const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), Effect.succeed(resolvable('oxlint', join(workspaceRoot, MANIFEST))));
+    const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), Effect.succeed(Option.isSome(installed('oxlint', base))));
     const standalone = yield* Effect.findFirst(listed.has(MANIFEST) ? ['src', 'lib'] : [], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at))));
-    const lints = yield* linted(workspaceRoot, settings.compiler, anchor.exec, resolvable('eslint', join(workspaceRoot, MANIFEST)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
+    const lints = yield* linted(workspaceRoot, settings.compiler, anchor.exec, Option.isSome(installed('eslint', base)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
     const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => Array.cartesianWith(['{workspaceRoot}'], chain.filter(Predicate.not(child(root))), posix.join));
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
@@ -102,8 +104,8 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
             Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings, settings, described))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
             Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, [settings.compiler, ...settings.patches], synced, anchor, lint))),
-            Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(resolvable('cf', join(workspaceRoot, file))))),
-            Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor))),
+            Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(Option.isSome(installed('cf', join(workspaceRoot, file)))))),
+            Match.orElse(() => Effect.succeed(packaged(described, root))),
         );
         return { projects: Record.getSomes({ [root]: merged.combine(linting, branch) }) };
     });

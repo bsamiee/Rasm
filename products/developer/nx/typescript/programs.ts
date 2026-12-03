@@ -112,9 +112,8 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
         };
     });
 
-const linked = Effect.fnUntraced(function* (workspaceRoot: string, config: string, parsed: readonly ParsedCommandLine[]) {
+const linked = Effect.fnUntraced(function* (workspaceRoot: string, catalogs: ReturnType<typeof getCatalogManager>, config: string, parsed: readonly ParsedCommandLine[]) {
     const manifest = join(workspaceRoot, dirname(config), MANIFEST);
-    const catalogs = getCatalogManager(workspaceRoot);
     const declared = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(
         Effect.flatMap(Schema.decodeEffect(Declared)),
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed<typeof Declared.Type>({})),
@@ -126,8 +125,8 @@ const linked = Effect.fnUntraced(function* (workspaceRoot: string, config: strin
     return (yield* required([...local.map(([name]) => [name, manifest] as const), ...extended.map((spec) => [spec, join(workspaceRoot, config)] as const)])).installed;
 });
 
-const completed = Effect.fnUntraced(function* (workspaceRoot: string, tracked: ReadonlySet<string>, config: string, { entry, members }: Solution, value: Resolved) {
-    const installed = yield* linked(workspaceRoot, config, [entry, ...members].map(Struct.get('parsed')));
+const completed = Effect.fnUntraced(function* (workspaceRoot: string, catalogs: ReturnType<typeof getCatalogManager>, tracked: ReadonlySet<string>, config: string, { entry, members }: Solution, value: Resolved) {
+    const installed = yield* linked(workspaceRoot, catalogs, config, [entry, ...members].map(Struct.get('parsed')));
     return { ...value, installed, folder: dirname(config), ignored: value.sources.filter((at) => !tracked.has(at)) };
 });
 
@@ -136,12 +135,13 @@ const reading = (workspaceRoot: string, compiler: string, owners: ProjectRootMap
         const programs = (yield* solved(workspaceRoot, compiler, owners, missed)).map(([config, solution]) => ({ config, solution, program: resolved(workspaceRoot, solution) }));
         const sources = Array.dedupe(Array.getSuccesses(programs.map(Struct.get('program'))).flatMap(Struct.get('sources')));
         const tracked = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, sources)));
+        const catalogs = getCatalogManager(workspaceRoot);
         const results = yield* Effect.forEach(
             programs,
             ({ config, solution, program }): Effect.Effect<Result.Result<Program, Cause.UnknownError>, PlatformError.PlatformError | Schema.SchemaError, FileSystem.FileSystem> =>
                 Result.match(Result.all([solution, program]), {
                     onFailure: flow(Result.fail, Effect.succeed),
-                    onSuccess: ([held, value]) => Effect.map(completed(workspaceRoot, tracked, config, held, value), Result.succeed),
+                    onSuccess: ([held, value]) => Effect.map(completed(workspaceRoot, catalogs, tracked, config, held, value), Result.succeed),
                 }),
             { concurrency: 'unbounded' },
         );
