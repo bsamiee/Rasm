@@ -282,4 +282,4 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CHECKERS, CONFIGS, Options, targets, UV };
+export { CHECKERS, CONFIGS, Options, targets };
