@@ -1,13 +1,13 @@
 server:
-  - input-required-result-basic-elicitation
-  - input-required-result-basic-sampling
-  - input-required-result-basic-list-roots
-  - input-required-result-multiple-input-requests
-  - input-required-result-multi-round
-  - input-required-result-missing-input-response
-  - input-required-result-non-tool-request
-  - input-required-result-result-type
-  - input-required-result-capability-check
-  - input-required-result-ignore-extra-params
-  - logging-set-level
-  - tools-call-with-logging
+    - input-required-result-basic-elicitation
+    - input-required-result-basic-sampling
+    - input-required-result-basic-list-roots
+    - input-required-result-multiple-input-requests
+    - input-required-result-multi-round
+    - input-required-result-missing-input-response
+    - input-required-result-non-tool-request
+    - input-required-result-result-type
+    - input-required-result-capability-check
+    - input-required-result-ignore-extra-params
+    - logging-set-level
+    - tools-call-with-logging
