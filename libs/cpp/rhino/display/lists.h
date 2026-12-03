@@ -269,12 +269,6 @@ typedef enum RasmRhinoDisplayEventKind {
     RasmRhinoDisplayEventKindDetached,
 } RasmRhinoDisplayEventKind;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-enum {
-    RasmRhinoStyleStateCount = 7,
-};
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #pragma clang diagnostic push
@@ -464,7 +458,7 @@ typedef struct RasmRhinoShadow {
 } RasmRhinoShadow;
 
 typedef struct RasmRhinoStyle {
-    RasmRhinoStateStyle states[RasmRhinoStyleStateCount];
+    RasmRhinoStateStyle states[RasmRhinoStyleStateFaulted + 1];
     RasmRhinoPaint preview;
     RasmRhinoShadow shadow;
     uint32_t font;

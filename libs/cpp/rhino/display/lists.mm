@@ -1,5 +1,7 @@
 #include "rhino/display/lists.h"
 
+#include <magic_enum/magic_enum.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -53,7 +55,7 @@ constexpr std::uint32_t pair = 2U;
 
 constexpr std::uint32_t hsva = 4U;
 
-static_assert(RasmRhinoStyleStateCount == RasmRhinoStyleStateFaulted + 1);
+static_assert(std::extent_v<decltype(RasmRhinoStyle::states)> == magic_enum::enum_count<RasmRhinoStyleState>());
 
 // --- [MODELS] --------------------------------------------------------------------------
 
