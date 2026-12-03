@@ -1702,6 +1702,29 @@ checksum_source = "mise-versions"
 url = "https://github.com/pulumi/pulumi/releases/download/v3.278.0/pulumi-v3.278.0-windows-x64.zip"
 url_api = "https://api.github.com/repos/pulumi/pulumi/releases/assets/789041754"
 
+[[tools.regctl]]
+version = "0.11.7"
+backend = "aqua:regclient/regclient/regctl"
+specifiers = ["latest"]
+
+[tools.regctl."platforms.linux-x64"]
+checksum = "sha256:3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc"
+checksum_source = "mise-versions"
+url = "https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64"
+url_api = "https://api.github.com/repos/regclient/regclient/releases/assets/660897960"
+
+[tools.regctl."platforms.macos-arm64"]
+checksum = "sha256:8ac077a1eeb834d3053714e86ccbd838d0da46567df8cd7c2695d1a19135bf60"
+checksum_source = "mise-versions"
+url = "https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-darwin-arm64"
+url_api = "https://api.github.com/repos/regclient/regclient/releases/assets/660897975"
+
+[tools.regctl."platforms.windows-x64"]
+checksum = "sha256:70f195ff4923082340738c796880864f66a296e6c5d3296bf743310653ad761f"
+checksum_source = "mise-versions"
+url = "https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-windows-amd64.exe"
+url_api = "https://api.github.com/repos/regclient/regclient/releases/assets/660897921"
+
 [[tools.resvg]]
 version = "0.50.0"
 backend = "github:linebender/resvg"
